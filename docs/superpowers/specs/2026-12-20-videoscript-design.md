@@ -67,7 +67,7 @@ videoscript/
     mcp/     vs_* tools + hooks bridge + channel
   py/videoscript_py/
     analyze/  beats/downbeats (beat_this), onsets/bands (librosa), sections, key, words (faster-whisper), shots (TransNetV2), motion/visual beats, clip tags
-    ml/       cutouts (RVM people; SAM2 + BiRefNet anime/objects), depth (Depth-Anything-V2-Small), RIFE, flow (RAFT/DIS), landmarks (MediaPipe), clean plates (median + LaMa)
+    ml/       cutouts (BiRefNet people; SAM2 + BiRefNet anime/objects), depth (Depth-Anything-V2-Small), RIFE, flow (RAFT/DIS), landmarks (MediaPipe), clean plates (median + LaMa)
     draft/    the draft solver (bar-level beam search, described below)
     sound/    DSP kernel (numpy/scipy/numba), ~45 SFX recipe families, mixer/ducking/master, CLAP/PANNs scoring
     review/   anti-slop rubric, critique-phrase linters, contact sheets, timeline PNGs
@@ -223,7 +223,7 @@ section drop at drop for 8 bars intent "hardest hits, red flashes":
     - Twixtor (RIFE)
     - Glitch and Holomatrix
   - **Advanced techniques:** clone, invisibility cloak, glitch teleport, portal, sky replacement, day-to-night, screen replacement, hologram, 2D bullet time, echo trails, light trails, dolly-zoom fake, hyperlapse, VHS rewind, CRT off, lightning, fire, smoke, Thanos snap, shatter, liquid morph, eye glow, sticker/censor/caption tracking, tracked 3D text, faux-3D card rotate, zoom-into-eye, toon outline, manga panels, paper cutout, scribbles, thermal/night-vision/X-ray, tilt-shift, kaleidoscope, infinite zoom, 2D-to-3D photo, visualizers, aura, ink reveal, shake transition.
-  - **App parity:** body-tracked outline, echo clones, deformation transitions (inhale, squeeze, rubber band), repeaters, prism blur, halation, Analog/Film/JPEG damage, mirrors, replicate grid, stop motion, auto reframe, about 125 gl-transitions, plus Film-Impact-style transitions.
+  - **App parity:** body-tracked outline, echo clones, deformation transitions (inhale, squeeze, rubber band), repeaters, prism blur, halation, Analog/Film/JPEG damage, mirrors, replicate grid, stop motion, auto reframe, 100+ gl-transitions (MIT, two under BSD), plus Film-Impact-style transitions.
 
 ### 4. Draft solver (`vs draft`): fast, good first cuts
 
@@ -290,7 +290,7 @@ section drop at drop for 8 bars intent "hardest hits, red flashes":
 
 ### 6. Analysis and ML (Python sidecar, cached)
 
-- **People cutouts:** RVM, at 0.25 downsample for drafts and full resolution for finals.
+- **People cutouts:** a BiRefNet portrait/matting model (MIT), at reduced resolution for drafts and full resolution for finals. RobustVideoMatting is GPL-3.0, so it is not shipped; the M4 plan re-checks licences before picking the exact model.
 - **Anime and object cutouts:** SAM2-tiny/small, prompted by a box or point, then refined with BiRefNet. Drafts use keyframes every 4–8 frames at 512 px; finals use every frame.
 - **Prompts.** Claude places them from frames. You can also click "mark subject" in the editor.
 - **Other models:**
@@ -431,7 +431,7 @@ section drop at drop for 8 bars intent "hardest hits, red flashes":
   - Beat tracking uses beat_this (downbeats, MIT); librosa handles onsets and bands; madmom is skipped.
   - Shot detection uses TransNetV2.
   - Clip tagging is CLIP or SigLIP2 plus Florence-2, with Haiku contact-sheet captions as a cheap alternative.
-- **Cutouts.** SAM2 + BiRefNet for anime and objects, RVM for people.
+- **Cutouts.** SAM2 + BiRefNet for anime and objects, and a BiRefNet matting model for people (RobustVideoMatting turned out to be GPL-3.0).
 - **Editor rules.**
   - Locks freeze decisions, not pixels.
   - Pause holds for about 60 seconds, then ends the turn.
