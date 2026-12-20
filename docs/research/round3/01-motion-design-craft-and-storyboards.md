@@ -7,70 +7,68 @@ Frame counts assume 24–30 fps. SoM = School of Motion.
 ## 1. Storyboard, styleframe, animatic
 
 **Artifacts, in order**
-- Pipeline: idea → moodboard → storyboard → styleframes → animatic → production boards → feedback gate [S, SoM]. Some studios do moodboard + styleframes before the storyboard [S, VMG].
-- **Storyboard**: rough thumbnails, one per shot, showing what happens and in what order. Draw the first scene, then the last, then fill in the transitions [S, SoM]. Boxes, circles and stick figures are enough; readable action beats rendering [S].
-- **Styleframe**: a still with the final look of a key moment. Make a few frames in 2–3 variations [S, SoM]; studios typically deliver 2 [S, VMG]. Show variations of the *same* scene side by side, each named, with a one-line note [S, Milanote].
-- **Animatic**: boards on a timeline, synced to music/VO, simple motion on key elements. Its job is to show what to speed up or slow down [S, SoM].
+- Pipeline: idea → moodboard → storyboard → styleframes → animatic → production boards → feedback gate [S, SoM]; some studios put moodboard + styleframes before the storyboard [S, VMG].
+- **Storyboard**: rough thumbnails, one per shot, showing what happens in what order. Draw the first scene, then the last, then the transitions. Boxes and stick figures suffice [S, SoM].
+- **Styleframe**: final-look still of a key moment. A few frames in 2–3 variations [S, SoM]; studios typically deliver 2 [S, VMG]. Show variations of the *same* scene side by side, each named, with a one-line note [S, Milanote].
+- **Animatic**: boards on a timeline synced to music/VO, simple motion on key elements; shows what to speed up or slow down [S, SoM].
 - **Production boards**: near-final layered artwork per shot [S, SoM].
 
-**What a panel contains**
-- Sketch at delivery aspect; 3–6 panels per page with room for notes [S, StudioBinder].
-- Shot number, action, dialogue/narration, and an "FX" line (camera angle, camera move, shot type, sound/effects) [S, Vyond].
-- Caption under the panel with specific verbs. One story beat per panel; if the caption needs "and then", split it [S, SoM].
-- Timing: duration per scene plus a time on each motion ("hold 2 sec: …") [S, StudioBinder]; pauses and holds marked beneath panels [S, SoM].
-- Audio: dialogue, SFX, music cues and VO in captions beside the panel, never bubbles inside it [S, BMCC].
-- A transition note for every adjacent pair naming what connects the two images ("cut closer, follow the ball", not "cool transition"); thumbnail the outgoing end frame next to the incoming start frame [S, SoM]. Default is a straight cut or continuous shot [S].
+**Panel contents**
+- Sketch at delivery aspect, 3–6 panels per page with room for notes [S, StudioBinder].
+- Shot number, action, dialogue/narration, "FX" line (camera angle and move, shot type, sound) [S, Vyond].
+- Caption with specific verbs; one story beat per panel — if it needs "and then", split it [S, SoM].
+- Timing: scene duration plus a time on each motion ("hold 2 sec: …") [S, StudioBinder]; holds marked beneath panels [S, SoM].
+- Audio: dialogue, SFX, music cues and VO in captions beside the panel, never inside it [S, BMCC].
+- Transition note for every adjacent pair naming what connects the images ("cut closer, follow the ball", not "cool transition"), with the outgoing end frame and incoming start frame thumbnailed together; default is a straight cut [S, SoM].
 
 **Notation**
-- Subject motion: arrow = direction, line = path, ghosting (semi-transparent copies) = positions along the path, multi-frame strips for sequences [S, Boords]. Dashed ghost at the end position; numbered badges (1, 2, 3) for entrance order [P].
-- A movement arrow under each panel to audit screen direction [S, SoM].
-- Camera: pan arrow points in the travel direction; tilt-then-pan = L-shaped arrow; zoom = four arrows in the corners pointing in or out; add a text label ("PAN RIGHT") [S, StudioBinder]. Pull-out = nested frames, inner is the start and outer the end; pan/track = start frame + end frame + arrow [S, Videomaker].
-- Sub-panels lettered 10a, 10b, 10c [S, Videomaker].
+- Subject: arrow = direction, line = path, ghosting (semi-transparent copies) = positions along the path, multi-frame strips for sequences [S, Boords]. Dashed ghost at the end position; numbered badges for entrance order [P].
+- Movement arrow under each panel to audit screen direction [S, SoM].
+- Camera: pan arrow points in the travel direction; tilt-then-pan = L-shaped arrow; zoom = four corner arrows pointing in or out; add a label ("PAN RIGHT") [S, StudioBinder]. Pull-out = nested frames (inner start, outer end); pan/track = start frame + end frame + arrow; sub-panels lettered 10a, 10b [S, Videomaker].
 
 **Panel density**
-- No professional source gives panels per second. The rule is "enough to show setup, key changes and result; add where action is unclear, remove where it repeats" [S, SoM].
-- One frame ≈ 6 s, so a 3-minute video = 30 frames [S, Vyond] = 0.17 panels/s. 30 s ≈ 4–6 panels; 60–90 s ≈ 10–20 [P, snippets].
+- No professional source gives panels per second; the rule is "enough to show setup, key changes and result" [S, SoM].
+- One frame ≈ 6 s (3-minute video = 30 frames) [S, Vyond] = 0.17 panels/s. 30 s ≈ 4–6 panels; 60–90 s ≈ 10–20 [P, snippets].
 - Fast motion graphics: one panel per scene or beat (every 1.5–3 s) plus a start/end pair per camera move ≈ 0.3–0.7 panels/s [P].
-- VO check: read the script aloud at a natural pace while pointing at panels. Planning rates 100/125/150/175 wpm [S, Typecast]; 150 wpm is the usual default [P]. If behind, cut a shot — faster animation does not fix a crowded script [S, SoM].
+- VO check: read the script aloud while pointing at panels; plan at 100–175 wpm [S, Typecast], 150 default [P]. If behind, cut a shot — faster animation does not fix a crowded script [S, SoM].
 
 **Approval**
-- Client feedback at every step; a late concept rejection sends you back to step one [S, SoM]. Storyboards usually get 2–3 revision rounds and all parties must approve before animation; sketch boards can be approved before digital art exists [S, VMG].
-- Style is far cheaper to change now than in production, "where simple changes can take days" [S, Milanote]. Freeze each draft as a PDF [S, StudioBinder]; the approved board is the animation reference [S, Boords].
+- Client feedback at every step; a late concept rejection means starting over [S, SoM]. Storyboards get 2–3 revision rounds and need sign-off from all parties before animation; sketch boards can be approved before digital art exists [S, VMG].
+- Style changes are cheap now and "can take days" in production [S, Milanote]. Freeze each draft as a PDF [S, StudioBinder]; the approved board is the animation reference [S, Boords].
 - Caption-free test: hide captions and arrows, ask a newcomer "what happened?" [S, SoM].
 
-**Common mistakes** [S]: cause and result squeezed into one panel; flipped screen direction; boards readable only with captions; decorative or unplanned transitions; action that does not fit the VO time; no durations; more than one main idea; over-polished art.
+**Common mistakes** [S]: cause and result in one panel; flipped screen direction; boards readable only with captions; decorative or unplanned transitions; action that does not fit VO time; no durations; more than one main idea; over-polished art.
 
 ## 2. Composition and layout
 
-- **Grid**: thirds (3×3, key elements on the cross points); also 4×3, 8×8, 7×6, 12×10 [S, SoM]. Slides and pushes need both scenes on one shared grid and scale [S, Cursa].
-- **Safe areas**: SMPTE ST 2046-1 = action safe 93%, title safe 90% of width and height (3.5% / 5% margin per edge). Legacy 90% / 80% is still the default in most editors [S, PremiumBeat]. Brand-system example: 16:9 margin = 5% of height (54 px at 1080p); 9:16 at 1080×1920 = 48 px side margins and a type-safe box of 896×1264 starting 260 px from the top (≈ 13.5% top, 20.6% bottom, 8.5% sides, derived) [S, Canadian Tire]. Reels ≈ 14% top / 35% bottom / 6% sides [P, snippet].
-- **Focal point**: one dominant element, everything else supports it; verify with a black-and-white squint test [S, SoM]. One focal point and one hero element per scene [S, Cursa].
-- **Hierarchy**: one clear primary-versus-secondary relationship, built from scale, weight, colour, placement or motion — not all five at once [S, SoM]. Secondary text = 60–80% of primary size [S, Cursa]. Skip weights (Bold against Light) to widen contrast [S, SoM]. Max 3 levels [P].
+- **Grid**: thirds (3×3, key elements on cross points); also 4×3, 8×8, 7×6, 12×10 [S, SoM]. Slides and pushes need both scenes on one shared grid [S, Cursa].
+- **Safe areas**: SMPTE ST 2046-1 = action safe 93%, title safe 90% of width and height (3.5% / 5% margin per edge); legacy 90% / 80% is still the default in most editors [S, PremiumBeat]. Brand-system example: 16:9 margin = 5% of height (54 px at 1080p); 9:16 at 1080×1920 = 48 px side margins and a type-safe box of 896×1264 starting 260 px from the top (≈ 13.5% top, 20.6% bottom, 8.5% sides, derived) [S, Canadian Tire]. Reels ≈ 14% top / 35% bottom / 6% sides [P, snippet].
+- **Focal point**: one dominant element, everything else supports it; verify with a black-and-white squint test [S, SoM]. One hero element per scene [S, Cursa].
+- **Hierarchy**: one clear primary-versus-secondary relationship from scale, weight, colour, placement or motion — not all five at once [S, SoM]. Secondary text = 60–80% of primary size [S, Cursa]. Skip weights (Bold against Light) to widen contrast [S, SoM]. Max 3 levels [P].
 - **Type scale**: modular ratios 1.2 / 1.25 / 1.333 / 1.5 / 1.618 [P, snippets]; video titles usually need ≥ 1.5 between levels [P].
-- **Typefaces**: one family; add a second only for clear contrast [S, SoM]. Anti-pattern: "five font weights, three colors, outlines, shadows" [S].
+- **Typefaces**: one family; add a second only for clear contrast. Anti-pattern: "five font weights, three colors, outlines, shadows" [S, SoM].
 - **Colour**: 60-30-10 split, 3 hues plus tints [P, snippet]. Value contrast matters more than chroma [S, SoM].
-- **Contrast**: ≥ 4.5:1 for normal text, ≥ 3:1 for large (≥ 18 pt, or 14 pt bold) [S, W3C]. Test the worst frame of the hold, not one thumbnail [S, Open Design]. Thin weights vanish on busy or moving plates [S, SoM].
+- **Contrast**: ≥ 4.5:1 normal text, ≥ 3:1 large (≥ 18 pt, or 14 pt bold) [S, W3C]. Test the worst frame of the hold [S, Open Design]. Thin weights vanish on busy or moving plates [S, SoM].
 - **Size**: displayed size = source size × (display width ÷ source width); a 72 px title in a 1080-wide video is 24 px in a 360-wide phone view [S, Open Design]. Running text ≤ 42 characters per line, ≤ 2 lines [S, Netflix].
-- **Negative space**: make room by moving neighbours, not by shrinking type; no orphan words [S, SoM]. Title frames ≥ 40% empty [P].
-- **Tracking/leading**: looser tracking for short all-caps, tighter for big punchy words, more leading for blocks [S, SoM].
+- **Negative space**: make room by moving neighbours, not shrinking type; no orphan words [S, SoM]. Title frames ≥ 40% empty [P].
 
 ## 3. Timing and choreography
 
 **Durations**
 - Film-style: element entrance 10–12 f; scene transition 12–16 f; calm hold 6–10 f after a transition; scene readability hold 1.0–1.5 s [S, Cursa]. Lower third eases in over 15 f [S, Graduate School]. Letter cascade ≈ 1 s [S, SoM].
-- UI-derived: most moves 100–500 ms; 100 ms feedback, 200–300 ms large change, 500 ms starts to drag [S, NN/g]. Material 3 tokens: short 50–200, medium 250–400, long 450–600, extra-long 700–1000 ms [S]. Carbon: 70 / 110 / 150 / 240 / 400 / 700 ms [S].
+- UI-derived: most moves 100–500 ms; 100 ms feedback, 200–300 ms large change, 500 ms drags [S, NN/g]. Material 3 tokens: short 50–200, medium 250–400, long 450–600, extra-long 700–1000 ms [S]. Carbon: 70 / 110 / 150 / 240 / 400 / 700 ms [S].
 - Exits are shorter than entrances: 300 ms in vs 200–250 out [S, NN/g]; 225 vs 195 ms [S, Material 1]; exits travel less [S, Cursa]. Duration grows with distance and area [S, Carbon, Material].
 
 **Reading time**
-- Ceiling: 20 characters/s for adults, 17 for children [S, Netflix] ≈ 3.3 words/s (derived). Minimum on screen 20 f at 24 fps (5/6 s), reserved for 1–2 words; maximum 7 s [S, Netflix].
+- Ceiling: 20 characters/s adults, 17 children [S, Netflix] ≈ 3.3 words/s (derived). Minimum on screen 20 f at 24 fps (5/6 s), reserved for 1–2 words; maximum 7 s [S, Netflix].
 - Comfortable: readable twice at 200 wpm [S, SSW] = 0.6 s per word (derived). A 2–5 word title needs ≥ 1 s plus animation time [S, Cursa].
-- Working rule: settled hold = max(0.83 s, characters ÷ 20) minimum, words × 0.6 s target (derived from [S]).
-- Text is fully settled before the hold starts; nothing moves during reading [S, Cursa]. Gaps between text events are 2 f or ≥ 12 f, never 3–11 f [S, Netflix].
+- Working rule: settled hold = max(0.83 s, characters ÷ 20) minimum; words × 0.6 s target (derived).
+- Text is fully settled before the hold; nothing moves during reading [S, Cursa]. Gaps between text events are 2 f or ≥ 12 f, never 3–11 f [S, Netflix].
 
 **Stagger and overlap**
-- ≤ 20 ms between staggered items [S, Material 1]; 20 ms per row with total stagger ≤ 500 ms [S, Carbon].
+- ≤ 20 ms between staggered items [S, Material 1]; 20 ms per row, total stagger ≤ 500 ms [S, Carbon].
 - Text: 25–50 ms per character or word [S, Motion]. Layered moves 2–3 f apart [S, SoM]. At least 1 f apart to avoid "twinning" [P, snippet].
-- Order: hero first, secondary follows [S, Jitter]; headline → subhead → details [S, Cursa]; or stable content first, most important last [S, Carbon]. Never all at once, and never wait for one item to finish before the next starts [S, Material 1].
+- Order: hero first, secondary follows [S, Jitter]; headline → subhead → details [S, Cursa]; or stable content first, most important last [S, Carbon]. Never all at once; never wait for one item to finish before the next starts [S, Material 1].
 
 **Easing by kind of move** (cubic-bezier) [S]
 
@@ -81,7 +79,7 @@ Frame counts assume 24–30 fps. SoM = School of Motion.
 | On-screen A→B | ease in-out | `0.4,0,0.2,1` | `0.2,0,0,1` | `0.4,0.14,0.3,1` |
 
 - After Effects influence: on-screen 40% out / 80% in; enter 0 / 80; exit 40 / 0 [S, Material 1].
-- Linear only for mechanical or constant motion [S, Cursa, Material]. Vevo brand rule: strong ease on every key, Quint/Expo, no Sine/Quad, no bounce or elastic [S]. Same element class = same curve [S, Cursa]. Speed reaches 0 at a stop [S, Cursa].
+- Linear only for mechanical or constant motion [S, Cursa]. Vevo: strong ease on every key, Quint/Expo, no Sine/Quad, no bounce or elastic [S]. Same element class = same curve; speed reaches 0 at a stop [S, Cursa].
 
 **Anticipation, overshoot, follow-through**
 - Anticipation: "a few frames of opposite animation" [S, Tuts+]; 2–4 f, 5–10% of travel [P].
@@ -91,54 +89,54 @@ Frame counts assume 24–30 fps. SoM = School of Motion.
 
 **Scene transitions**
 - Six basics: hard cut, dissolve, cut on action, match cut, dynamic zoom, morph [S, SoM].
-- Match cut: subject at about the same position and the momentum continues; e.g. a 12 f move, cut on frame 6, resume on frame 7 [S, SoM]. Cut at peak speed [S, SoM]. Last frame of A ≈ first frame of B in position, scale and rotation [S, Cursa].
+- Match cut: subject at about the same position, momentum continues; e.g. a 12 f move, cut on frame 6, resume on frame 7; cut at peak speed [S, SoM]. Last frame of A ≈ first frame of B in position, scale and rotation [S, Cursa].
 - Shape carry: one carrier (card, circle, bar, line) exists in both scenes and transforms mid-move [S, Cursa].
 - Slide/push: A 0 → −100% of frame width, B +100% → 0, same easing. Wipe: one shape, one direction, one frame width. Zoom-through: 100% → 115–130% [S, Cursa].
 - Direction: left-to-right = forward, right-to-left = back, top-down = reveal [S, Cursa]; reversed entrance = cancel [S, Carbon]; keep screen direction across cuts [S, SoM].
-- Hold → change → hold. End A on a stable pose. Do not stack wipe + blur + masks. Few shared elements; paths never cross [S, Cursa, Material 1].
+- Hold → change → hold. End A on a stable pose. No stacked wipe + blur + masks. Few shared elements; paths never cross [S, Cursa, Material 1].
 
 **Rhythm against music**
-- Frames per beat = fps × 60 ÷ BPM (120 BPM at 24 fps = 12 f). Fractional result → alternate 12 and 13 [S, Animator Island].
+- Frames per beat = fps × 60 ÷ BPM (120 BPM at 24 fps = 12 f); fractional result → alternate 12 and 13 [S, Animator Island].
 - Hits land 2–4 f *before* the beat, never after; snap into the hit rather than easing in [S].
 - Many cuts and fast moves = energy; long uncut moves = mellow [S, Vevo]. Check rhythm with the sound off [S, Cursa].
 
 ## 4. Kinetic typography
 
 - **Unit**: per-character only for short words, logos and playful or rhythmic type; per-word or per-line for headlines; never per-letter on sentences [S, SoM, Cursa].
-- **Cascades must overlap**: AE range selector shape Ramp Down (Square shows one letter at a time and "looks bad"), Offset −100 → 100, Ease High/Low 50/50 [S, SoM]. Longer words get a longer cascade, not a faster one [S].
+- **Cascades must overlap**: AE range selector shape Ramp Down (Square shows one letter at a time and "looks bad"), Offset −100 → 100, Ease High/Low 50/50. Longer words get a longer cascade, not a faster one [S, SoM].
 - **Stagger**: 25–50 ms per character, 40 ms per word [S, Motion] — about 1 f.
 - **Masked line rise**: y 120% → 0% of the line's own height inside a clip; pad 0.15 em so descenders survive [S, Motion]. Travel is specified as % of line height [S, Jitter].
 - **Slide + fade**: 20–60 px, opacity 0 → 100%; the exit travels less [S, Cursa]. Soft reveal: y 0.35 em → 0, blur 10 px → 0, opacity 0.05 → 1 [S, Motion].
 - **Pop**: 90–95% → 100% [S, Cursa]. **Glitch**: 250% scale, wiggly selector on hold keys, reveal over ~3 f [S, SoM].
-- **3D flip**: per-character rotation −142.5° → 0, z 200 px back, opacity keys offset later [S, SoM]. **Alternating**: even letters from +100, odd from −100 (up to ±300) [S, SoM].
+- **3D flip**: per-character rotation −142.5° → 0, z 200 px back, opacity keys offset later. **Alternating**: even letters from +100, odd from −100 (up to ±300) [S, SoM].
 - **Tracking-in**: +50–200 → 0 over 12–20 f [P]. Motion blur on [S, PremiumBeat].
 - **Rules**: baseline stays fixed; one entrance direction per card; no diagonal move plus rotation; no vertical bounce on body text [S, Cursa].
-- **Type-on**: 50 ms per character = 20 cps [S, Motion]; range 30–100 ms [P, snippets]. Slow down on long words, word starts and ends, and punctuation [S, Motion]. Cursor solid while typing, blinking at rest on a ≈ 1 s cycle (0.5 on / 0.5 off) [P]. 20 cps equals the reading ceiling, so anything faster needs a hold afterwards (derived).
-- **Scale jumps and camera across type**: lines scroll on Y by baseline increments and colour shifts with hierarchy [S, Vevo]. Camera move word to word in 12–16 f ease in-out, then hold ≥ 6–10 f (Cursa timings applied) [S]. Scale jump on a cut ×1.5–3; emphasized word +5–15% while the rest stays still [P].
+- **Type-on**: 50 ms per character = 20 cps [S, Motion]; range 30–100 ms [P, snippets]. Slow down on long words, word starts and ends, and punctuation [S, Motion]. Cursor solid while typing, blinking at rest on a ≈ 1 s cycle [P]. 20 cps equals the reading ceiling, so anything faster needs a hold afterwards (derived).
+- **Scale jumps and camera across type**: lines scroll on Y by baseline increments, colour shifts with hierarchy [S, Vevo]. Camera move word to word in 12–16 f ease in-out, then hold ≥ 6–10 f (Cursa timings applied). Scale jump on a cut ×1.5–3; emphasized word +5–15% while the rest stays still [P].
 
 ## 5. Automated reviewer checklist
 
-1. **Read time**: every text block's settled hold ≥ max(20 f at 24 fps, characters ÷ 20 s); warn below words × 0.6 s [S].
-2. **Still while read**: no transform or opacity change on a text block between settle and exit start [S].
-3. **Safe area**: all text and logos inside the central 90% (16:9) or the 896×1264 box (9:16); key art inside 93% [S].
-4. **Contrast**: ≥ 4.5:1 (≥ 3:1 for large type) on the worst frame of each hold [S].
-5. **No linear keys** on position, scale or rotation unless flagged mechanical; velocity is 0 at rest [S].
+1. **Read time**: each text block's settled hold ≥ max(20 f at 24 fps, characters ÷ 20 s); warn below words × 0.6 s [S].
+2. **Still while read**: no transform or opacity change on text between settle and exit [S].
+3. **Safe area**: text and logos inside the central 90% (16:9) or the 896×1264 box (9:16); key art inside 93% [S].
+4. **Contrast**: ≥ 4.5:1 (≥ 3:1 large type) on the worst frame of each hold [S].
+5. **No linear keys** on position, scale or rotation unless flagged mechanical; velocity 0 at rest [S].
 6. **Easing direction**: entrances decelerate, exits accelerate, on-screen moves ease both ways [S].
 7. **Consistency**: one element class = identical curve and duration; one transition family per piece [S].
 8. **Durations**: entrances 10–12 f (200–500 ms); exits ≤ entrances; transitions 12–16 f; nothing over 600 ms except camera or scene moves (≤ 1000 ms) [S].
-9. **No twinning**: elements entering in one beat start ≥ 20 ms / 1 f apart, total stagger ≤ 500 ms, and consecutive items overlap in time [S].
+9. **No twinning**: elements entering in one beat start ≥ 20 ms / 1 f apart, total stagger ≤ 500 ms, consecutive items overlap in time [S].
 10. **Focal point**: in sampled frames the largest, highest-contrast element is the declared hero; one hero per scene [S]; ≤ 2 simultaneous entrances [P].
 11. **Type system**: ≤ 2 families; secondary ≤ 80% of primary; running text ≤ 42 characters × 2 lines; no orphan word [S]; ≤ 3 size levels [P].
 12. **Palette**: ≤ 3 hues plus neutrals, accent ≈ 10% of area [P].
-13. **Transition continuity**: every scene pair has a declared connector; for a match or carry, the carrier's position, scale and rotation in A's last frame and B's first frame agree [S] within 2% of frame [P]; the cut sits at peak velocity [S].
+13. **Transition continuity**: every scene pair has a declared connector; a carrier's position, scale and rotation agree between A's last and B's first frame [S] within 2% of frame [P]; the cut sits at peak velocity [S].
 14. **Breathing room**: 6–10 f without new motion after each transition; every scene has ≥ 1.0 s readable hold [S].
 15. **Screen direction** constant across cuts; exits mirror the entrance axis [S].
-16. **Overshoot** ≤ 10% of the move and settled within 8 f [P]; none on body text or transitions [S].
+16. **Overshoot** ≤ 10% of the move, settled within 8 f [P]; none on body text or transitions [S].
 17. **Beat sync**: accent keys fall 0–4 f before the beat, never after [S].
 18. **Motion blur** on for fast moves [S]; threshold > 2% of frame width per frame [P].
 19. **Restraint**: elements do not all animate at equal intensity; no stacked effects in one transition [S]; no animated property without a storyboard beat [P].
 20. **Ending**: last frame settled ≥ 1 s before the file ends [S, 1.4 s example].
-21. **Storyboard conformance**: every approved panel maps to a time range, in order, with durations within ±10% [P].
+21. **Storyboard conformance**: every approved panel maps to a time range, in order, durations within ±10% [P].
 
 ## Sources
 
@@ -184,7 +182,6 @@ Timing, easing, choreography
 - https://www.animatorisland.com/?p=174
 - https://www.motionscript.com/articles/bounce-and-overshoot.html
 - https://www.schoolofmotion.com/blog/after-effects-bounce-expression
-- https://mtmograph.com/blogs/tools/the-bounce-and-overshoot-animation-trick-every-motion-designer-should-know
 - https://www.graduateschool.edu/learn/premiere-pro/animation-principles-motion
 - https://design.tutsplus.com/the-principles-of-motion-design--ytc-79c
 - https://brand.vevo.com/motion/

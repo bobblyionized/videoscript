@@ -14,7 +14,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 2
+- **Next task:** Task 3 (first confirm the rewritten plan file exists and skim it; it was being written by a background agent on 2026-12-20)
 
 ## Milestones
 
@@ -32,7 +32,7 @@ This file is the single place that says where the build is. Claude reads it at t
 ## Milestone 1 tasks
 
 - [x] 1 Capability and benchmark spike (2026-12-20, results in `docs/perf.md`)
-- [ ] 2 Timeline types, easings, tracks
+- [x] 2 Timeline types, easings, tracks (2026-12-20)
 - [ ] 3 Matrices, camera, frame recipes, canonical JSON, segments
 - [ ] 4 Lexer and parser
 - [ ] 5 Compiler
