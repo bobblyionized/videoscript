@@ -1,0 +1,16 @@
+{
+  "name": "videoscript",
+  "owner": {
+    "name": "bobblyionized"
+  },
+  "metadata": {
+    "description": "Videoscript: a video-editing language and editor for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "videoscript",
+      "source": "./plugin",
+      "description": "Lets Claude edit videos by writing Videoscript, a language made for editing: beat-synced cuts, effects, synthesized sound design, and a localhost editor where you watch and steer."
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "videoscript-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b packages/lang packages/engine packages/media packages/mcp",
+    "test": "vitest run",
+    "typecheck": "tsc -b --noEmit false"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
