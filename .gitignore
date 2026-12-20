@@ -19,3 +19,6 @@ Thumbs.db
 *.mp3
 *.wav
 !plugin/dist/
+# generated test and benchmark output
+/tests/media/
+/bench/out/

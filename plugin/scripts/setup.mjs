@@ -5,7 +5,7 @@
 // plugin updates (${CLAUDE_PLUGIN_DATA}), and writes toolchain.json describing
 // what it found. Safe to re-run: every step is skipped when already done.
 //
-//   node setup.mjs [--data <dir>] [--check] [--only ffmpeg,python]
+//   node setup.mjs [--data <dir>] [--check] [--only ffmpeg,python,playwright]
 //
 //   --data   data directory (default: $CLAUDE_PLUGIN_DATA, else ./.vsdata)
 //   --check  report only; install nothing; exit 1 if something is missing
@@ -15,9 +15,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const COMPONENTS = ["ffmpeg", "python"];
+const COMPONENTS = ["ffmpeg", "python", "playwright"];
 const FFMPEG_PACKAGES = ["ffmpeg-static@^5.2.0", "ffprobe-static@^3.1.0"];
 const ENCODERS_OF_INTEREST = ["h264_qsv", "hevc_qsv", "libx264", "aac"];
+const PLAYWRIGHT_PACKAGE = "playwright-core@^1.49.0";
 
 function parseArgs(argv) {
   const args = { data: null, check: false, only: COMPONENTS };
@@ -120,6 +121,43 @@ function setupPython(data, check) {
   return { ok: true, python: venvPython, version: v.stdout.trim() };
 }
 
+// ---- playwright -------------------------------------------------------------
+// Only the driver is installed. It drives the Microsoft Edge (or Chrome) that is
+// already on the machine, so no browser is downloaded.
+
+function findBrowser(names) {
+  const roots = [process.env["PROGRAMFILES(X86)"], process.env.PROGRAMFILES, process.env.LOCALAPPDATA].filter(Boolean);
+  for (const root of roots) {
+    for (const rel of names) {
+      const full = join(root, rel);
+      if (existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+
+function setupPlaywright(data, check) {
+  const moduleDir = join(data, "node_modules", "playwright-core");
+  if (!existsSync(join(moduleDir, "package.json"))) {
+    if (check) return { ok: false, reason: "playwright-core not installed" };
+    const pkg = join(data, "package.json");
+    if (!existsSync(pkg)) {
+      writeFileSync(pkg, JSON.stringify({ name: "videoscript-data", private: true }, null, 2) + "\n");
+    }
+    const r = run("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", PLAYWRIGHT_PACKAGE], {
+      cwd: data,
+      shell: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (r.status !== 0) return { ok: false, reason: `npm install failed: ${(r.stderr || r.stdout).trim().slice(-400)}` };
+  }
+  const version = JSON.parse(readFileSync(join(moduleDir, "package.json"), "utf8")).version;
+  const edge = findBrowser(["Microsoft\\Edge\\Application\\msedge.exe"]);
+  const chrome = findBrowser(["Google\\Chrome\\Application\\chrome.exe"]);
+  if (!edge && !chrome) return { ok: false, reason: "neither Microsoft Edge nor Google Chrome was found" };
+  return { ok: true, module: moduleDir, version, edge, chrome };
+}
+
 // ---- main -------------------------------------------------------------------
 
 function main() {
@@ -128,7 +166,7 @@ function main() {
 
   const manifestPath = join(args.data, "toolchain.json");
   const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : {};
-  const steps = { ffmpeg: setupFfmpeg, python: setupPython };
+  const steps = { ffmpeg: setupFfmpeg, python: setupPython, playwright: setupPlaywright };
 
   let failed = false;
   for (const name of args.only) {
@@ -138,7 +176,9 @@ function main() {
       const detail =
         name === "ffmpeg"
           ? `${result.version}; encoders: ${Object.entries(result.encoders).filter(([, v]) => v).map(([k]) => k).join(", ") || "none of interest"}`
-          : result.version;
+          : name === "playwright"
+            ? `${result.version}; browsers: ${[result.edge && "edge", result.chrome && "chrome"].filter(Boolean).join(", ")}`
+            : result.version;
       console.log(`ok    ${name}  ${detail}`);
     } else {
       failed = true;

@@ -8,14 +8,20 @@
   "scripts": {
     "build": "tsc -b packages/lang packages/engine packages/media packages/mcp",
     "test": "vitest run",
-    "typecheck": "tsc -b --noEmit false"
+    "typecheck": "tsc -b --noEmit false",
+    "bench": "node bench/run.mjs",
+    "media:test": "node scripts/gen-test-media.mjs",
+    "setup": "node plugin/scripts/setup.mjs --data .vsdata"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "esbuild": "^0.28.2",
+    "mediabunny": "^1.66.8",
     "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }

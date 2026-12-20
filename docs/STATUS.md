@@ -14,7 +14,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 1
+- **Next task:** Task 2
 
 ## Milestones
 
@@ -31,7 +31,7 @@ This file is the single place that says where the build is. Claude reads it at t
 
 ## Milestone 1 tasks
 
-- [ ] 1 Capability and benchmark spike
+- [x] 1 Capability and benchmark spike (2026-12-20, results in `docs/perf.md`)
 - [ ] 2 Timeline types, easings, tracks
 - [ ] 3 Matrices, camera, frame recipes, canonical JSON, segments
 - [ ] 4 Lexer and parser
@@ -69,6 +69,8 @@ This file is the single place that says where the build is. Claude reads it at t
 - 2026-12-20: Shapes and text are rasterized with a 2D canvas into textures; WebGL composites them.
 - 2026-12-20: People cutouts will not use RobustVideoMatting (GPL-3.0).
 - 2026-12-20: The demo content is original. No real brands, logos or creators' artwork.
+- 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
+- 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 
 ## For the owner to check when convenient
 
