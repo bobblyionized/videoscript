@@ -4,13 +4,13 @@
     "name": "bobblyionized"
   },
   "metadata": {
-    "description": "Videoscript: a video-editing language and editor for Claude Code."
+    "description": "Videoscript: a motion graphics language and editor for Claude Code."
   },
   "plugins": [
     {
       "name": "videoscript",
       "source": "./plugin",
-      "description": "Lets Claude edit videos by writing Videoscript, a language made for editing: beat-synced cuts, effects, synthesized sound design, and a localhost editor where you watch and steer."
+      "description": "Lets Claude make motion graphics by writing Videoscript, a language made for it: storyboard first, then animation, designed sound, and a localhost editor where you watch and steer."
     }
   ]
 }

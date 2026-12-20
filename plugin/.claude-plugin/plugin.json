@@ -1,10 +1,19 @@
 {
   "name": "videoscript",
   "version": "0.0.1",
-  "description": "Lets Claude edit videos by writing Videoscript, a language made for editing: beat-synced cuts, effects, synthesized sound design, and a localhost editor where you watch and steer.",
-  "author": { "name": "bobblyionized" },
+  "description": "Lets Claude make motion graphics by writing Videoscript, a language made for it: storyboard first, then animation, designed sound, and a localhost editor where you watch and steer.",
+  "author": {
+    "name": "bobblyionized"
+  },
   "license": "MIT",
   "homepage": "https://github.com/bobblyionized/videoscript",
   "repository": "https://github.com/bobblyionized/videoscript",
-  "keywords": ["video", "editing", "dsl", "phonk", "amv", "sound-design"]
+  "keywords": [
+    "video",
+    "motion-graphics",
+    "animation",
+    "dsl",
+    "storyboard",
+    "sound-design"
+  ]
 }

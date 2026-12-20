@@ -1,459 +1,261 @@
-# Videoscript Beta 1: a Claude Code plugin for supreme video editing
+# Videoscript Beta 1 design (version 2: motion graphics first)
+
+Supersedes `2026-12-20-videoscript-design-v1-music-edits.md`. That file stays as the detailed reference for clip-based music edits (beat sync, draft solver, cutouts), which are now a later milestone.
 
 ## Context
 
-You want Claude to make real edits from scratch, from your own clips and songs (or links you give it). The range runs from calm explainers to full phonk/AMV edits with 3D moves. Today Claude has no environment for that: it can't see footage, sync to music, cut out characters, or design sound. Its sound effects in particular come out as "AI slop".
+Videoscript is a Claude Code plugin that lets Claude make videos by writing a small readable language (`.vs`). A GPU engine renders it, a sound environment designs the audio, and a localhost editor lets the owner watch and steer.
 
-The plugin gives Claude four things:
-1. **Videoscript**, a readable language made for editing, which is fast for Claude to write and fast to compile.
-2. A GPU engine that renders it.
-3. A sound-design environment where every effect is synthesized or built from your own samples.
-4. A localhost editor (the "watch me work" view) where you watch Claude work, lock sections, pause it, and leave notes.
+The owner changed the focus on 2026-12-20: the first target is **motion graphics**, not phonk or AMV edits. Five reference posts set the bar. Their breakdown is in `docs/research/references/README.md`: graphic collage scenes with a block-scramble transition (R1), editorial type staged in 3D space (R2, R3), silhouette-and-lyrics pop art (R4), and product cards (R5). Claude must be able to break a reference like these down into techniques and build an original piece at the same level.
 
-It ships open source as `bobblyionized/videoscript`. The first release is **Videoscript Beta 1** (tag `v0.1.0-beta.1`).
+The owner also added a step: **before any draft, Claude makes a sketched storyboard**, looks at it, adjusts it, and only then animates.
 
-**Research behind this plan.** Two swarms of agents (20 reports) cataloged about 1,000 editing patterns, slop tells, synth recipes, plugin algorithms, genre recipes, 2025–26 trends, easing curves, and performance and language-design findings. The reports become the plugin's pattern library, presets, and lint rules.
+## Decisions the owner made
 
-## Decisions you made
-
-- **First target:** music edits (phonk, AMV, sports, car, velocity). The engine stays general enough for shorts, explainers and trailers later.
-- **Material:** your files and links plus whatever Claude generates in code. No stock libraries, no paid APIs. Links can be media sources (`song "<link>"`) and style references.
-- **Sound:** a new synthesis environment, with your own sound files allowed as layers.
-- **Style input:** words or reference edits (file or link). Claude extracts a style profile and applies it.
-- **3D:** 2.5D in Beta 1. Real Blender 3D comes later.
-- **Cutouts:** people, anime characters, and cars/objects. Fast drafts, quality finals, cached.
-- **Platform:** Windows first, on your Iris Xe laptop. Works with both the Claude desktop app and the `claude` CLI.
-- **Workflow:** Claude drafts, you give notes, Claude revises.
-  - The editor is a localhost browser tab and is oversight only in Beta 1: watch, scrub, lock, pause, notes, revert, mark subject.
-  - The language must be readable by you.
-- **Engine:** option A, one GPU engine for both the live preview and the export.
-- **Name:** Videoscript. Release: Videoscript Beta 1.
-- **Speed vs quality:** quality over speed. Speed work exists to buy more revision cycles.
-- **Other choices:**
-  - The repo may ship open-license (OFL) fonts.
-  - Export format is chosen per project.
-  - No photosensitivity checks.
+- **Focus:** motion graphics first. Clip-based music edits come later in Beta 1.
+- **Baseline:** the five references. Order of attack: R5, R2, R1, R4.
+- **Workflow:** brief, then storyboard, then draft, then notes, then final. Claude drafts; the owner oversees.
+- **Material:** the owner's files and links plus what Claude generates in code. No stock libraries and no paid APIs. The owner's own sound files and open-licence (OFL) fonts are allowed.
+- **Sound:** a synthesis environment built for this project, so sound effects are designed, not pasted.
+- **Style input:** words or reference videos (file or link).
+- **3D:** flat layers in 3D space with a camera in Beta 1. Full 3D scenes come later; a single supplied 3D model is in scope.
+- **Cutouts (later milestone):** people, anime characters, cars and objects.
+- **Platform:** Windows first, on an Intel Iris Xe laptop. Works with the Claude desktop app and the `claude` CLI.
+- **Editor:** a localhost browser tab, oversight only in Beta 1: watch, scrub, storyboard, lock, pause, notes, revert.
+- **Engine:** one GPU engine for preview and export.
+- **Quality over speed.** Export format is chosen per project. No photosensitivity checks.
+- **Name:** Videoscript. First release: Videoscript Beta 1 (`v0.1.0-beta.1`).
+- **Build mode:** Claude works through the milestones without pausing for approval, records its decisions in `docs/STATUS.md`, and stops when the owner says pause.
 
 ## Goals, non-goals, anti-goals
 
 - **Goals**
-  - Clips plus a song become a finished, beat-synced edit with zero manual steps.
-  - You can watch and steer at any moment.
-  - Sound effects are designed, not pasted.
-  - Every draft passes the anti-slop review before you see it.
-  - Edits after a note re-render in seconds, not minutes.
-- **Non-goals for Beta 1:** real 3D scenes, stock libraries, cloud rendering, Mac/Linux, direct manipulation in the editor, exporting to Premiere or Resolve.
-- **Anti-goals.** The edit fails even if it works technically when it has any of these:
-  - random or unmotivated effects
-  - a transition or whoosh on every cut
-  - uniform cut lengths or linear easing
-  - a preview that looks different from the export
-  - emoji or glyph icons in the UI (custom SVG only)
-  - no way for you to interrupt Claude
+  - A brief becomes a storyboard, then a finished motion graphics piece with designed sound.
+  - Claude can reproduce the techniques of each reference style.
+  - The owner can watch and steer at any moment.
+  - Every draft passes a self-review before the owner sees it.
+  - An edit after a note re-renders in seconds.
+- **Non-goals for Beta 1:** stock libraries, cloud rendering, Mac and Linux support, hands-on editing in the editor, export to other editors, full 3D scene building.
+- **Anti-goals.** The piece fails, even if it renders, when it has any of these:
+  - motion with linear easing, or elements that pop in with no entrance
+  - everything moving at once with no hierarchy
+  - more than two type families or an undisciplined palette
+  - text that leaves before it can be read
+  - effects or sounds with no motivation
+  - a preview that differs from the export
+  - emoji or glyph icons in the editor (custom SVG only)
+
+## Workflow
+
+1. **Brief.** The owner describes the piece, or gives a reference. Claude writes a one-paragraph concept, a palette, and a type choice.
+2. **Storyboard.** Claude writes the scenes with their layout and a note on what moves, then renders a storyboard sheet and looks at it. Claude fixes what reads badly. The owner sees the same panels in the editor and can ask for changes. By default Claude waits for the owner's go before animating; a project setting can turn the wait off.
+3. **Draft.** Claude adds motion, camera work and sound to the same file, checks it against the review rubric, and shows the draft.
+4. **Notes.** The owner comments on a time range, a scene, or a line. Claude revises; only the changed parts re-render.
+5. **Final.** Full-quality export with the mastered mix.
 
 ## Architecture
 
-One repo holds both the plugin and its marketplace. It is a TypeScript monorepo with a Python sidecar:
+One repository holds the plugin and its marketplace: a TypeScript workspace plus a Python sidecar.
 
 ```
-videoscript/
-  .claude-plugin/marketplace.json
-  plugin/  .claude-plugin/plugin.json · skills/ · agents/ · hooks/hooks.json · .mcp.json (bundled single-file MCP server)
-  packages/
-    lang/    parser, query-graph compiler, JSON AST + schema, validator/autofix, fmt, explain/query CLI
-    engine/  WebGL2 render graph (backend-agnostic seam for WebGPU v2), effect + transition library, 2.5D camera
-    media/   Node media server: proxies, Mediabunny demux, segment cache, export driver
-    editor/  localhost editor (Vite + TS): player, timeline, notes, locks, pause, history, scorecard
-    mcp/     vs_* tools + hooks bridge + channel
-  py/videoscript_py/
-    analyze/  beats/downbeats (beat_this), onsets/bands (librosa), sections, key, words (faster-whisper), shots (TransNetV2), motion/visual beats, clip tags
-    ml/       cutouts (BiRefNet people; SAM2 + BiRefNet anime/objects), depth (Depth-Anything-V2-Small), RIFE, flow (RAFT/DIS), landmarks (MediaPipe), clean plates (median + LaMa)
-    draft/    the draft solver (bar-level beam search, described below)
-    sound/    DSP kernel (numpy/scipy/numba), ~45 SFX recipe families, mixer/ducking/master, CLAP/PANNs scoring
-    review/   anti-slop rubric, critique-phrase linters, contact sheets, timeline PNGs
-    style/    reference-edit style extraction -> .vstyle; yt-dlp ingest (no cookies)
-  docs/   spec, language reference, research/round1 + research/round2 (all 20 reports)
-  examples/  demo projects from generated media only
+.claude-plugin/marketplace.json
+plugin/      manifest, skills, agents, hooks, bundled CLI and editor
+packages/
+  lang/      parser, compiler, timeline types, frame recipes, formatter, diagnostics, storyboard panels
+  engine/    WebGL2 engine: rasterizer, compositor, camera, effects, worker, exporter
+  media/     Node side: toolchain, probing, server, export assembly, CLI
+  editor/    localhost editor: player, timeline, storyboard, diagnostics
+  mcp/       tools for Claude and the editor bridge (from Milestone 2)
+py/          sound synthesis, analysis, ML, review (from Milestone 3)
+docs/        this spec, plans, research, STATUS.md
 ```
 
-**Toolchain.** All of it installs into `${CLAUDE_PLUGIN_DATA}` on first run:
-- ffmpeg-static (imageio-ffmpeg as fallback)
-- a Python 3.12 virtual environment
-- ONNX models
-- rife-ncnn-vulkan
-- yt-dlp
-- Playwright Chromium
+Heavy tools install into the plugin data directory, never into the repository.
 
-### 1. The Videoscript language (`.vs`)
+### 1. The language
 
-**Design rules** (from the language research):
-- Use notation LLMs already know: Python-style indentation, Strudel/Tidal mini-notation, CSS selectors, After Effects expression names, and GSAP position strings.
-- The custom syntax is the authoring layer; JSON exists only as the compile target.
-- Every optional parameter defaults from the active style pack, so the shortest line is the idiomatic one.
-- Input is lenient (`1.05`, `105%`, `zoomblur` all work). `vs fmt` rewrites everything to one canonical form.
+**Rules.** Notation Claude already knows: Python-style indentation, CSS-like colours and units, After Effects expression names, GSAP-style relative times. One statement per line. Every optional value has a default, so the shortest line is the idiomatic one. `vs fmt` rewrites any accepted spelling to one canonical form.
 
-**Time.** Positions are written as seconds/frames, as musical time (`@ 17:3.2` for bar:beat.sixteenth), or relative to something else (`at impact-2b`, `at drop.start+1bar`, `<`, `>`, `<+=1f`). You can also use marks and labels (`mark impact at 1:42.10`), word anchors, and events.
-
-**Beta 1 feature set**, ranked:
-1. **Pattern strings.** `on "x ~ x [x x]" per bar: flash 70% 2f`, plus `"<zoom shake> ~ glitch ~"` and Euclidean `"x(3,8)"`. Supports `?0.3` and `|` choice.
-2. **Selectors.** `select clips[motion>0.7][tag=car] in drop: shake 6px`, `events[kick]:nth(4n)`.
-3. **Style rules with a cascade:** pack < global < section < selector < inline, with `!lock` on top.
-4. **Macros and constants.** `def hit(amt=108%, d=6f): …`, `let punch = 110%`. Values carry units, so `6px` passed as a duration is caught.
-5. **Conditional modifiers:** `every 4 bars:`, `last of 8:`, `sometimes(0.3):`, `when section.energy > 0.7:`.
-6. **Seeded randomness:** `seed 42`, `choose(…)`, `wchoose(…)`, `rand(2px,8px)`. Output is deterministic, which keeps the cache valid.
-7. **Expressions** using After Effects names: `wiggle` (frequency integrated as phase, so ramps don't jump), `ease/linear(t,…)`, `loopOut`, `valueAtTime`, `posterize(12fps)`. Physics: `overshoot(f,decay)`, `bounce(e,g)`.
-8. **Audio-reactive bindings:** `scale: 100% + 6% * env(kick)`, `glow: band(2) smooth 0.6`. Each band has its own envelope follower, and visuals land on or before the onset frame, never late.
-9. **Keyframe curves.** Inline keys with named easings, `bezier(…)`, or `spring(…)`, drawn from 22 built-in easing presets: `linear soft smooth pro snap slam arrive arriveSoft depart departSoft pop anticipate swing m3Emph m3Exit velRamp spring.default/.wobbly/.stiff/.remotion bounce shakeDecay`. The house default is `pro` (0.76,0,0.24,1), not the Easy Ease look (0.33,0,0.67,1).
-10. **Precomps with local time:** `comp card(2bar): …` then `place card at drop-2b speed 50% reverse`.
-11. **Pipe chains**, using the same `|` as sound blocks: `clip a | crop face | grade cold | dir_blur 0deg 12px`.
-12. **Mattes and cutout layering:** `behind subject(a): text "AURA"`, `matte cutout(car) of b`.
-13. **Flow combinators:** `seq gap 1f over words: pop 115%`, `all { shake; flash }`.
-14. **Word and lyric anchors:** `each word in line 3 stagger 1f: slam`, `on word "never": freeze 4f`.
-15. **Stable statement IDs** (`#k7`), so notes and locks can target one line and Claude can patch that line instead of rewriting the file.
-16. **In-script expectations:** `expect cuts_on_beat >= 90%`, `expect text in safe_area`.
-17. **Sound patterns and ducking:** `sfx "x ~ ~ x" per bar: boom(pitch=rand(-2st,2st))`, `duck music -3db under sfx 200ms`.
-18. **Packs and includes:** `use pack phonk@1 (hit, shake_heavy)`, `include sections/drop.vs`. Per-section files keep diffs and invalidation small.
-19. **Holes.** Write `zoom ?` and the compiler fills the value from the pack, reporting what it chose.
-20. **Variants for A/B review:** `variant b for drop: trans glitch`.
-21. **Derived tags:** `tag clips[faces>0][motion<0.2] as calm_face`.
-22. **Intent line per section:** `intent "hardest hits, red grade"`. This feeds the review and the editor.
-
-**Authoring loop for Claude:**
-- The always-loaded skill is a grammar card (about 1.5–2k tokens) plus the 20 most common forms. The rest of the reference is loaded by topic.
-- `vs check` runs in milliseconds. It returns one-line diagnostics with a code, span, "did you mean", and a machine fix, for example `E203 drop.vs:14:9 unknown effect "zoomblur" → "zoom_blur"`. `vs check --fix` applies the fixes, and `vs explain E203` explains a code.
-- Semantic lints catch:
-  - off-grid cuts and overlapping transitions
-  - clips shorter than their slot
-  - unused `def`s
-  - selectors that match zero clips
-  - text outside the safe area
-- Cheap checks that need no render:
-  - `vs explain @t` shows the computed styles and which rule applied
-  - `vs q 'events[kick] | count'`
-  - `vs metrics` reports cut rate, on-beat %, and flash count
-  - `vs thumbs` produces low-res contact sheets
-
-**Example**, showing the new features:
+**Shape of a file.**
 
 ```
-project "night drift" @60          # format picked per project
-song  "assets/song.mp3"
-clips "assets/clips/*"
-use pack phonk@1
-seed 7
-def hit(amt=108%, d=6f): zoom amt decay d ease arrive; rgbsplit 3px decay 4f
+project "pods" 1080x1920 @60
+palette ink #0d0d0e, paper #f4f1ea, signal #ff5b2e
+image pods = "assets/pods.png"
+music "assets/bed.mp3" gain -6db
+bg linear(#ffffff, #8fa8ff, 90deg)
 
-section intro bars 1-8 intent "slow menace, cold grade":
-  cut every bar   pick by aesthetic high
-  push 100%->108% ease soft
-  text "NO LIMITS" font blackletter behind subject at bar 5 pop spring.wobbly
+scene logo for 2s intent "a ring of dots resolves into the mark":
+  note "dots orbit in, snap to centre, mark pops"
+  ellipse 28 28:  #dot
+    fill ink
+    pos 50% 42%
+    scale 0% -> 100% ease pop over 10f
 
-section build until drop:
-  cut every 2 beats
-  on "~ x ~ x" per bar: rgbsplit 2px decay 3f
-  riser.big end at drop
-  gap 1 beat before drop: mute music, freeze
-
-section drop at drop for 8 bars intent "hardest hits, red flashes":
-  cut every beat   pick by motion high   hero at drop
-  on kick: hit()                                    #k1
-  every 4 bars: invert 2f
-  at drop: flash white 1f, shake 40px decay 12f ease shakeDecay, impact.drop
-  select clips[tag=car]: velocity 2x->0.3x on hit interpolate rife
-  cutout subject outline white 6px glow
-  expect cuts_on_beat >= 90%
+scene card for 3s intent "product lands in a card, card settles":
+  group:  #card
+    pos 50% 50%
+    tilt 0deg 28deg -> 0deg 0deg ease spring.default over 36f
+    rect 760 940 radius 72:
+      fill #ffffff
+      shadow #00000033 60px 0px 24px
+    image pods:
+      pos 0px -90px
+    text "Pods Max":
+      font "Inter"
+      size 3.4%
+      color ink
+      pos 0px 300px
+  zoom 100% -> 106% ease soft
 ```
 
-### 2. Compiler: incremental and cached
+**World and camera.**
+- World units are output pixels. The origin is the top left of the frame at depth 0. X runs right, Y runs down, Z runs away from the viewer.
+- Every element has `pos X Y [Z]`, `scale`, `rotate` (in the plane), `tilt X Y` (around the horizontal and vertical axes), `opacity`, and `anchor`.
+- The camera is described by what it looks at: `look X Y [Z]`, `zoom`, `orbit YAW PITCH`, `roll`, and a static `lens` (default 50, the After Effects default). With the default camera, a layer at depth 0 draws exactly as in 2D. Zoom moves the camera closer; it does not change the lens.
+- `bg` paints a backdrop that ignores the camera. Elements declared outside any scene last for the whole piece.
+- A `group` moves its children as one. Children are positioned relative to the group.
+- Scenes play in sequence. A scene can carry an `origin X Y Z`, which places its elements elsewhere in the world so the camera can travel there.
 
-- **Parser.** A hand-written indentation/recursive-descent parser that reparses a whole file in under 1 ms. A tree-sitter grammar is added only for editor highlighting.
-- **Query graph** (Salsa/comemo-style pure functions): `parse → resolve (imports/let/def/packs) → expand (patterns/selectors/conditions/seeded random) → schedule (layer instances [t0,t1)) → frameRecipe(t)`.
-  - Early cutoff: an unchanged result stops downstream work.
-  - Media analysis is marked durable, so a script edit never re-runs it.
-  - Dependency tracking records which analysis facts each selector actually read.
-- **Content-addressed caches.**
-  - Analysis and ML results: key is sha256(media) + model version + parameters. Survives across sessions.
-  - Frames and segments: key is the hash of the canonical render recipe plus the input hashes plus the engine version. Temporal effects include their whole window in the key.
-- **Dirty ranges.** After each edit, the compiler sends the changed time ranges to the editor, which renders the ones nearest the playhead first.
-- **Locks.** A lock pins the recipe hashes of its range. Any change to a locked hash fails with an `E9xx locked range` error.
-- **Determinism.** Seeded RNG only, no wall clock, pinned font and pack versions.
+**Elements.**
+- Shapes: `rect W H [radius R]`, `ellipse W H`, `poly SIDES R`, `star POINTS R INNER`, `line X1 Y1 X2 Y2`, `path "svg path data"`. Properties: `fill`, `stroke COLOR WIDTH`, `dash`, `trim START END`, `size`, `radius`, `shadow COLOR BLUR X Y`.
+- `text "…"` with `font`, `size`, `weight`, `color`, `align`, `tracking`, `stroke`, `shadow`.
+- `image NAME`, and later `clip NAME` (video) and `model NAME` (3D model).
+- Paints: a colour, a palette name, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`.
 
-### 3. Engine (one render graph for preview and export)
+**Time.** Seconds, milliseconds, frames, and beats or bars when the project has a tempo. Marks (`mark hit at 2.5s`). A bare time is relative to the enclosing block. Expressions such as `hit-6f`, `card.start+1s`, `end-6f`.
 
-- **Graph.** WebGL2 runs in a Worker with an OffscreenCanvas. The graph's passes, targets and uniforms are backend-agnostic so WebGPU can be added in v2.
-- **Per-frame pipeline:** layers (video, image, text, solid, cutout, precomp) → effect chain → compositor (blend modes, mattes, mirror-edge wrap by default) → 2.5D camera (three.js planes) → finish uber-shader (LUT grade, vignette, grain, RGB offset, flash, exposure in one pass).
-- **Buffers.** RGBA8 everywhere, except RGBA16F for the bloom/HDR chain.
-- **Blur and bloom.** Dual-Kawase for glow and bloom; separable linear-sampled Gaussian only for small radii.
-- **Motion blur.** The default is analytic per-layer velocity blur with 12–16 directional or radial taps. True 4–8 sample accumulation is used only for flagged segments in the final render.
-- **Decode.**
-  - Preview: 540p all-intra H.264 proxies made with QSV (`-g 1`), demuxed with Mediabunny `VideoSampleSink`, uploaded via `texImage2D(VideoFrame)`. The frame is closed immediately and kept in an LRU texture cache of about 512 MB.
-  - Export: originals are decoded sequentially.
-- **Preview quality ladder.**
-  - While scrubbing or playing: 540p proxies at 0.5 scale, 1-sample blur, reduced bloom, no grain.
-  - When paused: the frame re-renders at full quality.
-  - Quality drops automatically when a frame takes more than 14 ms.
-  - A "render this range at final quality" button lets you approve exact pixels.
-- **Export.**
-  - Frames go through the in-browser hardware path: `VideoFrame(canvas)` → `VideoEncoder` (D3D12/MF QSV, `prefer-hardware`) → Mediabunny MP4. Only compressed chunks travel to Node.
-  - The timeline is rendered as 2-second closed-GOP segments keyed by hash. Only dirty segments re-render, and the result is joined with `concat -c copy`.
-  - The export runs inside the open editor tab when possible. Otherwise it uses Playwright new headless (`channel:'chromium'`, ANGLE D3D11, anti-throttling flags), with a hard guard that refuses to run on the SwiftShader software renderer.
-  - Fallback: raw frames piped to FFmpeg with async PBO readback, for ProRes/alpha output or unsupported configurations.
-- **Expected speed** (estimates, confirmed by the M1 benchmark spike):
-  - 540p preview: 60 fps.
-  - 1080p60 export: about 60–120 fps.
-  - Final render with accumulation blur: 10–20 fps.
-  - Re-render after a note: proportional to the dirty segments, usually seconds.
-- **Effect library**, built on 13 shared primitives: threshold/key, blur pyramid, radial/directional sampler, per-channel offset sampler, seeded noise/fBm/domain-warp, flow field, segmentation matte, clean plate, landmarks, planar tracker (homography), SDF from mask (jump-flood), deterministic particle emitter (transform feedback), and frame ring buffer.
-  - **Plugin-equivalent effects, phonk/AMV first:**
-    - shake (S_Shake model: noise plus wave per axis, RGB variant, reflect wrap)
-    - transform motion blur (BlurMoCurves)
-    - WarpChroma spectral smear
-    - Deep Glow (long-tail pyramid bloom in linear light, per-channel radius, lens dirt, tonemap)
-    - Starglow (8-direction streaks)
-    - Shine and Rays
-    - radial blur in "brightest" mode
-    - Saber (SDF core plus exponential glows plus noise)
-    - lens flare/Optical Flares engine
-    - rack defocus with bokeh kernel
-    - film effect (grain curve, print LUT)
-    - echo, Wide Time, Time Displacement
-    - Turbulent Displace and Displacement Map
-    - fractal noise
-    - RSMB (flow-vector blur)
-    - Twixtor (RIFE)
-    - Glitch and Holomatrix
-  - **Advanced techniques:** clone, invisibility cloak, glitch teleport, portal, sky replacement, day-to-night, screen replacement, hologram, 2D bullet time, echo trails, light trails, dolly-zoom fake, hyperlapse, VHS rewind, CRT off, lightning, fire, smoke, Thanos snap, shatter, liquid morph, eye glow, sticker/censor/caption tracking, tracked 3D text, faux-3D card rotate, zoom-into-eye, toon outline, manga panels, paper cutout, scribbles, thermal/night-vision/X-ray, tilt-shift, kaleidoscope, infinite zoom, 2D-to-3D photo, visualizers, aura, ink reveal, shake transition.
-  - **App parity:** body-tracked outline, echo clones, deformation transitions (inhale, squeeze, rubber band), repeaters, prism blur, halation, Analog/Film/JPEG damage, mirrors, replicate grid, stop motion, auto reframe, 100+ gl-transitions (MIT, two under BSD), plus Film-Impact-style transitions.
+**Animation.** `PROP A -> B [ease NAME] [over DUR] [-> C …] [at TIME]`. The default ease is `pro`, `cubic-bezier(0.76, 0, 0.24, 1)`. There are 22 named easings, including springs, `pop`, `arrive`, `depart`, `anticipate` and `bounce`. A static value set at scene level applies for that scene.
 
-### 4. Draft solver (`vs draft`): fast, good first cuts
+**Finish.** Scene-level or global `exposure`, `contrast`, `saturation`, `temperature`, `vignette`, `grain`, `rgbsplit`, `flash`.
 
-- **Analyze once (cached).**
-  - Music: beats and downbeats (beat_this, MIT), onset bands for kick, snare, hats and cowbell (librosa), sections (novelty plus RMS jumps), key, and per-beat energy.
-  - Clips:
-    - shots (TransNetV2, with PySceneDetect as fallback)
-    - Farnebäck motion at 160 px and a visual-impact "directogram" curve with visual beats
-    - blur, brightness, color
-    - CLIP/SigLIP2 ONNX-INT8 embeddings for 3 keyframes, plus zero-shot tags
-    - LAION aesthetic score
-    - Florence-2-base caption and subject box for one keyframe per shot, run in the background
-  - Cheap captioning alternative: one 4×4 contact sheet sent to a Haiku subagent costs about 1.2k tokens for 16 shots.
-- **Solve.**
-  1. The style preset maps section energy to cut density. For phonk: drop = 1 beat, build = 2 beats, intro = 1–2 bars.
-  2. Window choice: in each shot, slide a window so its strongest visual-impact peak lands on the slot's accent beat, within ±2 frames.
-  3. A global beam search over bars (BEAT/Bar-DP: beam 50, top-20 candidates, spans of 1–5 bars) scores fit + 0.3·smoothness + 0.5·(energy − 0.15). It bans near-duplicates (cosine > 0.8) and overlapping source ranges, and allows a 0.9–1.11× speed fit.
-  4. The hero shot goes on drop beat 1.
-  5. Effect rules from the preset are placed on top.
-  - The solve takes about 1 second; analysis dominates the total time.
-- **Output.**
-  - A readable `.vs` with stable slot IDs and reason comments.
-  - `alts.json` with the top 3 alternatives per slot, so Claude can say "s14 → alt 2" without re-solving.
-  - A scorecard.
-- Claude then spends its effort on taste: story arc, hero moments, restraint, sound. That is about 5–15 targeted edits instead of placing around 80 cuts by hand.
+**Notes.** `note "…"` inside a scene describes intended motion or sound. Notes feed the storyboard and the review.
 
-### 5. Sound environment
+**Statement IDs.** A trailing `#name` names a statement. Notes, locks, groups and parent references use it, and Claude patches one line by its ID.
 
-- **DSP kernel.** Python numpy/scipy plus numba (`@njit(cache=True, fastmath=True)`) and MIT-clean.
-  - Includes PolyBLEP oscillators, a TPT SVF filter for modulated sweeps, `sosfilt` for static filters, 2–4× oversampled saturation, and FFT reverb with synthesized IRs (`fftconvolve` for short effects, `oaconvolve` for long ones).
-  - Works in float32.
-  - Render cache key: sha256(recipe + seed + sample rate + kernel version).
-  - A single effect renders in under 100 ms.
-  - Python is the only DSP engine. The editor plays buffers that Python renders, so preview and export audio match. A WASM/Faust port for instant knob scrubbing is optional later and gated by golden-parity tests.
-- **About 45 recipe families**, each a layered transient/body/tail design with seeded variation (±1–2 st pitch, ±15% decay, ±1 dB):
-  - Round 1: whoosh, riser, downlifter, impact, sub drop, phonk boom, cowbell, reverse cymbal, glitch, tape/vinyl stop, scratch, shutter, UI pop, text swish, braam, heartbeat, zap, wind, metal ring, punch/snap, zoom sweep, time-slow, sparkle, crowd, rumble.
-  - Round 2: camera flash, glass shatter, sword slash, gunshot-style impact, anime swoosh, impact-frame hit, notification, power-up, footsteps, crowd cheer, engine rev (rpm-driven firing rate), tire screech, bass womp, boom stinger, laser, coin, explosion.
-  - Trailer taxonomy: hit, suckback, whoosh, riser, drone, braam, stinger.
-  - Your own sample files work as a `sample(...)` layer.
-- **Mix targets for music edits.**
-  - The song is the loudest element and is never ducked more than 4 dB.
-  - Hero impact: 0 to −2 LU against the song, with the song ducked 3–4 dB.
-  - Accents: −4 to −8 LU.
-  - Whooshes: −8 to −12 LU, high-passed at 150–250 Hz.
-  - Textures: −12 to −18 LU.
-  - Carve space with dynamic EQ (1–4 kHz for crack layers, 50–80 Hz for sub booms).
-  - Master: two-pass loudnorm to −14 LUFS and −1 dBTP.
-- **Edit-audio operations:**
-  - sped-up (1.15–1.3×)
-  - slowed+reverb (0.80–0.88×, 3–6 s hall)
-  - cut to 15/30/60 s on bar lines with 5–20 ms crossfades
-  - loop the drop, extend the intro, stutter the last beat before the drop
-  - tape-stop endings
-  - pre-drop gap of 1 beat by default (½–2 beats) with a filter sweep that snaps back on the drop
-- **Listening checks.**
-  - Each effect gets a JSON report: LUFS, true peak, crest factor, centroid trajectory, band energies, f0, anchor timing.
-  - Each effect also gets spectrogram images.
-  - **CLAP + PANNs scoring loop:** render 4–8 variants, rank them by CLAP similarity to the text description, gate them with PANNs class probability, keep the top 1–2, and report a compact table.
-- **Mix linters:**
-  - effects on no more than 25% of cuts
-  - each sample used at most 3 times per minute
-  - no effect where the song already hits
-  - risers that hit the downbeat
+**Milestone 1 subset.** Everything above, with these limits: text is one block with one style; fills animate only between solid colours; groups only move their children; no video, no effects beyond `shadow` and the finish pass.
 
-### 6. Analysis and ML (Python sidecar, cached)
+**Arriving in Milestone 2.** Ranked by how much the references need them:
+1. Text animators: per letter, word or line, with stagger; type-on with a cursor; scramble.
+2. Sequencing: `stagger`, relative times (`<`, `>`), macros (`def`), constants, `every`, patterns, selectors, includes, packs.
+3. Effects on any layer or group: blur, glow, gradient map, threshold, duotone, halftone, displacement, slice scramble, RGB split, echo.
+4. Clipping and mattes: a panel that clips its contents, text behind a subject.
+5. Layout helpers: `ring`, `grid`, `stack`, `align`, `distribute`, and a repeater.
+6. Generators: concentric rings, bursts, dot fields, grids, paper and noise textures.
+7. Camera depth of field, scene transitions, and continuity between scenes (overlap, carried elements).
+8. Stroke wobble and boil, SVG import, pixel-art blocks written as text.
+9. In-script checks: `expect text readable`, `expect palette <= 5`.
 
-- **People cutouts:** a BiRefNet portrait/matting model (MIT), at reduced resolution for drafts and full resolution for finals. RobustVideoMatting is GPL-3.0, so it is not shipped; the M4 plan re-checks licences before picking the exact model.
-- **Anime and object cutouts:** SAM2-tiny/small, prompted by a box or point, then refined with BiRefNet. Drafts use keyframes every 4–8 frames at 512 px; finals use every frame.
-- **Prompts.** Claude places them from frames. You can also click "mark subject" in the editor.
-- **Other models:**
-  - Depth-Anything-V2-Small, used only with its Apache-licensed weights
-  - RIFE (ncnn-vulkan)
-  - RAFT/DIS optical flow (for vector motion blur, datamosh and the Twixtor fallback)
-  - MediaPipe face and pose landmarks with 1€ smoothing (eye glow, tracked stickers, captions)
-  - clean plates from a temporal median plus LaMa
-  - OpenCV homography planar tracking
-  - faster-whisper int8 word timestamps
-  - Real-ESRGAN / AnimeVideo-v3 upscaling, for "4K edits"
+**Authoring loop.** `vs check` answers in milliseconds with one line per problem: a code, a position, a "did you mean", and a machine-applicable fix. `vs check --fix` applies the fixes. `vs explain` describes a code, or what is on screen at a given time and which line put it there.
 
-### 7. Editor (the localhost "watch me work" tab)
+### 2. Compiler
 
-- **Player and timeline.** The player runs the real engine. The timeline shows clip, text, effect and sound tracks, plus the beat grid, the song waveform, section bands and lock overlays.
-- **Live updates.**
-  - Hot-reloads over WebSocket whenever Claude saves.
-  - Dirty ranges re-render nearest the playhead first.
-  - An activity feed shows what Claude is doing.
-  - Scorecard panel and version history (snapshot, diff, revert).
-- **Notes** attach to a time range or a statement ID and can carry a text note, a file, or a link. You can also lock a range, pause/resume Claude, mark a subject, render a range at final quality, and listen to sound variants.
-- **Look.** Dark, custom-styled UI. Every icon is a hand-made SVG; no emoji.
+- A hand-written parser turns text into a tree in well under a millisecond.
+- Pure stages, each memoized on the hash of its input: parse, compile to a timeline, frame recipes, segment hashes. An unchanged output stops the work downstream.
+- A **frame recipe** is a plain description of one frame: every visible layer with its resolved shape, paint and world matrix, the camera matrix, and the finish values. The engine only draws recipes.
+- The export is split into two-second segments. A segment's key is the hash of its frame recipes, its source files and the engine version. After an edit, only segments whose key changed are rendered again; the editor shows them as dirty ranges.
+- Output is deterministic: seeded randomness only, no wall clock, pinned fonts.
+
+### 3. Engine
+
+- **Runs** in a Worker on an OffscreenCanvas with WebGL2. Raw GL calls stay behind a small seam so a WebGPU backend can follow.
+- **Rasterizer.** Shapes, text and images are drawn with a 2D canvas into textures. Each texture is rasterized at the scale it will appear on screen, in steps, so a close camera stays sharp. A cache keyed by content and scale avoids redrawing; an animated shape redraws each frame.
+- **Compositor.** Each layer is a quad placed by its world matrix and the camera. Layers are drawn far to near, with source order breaking ties. Blend modes: normal, add, screen, multiply.
+- **Motion blur.** A 180-degree shutter centred on the frame. Each layer is sampled at 12 positions between shutter open and close, inside its on-screen bounds. A still layer costs one sample.
+- **Finish pass.** One shader: colour controls, vignette, grain, RGB split, flash. A second mode draws the storyboard's sketch look.
+- **Preview** plays at half scale with one blur sample and re-renders at full quality when paused.
+- **Export** renders each dirty segment at full quality, encodes it in the browser with hardware H.264 through Mediabunny, and sends only compressed data to the Node side, which joins segments without re-encoding and muxes the audio. A raw-frame path through FFmpeg is the fallback. Headless export drives the installed Microsoft Edge and refuses to run on a software renderer unless told to.
+- **Later:** an effects stack with a blur pyramid, glow in linear light, per-layer depth of field, clip groups, video layers through 540p all-intra proxies, and a 3D model layer.
+
+### 4. Storyboard
+
+- **What it is.** A sheet of panels, one or more per scene, drawn by the real engine from the real file in a sketch look: paper background, pencil-dark outlines, flat grey fills. Missing assets show as crossed boxes with their names.
+- **Panels.** One panel at the scene's settled pose by default. Once a scene has motion, panels are added for its start and end when they differ. At most three panels per scene.
+- **Annotations.** Arrows from where a layer starts to where it ends, labelled with its ID. A camera move is drawn as a frame outline with an arrow.
+- **Captions.** Scene name, time range, intent, notes, and on-screen text.
+- **Outputs.** `vs board` writes numbered PNG sheets (at most 12 panels each) that Claude reads to see its own layout, and the editor shows the same panels in a Storyboard view.
+- **Approval.** The editor's approve action and per-panel notes arrive with the oversight milestone. Until then the owner replies in chat.
+
+### 5. Sound environment (Milestone 3)
+
+- **Kernel.** Python with numpy, scipy and numba, MIT-clean: band-limited oscillators, a modulatable filter, envelopes, oversampled saturation, reverb from synthesized impulse responses. Python is the only sound engine; the editor plays what it renders.
+- **Recipes.** About 45 families, each layered (transient, body, tail) with seeded variation. Motion graphics uses these most: whoosh, swish, pop, click, tick, type keys, riser, impact, sub drop, shimmer, sparkle, UI tones.
+- **Sound follows motion.** A cue can anchor to a motion event (an entrance, a landing, a camera move's peak speed) so it lands on the right frame without a hand-typed time.
+- **Music.** The owner's track as a bed, cut on bar lines when a tempo is known, ducked under effects.
+- **Mix and master.** Effects sit under the music by family-specific offsets, with space carved by EQ. The master targets −14 LUFS and −1 dBTP by convention.
+- **Checks.** Every sound gets a numeric report and spectrogram images. Variants are ranked with CLAP and gated with PANNs. Linters cap how often a sound repeats.
+- The owner's own samples can be layers. Details are in the v1 spec, section 5, and research reports `round1/08` and `round2/08`.
+
+### 6. Media and ML (Milestone 4)
+
+- Video layers through proxies; treatments on footage (threshold, duotone, halftone, gradient map).
+- Subject cutouts: a BiRefNet matting model for people; SAM2 with BiRefNet refinement for anime characters and objects. Fast drafts, quality finals, cached.
+- Music analysis: beats, downbeats, sections, key, lyric word timing. Beat and word anchors in the language.
+- The draft solver for clip edits, depth maps, smooth slow motion, and a 3D model layer with a floor reflection.
+- Details are in the v1 spec, sections 4 and 6.
+
+### 7. Editor
+
+- Two views: **Storyboard** (panels with captions) and **Timeline** (player, transport, ruler, scene bands, one row per layer, marks, dirty and cached segments).
+- Hot-reloads when Claude saves. A broken save keeps the last good picture and lists the diagnostics.
+- Oversight (Milestone 5): notes on a range, a panel or a line; locks; pause and resume; history with revert; storyboard approval; render a range at final quality.
+- Dark, custom-styled, custom SVG icons only.
 
 ### 8. Claude integration
 
-- **MCP tools.**
-  - **Compound tool `vs_apply`:** patches lines by ID, then validates, solves, renders the affected contact sheet, and returns a concise scorecard.
-  - **Other tools:** `vs_new`, `vs_analyze`, `vs_draft`, `vs_check`, `vs_frames` (budgeted grids), `vs_render` (draft/final), `vs_sound`, `vs_review`, `vs_style`, `vs_notes`, `vs_editor`.
-  - **Output size.** Every tool takes a `concise|detailed` response format and stays under 25k tokens.
-- **Perception budget.**
-  - Text-first: a shot table plus a music table, invalidated by hash.
-  - Images: at most 6 per review pass, as 4×4 cut-boundary grids of about 1.2k tokens each. Never full-resolution frames.
-- **Review loop.**
-  1. Deterministic scorecard first.
-  2. Then `vs-critic` on Haiku reads the grids.
-  3. Opus decides only the taste questions.
-  - The loop stops after 3 passes or when the score stops improving.
-- **Other efficiency rules.**
-  - The skills ship 3–5 worked example edits.
-  - Prompts are ordered to stay cache-friendly.
-  - Parallel subagents are used only for independent work (per-section effect passes, titles, cutout jobs).
-- **Editor-to-Claude bridge** (checked against the code.claude.com docs):
-  - **While Claude works:** a PostToolUse hook passes your notes into Claude's context.
-  - **When Claude stops:** a Stop hook (exit 2) delivers notes that arrived late.
-  - **Pause:** a PreToolUse gate holds for about 60 seconds. If still paused, it denies the action with "Paused by the user: end your turn now and wait".
-  - **Locks:** the PreToolUse lock guard enforces them, and `vs_check` checks them too.
-  - **While Claude is idle:** in the CLI, a `claude/channel` push (dev-channels flag) starts a turn. In the desktop app, an `asyncRewake` fallback is tested; otherwise notes queue until the next turn.
-- **Packaging.**
-  - `marketplace.json` sits at the repo root, with the plugin in `./plugin`.
-  - The MCP server is a committed esbuild bundle.
-  - Hooks are PowerShell-safe and normalize backslash paths.
-- **Skills.**
-  - `videoscript-language` (the grammar card and diagnostics)
-  - `edit-patterns` (the research catalogs, condensed)
-  - style skills: `phonk`, `amv`, `velocity`, `aura`, `sports`, `car`, `trailer`, `gaming`, `commentary`, `meme`
-  - `sound-design`
-  - `edit-loop` (workflow: analyze → concept → draft → refine → self-review → show → notes)
-- **Agents:** `vs-critic` and `vs-sound-critic`, both on Haiku.
+- **Milestone 1:** the `vs` command line (`check`, `fmt`, `explain`, `compile`, `board`, `serve`, `render`) and a skill that teaches the language and the storyboard-first workflow.
+- **Milestone 2:** an MCP server with compound tools (`vs_apply` patches lines by ID, checks, and returns a small contact sheet), text-first perception, and image budgets.
+- **Milestone 5:** the editor bridge. Hooks deliver notes while Claude works, hold it while paused, and enforce locks. A channel wakes an idle session in the CLI.
+- **Review loop:** deterministic checks first, then a low-cost critic model on contact sheets, then Claude on taste. It stops after three passes or when the score stops improving.
+- Checkers and graders run on the cheapest model. Writing runs on the main model.
 
-### 9. Anti-slop review
+### 9. Review for motion graphics
 
-- **Rubric.** 18 items, 100 points. A draft ships at 80 or above with no hard fails.
-  - Sync and structure: beat sync ≥85% within ±1 frame, cut CV ≥0.35, internal sync, section mapping, energy arc r ≥0.6 with a valley before each drop.
-  - Effects: every effect has a motivation; stacks are no deeper than 2, or 3 on peaks.
-  - Transitions: on no more than 15% of cuts, using no more than 3 types.
-  - Motion: easing and blur, flow across cuts, clip energy matched to music energy with ρ ≥0.5.
-  - Look and framing: colour difference ΔE ≤8 within a section, framing kept clear of the subject, text kept off faces.
-  - Sound: effect restraint; mix at −14 ±1 LUFS; music edits on downbeats.
-  - Hook and payoff.
-  - Hard fails: clipping, stretched aspect ratio, flash frames, judder.
-- **Critique-phrase linters.** About 24 rules taken from the editor communities, each mapping a phrase to a measurable meaning and a fix. Examples: "bad sync", "scene shifting", "too much shake", "no flow", "random transitions", "effect spam", "overcolored", "oversharpened", "banding", "bad velocity", "clips don't match the song", "boring intro", "template-y", "SFX spam", "abrupt ending".
-- **Upload presets.**
-  - YouTube: H.264 High, BT.709 tags, 1080p60 at 12 Mbps or 4K at 53–68 Mbps, AAC 384 kbps.
-  - Shorts, TikTok, Reels: 1080×1920 at 15–25 Mbps, constant frame rate.
-  - All: light grain or deband before encode, gentle sharpening.
+Scored before every showing. The exact thresholds are set in Milestone 7 from the round-3 research.
 
-### 10. Style system
+- **Design:** one focal point per scene; elements on a grid with consistent margins; a palette of five colours or fewer; two type families or fewer on a consistent scale; text contrast high enough to read.
+- **Motion:** no linear easing on visible moves; entrances staggered, not simultaneous, unless intended; consistent overshoot and settle; motion blur on fast moves; eased camera moves; something carries from one scene into the next; no dead stretches.
+- **Timing:** every line of text stays long enough to read; pacing varies; accents land on the music when there is a tempo.
+- **Sound:** cues land within one frame of their motion; no sound repeats unvaried; the mix meets its targets.
+- **Fidelity:** the draft still matches the approved storyboard.
+- **Technical:** no clipping, no stray single frames, platform safe zones respected.
 
-- **`.vstyle` profiles** store:
-  - the cut-density curve
-  - the effect vocabulary and its triggers
-  - grade, text, sound and transition palettes
-  - easing defaults
-  - an optional structure template (trailer 3-act, rise-and-fall, hook-loop, problem-solution, montage)
-- **Built-in presets:**
-  - phonk_dark, phonk_redblue, velocity, aura, amv_flow, sports_hype, car_night, jersey_club, br_funk, qcc_4k, literally_me, y2k_aero, digicam, kpop_flash, brainrot, trailer, gaming_montage, commentary, clean
-- **Pack equivalents.** Built as named presets instead of stock files: CC/QCC, shake, transition, procedural overlay, text, flash/strobe and sound packs.
-- **Reference extraction.** Works from a file or a link (no cookies; if the site blocks the download, it asks you to save the file). It measures:
-  - cut rate against BPM and the on-beat ratio
-  - flashes, shake, zoom pulses and RGB split
-  - palette and grade
-  - text presence and sound-effect density
-- It copies the feel of the reference, never its footage.
+### 10. Styles
 
-## Milestones (each ends in a demo you can watch in the editor)
+- A style pack bundles a palette, type choices, easing defaults, a motion vocabulary, a sound palette and scene templates.
+- Beta 1 ships four packs named after what they do, built from the references: `product_cards` (R5), `editorial_type` (R2), `collage_scramble` (R1), `silhouette_pop` (R4), plus `clean`.
+- **Reference breakdown.** Given a video file or link, Claude samples contact sheets, lists scenes, palette, type, layout, motion and transitions, and writes a breakdown like `docs/research/references/README.md`. A later tool measures cut rate, palette and motion curves into a `.vstyle` file. Links are fetched without login cookies; if a site refuses, Claude asks for the file.
+- A style copies technique and feel. It never copies a creator's footage, text or artwork.
 
-0. **Scaffold and research.**
-   - Repo, plugin, marketplace, toolchain installer.
-   - Commit the spec plus all 20 research reports to `docs/research/`.
-   - **Verification sweep:** cheap Haiku agents re-source the defaults marked unverified (search budget permitting) before they become preset values.
-   - Create the public repo `bobblyionized/videoscript` (MIT license).
-1. **Language core and engine core.**
-   - Parser, query graph, check/fix/explain, fmt.
-   - WebGL2 graph with cuts, transforms, the 22 easings, text, the uber-shader, analytic motion blur.
-   - Proxies and Mediabunny preview.
-   - In-browser export in segments.
-   - Editor v0 with hot reload.
-   - **Benchmark spike on your laptop**: decode, composite, encode, PBO fallback, and SwiftShader guard, confirming the estimates.
-2. **Music sync and draft solver.**
-   - Analysis sidecar.
-   - Pattern strings, selectors, macros, conditionals, audio bindings.
-   - `vs draft` with alts and scorecard.
-   - Phonk/AMV effect kit and transitions.
-3. **Sound environment.** DSP kernel, about 45 recipes, sound patterns, mix, duck, master, edit-audio operations, CLAP/PANNs scoring, `vs-sound-critic`.
-4. **ML and 2.5D.** All three cutout types, behind-subject, outline and aura, RIFE, flow blur, depth parallax, 2.5D camera, landmarks effects, clean plates.
-5. **Oversight.** Notes, locks, pause, feed, history, bridge and channel, scorecard, final-quality range render.
-6. **Style system and effect expansion.** Presets and trend packs, reference extraction, link ingest, the advanced-technique and plugin-parity effect batches.
-7. **Review and release.**
-   - Rubric plus critique linters plus `vs-critic`.
-   - Skills with worked examples.
-   - Upload presets.
-   - Docs.
-   - `claude plugin validate`.
-   - Tag `v0.1.0-beta.1` "Videoscript Beta 1".
-   - Install test via `/plugin marketplace add bobblyionized/videoscript`.
+## Milestones
 
-**How the work is run.**
-- Each milestone gets a task-level plan from the writing-plans skill, then parallel subagents per independent package, then review, test, and a demo.
-- Model use: Haiku for checkers and graders, Opus for writing.
+Each ends in something the owner can watch.
 
-## Calls I made (check these)
+0. **Scaffold and research.** Done.
+1. **Language core, graphics engine core, storyboard, editor v0, export.** Shapes, text, images, groups, 3D placement, camera, easing, motion blur, finish pass, storyboard sheets, hot-reload preview, segment export, benchmark on the owner's laptop. Demo: a product-card piece in the spirit of R5, boarded and rendered.
+2. **Motion toolkit.** Section 1's Milestone 2 list, the MCP server. Demo: R5 at full finish and the type-in-3D journey of R2.
+3. **Sound environment.** Section 5. Demo: both pieces with designed sound.
+4. **Media and ML.** Section 6. Demo: a collage scene with the scramble transition (R1) and a silhouette lyric piece (R4).
+5. **Oversight.** Notes, locks, pause, history, storyboard approval, the bridge.
+6. **Styles and references.** The packs, the breakdown tool, templates.
+7. **Review and release.** The rubric with critics, skills with worked examples, docs, tag `v0.1.0-beta.1`.
 
-- **Engine and backends.**
-  - The engine is our own WebGL2 graph, built so WebGPU can slot in later. It does not use Remotion (licence) or HyperFrames.
-  - Export uses in-browser hardware encoding, with an FFmpeg pipe kept only as a fallback.
-- **Sound.** Python is the only sound engine; the browser plays the buffers it renders. The DSP kernel is MIT-clean; GPL tools are left out.
-- **Analysis models.**
-  - Beat tracking uses beat_this (downbeats, MIT); librosa handles onsets and bands; madmom is skipped.
-  - Shot detection uses TransNetV2.
-  - Clip tagging is CLIP or SigLIP2 plus Florence-2, with Haiku contact-sheet captions as a cheap alternative.
-- **Cutouts.** SAM2 + BiRefNet for anime and objects, and a BiRefNet matting model for people (RobustVideoMatting turned out to be GPL-3.0).
-- **Editor rules.**
-  - Locks freeze decisions, not pixels.
-  - Pause holds for about 60 seconds, then ends the turn.
-  - Links are fetched without cookies.
-- **Assets.** OFL fonts only; textures and LUTs are procedural.
-- **Defaults and versioning.**
-  - The house easing default is `pro`, not Easy Ease.
-  - Unverified research defaults are re-sourced before they are locked in as presets.
+Each milestone gets a task-level plan in `docs/superpowers/plans/`, is built task by task with tests, and is reviewed before the next one starts. Progress and decisions are tracked in `docs/STATUS.md`.
+
+## Calls Claude made (for the owner to check)
+
+- **3D from the first milestone.** R2 and R5 are built as flat layers in 3D space, so the engine places every layer with a 3D matrix from the start instead of adding depth later.
+- **A 2D canvas rasterizes shapes and text into textures**; WebGL composites them. This gives high-quality vectors and text with little code. Per-letter text layout is revisited in Milestone 2.
+- **Storyboard panels come from the real file and the real engine** in a sketch look, so the board always matches what will be animated. Claude waits for the owner's go after the board by default.
+- **Video layers moved to Milestone 4.** The first three milestones need only shapes, text and images.
+- **No third-party 3D library in Milestone 1.** The engine has its own small matrix code.
+- **The reference breakdown is committed** to the public repository with the creators' handles as credit.
+- Earlier calls still stand: own engine (not Remotion or HyperFrames), in-browser hardware encode with an FFmpeg fallback, Python as the only sound engine, MIT-clean dependencies, OFL fonts only, links fetched without cookies.
 
 ## Verification
 
-- **Unit and golden tests.**
-  - `lang`: parser, pattern expansion and diagnostics golden tests.
-  - Query graph: an edit invalidates only the expected nodes and segments.
-  - `sound`: per-recipe feature checks, cache hits, CLAP ranking stability.
-  - `analyze`: beat tests on synthesized click tracks.
-  - `draft`: the solver on synthetic clips with known motion peaks hits ≥90% on-beat.
-- **Golden-frame tests.**
-  - Every shader and effect.
-  - Preview path vs export path at equal fidelity.
-  - The SwiftShader guard trips when no GPU is present.
-- **Performance.** The M1 benchmark numbers are recorded in `docs/perf.md`. Regressions over 20% fail CI locally.
-- **End-to-end.** A generated-media phonk project runs analyze → draft → refine → review → export. Pass criteria: duration and fps correct, hardware encode used, −14 ±1 LUFS, scorecard ≥80, and re-render after a one-line edit touches only the dirty segments.
-- **Editor tests** (driven through the built-in browser): hot reload, note delivery, lock rejection, pause hold, final-range render.
-- **Acceptance demo.** A 15–25 second phonk edit from your own clips and song, watched live by you, with at least one note → revision cycle.
+- **Unit tests:** parser, compiler and diagnostics; easing values; matrix and camera math; frame recipes; segment hashing and dirty ranges; storyboard panel selection and arrows.
+- **Browser tests:** pixel assertions and golden images for shapes, paints, strokes, text, groups, camera, depth order, blur and the sketch look; the preview frame equals the export frame at equal quality; the software-renderer guard trips.
+- **End to end:** a generated demo project runs check, board, render; a one-line edit re-renders only dirty segments; the bundled CLI runs outside the workspace.
+- **Performance:** benchmark numbers are recorded in `docs/perf.md`; a figure more than 20% worse than recorded fails the check.
+- **Acceptance for Beta 1:** an original piece in each reference style, boarded, reviewed by the owner in the editor, revised from at least one note, and exported with designed sound.

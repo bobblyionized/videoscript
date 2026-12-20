@@ -1,44 +1,49 @@
 # Videoscript
 
-A Claude Code plugin that lets Claude edit videos by writing **Videoscript**, a small language made for editing.
+A Claude Code plugin that lets Claude make **motion graphics** by writing **Videoscript**, a small language made for it.
 
-You give Claude clips and a song (files or links) and describe a style, or point at a reference edit. Claude writes a `.vs` script, renders it, reviews its own draft, and shows it to you in a localhost editor where you can watch it work, lock sections, pause it, and leave notes.
+You describe a piece, or point at a reference video. Claude writes a `.vs` script, renders a sketched storyboard for you to react to, animates it, designs the sound, reviews its own draft, and shows it in a localhost editor where you can watch it work and leave notes.
 
-> **Status: pre-release.** Videoscript Beta 1 is being built milestone by milestone. Today the repo holds the design, the research, and the project skeleton. Nothing renders yet. See [Roadmap](#roadmap).
+> **Status: pre-release.** Videoscript Beta 1 is being built milestone by milestone. Today the repo holds the design, the research, and the project skeleton. Nothing renders yet. See [Roadmap](#roadmap) and [docs/STATUS.md](docs/STATUS.md).
 
 ## What it will do in Beta 1
 
-- **A language tied to the music.** Cuts and effects are anchored to beats, bars, sections and lyrics instead of timestamps.
-- **One engine for preview and export.** A WebGL2 render graph draws both, so what you watch is what gets exported.
-- **Designed sound, not pasted sound.** Every sound effect is synthesized from layers (or built from your own samples), tuned to the song's key and tempo, and checked before it goes in the mix.
-- **Cutouts and 2.5D.** People, anime characters and cars are cut out automatically; clips and cutouts can sit on planes in 3D space with a moving camera.
-- **A first cut in seconds.** A draft solver places clips on the music, then Claude refines the result.
-- **An anti-slop review.** Every draft is scored against a rubric (sync, pacing, motivated effects, restraint, mix) before you see it.
-- **An editor for oversight.** A browser tab on localhost shows the timeline as Claude works.
+- **A readable language.** Shapes, text, images and groups, placed in 3D space, animated with named easings and springs, seen through a camera.
+- **Storyboard first.** Before anything moves, the real engine draws a sketched storyboard from the script, so the layout can be fixed while it is cheap.
+- **One engine for preview and export.** What you watch is what gets exported, and an edit re-renders only the parts it touched.
+- **Designed sound.** Sound effects are synthesized from layers and anchored to the motion they belong to.
+- **Reference breakdown.** Claude can take a reference video apart into techniques and build an original piece at the same level. The first baseline is five motion design posts, [broken down here](docs/research/references/README.md).
+- **A self-review.** Every draft is checked for hierarchy, easing, timing, readability and sound sync before you see it.
+- **Later in Beta 1:** video layers, subject cutouts and music-synced edits.
 
 A taste of the language:
 
 ```
-section drop at drop for 8 bars intent "hardest hits, red flashes":
-  cut every beat   pick by motion high   hero at drop
-  on kick: hit()
-  on "~ x ~ x" per bar: rgbsplit 2px decay 3f
-  at drop: flash white 1f, shake 40px decay 12f, impact.drop
-  cutout subject outline white 6px glow
-  expect cuts_on_beat >= 90%
+scene card for 3s intent "product lands in a card, card settles":
+  group:  #card
+    pos 50% 50%
+    tilt 0deg 28deg -> 0deg 0deg ease spring.default over 36f
+    rect 760 940 radius 72:
+      fill #ffffff
+      shadow #00000033 60px 0px 24px
+    text "Halo One":
+      font "Inter"
+      size 3.4%
+      pos 0px 300px
+  zoom 100% -> 106% ease soft
 ```
 
 ## Roadmap
 
 | Milestone | What it delivers | State |
 |---|---|---|
-| 0 | Repo, plugin skeleton, design spec, research | done |
-| 1 | Language core, engine core, preview, export, editor v0 | next |
-| 2 | Music sync, draft solver, phonk/AMV effect kit | planned |
+| 0 | Repo, plugin skeleton, design, research | done |
+| 1 | Language core, graphics engine, storyboard, editor v0, export | in progress |
+| 2 | Motion toolkit: text animation, effects, layout helpers, transitions | planned |
 | 3 | Sound environment | planned |
-| 4 | Cutouts, slow motion, depth, 2.5D camera | planned |
+| 4 | Video layers, cutouts, music sync | planned |
 | 5 | Oversight: notes, locks, pause, history | planned |
-| 6 | Style presets, reference-edit extraction, more effects | planned |
+| 6 | Style packs and reference breakdown | planned |
 | 7 | Self-review, skills, docs, Beta 1 release | planned |
 
 ## Repository layout
@@ -48,8 +53,9 @@ section drop at drop for 8 bars intent "hardest hits, red flashes":
 plugin/                           the Claude Code plugin (manifest, skills, later: hooks, MCP server)
 packages/                         TypeScript: lang, engine, media, editor, mcp
 py/                               Python sidecar: analysis, ML, draft solver, sound, review
+docs/STATUS.md                    where the build is right now
 docs/superpowers/specs/           the design spec
-docs/research/                    20 research reports behind the design
+docs/research/                    research reports and the baseline reference breakdown
 examples/                         demo projects (generated media only)
 ```
 

@@ -38,3 +38,19 @@ Twenty reports from two rounds of research agents. They are the raw material for
 | [08 Sound, round 2](round2/08-sound-round2.md) | Mix levels for music edits, 18 more SFX recipes, synth speed, audio models |
 | [09 Community critiques and upload settings](round2/09-community-critiques-upload.md) | Critique phrases as measurable rules, platform export settings |
 | [10 Advanced techniques](round2/10-advanced-techniques.md) | 43 VFX techniques translated to engine primitives |
+
+## Baseline references
+
+[The five motion graphics references](references/README.md) that set the bar, broken down scene by scene with the engine capabilities each one needs.
+
+## Round 3: motion graphics
+
+| Report | Covers |
+|---|---|
+| [01 Motion design craft and storyboards](round3/01-motion-design-craft-and-storyboards.md) | Storyboard and styleframe workflow, layout rules, timing, kinetic type, a reviewer's checklist |
+| [02 Reference style techniques](round3/02-reference-style-techniques.md) | How the collage scramble, 3D type, silhouette pop-art and product card looks are built |
+| [03 Motion graphics primitives](round3/03-motion-graphics-primitives.md) | What a motion graphics language needs, text layout and vector rendering choices, layout helpers |
+
+## Verification
+
+[A pass over unsourced claims](verification/README.md), with corrections applied to the design.
