@@ -34,3 +34,41 @@ export function evalTrack(track: Track | undefined, f: number, fallback: number)
   const p = b.ease ? evalEase(b.ease, u) : u;
   return a.v + (b.v - a.v) * p;
 }
+
+/**
+ * Value of a track at time `t`, as seen from `frame`: a cut between the two is
+ * not crossed.
+ *
+ * The shutter opens a little before a frame and closes a little after. A step
+ * in a track (a `hold` key that changes the value, or two keys on one frame) is
+ * a cut, not a move: the picture a frame shows lies on one side of it, and so
+ * must both ends of its shutter, or the frame would be blurred between two
+ * shots. So when a step lies between `t` and `frame`, the value is taken on
+ * the frame's side of it: just after the last step for a time before the
+ * frame, just before the first step for a time after it.
+ */
+export function evalTrackFrom(track: Track | undefined, t: number, frame: number, fallback: number): number {
+  const keys = track?.keys;
+  if (!keys || keys.length < 2 || !(t !== frame)) return evalTrack(track, t, fallback);
+  const isStep = (i: number): boolean => {
+    const k = keys[i]!;
+    const before = keys[i - 1]!;
+    return k.v !== before.v && (k.ease?.kind === "hold" || k.f === before.f);
+  };
+  if (t < frame) {
+    // The last step in (t, frame]: the track is read from there.
+    for (let i = keys.length - 1; i >= 1; i--) {
+      const f = keys[i]!.f;
+      if (f <= t) break;
+      if (f <= frame && isStep(i)) return evalTrack(track, f, fallback);
+    }
+    return evalTrack(track, t, fallback);
+  }
+  // The first step in (frame, t]: the track is read up to it. A step holds the value of the key before it.
+  for (let i = 1; i < keys.length; i++) {
+    const f = keys[i]!.f;
+    if (f > t) break;
+    if (f > frame && isStep(i)) return keys[i - 1]!.v;
+  }
+  return evalTrack(track, t, fallback);
+}

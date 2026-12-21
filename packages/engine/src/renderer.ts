@@ -2,7 +2,7 @@ import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
-import { invert3, layerHomography, quadBounds, shiftHomography } from "./math.js";
+import { MAX_BLUR_TAPS, invert3, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -19,12 +19,18 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
  */
 
 /** Part of every export segment's key: change it whenever the same recipe would draw differently. */
-export const ENGINE_VERSION = "0.0.2";
+export const ENGINE_VERSION = "0.0.3";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
   scale: number;
-  /** Samples across the shutter for motion blur. 1 draws each layer once, where it is at the frame. */
+  /**
+   * Samples across the shutter for motion blur: a layer that moves is drawn at
+   * this many times between shutter open and close, averaged. 1 draws each
+   * layer once, where it is at the frame. A whole number from 1 to
+   * `MAX_BLUR_TAPS`; a larger one is that limit, a fraction counts down, and
+   * anything that is no count is 1.
+   */
   blurTaps: number;
   /** Whether the finish pass adds grain. */
   grain: boolean;
@@ -174,20 +180,25 @@ export function finishUniforms(finish: FinishDraw, quality: Quality, pxScale: nu
   };
 }
 
-/** A 3x3 row-major matrix as the nine floats WebGL wants, column by column. */
-function columnMajor(m: number[]): Float32Array {
-  return new Float32Array([m[0]!, m[3]!, m[6]!, m[1]!, m[4]!, m[7]!, m[2]!, m[5]!, m[8]!]);
-}
-
 /**
- * Scales a homogeneous matrix so its largest entry is 1. The map is the same
- * (the scale is positive, so the sign of the depth term is kept), and the
- * numbers stay inside what a 32-bit float in the shader can hold.
+ * Writes a 3x3 row-major matrix into `out` at `offset` as the nine floats
+ * WebGL wants, column by column, scaled so its largest entry is 1. The map is
+ * the same (the scale is positive, so the sign of the depth term is kept), and
+ * the numbers stay inside what a 32-bit float in the shader can hold.
  */
-function normalized(m: number[]): number[] {
+function writeNormalized(out: Float32Array, offset: number, m: number[]): void {
   let largest = 0;
   for (const v of m) largest = Math.max(largest, Math.abs(v));
-  return largest > 0 ? m.map((v) => v / largest) : m;
+  const d = largest > 0 ? largest : 1;
+  out[offset] = m[0]! / d;
+  out[offset + 1] = m[3]! / d;
+  out[offset + 2] = m[6]! / d;
+  out[offset + 3] = m[1]! / d;
+  out[offset + 4] = m[4]! / d;
+  out[offset + 5] = m[7]! / d;
+  out[offset + 6] = m[2]! / d;
+  out[offset + 7] = m[5]! / d;
+  out[offset + 8] = m[8]! / d;
 }
 
 interface Size {
@@ -212,8 +223,10 @@ interface PlacedLayer {
   blend: BlendMode;
   /** x0, y0, x1, y1 in output pixels: the part of the output the draw covers. */
   rect: [number, number, number, number];
-  /** Output pixel to layer pixel, 3x3 row-major. */
-  inverse: number[];
+  /** How many times the layer is sampled across the shutter: 1 when it is not blurred. */
+  taps: number;
+  /** Output pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
+  inverses: Float32Array;
 }
 
 export class Renderer {
@@ -276,9 +289,19 @@ export class Renderer {
    * the camera, off the frame, or not finite. A skipped layer leaves the frame
    * exactly as it was.
    *
-   * A text layer is placed by its anchor here: its `model` puts the top left
+   * With `quality.blurTaps` above 1, a layer that moves during the shutter
+   * (by its own `open` and `close`, or by the camera's) is drawn blurred: it
+   * is sampled at that many times between open and close and the samples are
+   * averaged, in one draw over the bounds of all of them. A layer under a
+   * moving camera blurs whether or not its own motion blur is on; a backdrop
+   * never does. A layer that is still is drawn once, exactly as with one tap.
+   * A layer that is degenerate at any time of the shutter, passes behind the
+   * camera during it, or changes size out of all proportion is skipped
+   * (`tapHomographies` has the rules).
+   *
+   * A text layer is placed by its anchor here: its matrices put the top left
    * corner of its box on its position, and the box, which the texture knows,
-   * is then shifted by (-ax x width, -ay x height).
+   * is then shifted by (-ax x width, -ay x height), the same for every tap.
    */
   render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
     this.assertAlive();
@@ -365,49 +388,55 @@ export class Renderer {
   /**
    * Works out what pass 1 will draw: for each layer that shows, its texture,
    * a rectangle of output pixels that covers it, and the way back from an
-   * output pixel to a layer pixel. Layers that draw nothing are left out, and
-   * a layer whose geometry already rules it out is never looked up.
+   * output pixel to a layer pixel for every tap of its motion blur. Layers
+   * that draw nothing are left out, and a layer whose geometry already rules
+   * it out is never looked up.
    */
-  private placeLayers(recipe: FrameRecipe, textures: TextureLookup, _quality: Quality, size: Size): PlacedLayer[] {
+  private placeLayers(recipe: FrameRecipe, textures: TextureLookup, quality: Quality, size: Size): PlacedLayer[] {
     const placed: PlacedLayer[] = [];
     for (const layer of recipe.layers) {
       const opacity = Math.min(1, layer.opacity);
       if (!(opacity > 0)) continue;
-      // A backdrop skips the camera: its box is the frame, and the frame is the output.
-      // Motion blur (quality.blurTaps) samples a layer between `open` and `close` here; until
-      // then every layer is drawn once, where it is at the frame.
-      const homography = layer.kind === "backdrop"
-        ? [size.width / recipe.width, 0, 0, 0, size.height / recipe.height, 0, 0, 0, 1]
-        : layerHomography(recipe.camera.viewProj, layer.model, size.width, size.height);
-      if (!homography) continue;
+      // One homography for a layer that is still, for a backdrop, and at one tap; one for every tap otherwise.
+      const homographies = tapHomographies(recipe, layer, quality.blurTaps, size);
+      if (!homographies) continue;
       const texture = textures(layer);
       if (!texture) continue;
-      const cover = this.cover(layer.kind === "text" ? anchored(homography, layer, texture) : homography, texture, size);
-      if (cover) placed.push({ texture, opacity, blend: layer.blend, rect: cover.rect, inverse: cover.inverse });
+      // The anchor of a text is a shift within its own plane: the same shift at every tap.
+      const cover = this.cover(layer.kind === "text" ? homographies.map((h) => anchored(h, layer, texture)) : homographies, texture, size);
+      if (cover) placed.push({ texture, opacity, blend: layer.blend, ...cover });
     }
     return placed;
   }
 
   /**
-   * The output rectangle a texture covers under a homography, and the inverse
-   * of that homography; `null` when nothing of it shows.
+   * The output rectangle a texture covers when it is drawn through each of
+   * `homographies` (the union of what each covers), and the inverses of them
+   * all; `null` when nothing of it shows, or when one of them has no inverse.
    *
    * The layer's box is taken from the texture, not from the recipe: the
    * texture is what is drawn, and for text only the rasterizer knows the box.
    */
-  private cover(homography: number[], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "inverse"> | null {
+  private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "taps" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
     // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
     // every texel that may have ink in it is covered.
     const boxWidth = (texture.width - 2 * texture.pad) / texture.scale;
     const boxHeight = (texture.height - 2 * texture.pad) / texture.scale;
-    const bounds = quadBounds(homography, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);
+    const bounds = tapBounds(homographies, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);
     if (!bounds) return null;
-    const inverse = invert3(homography);
-    if (!inverse) return null;
+    const taps = Math.min(homographies.length, MAX_BLUR_TAPS);
+    const inverses = new Float32Array(taps * 9);
+    for (let i = 0; i < taps; i++) {
+      const inverse = invert3(homographies[i]!);
+      // One tap that cannot be mapped back spoils the average: the layer is left out whole.
+      if (!inverse) return null;
+      writeNormalized(inverses, i * 9, inverse);
+    }
     return {
       rect: bounds === "full" ? [0, 0, size.width, size.height] : [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
-      inverse,
+      taps,
+      inverses,
     };
   }
 
@@ -423,11 +452,13 @@ export class Renderer {
     gl.useProgram(program.handle);
     gl.uniform1i(uniform(program, "uTexture"), 0);
     gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
-    for (const { texture, opacity, blend, rect, inverse } of placed) {
+    for (const { texture, opacity, blend, rect, taps, inverses } of placed) {
       const [source, destination] = BLEND_FACTORS[blend] ?? BLEND_FACTORS.normal;
       gl.blendFuncSeparate(gl[source], gl[destination], gl.ZERO, gl.ONE);
       gl.bindTexture(gl.TEXTURE_2D, texture.tex);
-      gl.uniformMatrix3fv(uniform(program, "uInverse"), false, columnMajor(normalized(inverse)));
+      // The first `taps` entries of the shader's array; it reads no further.
+      gl.uniformMatrix3fv(uniform(program, "uInverse"), false, inverses);
+      gl.uniform1i(uniform(program, "uTaps"), taps);
       gl.uniform4f(
         uniform(program, "uTexel"),
         texture.scale / texture.width, texture.scale / texture.height, texture.pad / texture.width, texture.pad / texture.height,

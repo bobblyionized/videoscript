@@ -360,3 +360,87 @@ describe("draw order", () => {
     expect(ids(timeline(many))).toEqual(many.map((l) => l.id));
   });
 });
+
+describe("the shutter does not cross a cut", () => {
+  const HOLD = { kind: "hold" } as const;
+  const step = (before: number, after: number, at: number): Tracks[string] => ({ keys: [{ f: 0, v: before, ease: HOLD }, { f: at, v: after, ease: HOLD }] });
+
+  test("on the first frame after a camera cut, the shutter opens in the new shot", () => {
+    const t = timeline([layer("a")], { camera: { lens: 50, tracks: { zoom: step(1, 2, 30), lookX: step(540, 2540, 30) } } });
+    const r = frameRecipe(t, 30);
+    expect(r.camera.open).toEqual(r.camera.viewProj);
+    expect(r.camera.close).toEqual(r.camera.viewProj);
+    // The frame before the cut is wholly in the old shot.
+    const before = frameRecipe(t, 29);
+    expect(before.camera.open).toEqual(before.camera.viewProj);
+    expect(before.camera.close).toEqual(before.camera.viewProj);
+    expect(before.camera.viewProj).not.toEqual(r.camera.viewProj);
+  });
+
+  test("a layer that steps is not smeared from where it was", () => {
+    const t = timeline([layer("a", { tracks: { posX: step(0, 600, 30), rotate: step(0, 90, 30), scaleX: step(1, 3, 30) } })]);
+    const r = frameRecipe(t, 30).layers[0]!;
+    expect(r.open).toEqual(r.model);
+    expect(r.close).toEqual(r.model);
+    const before = frameRecipe(t, 29).layers[0]!;
+    expect(before.open).toEqual(before.model);
+    expect(before.close).toEqual(before.model);
+  });
+
+  test("a group's step carries to its children, and a size step to the box", () => {
+    const t = timeline([
+      layer("g", { kind: "group", shape: null, fill: null, tracks: { posX: step(100, 900, 30) } }),
+      layer("kid", { parent: "g", shape: { kind: "rect", w: 100, h: 100, radius: 0 }, tracks: { w: step(100, 400, 30) } }),
+    ]);
+    const r = frameRecipe(t, 30).layers[0]!;
+    expect(r.width).toBe(400);
+    expect(r.open).toEqual(r.model);
+    expect(r.close).toEqual(r.model);
+  });
+
+  test("a cut between frames: the frame before it closes before it, the frame after opens after it", () => {
+    const t = timeline([layer("a", { tracks: { posX: step(0, 600, 30.1) } })]);
+    const at30 = frameRecipe(t, 30).layers[0]!;
+    expect(transformPoint(at30.model, [100, 50, 0])[0]).toBeCloseTo(0, 9);
+    expect(at30.close).toEqual(at30.model);
+    expect(at30.open).toEqual(at30.model);
+    const at31 = frameRecipe(t, 31).layers[0]!;
+    expect(transformPoint(at31.model, [100, 50, 0])[0]).toBeCloseTo(600, 9);
+    expect(at31.open).toEqual(at31.model);
+  });
+
+  test("a step into a move: the shutter opens on the step and closes along the move", () => {
+    const t = timeline([layer("a", { tracks: { posX: { keys: [{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 100, ease: HOLD }, { f: 40, v: 200, ease: EASINGS.linear! }] } } })]);
+    const r = frameRecipe(t, 30).layers[0]!;
+    expect(r.open).toEqual(r.model);
+    expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(100 + 10 * SHUTTER, 6);
+  });
+
+  test("a move into a revert: the last frame of the move closes on the move, and the revert opens clean", () => {
+    // What the compiler writes for `zoom 100% -> 120%` in a scene that ends at 60: the move, then a hold key back to the default.
+    const zoom = { keys: [{ f: 0, v: 1, ease: HOLD }, { f: 60, v: 1.2, ease: EASINGS.linear! }, { f: 60, v: 1, ease: HOLD }] };
+    const t = timeline([layer("a")], { camera: { lens: 50, tracks: { zoom } } });
+    const last = frameRecipe(t, 59);
+    expect(last.camera.open).not.toEqual(last.camera.viewProj);
+    expect(last.camera.close).not.toEqual(last.camera.viewProj);
+    const next = frameRecipe(t, 60);
+    expect(next.camera.open).toEqual(next.camera.viewProj);
+    expect(next.camera.close).toEqual(next.camera.viewProj);
+    expect(next.camera.viewProj).toEqual(frameRecipe(t, 0).camera.viewProj);
+  });
+
+  test("a real move is still blurred", () => {
+    const t = timeline([layer("a", { tracks: { posX: ramp(0, 600, 0, 30) } })], { camera: { lens: 50, tracks: { zoom: ramp(1, 2, 0, 30) } } });
+    const r = frameRecipe(t, 15);
+    expect(transformPoint(r.layers[0]!.open, [100, 50, 0])[0]).toBeCloseTo(300 - 20 * SHUTTER, 6);
+    expect(transformPoint(r.layers[0]!.close, [100, 50, 0])[0]).toBeCloseTo(300 + 20 * SHUTTER, 6);
+    expect(r.camera.open).not.toEqual(r.camera.viewProj);
+  });
+
+  test("a hold key that changes nothing is not a cut", () => {
+    const t = timeline([layer("a", { tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, { f: 30, v: 300, ease: HOLD }, { f: 60, v: 600, ease: EASINGS.linear! }] } } })]);
+    const r = frameRecipe(t, 30).layers[0]!;
+    expect(transformPoint(r.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
+    expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
+  });
+});

@@ -1716,3 +1716,35 @@ scene s for 1s:
     expect(collectRefs(ast)).toEqual({ sources: ["a.png"], fonts: [] });
   });
 });
+
+describe("cuts and the shutter", () => {
+  test("the first frame of a scene is wholly in that scene: nothing is blurred across the cut", () => {
+    const tl = clean(`${P30}
+scene one for 1s:
+  zoom 150%
+  look 30% 40%
+  rect 200 200:  #a
+    pos 20% 50%
+scene two for 1s origin 3000px 0px 0px:
+  zoom 80%
+  rect 200 200:  #b
+    pos 70% 50% at 10f
+    scale 100% -> 200% over 10f
+`);
+    for (const f of [0, 29, 30, 59]) {
+      const r = frameRecipe(tl, f);
+      expect(r.camera.open, `open at ${f}`).toEqual(r.camera.viewProj);
+      expect(r.camera.close, `close at ${f}`).toEqual(r.camera.viewProj);
+    }
+    expect(frameRecipe(tl, 29).camera.viewProj).not.toEqual(frameRecipe(tl, 30).camera.viewProj);
+    // The step of `pos ... at 10f` (frame 40) does not smear either: at both ends of the shutter the layer's position
+    // (its anchor, the middle of its 200 x 200 box) is where the step put it. The scale, which is really moving, does blur.
+    const b = frameRecipe(tl, 40).layers.find((l) => l.id === "b")!;
+    const anchor = (m: number[]): number[] => [m[0]! * 100 + m[4]! * 100 + m[12]!, m[1]! * 100 + m[5]! * 100 + m[13]!];
+    expect(anchor(b.model)[0]).toBeCloseTo(3000 + 756, 9);
+    expect(anchor(b.open)[0]).toBeCloseTo(3000 + 756, 9);
+    expect(anchor(b.close)[0]).toBeCloseTo(3000 + 756, 9);
+    const moving = frameRecipe(tl, 35).layers.find((l) => l.id === "b")!;
+    expect(moving.open).not.toEqual(moving.model);
+  });
+});

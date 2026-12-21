@@ -7,7 +7,7 @@ export {
   BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, anchored, finishUniforms, outputSize, textureBox,
   type FinishUniforms, type LayerTexture, type Quality, type TextureLookup,
 } from "./renderer.js";
-export { invert3, layerHomography, onScreenScale, quadBounds, shiftHomography } from "./math.js";
+export { MAX_BLUR_TAPS, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";
 export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rasterizeLayer, scaleStep, spill } from "./raster.js";

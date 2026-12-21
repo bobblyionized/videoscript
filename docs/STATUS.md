@@ -12,7 +12,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 
 **In progress (uncommitted in the working tree until reviewed):**
 - Task 15, the media server and `vs serve`: `packages/media/src/server.ts` and its test, `cli.ts` (`serve`), dependency `ws`.
-- Task 13, motion blur: `packages/engine/src/` (`shaders/layer.frag.ts`, `renderer.ts`, `math.ts`), `tests/browser/blur.spec.ts`.
+- Task 14, worker and player: `packages/engine/src/` (`protocol.ts`, `worker.ts`, `player.ts`), `tests/browser/player.spec.ts`.
 
 ## Where things are
 
@@ -20,7 +20,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 15 (media server; then 16) and Task 13 (motion blur; then 14)
+- **Next task:** Task 15 (media server; then 16) and Task 14 (worker and player)
 
 ## Milestones
 
@@ -49,7 +49,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 10 Renderer core and browser harness (2026-12-20)
 - [x] 11 Rasterizer and raster cache (2026-12-21)
 - [x] 12 Text, fonts, images (2026-12-21)
-- [ ] 13 Motion blur
+- [x] 13 Motion blur (2026-12-21)
 - [ ] 14 Worker and player
 - [ ] 15 Media server and `vs serve`
 - [ ] 16 Storyboard
@@ -89,6 +89,8 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Pipeline and loader: `compile` is split so the tree-to-timeline step can be memoized (`compileParsed`, not exported); segments are keyed on the timeline without its source line numbers, so a comment or blank line in the middle of a file makes a new revision but dirties nothing; the first good update marks every segment dirty; a broken save (and an empty file after a good one) keeps the last good timeline and segments; `loadProject` uses the entry's base name as the file name in diagnostics, resolves paths against the entry's folder, probes each distinct file once, and rejects if the entry is unreadable or a probe throws. Measured: a picture-changing edit on a 60 s, 60 fps piece re-hashes every frame in about 0.85 s; a comment-only edit takes about 35 ms.
 - 2026-12-21: Text, fonts, images: the four fonts' licence files are named `<Family>-OFL.txt` because they share one folder; a text's texture carries its exact measured box, so the anchor holds to 0.1 px while the camera zooms; a weight outside a variable font's range is clamped (nothing is synthesized); an unbundled font is drawn in Inter, never a system font; tracking goes between letters only; a line is 1.2 times the size; images over 4096 px on a side are scaled down when loaded; a failed image load is permanent for the pool's life and draws the placeholder (pale box, red 2 px outline, both diagonals, the name in JetBrains Mono). Known limits, not fixed: the canvas fits letters to its pixels, so text ink can sit up to half a texel off and may twitch by under a pixel when a zoom crosses a texture scale step; a line wider than 4096 px on screen is drawn blurry.
 - 2026-12-21: CLI and `Session`: exit codes are 0 done, 1 the file needs work, 2 the command could not run; a clean `check` prints nothing; `vs explain FILE 1s` works without the `@`, because PowerShell drops an unquoted `@1s` (the docs must say so); new codes `X002` (entry unreadable) and `X003` (cannot write); `compile` without `-o` prints only JSON; source paths in a timeline are relative to the entry's folder with forward slashes, never absolute; `Session.sourcePath` answers only for ids in the current timeline whose file still holds those bytes; an unreadable entry on refresh keeps the last state and `problem()` says why; refreshes are serialized. To do in Task 18: pass the engine's version into the session's export settings (the default is `unversioned`), so segments cached under one engine are not trusted by the next.
+- 2026-12-21: Motion blur: taps are equally weighted at `(i + 0.5) / N`, at most 32; one tap means the layer exactly at the frame, so still frames are byte-identical with blur on and off; a layer with `blur off` still blurs under a moving camera; a backdrop is never blurred; if any tap is singular or behind the camera the whole layer draws nothing for that frame; a layer whose on-screen size changes more than 64-fold across one shutter draws nothing (layers that pass through the camera plane, such as a floor, are exempt). Measured on the Iris Xe at 1080x1920: a 12-tap full-frame layer costs about 1.0 to 1.2 ms more than the same layer unblurred; three moving full-frame layers at 12 taps take 6.8 ms for the whole frame.
+- 2026-12-21: **Cuts no longer smear.** The compiler writes scene changes as `hold` keys, and the shutter opened a quarter of a frame before them, so the first frame of every scene was blurred between two cameras. Shutter ends are now read from the frame's side of any step (`evalTrackFrom` in `packages/lang/src/timeline/tracks.ts`).
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

@@ -1,11 +1,11 @@
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline, Tracks } from "./ir.js";
 import {
   identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
   type Vec3,
 } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import { pathBounds } from "./path.js";
-import { evalTrack } from "./tracks.js";
+import { evalTrack, evalTrackFrom } from "./tracks.js";
 
 /** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
 export const SHUTTER = 0.25;
@@ -109,13 +109,15 @@ function reachOf(layer: Layer): number {
   return reach;
 }
 
-function camera(tl: Timeline, frame: number): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
+/** The camera at time `at`, as seen from frame `from`: a cut between the two is not crossed (see `evalTrackFrom`). */
+function camera(tl: Timeline, at: number, from = at): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
   const t = tl.camera.tracks;
-  const look: Vec3 = [evalTrack(t.lookX, frame, tl.width / 2), evalTrack(t.lookY, frame, tl.height / 2), evalTrack(t.lookZ, frame, 0)];
-  const zoom = clamp(evalTrack(t.zoom, frame, 1), MIN_ZOOM, MAX_ZOOM);
-  const yaw = evalTrack(t.yaw, frame, 0) * RAD;
-  const pitch = clamp(evalTrack(t.pitch, frame, 0), -MAX_PITCH, MAX_PITCH) * RAD;
-  const roll = evalTrack(t.roll, frame, 0) * RAD;
+  const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, at, from, fallback);
+  const look: Vec3 = [value(t.lookX, tl.width / 2), value(t.lookY, tl.height / 2), value(t.lookZ, 0)];
+  const zoom = clamp(value(t.zoom, 1), MIN_ZOOM, MAX_ZOOM);
+  const yaw = value(t.yaw, 0) * RAD;
+  const pitch = clamp(value(t.pitch, 0), -MAX_PITCH, MAX_PITCH) * RAD;
+  const roll = value(t.roll, 0) * RAD;
   const f = (tl.camera.lens * tl.width) / 36;
   const d = f / zoom;
   const eye: Vec3 = [
@@ -147,19 +149,20 @@ interface Resolved {
   height: number;
 }
 
-/** Shape numbers and box size at a frame. */
-function resolveBox(tl: Timeline, layer: Layer, frame: number): Resolved {
+/** Shape numbers and box size at time `at`, as seen from frame `from`. */
+function resolveBox(tl: Timeline, layer: Layer, at: number, from = at): Resolved {
+  const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, at, from, fallback);
   if (layer.kind === "shape" && layer.shape) {
     let shape = layer.shape;
     if (shape.kind === "rect") {
       shape = {
         kind: "rect",
-        w: evalTrack(layer.tracks.w, frame, shape.w),
-        h: evalTrack(layer.tracks.h, frame, shape.h),
-        radius: evalTrack(layer.tracks.radius, frame, shape.radius),
+        w: value(layer.tracks.w, shape.w),
+        h: value(layer.tracks.h, shape.h),
+        radius: value(layer.tracks.radius, shape.radius),
       };
     } else if (shape.kind === "ellipse") {
-      shape = { kind: "ellipse", w: evalTrack(layer.tracks.w, frame, shape.w), h: evalTrack(layer.tracks.h, frame, shape.h) };
+      shape = { kind: "ellipse", w: value(layer.tracks.w, shape.w), h: value(layer.tracks.h, shape.h) };
     }
     const box = shapeBox(shape);
     return { shape, width: box.w, height: box.h };
@@ -168,8 +171,8 @@ function resolveBox(tl: Timeline, layer: Layer, frame: number): Resolved {
     const src = layer.source ? tl.sources[layer.source] : undefined;
     return {
       shape: null,
-      width: evalTrack(layer.tracks.w, frame, src?.width ?? 0),
-      height: evalTrack(layer.tracks.h, frame, src?.height ?? 0),
+      width: value(layer.tracks.w, src?.width ?? 0),
+      height: value(layer.tracks.h, src?.height ?? 0),
     };
   }
   return { shape: null, width: 0, height: 0 };
@@ -189,26 +192,30 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     return true;
   };
 
-  /** World matrix of a layer's position frame (before its own anchor shift) at time t. */
+  /**
+   * World matrix of a layer's position frame (before its own anchor shift) at time t.
+   * Times other than the frame are the ends of its shutter, and are read from the frame's side of any cut.
+   */
   const world = (layer: Layer, t: number, depth = 0): Mat4 => {
     const cacheKey = layer.id + "@" + t;
     const hit = worldCache.get(cacheKey);
     if (hit) return hit;
     const tr = layer.tracks;
     const root = layer.parent === null;
+    const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, t, frame, fallback);
     let m = translation(
-      evalTrack(tr.posX, t, root ? tl.width / 2 : 0),
-      evalTrack(tr.posY, t, root ? tl.height / 2 : 0),
-      evalTrack(tr.posZ, t, 0),
+      value(tr.posX, root ? tl.width / 2 : 0),
+      value(tr.posY, root ? tl.height / 2 : 0),
+      value(tr.posZ, 0),
     );
-    const rotate = evalTrack(tr.rotate, t, 0);
-    const tiltY = evalTrack(tr.tiltY, t, 0);
-    const tiltX = evalTrack(tr.tiltX, t, 0);
+    const rotate = value(tr.rotate, 0);
+    const tiltY = value(tr.tiltY, 0);
+    const tiltX = value(tr.tiltX, 0);
     if (rotate !== 0) m = multiply(m, rotationZ(rotate));
     if (tiltY !== 0) m = multiply(m, rotationY(tiltY));
     if (tiltX !== 0) m = multiply(m, rotationX(tiltX));
-    const sx = evalTrack(tr.scaleX, t, 1);
-    const sy = evalTrack(tr.scaleY, t, 1);
+    const sx = value(tr.scaleX, 1);
+    const sy = value(tr.scaleY, 1);
     if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
 
     const parent = layer.parent ? byId.get(layer.parent) : undefined;
@@ -262,7 +269,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
 
     const box = resolveBox(tl, layer, frame);
     const withAnchor = (t: number): Mat4 => {
-      const b = t === frame ? box : resolveBox(tl, layer, t);
+      const b = t === frame ? box : resolveBox(tl, layer, t, frame);
       const w = world(layer, t);
       const dx = -layer.anchorX * b.width;
       const dy = -layer.anchorY * b.height;
@@ -311,8 +318,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     layers: [...backdrops, ...ordered],
     camera: {
       viewProj: cam.viewProj,
-      open: camera(tl, frame - SHUTTER).viewProj,
-      close: camera(tl, frame + SHUTTER).viewProj,
+      open: camera(tl, frame - SHUTTER, frame).viewProj,
+      close: camera(tl, frame + SHUTTER, frame).viewProj,
     },
     finish: {
       exposure: evalTrack(f.exposure, frame, 0),
