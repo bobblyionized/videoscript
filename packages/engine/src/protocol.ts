@@ -14,6 +14,13 @@ import type { Panel, Segment, Timeline } from "@videoscript/lang";
  * as a `boardPanel`, and what the preview shows is not touched. The messages
  * of a job carry its number, because the last panels of one job can still be
  * on their way when the next is asked for.
+ *
+ * An export is a job of the same kind. It carries its own timeline, so neither
+ * the preview nor a new timeline has a part in it. `export` starts it; the
+ * Worker tells how it is getting on with `exportProgress`, hands over each
+ * segment with `exportSegment`, and ends with one `exportDone` or one
+ * `exportFailed`. The page answers each segment with `exportTaken` when it has
+ * passed it on: the Worker draws no further than two segments ahead of that.
  */
 
 export type ToWorker =
@@ -38,7 +45,14 @@ export type ToWorker =
    * ends the one before without a word.
    */
   | { t: "board"; job: number; panels: Panel[] }
+  /**
+   * Draw and encode these segments. The newest job wins: another `export` ends
+   * the one before without a word.
+   */
   | { t: "export"; job: ExportJob }
+  /** The page has done with one more segment of the job and does not hold it any longer. */
+  | { t: "exportTaken"; job: number }
+  /** End the export under way, without a word. */
   | { t: "cancelExport" };
 
 export type FromWorker =
@@ -51,11 +65,19 @@ export type FromWorker =
   | { t: "boardPanel"; job: number; index: number; bitmap: ImageBitmap }
   /** The job cannot be finished: no more of its panels will come. */
   | { t: "boardFailed"; job: number; message: string }
-  | { t: "exportProgress"; index: number; done: number; total: number }
-  | { t: "exportSegment"; index: number; hash: string; data: ArrayBuffer }
-  | { t: "exportDone" };
+  /** The job has drawn `done` of its `total` frames, counted over all its segments. `index` is the segment it is at. */
+  | { t: "exportProgress"; job: number; index: number; done: number; total: number }
+  /** A segment of the job as an MP4 file. `index` and `hash` are the segment's own. */
+  | { t: "exportSegment"; job: number; index: number; hash: string; data: ArrayBuffer }
+  /** All segments of the job have been handed over. */
+  | { t: "exportDone"; job: number }
+  /** The job cannot be finished: no more of its segments will come. The message is for the user. */
+  | { t: "exportFailed"; job: number; message: string };
 
 export interface ExportJob {
+  /** The job's number, which its messages carry. Every job of a Worker has one of its own. */
+  id: number;
+  /** What to draw: the timeline the segments' hashes were made from, and no other. */
   timeline: Timeline;
   /** The segments to render, each a range of frames with the hash it is kept under. */
   segments: Segment[];

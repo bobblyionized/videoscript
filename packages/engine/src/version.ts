@@ -4,6 +4,7 @@
  * "@videoscript/engine/version" without loading anything that draws.
  *
  * It is part of every export segment's key: change it whenever the same recipe
- * would draw differently.
+ * would draw differently, or its picture would be handed to the encoder
+ * differently.
  */
 export const ENGINE_VERSION = "0.0.3";

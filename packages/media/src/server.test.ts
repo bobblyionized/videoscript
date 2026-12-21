@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { WebSocket, type ClientOptions } from "ws";
+import { ENGINE_VERSION } from "@videoscript/engine/version";
 import type { Diagnostic } from "@videoscript/lang";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { main } from "./cli.js";
@@ -1743,6 +1744,16 @@ describe("vs serve", () => {
     await expect(fetch(`${url}/api/state`)).rejects.toThrow();
   });
 
+  test("the segments are of the engine as it is: one drawn by an older engine is not taken for current", async () => {
+    await fixture();
+    const { url } = await serving([entry, "--port", "0"]);
+    const served = (await getState(url)).segments.map((s) => s.hash);
+    const hashes = async (engine?: string): Promise<string[]> => (await Session.open(entry, tc, { engine })).state().segments.map((s) => s.hash);
+    expect(served).toEqual(await hashes(ENGINE_VERSION));
+    for (const [i, hash] of (await hashes("0.0.1")).entries()) expect(served[i]).not.toBe(hash);
+    for (const [i, hash] of (await hashes()).entries()) expect(served[i]).not.toBe(hash);
+  });
+
   test("with no signal to stop it, it runs until the process is interrupted, and then lets go of the process", async () => {
     await fixture();
     const before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
@@ -1888,12 +1899,18 @@ describe("vs serve", () => {
 // The package and the built command
 // ---------------------------------------------------------------------------
 
-test("the package exports the server and depends on ws", async () => {
+test("the package exports the server, and depends on ws and the two packages it is built on", async () => {
   expect(api.startServer).toBe(startServer);
   expect(api.segmentFile).toBe(segmentFile);
   expect(api.DEFAULT_PORT).toBe(4717);
   const media = JSON.parse(await readFile(join(root, "packages", "media", "package.json"), "utf8")) as { dependencies: Record<string, string> };
-  expect(Object.keys(media.dependencies).sort()).toEqual(["@videoscript/lang", "ws"]);
+  expect(Object.keys(media.dependencies).sort()).toEqual(["@videoscript/engine", "@videoscript/lang", "ws"]);
+  // Of the engine only its version, which loads nothing: the rest needs a browser.
+  const sources = (await readdir(join(root, "packages", "media", "src"))).filter((name) => name.endsWith(".ts"));
+  for (const name of sources) {
+    const text = await readFile(join(root, "packages", "media", "src", name), "utf8");
+    for (const [, from] of text.matchAll(/from "(@videoscript\/engine[^"]*)"/g)) expect(from, name).toBe("@videoscript/engine/version");
+  }
 });
 
 const builtCli = join(root, "packages", "media", "dist", "cli.js");

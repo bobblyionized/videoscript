@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { PNG } from "pngjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { builtEditor } from "../../../tests/helpers/editor.js";
@@ -178,6 +179,18 @@ describe("the plan's tests", () => {
 // ---------------------------------------------------------------------------
 
 describe("vs board", () => {
+  test("opens the project with the engine's own version, from the command line and from a program", async () => {
+    const open = vi.spyOn(Session, "open");
+    try {
+      const empty = await script("empty.vs", P30);
+      await run(["board", empty]);
+      await boardFile(empty, tc);
+      expect(open.mock.calls.map(([, , settings]) => settings)).toEqual([{ engine: ENGINE_VERSION }, { engine: ENGINE_VERSION }]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   test("-o puts the sheets in another folder, made if need be; a shorter board leaves no old sheet behind", async () => {
     const out = join(dir, "sheets of ünï", "deep");
     const file = await script("thirteen.vs", still(13));

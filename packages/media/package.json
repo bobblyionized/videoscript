@@ -10,6 +10,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@videoscript/engine": "*",
     "@videoscript/lang": "*",
     "ws": "^8.23.4"
   }

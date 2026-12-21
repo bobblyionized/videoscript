@@ -14,6 +14,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { boardPanels, formatDiagnostic } from "@videoscript/lang";
 import { openPage, pageDone, type OpenOptions, type OpenedPage } from "./browser.js";
 import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
@@ -199,5 +200,5 @@ export async function boardProject(session: Session, opts: BoardOptions = {}): P
 
 /** Opens a project and draws its storyboard: `boardProject` for a `.vs` file. */
 export async function boardFile(entry: string, tc: Toolchain, opts: BoardOptions = {}): Promise<string[]> {
-  return boardProject(await Session.open(entry, tc), opts);
+  return boardProject(await Session.open(entry, tc, { engine: ENGINE_VERSION }), opts);
 }

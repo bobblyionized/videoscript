@@ -6,7 +6,8 @@
  *
  * The Worker the player talks to is a module of its own,
  * "@videoscript/engine/worker": a host gives its address to `Player`, and
- * nothing here loads it. The engine's version alone, for Node code, is
+ * nothing here loads it. The exporter is part of the Worker; a page asks for an
+ * export with the messages of protocol.ts. The engine's version alone, for Node code, is
  * "@videoscript/engine/version".
  */
 export {
@@ -16,6 +17,8 @@ export {
 export { MAX_BLUR_TAPS, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";
+export { NV12_COLOUR, Nv12Reader } from "./gl/nv12.js";
+export { avcLevel, encoderConfig, encoderProblem, sizeProblem, type Piece } from "./encoder.js";
 export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rasterizeLayer, scaleStep, spill } from "./raster.js";
 export { RasterCache } from "./raster-cache.js";
 export { Lru } from "./lru.js";

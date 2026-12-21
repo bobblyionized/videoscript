@@ -20,6 +20,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
   ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
@@ -450,7 +451,7 @@ async function board(args: string[], flags: Flags, out: Out): Promise<number> {
   if (flags.browser !== undefined && !(BROWSERS as readonly string[]).includes(flags.browser)) {
     throw new UsageError(`"--browser" takes ${BROWSERS.join(" or ")}, not "${flags.browser}"`);
   }
-  const session = await Session.open(args[0]!, toolchain(flags));
+  const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
     printDiagnostics(diagnostics, out);
@@ -492,7 +493,8 @@ async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): P
     port = /^\d{1,5}$/.test(flags.port) ? Number(flags.port) : Number.NaN;
     if (!(port <= 65535)) throw new UsageError(`"--port" takes a number from 0 to 65535, not "${flags.port}"`);
   }
-  const session = await Session.open(args[0]!, toolchain(flags));
+  // The version of the engine is part of every segment's name: one that an older engine drew is drawn again.
+  const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
   const folders = assetFolders();
   const server = await startServer({ session, port, watch: flags["no-watch"] !== true, ...folders });
   try {

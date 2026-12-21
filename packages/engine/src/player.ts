@@ -195,7 +195,7 @@ export class Player {
   /** The music of the current timeline by source ID: decoded, or still on its way. One that failed is forgotten, to be tried with the next timeline. */
   private readonly music = new Map<string, Music>();
   private sound: Sound | null = null;
-  /** Stops the fetches under way when the player is disposed of. */
+  /** Stops the fetches under way when the player is disposed of. Its signal is `gone`. */
   private readonly stop = new AbortController();
 
   /**
@@ -230,6 +230,14 @@ export class Player {
     }
     this.post({ t: "init", canvas: offscreen, mediaBase: this.mediaBase, fontsBase }, [offscreen]);
     for (const action of USER_ACTIONS) window.addEventListener(action, this.wake, { capture: true, passive: true });
+  }
+
+  /**
+   * Aborted when the player is disposed of. For whoever works with the Worker
+   * directly, as the exporter does: from then on nothing answers.
+   */
+  get gone(): AbortSignal {
+    return this.stop.signal;
   }
 
   /**

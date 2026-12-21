@@ -1,7 +1,8 @@
 import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang";
 import { AssetPool, MISSING_PREFIX } from "./assets.js";
+import { runExport } from "./exporter.js";
 import { loadFonts } from "./fonts.js";
-import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protocol.js";
+import { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
 import { QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
 
@@ -24,11 +25,18 @@ import { QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer
  * of its own, so the canvas the user looks at never shows a panel. It takes
  * turns with the preview, a panel and then a frame, so neither waits for the
  * whole of the other.
+ *
+ * An export (exporter.ts) is drawn the same way, a frame at a time beside the
+ * preview, from the timeline it came with. It has a canvas, a renderer,
+ * textures and images of its own for as long as it lasts.
  */
 
 type Init = Extract<ToWorker, { t: "init" }>;
 type Seek = Extract<ToWorker, { t: "seek" }>;
 type Board = Extract<ToWorker, { t: "board" }>;
+
+/** How many segments of an export may be with the page, drawn and not yet passed on, before the next is drawn. */
+const SEGMENTS_AHEAD = 2;
 
 /** The budget for the textures of a storyboard. They are kept for the next one: after a small edit most are still right. */
 const BOARD_TEXTURE_BYTES = 128 * 1024 * 1024;
@@ -48,6 +56,17 @@ interface Stage {
 /** The same for the storyboard, whose canvas is the Worker's own. */
 interface BoardStage extends Stage {
   canvas: OffscreenCanvas;
+}
+
+/** An export under way. */
+interface Exporting {
+  job: number;
+  /** Whether it was called off. It ends at its next frame, and says nothing more. */
+  cancelled: boolean;
+  /** Segments the page has been given and has not passed on yet. */
+  ahead: number;
+  /** Wakes the export when it waits for the page. */
+  wake: (() => void) | null;
 }
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -84,6 +103,8 @@ function run(scope: Scope): void {
   let board: Board | null = null;
   /** What storyboards are drawn with. Made for the first one. */
   let boardStage: BoardStage | null = null;
+  /** The export under way: the newest one asked for. */
+  let exporting: Exporting | null = null;
   /** Why the Worker cannot draw, once it is known that it cannot. */
   let startProblem = "";
 
@@ -297,6 +318,40 @@ function run(scope: Scope): void {
     }
   }
 
+  /** Calls off the export under way, if there is one. */
+  function cancelExport(): void {
+    if (!exporting) return;
+    exporting.cancelled = true;
+    exporting.wake?.();
+    exporting = null;
+  }
+
+  /**
+   * Runs an export to its end. It takes the place of the one before, which may
+   * still be drawing its last frame: they have nothing in common but the
+   * thread, so the new one need not wait for it.
+   */
+  async function startExport(job: ExportJob): Promise<void> {
+    cancelExport();
+    const mine: Exporting = { job: job.id, cancelled: false, ahead: 0, wake: null };
+    exporting = mine;
+    try {
+      if (!started || !(await started) || !env) throw new Error(startProblem || "the engine's Worker was not started");
+      const room = async (): Promise<void> => {
+        while (mine.ahead >= SEGMENTS_AHEAD && !mine.cancelled) await new Promise<void>((resolve) => (mine.wake = resolve));
+      };
+      await runExport(job, { ...env, room }, (message, transfer) => {
+        if (mine.cancelled) return;
+        if (message.t === "exportSegment") mine.ahead++;
+        post(message, transfer);
+      }, () => mine.cancelled);
+    } catch (err) {
+      if (!mine.cancelled) post({ t: "exportFailed", job: job.id, message: describe(err) });
+    } finally {
+      if (exporting === mine) exporting = null;
+    }
+  }
+
   scope.addEventListener("message", (event) => {
     const message = event.data;
     try {
@@ -317,9 +372,18 @@ function run(scope: Scope): void {
           void drawBoard(message);
           break;
         case "export":
-          throw new Error("export is not built yet: this engine's Worker only draws the preview");
+          if (typeof message.job !== "object" || message.job === null) throw new Error("an export was asked for without a job");
+          void startExport(message.job);
+          break;
+        case "exportTaken":
+          // One of an export that is over makes no difference.
+          if (exporting?.job === message.job) {
+            exporting.ahead--;
+            exporting.wake?.();
+          }
+          break;
         case "cancelExport":
-          // Nothing is being exported.
+          cancelExport();
           break;
         default:
           throw new Error(`the engine's Worker does not know the message ${JSON.stringify((message as { t?: unknown } | null)?.t)}`);

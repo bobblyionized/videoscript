@@ -685,12 +685,21 @@ test("an error in the worker reaches the error listeners and the player keeps wo
   await seek(page, 150);
   await expectShows(page, fixture, 150);
 
-  // A message the Worker does not know, and one it does not handle yet: each is answered, neither stops it.
-  await page.evaluate(() => {
-    window.vsPlayer.worker.postMessage({ t: "nonsense" });
-    window.vsPlayer.worker.postMessage({ t: "export", job: { timeline: null, segments: [], bitrate: 1, mode: "encode" } });
-    window.vsPlayer.worker.postMessage({ t: "cancelExport" });
-  });
+  // Messages the Worker can do nothing with: one it does not know, an export without a job, and one of no timeline. Each
+  // is answered, none stops it. A job is answered by its number, for whoever posted it, and is no error of the preview's;
+  // with nothing being exported there is nothing to call off, and nothing to say.
+  const failed = await page.evaluate(() => new Promise<{ job: number; message: string }>((resolve) => {
+    const { worker } = window.vsPlayer;
+    worker.addEventListener("message", (event) => {
+      if (event.data.t === "exportFailed") resolve(event.data);
+    });
+    worker.postMessage({ t: "cancelExport" });
+    worker.postMessage({ t: "nonsense" });
+    worker.postMessage({ t: "export" });
+    worker.postMessage({ t: "export", job: { id: 7, timeline: null, segments: [], bitrate: 1, mode: "encode" } });
+  }));
+  expect(failed.job).toBe(7);
+  expect(failed.message).toMatch(/\w/);
   await page.waitForFunction(() => window.vsLog.filter((entry) => entry.event === "error").length >= 3);
   const more = (await events(page, "error")).slice(1).map((entry) => entry.data.message);
   expect(more).toHaveLength(2);

@@ -21,6 +21,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@videoscript/lang": "*"
+    "@videoscript/lang": "*",
+    "mediabunny": "^1.66.8"
   }
 }
