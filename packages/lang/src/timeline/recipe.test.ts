@@ -444,3 +444,71 @@ describe("the shutter does not cross a cut", () => {
     expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
   });
 });
+
+describe("the shutter of a layer whose size moves", () => {
+  /** Where the corners of a layer's box, as it is at the frame, are at one end of the shutter. */
+  const corners = (l: { width: number; height: number }, m: number[]): number[][] =>
+    ([[0, 0], [l.width, 0], [l.width, l.height], [0, l.height]] as const).map(([x, y]) => transformPoint(m, [x, y, 0]).slice(0, 2));
+  const grow = (over: Partial<Layer> = {}): Timeline => timeline([layer("a", { shape: { kind: "ellipse", w: 100, h: 100 }, tracks: { posX: key(500), posY: key(500), w: ramp(100, 400, 0, 30), h: ramp(100, 250, 0, 30) }, ...over })]);
+
+  test("the texture of the frame is stretched to the size at that time, about the anchor: growth blurs evenly on every side", () => {
+    const l = frameRecipe(grow(), 15).layers[0]!;
+    expect([l.width, l.height]).toEqual([expect.closeTo(250, 6), expect.closeTo(175, 6)]);
+    // A quarter of a frame earlier the box is 2.5 px narrower and 1.25 px lower, still centred on (500, 500).
+    const at = (w: number, h: number): unknown[] => [[500 - w / 2, 500 - h / 2], [500 + w / 2, 500 - h / 2], [500 + w / 2, 500 + h / 2], [500 - w / 2, 500 + h / 2]].map((p) => p.map((v) => expect.closeTo(v, 5)));
+    expect(corners(l, l.model)).toEqual(at(250, 175));
+    expect(corners(l, l.open)).toEqual(at(250 - 10 * SHUTTER, 175 - 5 * SHUTTER));
+    expect(corners(l, l.close)).toEqual(at(250 + 10 * SHUTTER, 175 + 5 * SHUTTER));
+  });
+
+  test("with another anchor, the anchored side stays where it is", () => {
+    const l = frameRecipe(grow({ anchorX: 0, anchorY: 1 }), 15).layers[0]!;
+    for (const m of [l.open, l.model, l.close]) {
+      const [topLeft, , , bottomLeft] = corners(l, m);
+      expect(bottomLeft).toEqual([expect.closeTo(500, 5), expect.closeTo(500, 5)]);
+      expect(topLeft![0]).toBeCloseTo(500, 5);
+    }
+    expect(corners(l, l.close)[1]![0]).toBeCloseTo(750 + 10 * SHUTTER, 5);
+  });
+
+  test("a size that rests, and one that steps, leave the shutter alone", () => {
+    const still = frameRecipe(timeline([layer("a", { tracks: { w: key(300), h: key(80) } })]), 10).layers[0]!;
+    expect(still.open).toEqual(still.model);
+    expect(still.close).toEqual(still.model);
+  });
+
+  test("a box with no size at the frame gives finite matrices", () => {
+    const l = frameRecipe(timeline([layer("a", { tracks: { w: ramp(0, 300, 10, 40), h: ramp(0, 300, 10, 40) } })]), 10).layers[0]!;
+    expect([l.width, l.height]).toEqual([0, 0]);
+    for (const v of [...l.open, ...l.model, ...l.close]) expect(Number.isFinite(v)).toBe(true);
+  });
+});
+
+describe("the draw order of a text", () => {
+  const words = (text: string, size: number, x: number, y: number, over: Partial<Layer> = {}): Layer => layer("text", { kind: "text", shape: null, fill: null, tracks: { posX: key(x), posY: key(y) },
+    text: { text, font: "Inter", size, weight: 700, color: [1, 0, 0, 1], align: "center", tracking: 0, stroke: null }, ...over });
+  const ids = (t: Timeline): string[] => frameRecipe(t, 0).layers.map((l) => l.id);
+
+  test("a text that crosses a tilted layer is ordered as a rect in its place would be", () => {
+    // The text's position is behind the plane of the tilted card, and its letters run through it to the other side.
+    const card = layer("card", { shape: { kind: "rect", w: 300, h: 300, radius: 0 }, tracks: { posX: key(240), posY: key(240), tiltY: key(10) } });
+    const small = { width: 480, height: 480 };
+    for (const x of [200, 240, 280]) {
+      const plank = layer("text", { shape: { kind: "rect", w: 270, h: 40, radius: 0 }, tracks: { posX: key(x), posY: key(240) } });
+      expect(ids(timeline([card, plank], small)), `rect at ${x}`).toEqual(["card", "text"]);
+      expect(ids(timeline([card, words("HELLO WORLD", 40, x, 240)], small)), `text at ${x}`).toEqual(["card", "text"]);
+    }
+  });
+
+  test("a text wholly behind a tilted layer is still drawn before it", () => {
+    const card = layer("card", { shape: { kind: "rect", w: 300, h: 300, radius: 0 }, tracks: { tiltY: key(10) } });
+    expect(ids(timeline([card, words("HELLO", 40, 540, 960, { tracks: { posX: key(540), posY: key(960), posZ: key(400) } })]))).toEqual(["text", "card"]);
+  });
+
+  test("a text without letters, or with a size that is no number, is ordered by its position", () => {
+    for (const [text, size] of [["", 40], ["x", Number.NaN], ["x", 0], ["\n\n", 40]] as const) {
+      const order = ids(timeline([layer("card", { tracks: { tiltY: key(20) } }), words(text, size, 540, 960)]));
+      expect(order.sort()).toEqual(["card", "text"]);
+    }
+  });
+});

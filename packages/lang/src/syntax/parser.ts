@@ -185,12 +185,35 @@ class Parser {
     return this.fail(t.span, `expected ${what}, found ${describe(t)}`);
   }
   /**
+   * Reports `#my-card` where an ID could stand: a hyphen ends a name in this
+   * language, so it reads as the ID `#my` and something after it. Does nothing
+   * when that is not what the line has.
+   */
+  private hyphenatedId(t: HashToken, blockHeader: boolean): void {
+    let text = t.text;
+    let end = t.span.endCol;
+    let n = 1;
+    // Whatever goes on without a space is part of what was meant as one word.
+    for (let next = this.peek(n); next.span.line === t.span.line && next.span.col === end && "text" in next && /^[\w-]+$/.test(next.text); next = this.peek(++n)) {
+      text += next.text;
+      end = next.span.endCol;
+    }
+    const colon = blockHeader && isPunct(this.peek(n), ":") && this.endsLine(n + 1) ? this.peek(n) : null;
+    if (n === 1 || (colon === null && !this.endsLine(n))) return;
+    const id = text.replace(/-+/g, "_").replace(/_$/, "");
+    this.fail({ ...t.span, endCol: end }, `an ID has letters, digits and "_" only: "${text}" has a hyphen`, "E110", {
+      suggestion: id,
+      fix: { line: t.span.line, col: t.span.col, endLine: t.span.line, endCol: colon === null ? end : colon.span.endCol, text: colon === null ? id : `:  ${id}` },
+    });
+  }
+  /**
    * A `#word` where the statement could have ended, with more text after it.
    * Either it is an ID written before the colon of a block header, or it is a
    * comment that lacks its space; both have a fix that cannot change what the
    * line means.
    */
   private strayHash(t: HashToken, blockHeader: boolean): never {
+    this.hyphenatedId(t, blockHeader);
     const colon = this.peek(1);
     if (blockHeader && isPunct(colon, ":") && this.endsLine(2)) {
       return this.fail(t.span, `the ID goes after the colon: write ":  ${t.text}"`, "E110", {

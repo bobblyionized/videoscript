@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "typecheck": "tsc -b --noEmit false",
+    "demo": "node scripts/demo.mjs",
     "bench": "node bench/run.mjs",
     "media:test": "node scripts/gen-test-media.mjs",
     "setup": "node plugin/scripts/setup.mjs --data .vsdata"

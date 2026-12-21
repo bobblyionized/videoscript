@@ -168,6 +168,25 @@ describe("the fixes the parser and the compiler offer", () => {
     expect(errors(fixed)).toEqual([]);
   });
 
+  test("an ID with a hyphen keeps its name, with an underscore, and is never turned into a comment", () => {
+    const of = (line: string): { text: string; codes: string[]; message: string } => {
+      const text = `project "t" 1080x1920 @30\nscene s for 1s:\n${line}\n`;
+      const { diagnostics } = parse(text, "t.vs");
+      return { text: applyFixes(text, diagnostics).split("\n").slice(2, -1).join("\n"), codes: diagnostics.map((d) => d.code), message: diagnostics[0]?.message ?? "" };
+    };
+    const card = of("  rect 9 9:  #my-card\n    fill red");
+    expect(card.codes).toEqual(["E110"]);
+    expect(card.message).toBe('an ID has letters, digits and "_" only: "#my-card" has a hyphen');
+    expect(card.text).toBe("  rect 9 9:  #my_card\n    fill red");
+    expect(errors(`project "t" 1080x1920 @30\nscene s for 1s:\n${card.text}\n`)).toEqual([]);
+    // Wherever an ID can stand, with digits and with more than one hyphen.
+    expect(of("  rect 9 9  #a-2-b").text).toBe("  rect 9 9  #a_2_b");
+    expect(of("  rect 9 9:\n    opacity 50%  #half-way").text).toBe("  rect 9 9:\n    opacity 50%  #half_way");
+    expect(of("  rect 9 9:  #my-card  # the card\n    fill red").text).toBe("  rect 9 9:  #my_card  # the card\n    fill red");
+    expect(of("  rect 9 9 #my-card:\n    fill red").text).toBe("  rect 9 9 :  #my_card\n    fill red");
+    // Words after it: that is a comment without its space, hyphen or not.
+    expect(of("  rect 9 9  #see-through part of the card").text).toBe("  rect 9 9  # see-through part of the card");
+  });
   test("a comment that lacks its space", () => {
     const text = 'project "t" 1080x1920 @30\nscene s for 1s:\n  rect 10 10 #a square\n';
     const fixed = applyFixes(text, compile(input(text)).diagnostics);

@@ -91,6 +91,15 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** About how large a text is, in its own pixels: letters are a little over half as wide as they are high. */
+function textExtent(text: TextSpec): { width: number; height: number } {
+  const lines = text.text.split("\n");
+  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
+  const width = longest * (0.55 * text.size + text.tracking);
+  const height = lines.length * 1.2 * text.size;
+  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : { width: 0, height: 0 };
+}
+
 /**
  * How far a layer's ink may reach past its box, in box pixels. Used only to tell whether two
  * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
@@ -268,12 +277,20 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     }
 
     const box = resolveBox(tl, layer, frame);
+    /**
+     * From the box as it is at the frame to the world at time t. The engine has one picture of the layer, the
+     * frame's, so where the size is another at t the picture is stretched to it, about the anchor.
+     */
     const withAnchor = (t: number): Mat4 => {
       const b = t === frame ? box : resolveBox(tl, layer, t, frame);
-      const w = world(layer, t);
       const dx = -layer.anchorX * b.width;
       const dy = -layer.anchorY * b.height;
-      return dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
+      const w = world(layer, t);
+      let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
+      const sx = box.width > 0 && b.width !== box.width ? b.width / box.width : 1;
+      const sy = box.height > 0 && b.height !== box.height ? b.height / box.height : 1;
+      if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
+      return m;
     };
     const model = withAnchor(frame);
     const depth = transformPoint(multiply(view, world(layer, frame)), [0, 0, 0])[2];
@@ -305,9 +322,14 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     });
   });
 
-  const items: OrderItem[] = placed.map(({ draw, order, reach }) => ({
-    model: draw.model, width: draw.width, height: draw.height, ax: draw.ax, ay: draw.ay, reach, depth: draw.depth, order,
-  }));
+  const items: OrderItem[] = placed.map(({ draw, order, reach }) => {
+    const { ax, ay, depth } = draw;
+    if (!draw.text) return { model: draw.model, width: draw.width, height: draw.height, ax, ay, reach, depth, order };
+    // A text's model stands at its position, and its box is not known here. Taken for a point, a text that runs through
+    // a tilted layer would be wholly behind it, or wholly in front: it is given the box it has, near enough.
+    const { width, height } = textExtent(draw.text);
+    return { model: multiply(draw.model, translation(-ax * width, -ay * height, 0)), width, height, ax, ay, reach, depth, order };
+  });
   const ordered = drawOrder(items, view).map((i) => placed[i]!.draw);
 
   const f = tl.finish;
