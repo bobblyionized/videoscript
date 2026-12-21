@@ -1,0 +1,492 @@
+#!/usr/bin/env node
+/**
+ * The `vs` command: check, fmt, explain and compile.
+ *
+ * `main` takes the arguments and a function that receives each line of output,
+ * and returns the exit code. It never ends the process and never prints any
+ * other way, so a test (or another program) can call it and see everything it
+ * did. The exit codes:
+ *
+ *   0  the command did what it was asked
+ *   1  the `.vs` file needs work: it has errors, or is not in canonical form
+ *   2  the command could not be run: a wrong command line, a file that cannot
+ *      be read or written, a toolchain that is not there
+ *
+ * Diagnostics are printed one to a line as `CODE file:line:col message`, where
+ * `file` is the entry's own name without its folders.
+ */
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import {
+  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
+  type Diagnostic, type ProjectState, type Timeline,
+} from "@videoscript/lang";
+import { Session, fileProblem, unreadable } from "./session.js";
+import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
+
+type Out = (line: string) => void;
+
+const USAGE: readonly string[] = [
+  "usage: vs COMMAND [options]",
+  "",
+  "  vs check FILE [--fix] [--json]     list the problems of a file, one to a line; --fix applies the fixes they carry",
+  "  vs fmt FILE [--write] [--check]    print the canonical form; --write rewrites the file, --check only says if it would",
+  "  vs explain CODE                    what a diagnostic code means",
+  "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
+  "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
+  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "",
+  "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
+  "  -h, --help    this text",
+  "",
+  "exit codes: 0 done, 1 the file needs work, 2 the command could not be run",
+];
+
+/** The options of every command; which command takes which is in `COMMANDS`. */
+const OPTIONS = {
+  fix: { type: "boolean" },
+  json: { type: "boolean" },
+  write: { type: "boolean" },
+  check: { type: "boolean" },
+  out: { type: "string", short: "o" },
+  data: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+type OptionName = keyof typeof OPTIONS;
+type Flags = { [K in OptionName]?: (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
+
+interface Command {
+  /** The options it takes, beside `--data` and `--help`. */
+  options: readonly OptionName[];
+  /** How many arguments it takes after its name, at least and at most. */
+  args: readonly [number, number];
+  /** Said when the number of arguments is wrong. */
+  takes: string;
+  run(args: string[], flags: Flags, out: Out): Promise<number>;
+}
+
+/** A command line that cannot be acted on. The message is printed above the usage text. */
+class UsageError extends Error {}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+/** The toolchain of the data directory: `--data`, then the two variables, then `./.vsdata`. */
+function toolchain(flags: Flags): Toolchain {
+  return findToolchain(resolveDataDir(flags.data));
+}
+
+/** The text of a `.vs` file. `file` is shown in the error as it was given. */
+async function readEntry(file: string): Promise<string> {
+  try {
+    return await readFile(resolve(file), "utf8");
+  } catch (error) {
+    throw unreadable(file, error);
+  }
+}
+
+/** Writes a file, making the folders it needs. `shown` is the path as the user knows it. */
+async function writeText(path: string, shown: string, text: string): Promise<void> {
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text, "utf8");
+  } catch (error) {
+    throw new VsError("X003", `cannot write "${shown}": ${fileProblem(error)}`);
+  }
+}
+
+/** Prints a text one line at a time. The text's own line break at the end is not a line of its own. */
+function printText(text: string, out: Out): void {
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const line of lines) out(line);
+}
+
+function printDiagnostics(diagnostics: readonly Diagnostic[], out: Out): void {
+  for (const d of diagnostics) out(formatDiagnostic(d));
+}
+
+const hasErrors = (diagnostics: readonly Diagnostic[]): boolean => diagnostics.some((d) => d.severity === "error");
+
+// ---------------------------------------------------------------------------
+// check
+// ---------------------------------------------------------------------------
+
+/** A fix can uncover another (two fixes that overlap are applied one at a time), so fixing is repeated, but not for ever. */
+const FIX_PASSES = 10;
+
+async function check(args: string[], flags: Flags, out: Out): Promise<number> {
+  const session = await Session.open(args[0]!, toolchain(flags));
+  let state: ProjectState = session.state();
+  if (flags.fix) {
+    let rewritten = false;
+    for (let pass = 0; pass < FIX_PASSES; pass++) {
+      // The session's text is the text these diagnostics were made from, so the fixes land where they point.
+      const text = session.text();
+      const fixed = applyFixes(text, state.diagnostics);
+      if (fixed === text) break;
+      await writeText(session.entry, args[0]!, fixed);
+      rewritten = true;
+      state = await session.refresh();
+    }
+    if (rewritten && !flags.json) out(`fixed ${basename(session.entry)}`);
+  }
+  if (flags.json) out(JSON.stringify(state.diagnostics));
+  else printDiagnostics(state.diagnostics, out);
+  return hasErrors(state.diagnostics) ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// fmt
+// ---------------------------------------------------------------------------
+
+/** Formatting needs only the text: nothing is probed, so it works before the toolchain is set up. */
+async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
+  if (flags.check && flags.write) throw new UsageError('"--check" and "--write" cannot be used together');
+  const file = args[0]!;
+  const name = basename(file);
+  const text = await readEntry(file);
+  // A file that cannot be read as a tree cannot be printed from one. It is left as it is.
+  const errors = parse(text, name).diagnostics.filter((d) => d.severity === "error");
+  if (errors.length > 0) {
+    printDiagnostics(errors, out);
+    return 1;
+  }
+  const formatted = format(text, name);
+  if (flags.check) {
+    if (formatted === text) return 0;
+    out(`${name} is not in canonical form: "vs fmt --write" rewrites it`);
+    return 1;
+  }
+  if (flags.write) {
+    if (formatted === text) return 0;
+    await writeText(resolve(file), file, formatted);
+    out(`formatted ${name}`);
+    return 0;
+  }
+  printText(formatted, out);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// explain
+// ---------------------------------------------------------------------------
+
+/** The codes this package reports itself. The language package explains its own. */
+const TOOL_CODES: ReadonlyMap<string, string> = new Map([
+  [
+    "X001",
+    "X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.",
+  ],
+  [
+    "X002",
+    "X002 file cannot be read. The .vs file named on the command line does not exist, is a folder, or cannot be opened. A path that is not written in full is taken from the working directory. Check the spelling of the path and where the command is run from.",
+  ],
+  [
+    "X003",
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, or the output of "vs compile -o", cannot be written: the file is read-only or in use, the folder cannot be created, or a file is where a folder would have to be. Free the file or choose another path.',
+  ],
+]);
+
+/** A number as the language writes one. */
+const NUMBER = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
+const NAME = "[A-Za-z_][A-Za-z0-9_]*";
+/**
+ * A time, as the language writes one at the top level: a musical position, a
+ * number with a unit, or a name (a mark, `end`, or `SCENE.start` and
+ * `SCENE.end`), then perhaps a duration added or taken away.
+ * Groups: 1 bar, 2 beat, 3 sixteenth; 4 number, 5 unit; 6 name, 7 edge; 8 sign, 9 number, 10 unit.
+ */
+const TIME = new RegExp(`^(?:(\\d+):(\\d+)(?:\\.(\\d+))?|([+-]?${NUMBER})([A-Za-z%]*)|(${NAME})(?:\\.(${NAME}))?)(?:([+-])(${NUMBER})([A-Za-z%]*))?$`);
+
+const BEATS_PER_BAR = 4;
+const SIXTEENTHS_PER_BEAT = 4;
+
+/** A problem with a time, in words. */
+class TimeProblem extends Error {}
+
+/** Removes the noise binary arithmetic leaves behind, as the compiler does: `0.1s` at 30 fps is frame 3, not 3.0000000000000004. */
+function tidy(n: number): number {
+  const scaled = n * 1e6;
+  return Number.isFinite(scaled) ? Math.round(scaled) / 1e6 : n;
+}
+
+/**
+ * The frame on screen at a time given on the command line. The time means what
+ * it would mean at the top level of the script: a bare time counts from the
+ * start of the piece, a length in beats does not count the tempo's offset and
+ * a musical position does. The `@` in front may be left out.
+ *
+ * @throws TimeProblem when the text is not a time, or names what the timeline does not have.
+ */
+function frameAt(tl: Timeline, written: string): number {
+  const text = written.replace(/\s+/g, "").replace(/^@/, "");
+  const shown = `"${written}"`;
+  const m = TIME.exec(text);
+  if (m === null) throw new TimeProblem(`${shown} is not a time: write @1.5s, @45f, @2b, @17:3, a mark, @SCENE.start or @SCENE.end, with +DUR or -DUR after it if need be`);
+
+  /** A length of time in frames. `lead` is what stands before the number: the "@", or the sign of an amount added or taken away. */
+  const length = (digits: string, unit: string, lead: string): number => {
+    const part = `"${lead}${digits}${unit}"`;
+    const value = Number(digits);
+    switch (unit) {
+      case "s":
+        return value * tl.fps;
+      case "ms":
+        return (value * tl.fps) / 1000;
+      case "f":
+        return value;
+      case "b":
+      case "bar":
+        if (tl.tempo === null) throw new TimeProblem(`${shown} is in beats, and the file has no tempo line`);
+        return ((unit === "bar" ? value * BEATS_PER_BAR : value) * 60 * tl.fps) / tl.tempo.bpm;
+      case "":
+        if (value === 0) return 0;
+        throw new TimeProblem(`${part} needs a unit: write ${lead}${digits}f for frames or ${lead}${digits}s for seconds`);
+      case "%":
+      case "px":
+      case "deg":
+      case "db":
+        throw new TimeProblem(`${part} is not a time: a time is written in s, ms, f, b or bar`);
+      default:
+        throw new TimeProblem(`unknown unit "${unit}" (the units of time are s ms f b bar)`);
+    }
+  };
+
+  let at: number;
+  if (m[1] !== undefined) {
+    const bar = Number(m[1]);
+    const beat = Number(m[2]);
+    const sixteenth = m[3] === undefined ? 1 : Number(m[3]);
+    if (!(bar >= 1) || !(beat >= 1 && beat <= BEATS_PER_BAR) || !(sixteenth >= 1 && sixteenth <= SIXTEENTHS_PER_BEAT)) {
+      throw new TimeProblem(`${shown} is not a position: bars, beats and sixteenths count from 1, with four beats to a bar and four sixteenths to a beat`);
+    }
+    if (tl.tempo === null) throw new TimeProblem(`${shown} is a musical position, and the file has no tempo line`);
+    const beats = (bar - 1) * BEATS_PER_BAR + (beat - 1) + (sixteenth - 1) / SIXTEENTHS_PER_BEAT;
+    at = tl.tempo.offset * tl.fps + (beats * 60 * tl.fps) / tl.tempo.bpm;
+  } else if (m[4] !== undefined) {
+    at = length(m[4], m[5] ?? "", "@");
+  } else {
+    const name = m[6]!;
+    const edge = m[7];
+    const scenes = tl.scenes.map((s) => s.name);
+    const scene = tl.scenes.find((s) => s.name === name);
+    if (edge !== undefined) {
+      if (edge !== "start" && edge !== "end") throw new TimeProblem(`"${name}.${edge}" is not a time: an edge of a scene is written SCENE.start or SCENE.end`);
+      if (scene === undefined) {
+        if (name === "scene") throw new TimeProblem(`"scene" means the enclosing scene, and a time on the command line is in none: name the scene, as in @${scenes[0] ?? "NAME"}.${edge}`);
+        const near = nearest(name, scenes);
+        const known = scenes.length === 0 ? "the file has no scenes" : `the scenes are ${scenes.join(", ")}`;
+        throw new TimeProblem(`unknown scene "${name}"${near === undefined ? "" : ` → did you mean "${near}.${edge}"?`}: ${known}`);
+      }
+      at = edge === "start" ? scene.start : scene.end;
+    } else if (name === "end") at = tl.duration;
+    else if (Object.hasOwn(tl.marks, name)) at = tl.marks[name]!;
+    else if (scene !== undefined) throw new TimeProblem(`"${name}" is a scene: write @${name}.start or @${name}.end`);
+    else {
+      const marks = Object.keys(tl.marks);
+      const near = nearest(name, marks);
+      const known = marks.length === 0 ? "the file has no marks" : `the marks are ${marks.join(", ")}`;
+      throw new TimeProblem(`unknown mark "${name}"${near === undefined ? "" : ` → did you mean "${near}"?`}: ${known}`);
+    }
+  }
+  if (m[8] !== undefined) {
+    const moved = length(m[9]!, m[10] ?? "", m[8]);
+    at += m[8] === "-" ? -moved : moved;
+  }
+  // A time between two frames is in the earlier one: that is the frame on screen.
+  return Math.floor(tidy(at));
+}
+
+async function explain(args: string[], flags: Flags, out: Out): Promise<number> {
+  if (args.length === 1) {
+    const asked = args[0]!;
+    const paragraph = explainCode(asked) ?? TOOL_CODES.get(asked.trim().toUpperCase());
+    if (paragraph !== undefined) {
+      out(paragraph);
+      return 0;
+    }
+    // PowerShell drops an unquoted @1s before the program sees it, so this is what a time lost on the way looks like.
+    if (/\.vs$/i.test(asked) || /[\\/]/.test(asked) || existsSync(asked)) {
+      throw new UsageError('a file is explained at a time: vs explain FILE @TIME, as in @1s, @45f or @hit (PowerShell drops an unquoted @1s: write 1s or "@1s")');
+    }
+    out(`unknown code "${asked}": the codes are ${[...ALL_CODES, ...TOOL_CODES.keys()].join(", ")}`);
+    return 2;
+  }
+
+  const session = await Session.open(args[0]!, toolchain(flags));
+  const { timeline, diagnostics } = session.state();
+  if (timeline === null) {
+    printDiagnostics(diagnostics, out);
+    return 1;
+  }
+  let frame: number;
+  try {
+    frame = frameAt(timeline, args[1]!);
+  } catch (error) {
+    if (!(error instanceof TimeProblem)) throw error;
+    out(error.message);
+    return 2;
+  }
+  printText(explainAt(timeline, frame), out);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// compile
+// ---------------------------------------------------------------------------
+
+/**
+ * A value as JSON that is the same text for the same value, whatever order it
+ * was built in: object keys sorted, two spaces of indentation, a list of plain
+ * values on one line. Numbers are written exactly, so the text reads back as
+ * the value it came from.
+ */
+function stableJson(value: unknown, indent = ""): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  const inner = `${indent}  `;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    if (value.every((v) => v === null || typeof v !== "object")) return `[${value.map((v) => stableJson(v)).join(", ")}]`;
+    return `[\n${value.map((v) => inner + stableJson(v, inner)).join(",\n")}\n${indent}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+  if (keys.length === 0) return "{}";
+  return `{\n${keys.map((key) => `${inner}${JSON.stringify(key)}: ${stableJson(record[key], inner)}`).join(",\n")}\n${indent}}`;
+}
+
+async function compileFile(args: string[], flags: Flags, out: Out): Promise<number> {
+  const session = await Session.open(args[0]!, toolchain(flags));
+  const { timeline, diagnostics } = session.state();
+  if (timeline === null) {
+    printDiagnostics(diagnostics, out);
+    return 1;
+  }
+  const json = stableJson(timeline);
+  // To standard output goes the timeline and nothing else, so that it can be piped; "vs check" lists the warnings.
+  if (flags.out === undefined) {
+    printText(json, out);
+    return 0;
+  }
+  printDiagnostics(diagnostics, out);
+  await writeText(resolve(flags.out), flags.out, `${json}\n`);
+  out(`wrote ${flags.out} (${timeline.duration} frames)`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------
+
+const COMMANDS: Readonly<Record<string, Command>> = {
+  check: { options: ["fix", "json"], args: [1, 1], takes: "one file", run: check },
+  fmt: { options: ["write", "check"], args: [1, 1], takes: "one file", run: fmt },
+  explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
+  compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
+};
+
+/** What the user typed, sorted into arguments and options. An option is kept as it was typed, for messages. */
+function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<OptionName, string> } {
+  const { tokens } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
+  const args: string[] = [];
+  const flags: Flags = {};
+  const typed = new Map<OptionName, string>();
+  for (const token of tokens) {
+    if (token.kind === "positional") args.push(token.value);
+    if (token.kind !== "option") continue;
+    if (!Object.hasOwn(OPTIONS, token.name)) throw new UsageError(`unknown option "${token.rawName}"`);
+    const name = token.name as OptionName;
+    typed.set(name, token.rawName);
+    if (name === "out" || name === "data") {
+      // "--data --fix" is a value that was left out, not a directory called "--fix"; "--data=-x" says otherwise.
+      if (typeof token.value !== "string" || (!token.inlineValue && token.value.startsWith("-"))) throw new UsageError(`"${token.rawName}" needs a value`);
+      flags[name] = token.value;
+    } else {
+      if (token.value !== undefined) throw new UsageError(`"${token.rawName}" takes no value`);
+      flags[name] = true;
+    }
+  }
+  return { args, flags, typed };
+}
+
+async function dispatch(argv: string[], out: Out): Promise<number> {
+  const { args, flags, typed } = readArgs(argv);
+  const name = args[0];
+  if (flags.help || name === "help") {
+    for (const line of USAGE) out(line);
+    return 0;
+  }
+  if (name === undefined) throw new UsageError("");
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (command === undefined) throw new UsageError(`unknown command "${name}"`);
+  for (const [option, raw] of typed) {
+    if (option !== "data" && !command.options.includes(option)) throw new UsageError(`"${raw}" is not an option of "vs ${name}"`);
+  }
+  const rest = args.slice(1);
+  if (rest.length < command.args[0] || rest.length > command.args[1]) throw new UsageError(`"vs ${name}" takes ${command.takes}`);
+  return command.run(rest, flags, out);
+}
+
+/** Prints to standard output. */
+function print(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
+/**
+ * Runs one command. `argv` is what follows the program's name; `out` receives
+ * each line of output and defaults to standard output. Resolves with the exit
+ * code and never rejects: every failure is a line of output and a code.
+ */
+export async function main(argv: string[], out: Out = print): Promise<number> {
+  try {
+    return await dispatch(argv, out);
+  } catch (error) {
+    if (error instanceof UsageError) {
+      if (error.message !== "") out(error.message);
+      for (const line of USAGE) out(line);
+      return 2;
+    }
+    // A failure the user can act on says so itself, code first. Anything else is a fault in this program.
+    out(error instanceof VsError ? error.message : `vs: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+}
+
+/**
+ * True when this file is the program being run, not a module someone imported.
+ *
+ * The file that was run has to be this one, and has to be called `cli` (as it
+ * is in this package) or `vs` (as it is when bundled into one file). The name
+ * matters for the second case: bundled into some other program, this module
+ * and that program are the same file, and the program must not find itself
+ * running `vs` with its own arguments.
+ */
+function isProgram(): boolean {
+  const script = process.argv[1];
+  if (script === undefined) return false;
+  try {
+    const run = realpathSync.native(script);
+    const self = realpathSync.native(fileURLToPath(import.meta.url));
+    if (!/^(cli|vs)(\.[cm]?[jt]s)?$/.test(basename(self))) return false;
+    return process.platform === "win32" ? run.toLowerCase() === self.toLowerCase() : run === self;
+  } catch {
+    return false;
+  }
+}
+
+if (isProgram()) {
+  // A reader that has seen enough ("vs compile f | head") closes the pipe. That is not a failure to report.
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+  // The exit code is set, not forced, so that output still on its way to a pipe is not cut off.
+  void main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
+}

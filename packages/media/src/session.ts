@@ -1,0 +1,312 @@
+/**
+ * One open project: a `.vs` file on disk, what it compiles to, and the media
+ * files it names.
+ *
+ * The session is where the pure language package meets the disk. It reads the
+ * entry file, asks ffprobe what each named file is, gives each a content id,
+ * and hands all of that to the incremental `Project`. Whoever holds a session
+ * (a command, the localhost server) calls `refresh` whenever the file may have
+ * changed and gets the project's new state back.
+ *
+ * Three things are kept between refreshes, so that a save costs a read of the
+ * script and one `stat` for each file it names:
+ *   - what ffprobe said about each file, for as long as the file's size and
+ *     modification time stand;
+ *   - the content hashes, in `.videoscript/cache/hashes.json` beside the entry;
+ *   - where on this machine each source id lives.
+ *
+ * The last one never leaves the session. A timeline is shown, saved and sent
+ * to a browser, so the `path` of a source in it is the path from the entry's
+ * folder, as the script would write it, and never a path on this machine.
+ * `sourcePath` is the only way from an id back to a file.
+ */
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { BUNDLED_FONTS, Project, collectRefs, parse, type ExportSettings, type ProjectState, type SourceMeta } from "@videoscript/lang";
+import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
+import { HashCache, sourceId } from "./hashes.js";
+import { probe } from "./probe.js";
+import { VsError, type Toolchain } from "./toolchain.js";
+
+/**
+ * The export settings of a session that is given none. `engine` is the version
+ * of the renderer, which this package does not know: whoever is going to
+ * export passes the real one, so that segments drawn by an older engine are
+ * not taken for current.
+ */
+export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
+
+/** A font named by the path of its file ends in one of these. */
+const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
+
+/** What a remembered probe is trusted on. */
+interface Stamp {
+  size: number;
+  mtimeMs: number;
+}
+
+/** What ffprobe said about a file when it had this size and modification time; `null` for a file that is not media. */
+interface Probed extends Stamp {
+  meta: SourceMeta | null;
+}
+
+/** The entry file could not be read. Kept apart from every other failure: it is the one a refresh survives. */
+class EntryUnreadable extends Error {
+  constructor(readonly reason: unknown) {
+    super("the entry file cannot be read");
+  }
+}
+
+/** Why a file could not be read or written, in a few words. */
+export function fileProblem(error: unknown): string {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  switch (code) {
+    case "ENOENT":
+      return "the file does not exist";
+    case "EISDIR":
+      return "it is a folder";
+    case "ENOTDIR":
+    case "EEXIST":
+      return "a file is where a folder has to be";
+    case "EACCES":
+    case "EPERM":
+      return "permission was denied";
+    case "EBUSY":
+      return "the file is in use";
+    case "EROFS":
+      return "the disk is read-only";
+    case "ENOSPC":
+      return "the disk is full";
+    default:
+      return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** The error for an entry file that cannot be read. `entry` is shown exactly as the caller gave it. */
+export function unreadable(entry: string, error: unknown): VsError {
+  return new VsError("X002", `cannot read "${entry}": ${fileProblem(error)}`);
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export class Session {
+  /** Absolute path of the `.vs` file. */
+  readonly entry: string;
+  /** Absolute path of `.videoscript/cache` beside the entry. It is created when there is something to keep in it. */
+  readonly cacheDir: string;
+
+  private readonly folder: string;
+  private readonly tc: Toolchain;
+  private readonly project: Project;
+  private readonly hashes: HashCache;
+  /** Absolute path to what was last learnt about the file there. */
+  private readonly probes = new Map<string, Probed>();
+  /** Source id to the absolute path of a file with that content. */
+  private readonly paths = new Map<string, string>();
+  private current!: ProjectState;
+  private source = "";
+  private unread: string | null = null;
+  /** The refresh that is running or was last asked for, so that two never overlap. */
+  private tail: Promise<unknown> = Promise.resolve();
+
+  private constructor(entry: string, tc: Toolchain, settings: ExportSettings) {
+    this.entry = entry;
+    this.folder = dirname(entry);
+    this.cacheDir = join(this.folder, ".videoscript", "cache");
+    this.tc = tc;
+    this.project = new Project(settings, sha256);
+    this.hashes = new HashCache(this.cacheDir);
+  }
+
+  /**
+   * Opens a project and compiles it once. A file full of errors opens like
+   * any other: its state has diagnostics and no timeline.
+   *
+   * `settings` fill in for `DEFAULT_EXPORT_SETTINGS` and are fixed for the
+   * session's life; they are part of every segment's hash.
+   *
+   * @throws VsError `X002` when the entry cannot be read, and `X001` when a
+   *   file it names has to be probed and ffprobe cannot be started.
+   */
+  static async open(entry: string, tc: Toolchain, settings: Partial<ExportSettings> = {}): Promise<Session> {
+    const full: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS };
+    if (settings.codec !== undefined) full.codec = settings.codec;
+    if (settings.bitrate !== undefined) full.bitrate = settings.bitrate;
+    if (settings.engine !== undefined) full.engine = settings.engine;
+    const session = new Session(resolve(entry), tc, full);
+    try {
+      await session.load();
+    } catch (error) {
+      throw error instanceof EntryUnreadable ? unreadable(entry, error.reason) : error;
+    }
+    return session;
+  }
+
+  /**
+   * Reads the entry again, probes and hashes what is new or has changed on
+   * disk, and returns the project's new state.
+   *
+   * A save that does not compile is a state like any other: it carries the
+   * new diagnostics and the last timeline that did compile. An entry that
+   * cannot be read at all (it is being replaced, it is locked by the program
+   * saving it, it has been deleted) changes nothing: the state before stands,
+   * with nothing dirty, and the next refresh tries again.
+   *
+   * Refreshes asked for while one is running wait their turn, so the states
+   * come back in the order the calls were made.
+   *
+   * Rejects, leaving the state as it was, only when the machinery fails:
+   * `X001` when ffprobe cannot be started.
+   */
+  refresh(): Promise<ProjectState> {
+    const run = this.tail.then(() => this.reload());
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The state after the last refresh. `dirty` and `dirtyRanges` describe that refresh only. */
+  state(): ProjectState {
+    return this.current;
+  }
+
+  /** The entry's text as it was last read: the text the state's diagnostics are about. */
+  text(): string {
+    return this.source;
+  }
+
+  /**
+   * Why the last refresh could not read the entry, in a few words; `null` when
+   * it did read it. While this is set, the state is older than the disk.
+   */
+  problem(): string | null {
+    return this.unread;
+  }
+
+  /**
+   * Where the file behind a source id is, as an absolute path; `null` for
+   * anything that is not the id of a real file in the current timeline. A
+   * placeholder (`missing:NAME`) has no file.
+   */
+  sourcePath(id: string): string | null {
+    const timeline = this.current.timeline;
+    if (timeline === null || !Object.hasOwn(timeline.sources, id)) return null;
+    const path = this.paths.get(id);
+    // The timeline may be older than the disk (a broken save keeps the last good one). A file that has since been
+    // replaced no longer holds the bytes this id stands for, and an id must never answer with other bytes.
+    return path !== undefined && this.probes.get(path)?.meta?.id === id ? path : null;
+  }
+
+  private async reload(): Promise<ProjectState> {
+    try {
+      return await this.load();
+    } catch (error) {
+      if (!(error instanceof EntryUnreadable)) throw error;
+      this.unread = fileProblem(error.reason);
+      // What was dirty has been reported once, by the refresh that found it.
+      this.current = { ...this.current, dirty: [], dirtyRanges: [] };
+      return this.current;
+    }
+  }
+
+  private async load(): Promise<ProjectState> {
+    const io: LoaderIO = {
+      fonts: [...BUNDLED_FONTS],
+      readFile: async (path) => {
+        let text: string;
+        try {
+          text = await readFile(path, "utf8");
+        } catch (error) {
+          throw new EntryUnreadable(error);
+        }
+        // The loader takes the fonts after it has read the entry, so they can be decided from its text.
+        io.fonts = [...BUNDLED_FONTS, ...(await this.fontFiles(text))];
+        return text;
+      },
+      probe: (path) => this.probeSource(path),
+    };
+    const input = await loadProject(this.entry, io);
+    const next = this.project.update(input);
+    this.source = input.text;
+    this.unread = null;
+    this.current = next;
+    return next;
+  }
+
+  /** A path the script names, as an absolute path: the loader's rule, so both look in the same place. */
+  private locate(written: string): string {
+    return isAbsolute(written) ? normalize(written) : join(this.folder, written);
+  }
+
+  /**
+   * The fonts the script names by the path of a font file that is there. They
+   * are usable under the name the script gives them, beside the bundled
+   * families; a font file that is missing is an unknown font.
+   */
+  private async fontFiles(text: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const name of collectRefs(parse(text, basename(this.entry)).ast).fonts) {
+      if (FONT_FILE.test(name) && (await isFile(this.locate(name)))) found.push(name);
+    }
+    return found;
+  }
+
+  /**
+   * How a file is named in a timeline: its path from the entry's folder, with
+   * forward slashes, whatever way the script spelt it. A file that cannot be
+   * reached that way (it is on another drive) goes by its name alone.
+   */
+  private shownPath(absolute: string): string {
+    const fromFolder = relative(this.folder, absolute);
+    if (fromFolder === "" || isAbsolute(fromFolder)) return basename(absolute);
+    return fromFolder.split(sep).join("/");
+  }
+
+  /**
+   * The loader's probe: what a file is and the id of its content, or `null`
+   * when it is missing or is not an image or audio. ffprobe and the hash are
+   * asked only when the file is new here or its size or modification time
+   * has changed.
+   */
+  private async probeSource(path: string): Promise<SourceMeta | null> {
+    const absolute = resolve(path);
+    let stamp: Stamp;
+    try {
+      const info = await stat(absolute);
+      if (!info.isFile()) throw new Error("not a file");
+      stamp = { size: info.size, mtimeMs: info.mtimeMs };
+    } catch {
+      this.probes.delete(absolute);
+      return null;
+    }
+    const known = this.probes.get(absolute);
+    if (known !== undefined && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs) return this.remember(absolute, known.meta);
+
+    const found = await probe(this.tc, absolute);
+    let meta: SourceMeta | null = null;
+    if (found !== null) {
+      let hash: string;
+      try {
+        hash = await this.hashes.hashFile(absolute);
+      } catch {
+        // There a moment ago, gone now: the same as missing, and what was known about it no longer holds.
+        this.probes.delete(absolute);
+        return null;
+      }
+      meta = { id: sourceId(hash), path: this.shownPath(absolute), kind: found.kind, duration: found.duration, width: found.width, height: found.height };
+    }
+    // Under the stamp from before the probe: a file that changed meanwhile is asked about again next time.
+    this.probes.set(absolute, { ...stamp, meta });
+    return this.remember(absolute, meta);
+  }
+
+  private remember(absolute: string, meta: SourceMeta | null): SourceMeta | null {
+    if (meta !== null) this.paths.set(meta.id, absolute);
+    return meta;
+  }
+}
