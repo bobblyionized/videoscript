@@ -101,6 +101,20 @@ export function positionFrames(pos: { bar: number; beat: number; sixteenth?: num
 export type NumberKind = "percent" | "length" | "lengthX" | "lengthY" | "angle" | "number" | "gain";
 
 /**
+ * A hundredth of a number, taken in decimal: `33.3` gives exactly the number
+ * `0.333` is read as, where `33.3 / 100` gives `0.33299999999999996`. A percent
+ * and the ratio it stands for must compile to the same number, so that `vs fmt`
+ * can rewrite one as the other without changing the piece.
+ */
+export function hundredth(value: number): number {
+  if (!Number.isFinite(value)) return value / 100;
+  const text = String(value);
+  const exp = /^(.*)e([+-]\d+)$/.exec(text);
+  const shifted = Number(exp ? `${exp[1]}e${Number(exp[2]) - 2}` : `${text}e-2`);
+  return Number.isFinite(shifted) ? shifted : value / 100;
+}
+
+/**
  * The number a value with this unit stands for where a `kind` is expected:
  * a ratio for a percent, output pixels for a length. `undefined` when the unit
  * has no place there.
@@ -108,7 +122,7 @@ export type NumberKind = "percent" | "length" | "lengthX" | "lengthY" | "angle" 
 export function convert(value: number, unit: Unit, kind: NumberKind, frame: { width: number; height: number }): number | undefined {
   switch (kind) {
     case "percent":
-      return unit === "%" ? value / 100 : unit === "" ? value : undefined;
+      return unit === "%" ? hundredth(value) : unit === "" ? value : undefined;
     case "length":
       return unit === "px" || unit === "" ? value : undefined;
     case "lengthX":

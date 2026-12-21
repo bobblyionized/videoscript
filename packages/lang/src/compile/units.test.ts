@@ -60,6 +60,17 @@ describe("musical positions", () => {
 describe("numbers", () => {
   test("a percent property takes a percent or a bare ratio", () => {
     expect(convert(108, "%", "percent", FRAME)).toBe(1.08);
+    // Free of arithmetic noise: 33.3 / 100 is 0.33299999999999996 in binary, and must come out as the ratio that was meant.
+    expect(convert(33.3, "%", "percent", FRAME)).toBe(0.333);
+    expect(convert(0.1, "%", "percent", FRAME)).toBe(0.001);
+    expect(convert(41.1, "%", "percent", FRAME)).toBe(0.411);
+    // ... at any size: a percent is the ratio with its decimal point moved, never a rounded one.
+    expect(convert(0.000001, "%", "percent", FRAME)).toBe(0.00000001);
+    expect(convert(1e-10, "%", "percent", FRAME)).toBe(1e-12);
+    expect(convert(1234567890123456800000, "%", "percent", FRAME)).toBe(12345678901234567890);
+    expect(convert(-250, "%", "percent", FRAME)).toBe(-2.5);
+    expect(convert(0, "%", "percent", FRAME)).toBe(0);
+    for (let k = 1; k <= 3000; k++) expect(convert(k / 10, "%", "percent", FRAME), String(k / 10)).toBe(Number((k / 1000).toFixed(3)));
     expect(convert(105, "%", "percent", FRAME)).toBe(1.05);
     expect(convert(1.05, "", "percent", FRAME)).toBe(1.05);
     expect(convert(40, "px", "percent", FRAME)).toBeUndefined();

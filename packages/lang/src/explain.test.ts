@@ -1,0 +1,432 @@
+import { describe, expect, test } from "vitest";
+import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
+import { PROPERTY_NAMES } from "./compile/properties.js";
+import { ALL_CODES } from "./diagnostics.js";
+import { explainAt, explainCode } from "./explain.js";
+import * as lang from "./index.js";
+import { EASINGS, evalEase } from "./timeline/easing.js";
+import { BUNDLED_FONTS } from "./timeline/fonts.js";
+import type { Layer, Timeline } from "./timeline/ir.js";
+
+const SOURCES: Record<string, SourceMeta | null> = {
+  "a.png": { id: "aaaaaaaaaaaaaaaa", path: "a.png", kind: "image", duration: 0, width: 1920, height: 1080 },
+};
+const input = (text: string): CompileInput => ({ file: "t.vs", text, sources: SOURCES, fonts: [...BUNDLED_FONTS] });
+/** Compiles and insists on a timeline. */
+function timeline(text: string): Timeline {
+  const r = compile(input(text));
+  expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  return r.timeline!;
+}
+
+const SCRIPT = `project "t" 1080x1920 @30
+palette ink #0d0d0e
+mark hit at 15f
+scene one for 2s intent "a square grows":
+  note "keep it centred"
+  bg ink
+  rect 100 100 radius 8:
+    scale 1 -> 2
+    fill red
+  group:  #pair
+    pos 25% 50%
+    opacity 50%
+    text "Hi":
+      pos 0px 40px
+  zoom 100% -> 120% over 30f  #push
+  saturation 80%
+scene two for 1s:
+  ellipse 50 50:  #dot
+    fill none
+    stroke white 4px
+`;
+const tl = timeline(SCRIPT);
+
+// ---------------------------------------------------------------------------
+// The tests of the plan
+// ---------------------------------------------------------------------------
+
+/** The plan's list of diagnostic codes, verbatim. */
+const TITLES: Record<string, string> = {
+  E101: "unexpected character",
+  E102: "bad indentation",
+  E103: "unterminated string",
+  E110: "unexpected token",
+  E111: "unknown statement",
+  E201: "unknown name (image, palette colour, `let`)",
+  E202: "unknown property",
+  E203: "unknown easing",
+  E204: "wrong unit",
+  E205: "unknown mark or scene",
+  E206: "duplicate name or ID",
+  E208: "unknown font",
+  E209: "value out of range",
+  E210: "beats used without `tempo`",
+  E211: "project needs a size and a frame rate",
+  E212: "property does not apply to this element",
+  E301: "scene needs a duration",
+  E302: "element extends past its scene",
+  E303: "zero or negative duration",
+  E304: "time before the start",
+  E305: "overlapping animations of one property",
+  W401: "unused `let`, `image` or palette colour",
+  W404: "no scenes",
+  W405: "file not found (an image draws as a placeholder; music is silent)",
+};
+
+describe("the plan's tests", () => {
+  test("every diagnostic code has an explanation", () => {
+    // The plan checks each explanation against /\w{20,}/, which asks for one unbroken word of twenty letters
+    // and so fails on any plain sentence. What it is after is a real paragraph, and this asks for more of
+    // one: at least twenty words, on one line, with single spaces.
+    for (const code of ALL_CODES) expect(explainCode(code), code).toMatch(/^\S+( \S+){19,}$/);
+  });
+  test("explainAt names the scene and the statement behind each value", () => {
+    expect(explainAt(tl, 15)).toMatch(/scene one/);
+    expect(explainAt(tl, 15)).toMatch(/one\/1 .*rect/);
+  });
+});
+
+describe("the package", () => {
+  test("exports explainCode and explainAt", () => {
+    expect(lang.explainCode).toBe(explainCode);
+    expect(lang.explainAt).toBe(explainAt);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// explainCode
+// ---------------------------------------------------------------------------
+
+describe("explainCode", () => {
+  test("the plan's list and the list of codes are the same list", () => {
+    expect(Object.keys(TITLES)).toEqual(ALL_CODES);
+  });
+
+  test.each(ALL_CODES)("%s: one paragraph that opens with the code and what it stands for", (code) => {
+    const text = explainCode(code)!;
+    const title = TITLES[code]!.replace(/`/g, "").replace(/ \(.*\)$/, "");
+    expect(text.startsWith(`${code} ${title}. `), text).toBe(true);
+    expect(text.endsWith("."), text).toBe(true);
+    expect(text).not.toMatch(/[\r\n\t]/);
+    // Plain text a terminal of any kind can show.
+    expect(text).toMatch(/^[\x20-\x7e]+$/);
+    // It says what to do, not only what is wrong: every paragraph is more than its title.
+    expect(text.split(". ").length, text).toBeGreaterThanOrEqual(3);
+    expect(text.length).toBeGreaterThan(200);
+    expect(text.length).toBeLessThan(1200);
+  });
+
+  test("no two codes share an explanation", () => {
+    expect(new Set(ALL_CODES.map((c) => explainCode(c))).size).toBe(ALL_CODES.length);
+  });
+
+  test("a code that does not exist has none", () => {
+    for (const code of ["E999", "E100", "E207", "W402", "", "E", "203", "E2030", "error", "toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      expect(explainCode(code), code).toBeNull();
+    }
+    for (let n = 100; n < 500; n++) {
+      for (const letter of ["E", "W"]) {
+        const code = `${letter}${n}`;
+        if (!ALL_CODES.includes(code)) expect(explainCode(code), code).toBeNull();
+      }
+    }
+  });
+
+  test("the code may be written in lower case, or with spaces around it", () => {
+    expect(explainCode("e203")).toBe(explainCode("E203"));
+    expect(explainCode("  W404\n")).toBe(explainCode("W404"));
+    expect(explainCode("e203")).not.toBeNull();
+  });
+
+  test("the lists an explanation gives are the language's own", () => {
+    const easings = explainCode("E203")!;
+    for (const name of Object.keys(EASINGS)) expect(easings, name).toContain(name);
+    const fonts = explainCode("E208")!;
+    for (const font of BUNDLED_FONTS) expect(fonts, font).toContain(font);
+    const properties = explainCode("E202")!;
+    for (const name of PROPERTY_NAMES) expect(properties, name).toMatch(new RegExp(`\\b${name}\\b`));
+  });
+
+  test("the same every time", () => {
+    for (const code of ALL_CODES) expect(explainCode(code)).toBe(explainCode(code));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// explainAt
+// ---------------------------------------------------------------------------
+
+/** A number as `explainAt` writes it: three decimals at most. */
+const shown = (n: number): string => String(Math.round(n * 1000) / 1000);
+
+describe("explainAt", () => {
+  test("a frame in the middle of a scene: the scene, the camera, the finish, every layer drawn, the groups, the named statements", () => {
+    const scale = shown(100 * (1 + evalEase(EASINGS.pro!, 0.25)));
+    expect(scale).toMatch(/^1\d\d\.\d+$/);
+    expect(explainAt(tl, 15)).toBe([
+      "frame 15 of 90 (0.5s of 3s), 1080x1920 at 30 fps",
+      "scene one, frames 0 to 59",
+      "  intent: a square grows",
+      "  note: keep it centred",
+      "marks on this frame: hit",
+      "camera: look 540px 960px 0px, zoom 110% (moving until frame 30), orbit 0deg 0deg, roll 0deg",
+      "finish: saturation 80%",
+      "drawn, back to front:",
+      "  one/bg1  bg  t.vs:6",
+      "    fill #0d0d0e",
+      "  one/1  rect 100x100 radius 8  t.vs:7",
+      `    scale ${scale}% (moving until frame 60), fill #ff0000`,
+      '  one/3  text "Hi"  in #pair  t.vs:13',
+      '    pos 0px 40px, opacity 100% (50% with its groups), font "Inter", size 153.6px, weight 700, color #ffffff',
+      "groups:",
+      "  #pair  t.vs:10",
+      "    pos 270px 960px, opacity 50%",
+      "named statements in effect:",
+      "  #push  t.vs:15  frames 0 to 59",
+      "",
+    ].join("\n"));
+  });
+
+  test("the first frame of the next scene: what the last scene set is gone", () => {
+    expect(explainAt(tl, 60)).toBe([
+      "frame 60 of 90 (2s of 3s), 1080x1920 at 30 fps",
+      "scene two, frames 60 to 89",
+      "camera: look 540px 960px 0px, zoom 100%, orbit 0deg 0deg, roll 0deg",
+      "finish: nothing set",
+      "drawn, back to front:",
+      "  #dot  ellipse 50x50  t.vs:18",
+      "    fill none, stroke #ffffff 4px",
+      "",
+    ].join("\n"));
+  });
+
+  test("the first and the last frame of the piece", () => {
+    expect(explainAt(tl, 0)).toMatch(/^frame 0 of 90 \(0s of 3s\)/);
+    expect(explainAt(tl, 0)).toMatch(/scale 100% \(moving until frame 60\)/);
+    expect(explainAt(tl, 89)).toMatch(/^frame 89 of 90 \(2\.967s of 3s\)/);
+    expect(explainAt(tl, 89)).toMatch(/scene two, frames 60 to 89/);
+    // A move that has arrived is no longer moving.
+    expect(explainAt(tl, 30)).toMatch(/zoom 120%, orbit/);
+    expect(explainAt(tl, 59)).toMatch(/scale 19\d\.\d+% \(moving until frame 60\)/);
+  });
+
+  test("past the end, before the start, and not a frame at all: one line that says so", () => {
+    expect(explainAt(tl, 90)).toBe("frame 90 is past the end: the piece runs from frame 0 to frame 89 (3s at 30 fps)\n");
+    expect(explainAt(tl, 1e9)).toBe("frame 1000000000 is past the end: the piece runs from frame 0 to frame 89 (3s at 30 fps)\n");
+    expect(explainAt(tl, -1)).toBe("frame -1 is before the start: the piece runs from frame 0 to frame 89 (3s at 30 fps)\n");
+    expect(explainAt(tl, Number.NaN)).toBe("NaN is not a frame number\n");
+    expect(explainAt(tl, Number.POSITIVE_INFINITY)).toBe("Infinity is not a frame number\n");
+  });
+
+  test("a piece with no scenes has no frames to explain", () => {
+    const empty = timeline('project "t" 1080x1920 @30\nbg black\n');
+    expect(empty.duration).toBe(0);
+    for (const frame of [0, 1, -1, 1e9, Number.NaN]) {
+      expect(explainAt(empty, frame)).toBe("the piece has no frames: it has no scenes\n");
+    }
+    // A timeline built by hand, with scenes that have no length.
+    expect(explainAt({ ...empty, scenes: [{ name: "s", start: 0, end: 0, intent: null, notes: [], origin: [0, 0, 0] }] }, 0)).toBe("the piece has no frames\n");
+  });
+
+  test("a frame between two frames is explained as it is", () => {
+    const text = explainAt(tl, 15.5);
+    expect(text).toMatch(/^frame 15\.5 of 90 \(0\.517s of 3s\)/);
+    expect(text).toMatch(/scene one, frames 0 to 59/);
+    expect(text).toMatch(/marks on this frame: hit/);
+  });
+
+  test("an ID written in the script is shown with its #, a generated one as it is", () => {
+    const text = explainAt(tl, 15);
+    expect(text).toMatch(/^ {2}#pair {2}/m);
+    expect(text).toMatch(/^ {2}one\/1 {2}/m);
+    expect(text).not.toMatch(/#one\//);
+    expect(explainAt(tl, 60)).toMatch(/^ {2}#dot {2}ellipse/m);
+  });
+
+  test("every kind of layer says what it is", () => {
+    const all = timeline(`project "t" 1080x1920 @30
+image pic = "a.png"
+bg linear(#ffffff, #000000, 90deg)
+scene s for 1s:
+  bg radial(red, blue)
+  rect 10 20
+  ellipse 30 40
+  poly 6 120
+  star 5 120 50
+  line -100 0 100 0.5
+  path "M 0 0 L 100 0 L 50 80 Z"
+  path "M 0 0 L 100 0 L 50 80 L 25 40 L 10 10 L 5 5 Z"
+  text "say \\"hi\\""
+  image pic
+  group
+`);
+    const text = explainAt(all, 3);
+    expect(text.split("\n").filter((l) => /^ {2}\S/.test(l))).toEqual([
+      "  top/bg1  bg  t.vs:3",
+      "  s/bg1  bg  t.vs:5",
+      "  s/1  rect 10x20  t.vs:6",
+      "  s/2  ellipse 30x40  t.vs:7",
+      "  s/3  poly 6 120  t.vs:8",
+      "  s/4  star 5 120 50  t.vs:9",
+      "  s/5  line -100 0 100 0.5  t.vs:10",
+      '  s/6  path "M 0 0 L 100 0 L 50 80 Z"  t.vs:11',
+      '  s/7  path "M 0 0 L 100 0 L 50 80 L 25 40 L 10 10..."  t.vs:12',
+      '  s/8  text "say \\"hi\\""  t.vs:13',
+      "  s/9  image a.png 1920x1080  t.vs:14",
+      "  s/10  t.vs:15",
+    ]);
+    expect(text).toMatch(/^ {4}fill linear\(#ffffff, #000000, 90deg\)$/m);
+    expect(text).toMatch(/^ {4}fill radial\(#ff0000, #0000ff\)$/m);
+  });
+
+  test("the values of a layer are those written for it, at this frame, in the units of the language", () => {
+    const moving = timeline(`project "t" 1080x1920 @30
+scene s for 2s:
+  rect 100 50 radius 4:
+    pos 10% 50% 200px -> 90% 50% 0px ease linear
+    scale 100% 50%
+    rotate 0deg -> 90deg ease linear
+    tilt 10deg 20deg
+    opacity 0% -> 100% ease linear over 30f
+    size 100px 50px -> 300px 150px ease linear
+    radius 4px -> 24px ease linear
+    trim 0% 0% -> 0% 100% ease linear
+    fill #40000080 -> #00004040 ease linear
+    stroke white 3px
+    dash 6px 2px
+    shadow #00000080 10px 2px 4px
+    anchor 0% 100%
+    blend add
+    blur off
+  text "x":
+    font "Anton"
+    size 100px
+    weight 400
+    color red
+    align left
+    tracking 5px
+    stroke black 2px
+`);
+    const lines = explainAt(moving, 30).split("\n");
+    const at = (prefix: string): string => lines[lines.findIndex((l) => l.startsWith(prefix)) + 1]!;
+    expect(lines.find((l) => l.startsWith("  s/1 "))).toBe("  s/1  rect 200x100 radius 14  t.vs:3");
+    expect(at("  s/1 ")).toBe([
+      "    pos 540px 960px 100px (moving until frame 60)", "scale 100% 50%", "rotate 45deg (moving until frame 60)", "tilt 10deg 20deg", "opacity 100%",
+      "size 200px 100px (moving until frame 60)", "radius 14px (moving until frame 60)", "trim 0% 50% (moving until frame 60)",
+      "fill #20002060 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
+    ].join(", "));
+    expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, align left, tracking 5px, stroke #000000 2px');
+    // Half way through the fade.
+    expect(explainAt(moving, 15)).toMatch(/opacity 50% \(moving until frame 30\)/);
+  });
+
+  test("an element that has not started, or has ended, is not listed", () => {
+    const timed = timeline('project "t" 1080x1920 @30\nscene s for 2s:\n  rect 1 1 at 10f for 10f  #brief\n  ellipse 2 2  #always\n');
+    expect(explainAt(timed, 9)).not.toMatch(/#brief/);
+    expect(explainAt(timed, 10)).toMatch(/#brief {2}rect 1x1 {2}t\.vs:3/);
+    expect(explainAt(timed, 19)).toMatch(/#brief/);
+    expect(explainAt(timed, 20)).not.toMatch(/#brief/);
+    for (const f of [9, 10, 19, 20]) expect(explainAt(timed, f)).toMatch(/#always {2}ellipse 2x2/);
+  });
+
+  test("a frame on which nothing is drawn says so", () => {
+    const bare = timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  rect 1 1 at 10f\n');
+    expect(explainAt(bare, 0)).toBe([
+      "frame 0 of 30 (0s of 1s), 1080x1920 at 30 fps",
+      "scene s, frames 0 to 29",
+      "camera: look 540px 960px 0px, zoom 100%, orbit 0deg 0deg, roll 0deg",
+      "finish: nothing set",
+      "drawn: nothing",
+      "",
+    ].join("\n"));
+  });
+
+  test("the finish and a flash", () => {
+    const graded = timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  exposure 0.5\n  contrast 110%\n  temperature -0.25\n  vignette 30%\n  grain 10%\n  rgbsplit 3px\n  flash red 10f at 10f  #bang\n');
+    expect(explainAt(graded, 0)).toMatch(/^finish: exposure 0\.5, contrast 110%, temperature -0\.25, vignette 30%, grain 10%, rgbsplit 3px$/m);
+    expect(explainAt(graded, 10)).toMatch(/, rgbsplit 3px, flash 100% #ff0000$/m);
+    expect(explainAt(graded, 10)).toMatch(/^ {2}#bang {2}t\.vs:9 {2}frames 10 to 19$/m);
+    expect(explainAt(graded, 20)).not.toMatch(/flash|#bang/);
+  });
+
+  test("the example of the language reference can be explained at every frame", () => {
+    const example = timeline(`project "halo" 1080x1920 @60
+palette ink #0d0d0e, paper #f4f1ea, signal #ff5b2e
+tempo 120
+image badge = "a.png"
+let lift = -90px
+mark hit at 2.5s
+bg linear(#ffffff, #8fa8ff, 90deg)
+
+scene logo for 2s intent "a ring of dots resolves into the mark":
+  note "dots orbit in, snap to centre, mark pops"
+  ellipse 28 28:  #dot
+    fill ink
+    pos 50% 42%
+    scale 0% -> 100% ease pop over 10f
+  zoom 100% -> 106% ease soft
+
+scene card for 3s intent "the card tilts in and settles":
+  group:  #card
+    pos 50% 50%
+    tilt 0deg 28deg -> 0deg 0deg ease spring.default over 36f
+    rect 760 940 radius 72:
+      fill white
+      shadow #00000033 60px 0px 24px
+    image badge:
+      pos 0px lift
+    text "Halo One" at 12f:
+      font "Inter"
+      size 3.4%
+      color ink
+      pos 0px 300px
+      opacity 0% -> 100% over 10f
+  flash white 2f at hit
+`);
+    for (let f = 0; f < example.duration; f++) {
+      const text = explainAt(example, f);
+      expect(text).toMatch(f < 120 ? /^scene logo, frames 0 to 119$/m : /^scene card, frames 120 to 299$/m);
+      expect(text).toMatch(/^ {2}top\/bg1 {2}bg {2}t\.vs:7$/m);
+      expect(text.includes("  #dot  ellipse 28x28  t.vs:11")).toBe(f < 120);
+      expect(text.includes("  #card  t.vs:18")).toBe(f >= 120);
+      expect(text.includes('  card/4  text "Halo One"  in #card  t.vs:26')).toBe(f >= 132);
+      expect(text.includes("marks on this frame: hit")).toBe(f === 150);
+      expect(text).not.toMatch(/NaN|undefined|null|Infinity/);
+      expect(text.endsWith("\n")).toBe(true);
+    }
+    expect(explainAt(example, 150)).toMatch(/^finish: flash 100% #ffffff$/m);
+    expect(explainAt(example, 126)).toMatch(/tilt 0deg \d+(\.\d+)?deg \(moving until frame 156\)/);
+  });
+
+  test("the same every time, and the timeline is not changed", () => {
+    const copy = JSON.parse(JSON.stringify(tl)) as Timeline;
+    expect(explainAt(tl, 15)).toBe(explainAt(tl, 15));
+    expect(explainAt(copy, 15)).toBe(explainAt(tl, 15));
+    expect(tl).toEqual(copy);
+  });
+
+  test("a timeline made by hand, with pieces missing, is still explained", () => {
+    const layer = (id: string, over: Partial<Layer>): Layer => ({
+      id, kind: "shape", parent: null, scene: null, start: 0, end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, text: null, source: null,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, ...over,
+    });
+    const odd: Timeline = {
+      version: 2, name: "odd", width: 100, height: 100, fps: 30, duration: 10, tempo: null, palette: {}, sources: {},
+      layers: [
+        layer("orphan", { parent: "nobody" }),
+        layer("picture", { kind: "image", shape: null, fill: null, source: "gone" }),
+        layer("broken", { tracks: { posX: { keys: [{ f: 0, v: Number.NaN }] }, opacity: { keys: [] } } }),
+        layer("words", { kind: "text", shape: null, text: null }),
+      ],
+      camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: { odd: Number.NaN }, scenes: [], statements: {},
+    };
+    const text = explainAt(odd, 5);
+    expect(text).toMatch(/^frame 5 of 10/);
+    expect(text).toMatch(/^no scene covers this frame$/m);
+    expect(text).toMatch(/^ {2}#orphan {2}rect 10x10 {2}in #nobody$/m);
+    expect(text).toMatch(/^ {2}#picture {2}image$/m);
+    expect(text).toMatch(/^ {2}#broken {2}rect 10x10$/m);
+    expect(text).toMatch(/^ {2}#words {2}text$/m);
+  });
+});

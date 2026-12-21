@@ -11,8 +11,8 @@ A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner r
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 6, the formatter, fixes and explain: `packages/lang/src/fmt.ts`, `fix.ts`, `explain.ts`.
-- Tasks 12 and 13 (text, fonts, images; motion blur) are next on the engine track.
+- Task 7, the loader and incremental pipeline: `packages/lang/src/pipeline.ts`, `node/load.ts`.
+- Task 12, text, fonts and images: `packages/engine/src/` (`fonts`, `text`, `assets`), `tests/browser/` (`text.spec.ts`, `images.spec.ts`), `tests/golden/`. Task 13 (motion blur) follows it, because both edit the renderer.
 
 ## Where things are
 
@@ -20,7 +20,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 6 (language track; then 7, then 9) and Task 12 (engine track; then 13 and 14)
+- **Next task:** Task 7 (language track; then 9) and Task 12 (engine track; then 13 and 14)
 
 ## Milestones
 
@@ -42,7 +42,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 3 Matrices, camera, frame recipes, canonical JSON, segments (2026-12-20)
 - [x] 4 Lexer and parser (2026-12-20)
 - [x] 5 Compiler (2026-12-21)
-- [ ] 6 Formatter, fixes, explain
+- [x] 6 Formatter, fixes, explain (2026-12-21)
 - [ ] 7 Loader and incremental pipeline
 - [x] 8 Media core (2026-12-20)
 - [ ] 9 CLI: check, fmt, explain, compile
@@ -84,6 +84,8 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Compiler: a flash that starts after frame 0 gets a zero key at frame 0, so the picture is not flashed from the start (the same guard covers any camera or finish track whose first key is late); global backdrops come first in the layer list so a scene's `bg` always draws over them; a syntax error stops compilation, so only the parser's messages come back; `tempo` offset is in seconds; automatic IDs count every element (`SCENE/1`, backdrops `SCENE/bg1`, top level `top/…`) and a scene cannot be named `top`; lets, palette colours and marks share one namespace; a property set twice or a scene overriding a top-level animation is `E305`; a wrong number of values is `E110`; limits (`E209`): 32 nested groups, 1e9 frames, frame sides 1 to 16384, 240 fps, 3 or more sides or points.
 - 2026-12-21: Rasterizer: shapes are drawn from flattened outlines (0.1 texel), because canvas curve primitives were up to 36% off true coverage at their worst pixel; texture scale steps are powers of the square root of two with a floor of 1/64 and a 4096 px cap; strokes use mitre joins (limit 4) and butt caps; one shadow covers fill and stroke; a linear gradient runs corner to corner as in CSS, a radial one fills the inscribed ellipse; trim also trims the fill; evicted textures are freed at the next frame, so an over-budget frame still draws whole.
 - 2026-12-21: **Draw order changed from the plan.** The first real renders showed the content of a tilted or orbited card vanishing behind the card, because the plan sorted layers by distance from the camera. Now layers that lie in one plane keep source order, a layer wholly behind another's plane is drawn first, and only what the planes leave open goes far to near (`packages/lang/src/timeline/order.ts`; the plan's Task 3 text is updated).
+- 2026-12-21: Formatter, fixes, explain: the plan's test asked every explanation to match `/\w{20,}/` (one unbroken 20-letter word), which no plain sentence does; it now asks for at least 20 words on one line. `vs fmt` keeps line endings and a byte order mark, prints header sizes as written, never rewrites a `let` value, also writes bare angles as `deg`, a bare gain as `db` and a scene origin as `px`, and re-parses its own output, returning the original text if the tree changed in anything but layout. `applyFixes` never throws; of two overlapping fixes the first wins. `explainAt` lists the scene, camera, finish, drawn layers back to front with their source lines, and named statements.
+- 2026-12-21: A percent and the ratio it stands for now compile to the same number (`33.3%` is exactly `0.333`): the hundredth is taken in decimal. Before, about a quarter of fractional ratios could not be rewritten as percents by `vs fmt`.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

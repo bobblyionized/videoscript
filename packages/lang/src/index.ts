@@ -23,3 +23,6 @@ export { parse } from "./syntax/parser.js";
 export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta } from "./compile/compile.js";
 export { nearest } from "./compile/names.js";
 export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
+export { format } from "./fmt.js";
+export { applyFixes } from "./fix.js";
+export { explainAt, explainCode } from "./explain.js";
