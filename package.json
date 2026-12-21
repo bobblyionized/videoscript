@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsc -b packages/lang packages/engine packages/media packages/mcp",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "typecheck": "tsc -b --noEmit false",
     "bench": "node bench/run.mjs",
     "media:test": "node scripts/gen-test-media.mjs",

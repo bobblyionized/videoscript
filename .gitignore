@@ -22,3 +22,6 @@ Thumbs.db
 # generated test and benchmark output
 /tests/media/
 /bench/out/
+/test-results/
+/playwright-report/
+/blob-report/

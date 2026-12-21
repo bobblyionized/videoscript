@@ -1,0 +1,432 @@
+import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript/lang";
+import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
+import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
+import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
+import { invert3, layerHomography, quadBounds } from "./math.js";
+import { FINISH_FRAG } from "./shaders/finish.frag.js";
+import { LAYER_FRAG } from "./shaders/layer.frag.js";
+import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
+
+/**
+ * The compositor: draws a `FrameRecipe` with WebGL2.
+ *
+ * The preview, the storyboard and the exporter all draw through this one class
+ * with the same shaders; they differ only in the `Quality` they ask for.
+ *
+ * Raw WebGL calls live here and in `gl/`. What is drawn (the shader sources,
+ * the order of the passes, the blend factors, the finish values) is plain
+ * data, so another backend can draw the same thing.
+ */
+
+/** Part of every export segment's key: change it whenever the same recipe would draw differently. */
+export const ENGINE_VERSION = "0.0.1";
+
+export interface Quality {
+  /** Output pixels per frame pixel: the canvas is the frame size times this. */
+  scale: number;
+  /** Samples across the shutter for motion blur. 1 draws each layer once, where it is at the frame. */
+  blurTaps: number;
+  /** Whether the finish pass adds grain. */
+  grain: boolean;
+  /** "sketch" is the storyboard's look. */
+  look: "normal" | "sketch";
+}
+
+/** Export, and the preview when paused. */
+export const QUALITY_FINAL: Quality = Object.freeze({ scale: 1, blurTaps: 12, grain: true, look: "normal" });
+/** The preview while playing or scrubbing. */
+export const QUALITY_PLAY: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
+/** Storyboard panels. */
+export const QUALITY_BOARD: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
+
+/** A layer's content as a texture with premultiplied alpha, top row at v = 0. */
+export interface LayerTexture {
+  tex: WebGLTexture;
+  /** Texture size in texels. */
+  width: number;
+  height: number;
+  /** Texels per layer pixel. */
+  scale: number;
+  /** The transparent margin, in texels, on every side of the layer's box. */
+  pad: number;
+}
+
+/** Finds the texture for a layer of the recipe being drawn. `null`: the layer is skipped. */
+export type TextureLookup = (layer: DrawLayer) => LayerTexture | null;
+
+/**
+ * The passes of one frame, in order. Layers are composited into the scene
+ * target (RGBA8, premultiplied alpha, cleared to opaque black); the finish
+ * pass then draws the scene target to the canvas.
+ */
+export const PASSES = [
+  { name: "layers", into: "scene", vert: QUAD_VERT, frag: LAYER_FRAG },
+  { name: "finish", into: "canvas", vert: QUAD_VERT, frag: FINISH_FRAG },
+] as const;
+
+type PassName = (typeof PASSES)[number]["name"];
+type BlendFactor = "ONE" | "DST_COLOR" | "ONE_MINUS_SRC_ALPHA" | "ONE_MINUS_SRC_COLOR";
+
+/**
+ * Blend factors for the colour channels, as the names of GL constants:
+ * result = source x first + destination x second. The source is premultiplied
+ * and the destination opaque, so with layer colour s, coverage a and
+ * destination d:
+ *
+ *   normal    s·a + d·(1 - a)
+ *   add       s·a + d
+ *   screen    s·a + d·(1 - s·a)      which is 1 - (1 - d)(1 - s) at full coverage
+ *   multiply  s·a·d + d·(1 - a)      which is s·d at full coverage
+ *
+ * Destination alpha is never written: the frame stays opaque.
+ */
+export const BLEND_FACTORS: Record<BlendMode, readonly [source: BlendFactor, destination: BlendFactor]> = {
+  normal: ["ONE", "ONE_MINUS_SRC_ALPHA"],
+  add: ["ONE", "ONE"],
+  screen: ["ONE", "ONE_MINUS_SRC_COLOR"],
+  multiply: ["DST_COLOR", "ONE_MINUS_SRC_ALPHA"],
+};
+
+/** Exposure beyond this many stops either way changes nothing more: the picture is already white or black. */
+const MAX_STOPS = 16;
+
+const finite = (v: number, fallback: number): number => (Number.isFinite(v) ? v : fallback);
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/**
+ * The size of the canvas for a frame at a quality scale: at least one pixel
+ * each way. A scale that is not a positive number means full size. A result
+ * larger than `max` on either side (the GPU's limit) is shrunk to fit with its
+ * shape kept.
+ */
+export function outputSize(width: number, height: number, scale: number, max = Number.POSITIVE_INFINITY): { width: number; height: number } {
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  let w = Number.isFinite(width) && width > 0 ? width * s : 0;
+  let h = Number.isFinite(height) && height > 0 ? height * s : 0;
+  const over = Math.max(w, h) / max;
+  if (over > 1) {
+    w /= over;
+    h /= over;
+  }
+  return { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) };
+}
+
+/** The finish pass's inputs: a recipe's finish values made safe to hand to a shader. */
+export interface FinishUniforms {
+  /** RGB split in output pixels. */
+  split: number;
+  /** Exposure as a multiplier. */
+  gain: number;
+  temperature: number;
+  contrast: number;
+  saturation: number;
+  vignette: number;
+  /** Flash colour, then its amount. */
+  flash: [number, number, number, number];
+  /** 0 when the quality has no grain. */
+  grain: number;
+  /** An unsigned 32-bit whole number. */
+  seed: number;
+}
+
+/**
+ * Turns a recipe's finish values into shader inputs. Every value is clamped to
+ * the range the shader is written for, and one that is not a number falls back
+ * to its neutral value, so a bad track can spoil a look but never a frame.
+ *
+ * `pxScale` is output pixels per frame pixel: lengths in the recipe are in
+ * frame pixels.
+ */
+export function finishUniforms(finish: FinishDraw, quality: Quality, pxScale: number): FinishUniforms {
+  const scale = Number.isFinite(pxScale) && pxScale > 0 ? pxScale : 1;
+  return {
+    split: finite(finish.rgbsplit, 0) * scale,
+    gain: Math.pow(2, clamp(finite(finish.exposure, 0), -MAX_STOPS, MAX_STOPS)),
+    temperature: clamp(finite(finish.temperature, 0), -1, 1),
+    contrast: Math.max(0, finite(finish.contrast, 1)),
+    saturation: Math.max(0, finite(finish.saturation, 1)),
+    vignette: clamp(finite(finish.vignette, 0), 0, 1),
+    flash: [
+      clamp(finite(finish.flashColor[0], 1), 0, 1),
+      clamp(finite(finish.flashColor[1], 1), 0, 1),
+      clamp(finite(finish.flashColor[2], 1), 0, 1),
+      clamp(finite(finish.flash, 0), 0, 1),
+    ],
+    grain: quality.grain ? clamp(finite(finish.grain, 0), 0, 1) : 0,
+    seed: Math.round(finite(finish.seed, 0)) >>> 0,
+  };
+}
+
+/** A 3x3 row-major matrix as the nine floats WebGL wants, column by column. */
+function columnMajor(m: number[]): Float32Array {
+  return new Float32Array([m[0]!, m[3]!, m[6]!, m[1]!, m[4]!, m[7]!, m[2]!, m[5]!, m[8]!]);
+}
+
+/**
+ * Scales a homogeneous matrix so its largest entry is 1. The map is the same
+ * (the scale is positive, so the sign of the depth term is kept), and the
+ * numbers stay inside what a 32-bit float in the shader can hold.
+ */
+function normalized(m: number[]): number[] {
+  let largest = 0;
+  for (const v of m) largest = Math.max(largest, Math.abs(v));
+  return largest > 0 ? m.map((v) => v / largest) : m;
+}
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** One draw of pass 1. */
+interface PlacedLayer {
+  texture: LayerTexture;
+  opacity: number;
+  blend: BlendMode;
+  /** x0, y0, x1, y1 in output pixels: the part of the output the draw covers. */
+  rect: [number, number, number, number];
+  /** Output pixel to layer pixel, 3x3 row-major. */
+  inverse: number[];
+}
+
+export class Renderer {
+  readonly gl: WebGL2RenderingContext;
+  private readonly canvas: Canvas;
+  private readonly gpu: GpuInfo;
+  private readonly maxSize: number;
+  private readonly programs: Record<PassName, Program>;
+  private readonly corners: { vertexArray: WebGLVertexArrayObject; buffer: WebGLBuffer };
+  /** Where layers are composited before the finish pass. Stored bottom row first, as WebGL draws. */
+  private readonly scene: Target;
+  private disposed = false;
+
+  constructor(canvas: OffscreenCanvas | HTMLCanvasElement) {
+    this.canvas = canvas;
+    const gl = createContext(canvas);
+    this.gl = gl;
+    this.gpu = gpuInfo(gl);
+    const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | null;
+    this.maxSize = Math.max(1, Math.min(
+      (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number | null) ?? 1,
+      (gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number | null) ?? 1,
+      viewport?.[0] ?? 1,
+      viewport?.[1] ?? 1,
+    ));
+
+    const programs = {} as Record<PassName, Program>;
+    for (const pass of PASSES) programs[pass.name] = createProgram(gl, pass.name, pass.vert, pass.frag, QUAD_ATTRIBUTES);
+    this.programs = programs;
+
+    // The unit square, as a strip. Every draw is this square placed by the vertex shader.
+    const vertexArray = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    if (!vertexArray || !buffer) throw new Error("could not create the quad (is the WebGL context lost?)");
+    gl.bindVertexArray(vertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.corners = { vertexArray, buffer };
+
+    const size = outputSize(canvas.width, canvas.height, 1, this.maxSize);
+    this.scene = createTarget(gl, size.width, size.height);
+  }
+
+  /** The GPU doing the drawing. `software` is true for SwiftShader, llvmpipe, WARP, or anything named "Software". */
+  info(): { vendor: string; renderer: string; software: boolean } {
+    return { ...this.gpu };
+  }
+
+  /**
+   * Draws a frame onto the canvas, which is resized to the recipe's size times
+   * `quality.scale`.
+   *
+   * Layers are drawn in the recipe's order (backdrops, then far to near). A
+   * layer is skipped when it has no opacity, when `textures` has nothing for
+   * it, or when its geometry is degenerate: scaled to nothing, edge-on, behind
+   * the camera, off the frame, or not finite. A skipped layer leaves the frame
+   * exactly as it was.
+   */
+  render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
+    this.assertAlive();
+    const gl = this.gl;
+    const size = outputSize(recipe.width, recipe.height, quality.scale, this.maxSize);
+    // Only when it changes: assigning a canvas size throws its contents away.
+    if (this.canvas.width !== size.width) this.canvas.width = size.width;
+    if (this.canvas.height !== size.height) this.canvas.height = size.height;
+    resizeTarget(gl, this.scene, size.width, size.height);
+
+    // Textures are looked up before anything is drawn. A lookup may rasterize
+    // and upload, and is free to leave the context in whatever state it likes:
+    // everything the draws depend on is set after it, here.
+    const placed = this.placeLayers(recipe, textures, quality, size);
+    gl.bindVertexArray(this.corners.vertexArray);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DITHER);
+    gl.colorMask(true, true, true, true);
+    gl.viewport(0, 0, size.width, size.height);
+
+    this.drawLayers(placed, size);
+    this.drawFinish(recipe, quality, size);
+
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindVertexArray(null);
+    gl.useProgram(null);
+  }
+
+  /**
+   * The canvas as RGBA bytes, top row first.
+   *
+   * Call it in the same task as `render`: once the browser has presented the
+   * frame, the canvas's buffer is no longer readable.
+   */
+  readPixels(): Uint8Array {
+    this.assertAlive();
+    const gl = this.gl;
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const stride = width * 4;
+    const pixels = new Uint8Array(stride * height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, 0);
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    // WebGL reads the bottom row first: swap rows end for end.
+    const row = new Uint8Array(stride);
+    for (let top = 0, bottom = height - 1; top < bottom; top++, bottom--) {
+      const a = top * stride;
+      const b = bottom * stride;
+      row.set(pixels.subarray(a, a + stride));
+      pixels.copyWithin(a, b, b + stride);
+      pixels.set(row, b);
+    }
+    return pixels;
+  }
+
+  /**
+   * Frees what the renderer created. The context stays with its canvas, and
+   * textures made by others on the same context are theirs to free.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const gl = this.gl;
+    for (const program of Object.values(this.programs)) deleteProgram(gl, program);
+    gl.deleteVertexArray(this.corners.vertexArray);
+    gl.deleteBuffer(this.corners.buffer);
+    deleteTarget(gl, this.scene);
+  }
+
+  private assertAlive(): void {
+    if (this.disposed) throw new Error("this Renderer has been disposed");
+  }
+
+  /**
+   * Works out what pass 1 will draw: for each layer that shows, its texture,
+   * a rectangle of output pixels that covers it, and the way back from an
+   * output pixel to a layer pixel. Layers that draw nothing are left out, and
+   * a layer whose geometry already rules it out is never looked up.
+   */
+  private placeLayers(recipe: FrameRecipe, textures: TextureLookup, _quality: Quality, size: Size): PlacedLayer[] {
+    const placed: PlacedLayer[] = [];
+    for (const layer of recipe.layers) {
+      const opacity = Math.min(1, layer.opacity);
+      if (!(opacity > 0)) continue;
+      // A backdrop skips the camera: its box is the frame, and the frame is the output.
+      // Motion blur (quality.blurTaps) samples a layer between `open` and `close` here; until
+      // then every layer is drawn once, where it is at the frame.
+      const homography = layer.kind === "backdrop"
+        ? [size.width / recipe.width, 0, 0, 0, size.height / recipe.height, 0, 0, 0, 1]
+        : layerHomography(recipe.camera.viewProj, layer.model, size.width, size.height);
+      if (!homography) continue;
+      const texture = textures(layer);
+      if (!texture) continue;
+      const cover = this.cover(homography, texture, size);
+      if (cover) placed.push({ texture, opacity, blend: layer.blend, rect: cover.rect, inverse: cover.inverse });
+    }
+    return placed;
+  }
+
+  /**
+   * The output rectangle a texture covers under a homography, and the inverse
+   * of that homography; `null` when nothing of it shows.
+   *
+   * The layer's box is taken from the texture, not from the recipe: the
+   * texture is what is drawn, and for text only the rasterizer knows the box.
+   */
+  private cover(homography: number[], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "inverse"> | null {
+    if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
+    const boxWidth = (texture.width - 2 * texture.pad) / texture.scale;
+    const boxHeight = (texture.height - 2 * texture.pad) / texture.scale;
+    const bounds = quadBounds(homography, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);
+    if (!bounds) return null;
+    const inverse = invert3(homography);
+    if (!inverse) return null;
+    return {
+      rect: bounds === "full" ? [0, 0, size.width, size.height] : [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+      inverse,
+    };
+  }
+
+  /** Pass 1: every placed layer, in order, into the scene target. */
+  private drawLayers(placed: PlacedLayer[], size: Size): void {
+    const gl = this.gl;
+    const program = this.programs.layers;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.framebuffer);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.useProgram(program.handle);
+    gl.uniform1i(uniform(program, "uTexture"), 0);
+    gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
+    for (const { texture, opacity, blend, rect, inverse } of placed) {
+      const [source, destination] = BLEND_FACTORS[blend] ?? BLEND_FACTORS.normal;
+      gl.blendFuncSeparate(gl[source], gl[destination], gl.ZERO, gl.ONE);
+      gl.bindTexture(gl.TEXTURE_2D, texture.tex);
+      gl.uniformMatrix3fv(uniform(program, "uInverse"), false, columnMajor(normalized(inverse)));
+      gl.uniform4f(
+        uniform(program, "uTexel"),
+        texture.scale / texture.width, texture.scale / texture.height, texture.pad / texture.width, texture.pad / texture.height,
+      );
+      gl.uniform4f(uniform(program, "uRect"), rect[0], rect[1], rect[2], rect[3]);
+      gl.uniform1f(uniform(program, "uOpacity"), opacity);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.BLEND);
+  }
+
+  /** Pass 2: the scene target through the finish shader onto the canvas. */
+  private drawFinish(recipe: FrameRecipe, quality: Quality, size: Size): void {
+    const gl = this.gl;
+    const program = this.programs.finish;
+    // quality.look "sketch" (the storyboard) replaces this pass; until then both looks finish the same way.
+    const u = finishUniforms(recipe.finish, quality, size.width / recipe.width);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(program.handle);
+    gl.bindTexture(gl.TEXTURE_2D, this.scene.texture);
+    gl.uniform1i(uniform(program, "uScene"), 0);
+    gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
+    gl.uniform4f(uniform(program, "uRect"), 0, 0, size.width, size.height);
+    gl.uniform1f(uniform(program, "uSplit"), u.split);
+    gl.uniform1f(uniform(program, "uGain"), u.gain);
+    gl.uniform1f(uniform(program, "uTemperature"), u.temperature);
+    gl.uniform1f(uniform(program, "uContrast"), u.contrast);
+    gl.uniform1f(uniform(program, "uSaturation"), u.saturation);
+    gl.uniform1f(uniform(program, "uVignette"), u.vignette);
+    gl.uniform4f(uniform(program, "uFlash"), u.flash[0], u.flash[1], u.flash[2], u.flash[3]);
+    gl.uniform1f(uniform(program, "uGrain"), u.grain);
+    gl.uniform1ui(uniform(program, "uSeed"), u.seed);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}

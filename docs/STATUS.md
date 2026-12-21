@@ -40,7 +40,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [ ] 7 Loader and incremental pipeline
 - [x] 8 Media core (2026-12-20)
 - [ ] 9 CLI: check, fmt, explain, compile
-- [ ] 10 Renderer core and browser harness
+- [x] 10 Renderer core and browser harness (2026-12-20)
 - [ ] 11 Rasterizer and raster cache
 - [ ] 12 Text, fonts, images
 - [ ] 13 Motion blur
@@ -74,6 +74,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - 2026-12-20: TypeScript 7 no longer loads `@types/node` by default, so the base config lists it.
 - 2026-12-20: Media core: an animated GIF counts as an image; a video file is not a usable source yet; music with cover art is audio; a JPEG's EXIF quarter-turn swaps its width and height to match what a browser draws; a missing toolchain or an ffprobe that cannot start is error `X001`.
 - 2026-12-20: Parser: it never throws and reports at most one problem per line; `project` format and a scene's `for` are optional in the tree so the compiler reports them (`E211`, `E301`); a trailing `#word` is an ID only after a complete value; string escapes are `\\"`, `\\\\` and `\\n`; a gradient needs two stops and a literal angle.
+- 2026-12-20: Renderer: temperature shifts red and blue by up to 20%; the vignette is a smoothstep from 0.3 to the corners; grain is monochrome; RGB split is horizontal; the Windows software driver (WARP) counts as a software renderer; a layer whose homography is singular or that sits behind the camera is skipped; the harness server runs with hot reload off because another process editing source files mid-test caused one flaky run.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

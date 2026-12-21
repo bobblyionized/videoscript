@@ -1,0 +1,83 @@
+/** A texture the engine can render into. */
+export interface Target {
+  framebuffer: WebGLFramebuffer;
+  texture: WebGLTexture;
+  width: number;
+  height: number;
+}
+
+/** Whatever `texImage2D` accepts as a picture: a canvas, a bitmap, a video frame. */
+export type TextureSource = TexImageSource;
+
+/**
+ * Creates an RGBA8 texture with linear filtering that clamps at its edges.
+ *
+ * `pixels` is tightly packed RGBA, top row first, with premultiplied alpha, or
+ * a picture source of the same size (drawn premultiplied, as a 2D canvas is),
+ * or `null` for storage alone. Row 0 of the data lands at texture coordinate
+ * 0, so the top of a layer is at v = 0.
+ *
+ * Leaves the texture bound to the active unit.
+ */
+export function createTexture(gl: WebGL2RenderingContext, width: number, height: number, pixels: Uint8Array | TextureSource | null): WebGLTexture {
+  const texture = gl.createTexture();
+  if (!texture) throw new Error("could not create a texture (is the WebGL context lost?)");
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  // These are context-wide and another user of the context may have changed them.
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  if (pixels === null || pixels instanceof Uint8Array) {
+    // Bytes are stored as given: they are premultiplied already.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  } else {
+    // A picture source is asked for premultiplied: for a 2D canvas that is its own storage, copied as it is.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return texture;
+}
+
+/** Frees a texture made by `createTexture`. */
+export function deleteTexture(gl: WebGL2RenderingContext, texture: WebGLTexture): void {
+  gl.deleteTexture(texture);
+}
+
+function attach(gl: WebGL2RenderingContext, target: Target): void {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (status !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+    throw new Error(`render target ${target.width}x${target.height} is incomplete (status 0x${status.toString(16)})`);
+  }
+}
+
+/** Creates an RGBA8 render target. Leaves the default framebuffer bound. */
+export function createTarget(gl: WebGL2RenderingContext, width: number, height: number): Target {
+  const framebuffer = gl.createFramebuffer();
+  if (!framebuffer) throw new Error("could not create a framebuffer (is the WebGL context lost?)");
+  const target: Target = { framebuffer, texture: createTexture(gl, width, height, null), width, height };
+  attach(gl, target);
+  return target;
+}
+
+/** Gives a target a new size, discarding its contents. Does nothing when the size is unchanged. */
+export function resizeTarget(gl: WebGL2RenderingContext, target: Target, width: number, height: number): void {
+  if (target.width === width && target.height === height) return;
+  deleteTexture(gl, target.texture);
+  target.texture = createTexture(gl, width, height, null);
+  target.width = width;
+  target.height = height;
+  attach(gl, target);
+}
+
+export function deleteTarget(gl: WebGL2RenderingContext, target: Target): void {
+  gl.deleteFramebuffer(target.framebuffer);
+  deleteTexture(gl, target.texture);
+}
