@@ -6,6 +6,8 @@ This file is the single place that says where the build is. Claude reads it at t
 
 **Running since the owner said "continue" on 2026-12-20** (after a short pause the same day). The owner is away; the instruction is to follow the plan exactly and not stop until told to.
 
+A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner returned on 2026-12-21. Since then a recurring timer in the session (every 30 minutes) restarts the work after any limit reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
+
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
