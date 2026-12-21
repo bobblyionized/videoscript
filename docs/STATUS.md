@@ -4,14 +4,13 @@ This file is the single place that says where the build is. Claude reads it at t
 
 ## Mode
 
-**Paused by the owner on 2026-12-20.** Nothing is running. To resume, the owner says "continue".
+**Running since the owner said "continue" on 2026-12-20** (after a short pause the same day). The owner is away; the instruction is to follow the plan exactly and not stop until told to.
 
-When running, the mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later.
+The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
-**In progress when paused (uncommitted in the working tree):**
-- Task 5, the compiler: partial work in `packages/lang/src/compile/`.
-- Task 11, the rasterizer: partial work in `packages/lang/src/timeline/outline.ts` and its test, and the first tests in `packages/engine/src/` (`raster.test.ts`, `lru.test.ts`).
-- On resume: continue both tasks from these files (the plan's steps apply unchanged), then review and commit each.
+**In progress (uncommitted in the working tree until reviewed):**
+- Task 5, the compiler: `packages/lang/src/compile/`.
+- Task 11, the rasterizer: `packages/lang/src/timeline/outline.ts` and its test, and `packages/engine/src/` (`raster*`, `lru*`).
 
 ## Where things are
 
