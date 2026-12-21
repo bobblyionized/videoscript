@@ -34,7 +34,7 @@ export interface Quality {
   blurTaps: number;
   /** Whether the finish pass adds grain. */
   grain: boolean;
-  /** "sketch" is the storyboard's look. */
+  /** "sketch" is the storyboard's look: pencil lines and four flat greys on paper. Grain has no place in it, whatever `grain` says. */
   look: "normal" | "sketch";
 }
 
@@ -199,6 +199,19 @@ function writeNormalized(out: Float32Array, offset: number, m: number[]): void {
   out[offset + 6] = m[2]! / d;
   out[offset + 7] = m[5]! / d;
   out[offset + 8] = m[8]! / d;
+}
+
+/** A sketch line is a pixel thick for each time this many output pixels go into the width of the frame. */
+const SKETCH_WIDTH = 270;
+
+/**
+ * How thick the sketch's lines are, in output pixels, on a frame that many
+ * pixels wide, and how far its edge filter reaches. Every panel is shown at
+ * the same width, so a frame drawn larger needs thicker lines to look the same
+ * there: a little over a pixel on a panel 320 px wide.
+ */
+export function sketchReach(width: number): number {
+  return Number.isFinite(width) ? Math.max(1, Math.round(width / SKETCH_WIDTH)) : 1;
 }
 
 interface Size {
@@ -474,7 +487,6 @@ export class Renderer {
   private drawFinish(recipe: FrameRecipe, quality: Quality, size: Size): void {
     const gl = this.gl;
     const program = this.programs.finish;
-    // quality.look "sketch" (the storyboard) replaces this pass; until then both looks finish the same way.
     const u = finishUniforms(recipe.finish, quality, size.width / recipe.width);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(program.handle);
@@ -491,6 +503,7 @@ export class Renderer {
     gl.uniform4f(uniform(program, "uFlash"), u.flash[0], u.flash[1], u.flash[2], u.flash[3]);
     gl.uniform1f(uniform(program, "uGrain"), u.grain);
     gl.uniform1ui(uniform(program, "uSeed"), u.seed);
+    gl.uniform1i(uniform(program, "uSketch"), quality.look === "sketch" ? sketchReach(size.width) : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }

@@ -1,4 +1,4 @@
-/** Videoscript media: the Node side. The toolchain, probing, hashing, an open project, the localhost server, export assembly and the `vs` command. */
+/** Videoscript media: the Node side. The toolchain, probing, hashing, an open project, the localhost server, export assembly, the browser that draws for the command line, storyboard sheets and the `vs` command. */
 export const MEDIA_VERSION = "0.0.1";
 
 export { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
@@ -6,5 +6,7 @@ export { probe, type ProbeResult } from "./probe.js";
 export { HashCache, sourceId } from "./hashes.js";
 export { DEFAULT_EXPORT_SETTINGS, Session, type SourceFile } from "./session.js";
 export { ExportStore, MAX_BITRATE, MIN_BITRATE, UnknownExport, exportFileName, segmentFile } from "./export.js";
-export { DEFAULT_PORT, startServer, type ExportMessage, type ServerHandle, type ServerOptions, type StatePayload } from "./server.js";
+export { DEFAULT_PORT, startServer, type ExportMessage, type ServerHandle, type ServerOptions, type SheetSink, type StatePayload } from "./server.js";
+export { BROWSERS, openPage, pageDone, type BrowserName, type OpenOptions, type OpenedPage } from "./browser.js";
+export { boardFile, boardProject, type BoardOptions } from "./board.js";
 export { main, type RunOptions } from "./cli.js";

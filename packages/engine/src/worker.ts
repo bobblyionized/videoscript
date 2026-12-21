@@ -3,7 +3,7 @@ import { AssetPool, MISSING_PREFIX } from "./assets.js";
 import { loadFonts } from "./fonts.js";
 import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
-import { QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
+import { QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
 
 /**
  * The engine's Worker: the module a host starts as a Worker (`Player` does),
@@ -19,10 +19,19 @@ import { QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
  * Seeks are not queued. While a frame is being drawn the newest seek waits and
  * the ones before it are forgotten, so however fast a playhead is dragged, the
  * Worker is never more than one frame behind it.
+ *
+ * A storyboard is drawn on a canvas of its own, with a renderer and textures
+ * of its own, so the canvas the user looks at never shows a panel. It takes
+ * turns with the preview, a panel and then a frame, so neither waits for the
+ * whole of the other.
  */
 
 type Init = Extract<ToWorker, { t: "init" }>;
 type Seek = Extract<ToWorker, { t: "seek" }>;
+type Board = Extract<ToWorker, { t: "board" }>;
+
+/** The budget for the textures of a storyboard. They are kept for the next one: after a small edit most are still right. */
+const BOARD_TEXTURE_BYTES = 128 * 1024 * 1024;
 
 /** The Worker's own scope: its way back to the page, and the messages that come from it. */
 interface Scope {
@@ -34,6 +43,11 @@ interface Scope {
 interface Stage {
   renderer: Renderer;
   cache: RasterCache;
+}
+
+/** The same for the storyboard, whose canvas is the Worker's own. */
+interface BoardStage extends Stage {
+  canvas: OffscreenCanvas;
 }
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -66,17 +80,21 @@ function run(scope: Scope): void {
   let wanted: Seek | null = null;
   let drawing = false;
 
+  /** The storyboard to draw: the newest one asked for. Null once it is done, and when a new timeline has overtaken it. */
+  let board: Board | null = null;
+  /** What storyboards are drawn with. Made for the first one. */
+  let boardStage: BoardStage | null = null;
+  /** Why the Worker cannot draw, once it is known that it cannot. */
+  let startProblem = "";
+
   /** A message to itself: whatever was queued before it was posted is handled before it arrives. */
   const channel = new MessageChannel();
-  let resume: (() => void) | null = null;
-  channel.port1.onmessage = () => {
-    const go = resume;
-    resume = null;
-    go?.();
-  };
+  /** Who waits for such a message, in the order the messages were posted: the preview and a storyboard may both. */
+  const waiting: (() => void)[] = [];
+  channel.port1.onmessage = () => waiting.shift()?.();
   /** Resolves after every message already in the Worker's queue has been handled. */
   const queueHandled = (): Promise<void> => new Promise((resolve) => {
-    resume = resolve;
+    waiting.push(resolve);
     channel.port2.postMessage(null);
   });
 
@@ -107,7 +125,8 @@ function run(scope: Scope): void {
       return stage;
     } catch (err) {
       renderer?.dispose();
-      post({ t: "error", message: describe(err) });
+      startProblem = describe(err);
+      post({ t: "error", message: startProblem });
       return null;
     }
   }
@@ -164,6 +183,8 @@ function run(scope: Scope): void {
   function setTimeline(next: Timeline): void {
     timeline = next;
     revision++;
+    // A storyboard half of the old piece and half of the new is of neither.
+    board = null;
     // An ID names one picture for good, so the images already loaded are kept while the piece uses the same ones.
     // When it does not, or when one of them failed to load, a new pool starts over: what is no longer used is
     // let go of, and what failed is tried again.
@@ -228,6 +249,54 @@ function run(scope: Scope): void {
     }
   }
 
+  /** The storyboard's own canvas and what draws on it. A context the browser has taken back is replaced. */
+  function stageForBoard(): BoardStage {
+    if (boardStage?.renderer.gl.isContextLost()) {
+      boardStage.cache.dispose();
+      boardStage.renderer.dispose();
+      boardStage = null;
+    }
+    if (!boardStage) {
+      const canvas = new OffscreenCanvas(1, 1);
+      const renderer = new Renderer(canvas);
+      boardStage = { canvas, renderer, cache: new RasterCache(renderer.gl, BOARD_TEXTURE_BYTES) };
+    }
+    return boardStage;
+  }
+
+  /** Draws the panels of a storyboard one after another, until they are done or it is no longer the one wanted. */
+  async function drawBoard(message: Board): Promise<void> {
+    const tl = timeline;
+    board = message;
+    try {
+      if (!started || !(await started)) throw new Error(startProblem || "the engine's Worker was not started");
+      if (!tl) throw new Error("there is no timeline to draw a storyboard of");
+      for (const [index, panel] of message.panels.entries()) {
+        // A turn for whatever has come in meanwhile: a seek is drawn between two panels.
+        await queueHandled();
+        if (board !== message) return;
+        const recipe = frameRecipe(tl, clampFrame(panel.frame, tl.duration));
+        const from = images();
+        await from.prepare(recipe);
+        if (board !== message) return;
+
+        const { canvas, renderer, cache } = stageForBoard();
+        renderer.render(recipe, cache.lookupFor(recipe, QUALITY_BOARD, (id) => from.image(id)), QUALITY_BOARD);
+        settle(renderer.gl);
+        if (renderer.gl.isContextLost()) throw new Error("the WebGL context of the storyboard was lost (the GPU was reset, or the browser took the context back): ask for it again");
+        noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
+        // The picture leaves the canvas whole; nothing is copied.
+        const bitmap = canvas.transferToImageBitmap();
+        post({ t: "boardPanel", job: message.job, index, bitmap }, [bitmap]);
+      }
+    } catch (err) {
+      // One that has been overtaken has nobody left to tell.
+      if (board === message) post({ t: "boardFailed", job: message.job, message: describe(err) });
+    } finally {
+      if (board === message) board = null;
+    }
+  }
+
   scope.addEventListener("message", (event) => {
     const message = event.data;
     try {
@@ -243,6 +312,9 @@ function run(scope: Scope): void {
         case "seek":
           wanted = message;
           void pump();
+          break;
+        case "board":
+          void drawBoard(message);
           break;
         case "export":
           throw new Error("export is not built yet: this engine's Worker only draws the preview");

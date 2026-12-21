@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `vs` command: check, fmt, explain, compile and serve.
+ * The `vs` command: check, fmt, explain, compile, board and serve.
  *
  * `main` takes the arguments and a function that receives each line of output,
  * and returns the exit code. It never ends the process and never prints any
@@ -10,7 +10,7 @@
  *   0  the command did what it was asked (`serve`: it ran until it was stopped)
  *   1  the `.vs` file needs work: it has errors, or is not in canonical form
  *   2  the command could not be run: a wrong command line, a file that cannot
- *      be read or written, a toolchain that is not there
+ *      be read or written, a toolchain or a browser that is not there
  *
  * Diagnostics are printed one to a line as `CODE file:line:col message`, where
  * `file` is the entry's own name without its folders.
@@ -24,6 +24,9 @@ import {
   ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
+import { boardProject } from "./board.js";
+import { BROWSERS, type BrowserName } from "./browser.js";
+import { assetFolders } from "./folders.js";
 import { startServer } from "./server.js";
 import { Session, fileProblem, unreadable } from "./session.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
@@ -39,6 +42,10 @@ const USAGE: readonly string[] = [
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
   "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "  vs board FILE [-o DIR] [--headed] [--browser NAME]",
+  "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
+  "                                     board-01.png, board-02.png, … in .videoscript/out beside the file, or in DIR, and print",
+  "                                     their paths; NAME is msedge (the default) or chrome, and --headed shows its window",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
@@ -57,6 +64,8 @@ const OPTIONS = {
   write: { type: "boolean" },
   check: { type: "boolean" },
   out: { type: "string", short: "o" },
+  headed: { type: "boolean" },
+  browser: { type: "string" },
   port: { type: "string" },
   "no-watch": { type: "boolean" },
   data: { type: "string" },
@@ -198,7 +207,7 @@ async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
 const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X001",
-    "X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.",
+    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.',
   ],
   [
     "X002",
@@ -206,7 +215,7 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X003",
-    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, or the output of "vs compile -o", cannot be written: the file is read-only or in use, the folder cannot be created, or a file is where a folder would have to be. Free the file or choose another path.',
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", or a sheet of "vs board", cannot be written: the file is read-only or in use, the folder cannot be created, or a file is where a folder would have to be. Free the file or choose another path.',
   ],
   [
     "X004",
@@ -215,6 +224,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X005",
     'X005 the project could not be read again. A running server looked at the project after a change on disk and failed, for a reason that is a fault in the program and not in the file. It appears in the editor\'s list of problems, at the top of the file since it has no place in the text; what is shown is the project as it was before the change. Saving the file again makes the server look again. If the code comes back, run "vs check" on the file in a terminal: it reads the project the same way and prints the failure itself.',
+  ],
+  [
+    "X006",
+    'X006 the file has errors. What was asked for is made from what the file compiles to, and the file does not compile. The message has the first problem; "vs check" lists them all, and "vs check --fix" applies the fixes they carry. On the command line the problems are printed themselves, as "vs check" prints them.',
   ],
   [
     "X101",
@@ -227,6 +240,18 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X103",
     "X103 nothing to export. The file has never compiled since it was opened, or it has no scenes and so no length: \"vs check\" lists what is wrong. The code is also given when an export is to be finished that the server does not know, because it was started again since the export began, or because many others were begun after it. Export again: the pieces that were already drawn are kept and used.",
+  ],
+  [
+    "X202",
+    'X202 browser not found. The pictures are drawn by a browser that is installed on the machine, started without a window and with a profile of its own: Microsoft Edge, unless --browser names another. The code is given when that browser is not installed where Windows installs it. Use the other one with --browser chrome or --browser msedge, or install it.',
+  ],
+  [
+    "X203",
+    "X203 the browser failed. It is installed, and it could not be started, could not open the page that draws, or stopped before the page was done: it was closed or killed, it crashed, or the graphics driver took it down. Run the command again. If the code comes back, try the other browser with --browser, or --headed, which shows the window, to see what happens in it.",
+  ],
+  [
+    "X204",
+    'X204 the page that draws failed. The browser runs and the page in it did not do its work: it said what went wrong, and the message has its words; or it had not finished after a time that is ample even on a machine without a graphics card; or the page was never built, which "npm run build" does in the repository. Sheets of an earlier run are left as they were. If it took too long, close other programs that use the graphics card and run the command again.',
   ],
 ]);
 
@@ -418,23 +443,29 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
 }
 
 // ---------------------------------------------------------------------------
-// serve
+// board
 // ---------------------------------------------------------------------------
 
-/**
- * Where the editor's built files and the engine's fonts are: beside this file
- * when it is the one-file program (`editor` and `fonts`), in their packages
- * when it is run from the repository. The first that exists is taken; when
- * neither does, the server is given the first and answers 404 for it.
- */
-function assetFolders(): { editorDir: string; fontsDir: string } {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const first = (folders: string[]): string => folders.find((folder) => existsSync(folder)) ?? folders[0]!;
-  return {
-    editorDir: first([join(here, "editor"), join(here, "..", "..", "editor", "dist")]),
-    fontsDir: first([join(here, "fonts"), join(here, "..", "..", "engine", "assets", "fonts")]),
-  };
+async function board(args: string[], flags: Flags, out: Out): Promise<number> {
+  if (flags.browser !== undefined && !(BROWSERS as readonly string[]).includes(flags.browser)) {
+    throw new UsageError(`"--browser" takes ${BROWSERS.join(" or ")}, not "${flags.browser}"`);
+  }
+  const session = await Session.open(args[0]!, toolchain(flags));
+  const { timeline, diagnostics } = session.state();
+  if (timeline === null) {
+    printDiagnostics(diagnostics, out);
+    return 1;
+  }
+  const paths = await boardProject(session, { outDir: flags.out, headed: flags.headed, browser: flags.browser as BrowserName | undefined });
+  // The paths and nothing else, so that they can be read by a program; "vs check" lists the warnings.
+  for (const path of paths) out(path);
+  if (paths.length === 0) out("no scenes: nothing to board");
+  return 0;
 }
+
+// ---------------------------------------------------------------------------
+// serve
+// ---------------------------------------------------------------------------
 
 /** Resolves when the signal aborts; without a signal, when the process is told to stop (Ctrl+C). */
 function stopped(signal: AbortSignal | undefined): Promise<void> {
@@ -483,6 +514,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   fmt: { options: ["write", "check"], args: [1, 1], takes: "one file", run: fmt },
   explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
+  board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 
@@ -498,7 +530,7 @@ function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<Op
     if (!Object.hasOwn(OPTIONS, token.name)) throw new UsageError(`unknown option "${token.rawName}"`);
     const name = token.name as OptionName;
     typed.set(name, token.rawName);
-    if (name === "out" || name === "data" || name === "port") {
+    if (name === "out" || name === "data" || name === "port" || name === "browser") {
       // "--data --fix" is a value that was left out, not a directory called "--fix"; "--data=-x" says otherwise.
       if (typeof token.value !== "string" || (!token.inlineValue && token.value.startsWith("-"))) throw new UsageError(`"${token.rawName}" needs a value`);
       flags[name] = token.value;

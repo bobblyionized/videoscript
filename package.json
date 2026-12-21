@@ -6,7 +6,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc -b packages/lang packages/engine packages/media packages/mcp",
+    "build": "tsc -b packages/lang packages/engine packages/media packages/mcp && npm run build:editor",
+    "build:editor": "tsc -p packages/editor && vite build --config packages/editor/vite.config.ts",
     "test": "vitest run",
     "test:browser": "playwright test",
     "typecheck": "tsc -b --noEmit false",

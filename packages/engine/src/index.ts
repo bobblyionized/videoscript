@@ -1,8 +1,8 @@
 /**
  * Videoscript engine: the WebGL2 compositor shared by the preview, the
- * storyboard and the exporter, the rasterizer that makes its textures, and the
- * player that puts them on a page. It draws frame recipes from
- * "@videoscript/lang".
+ * storyboard and the exporter, the rasterizer that makes its textures, the
+ * player that puts them on a page, and the sheets a storyboard is laid out on.
+ * It draws frame recipes from "@videoscript/lang".
  *
  * The Worker the player talks to is a module of its own,
  * "@videoscript/engine/worker": a host gives its address to `Player`, and
@@ -26,4 +26,5 @@ export {
 } from "./text.js";
 export { AssetPool, MISSING_PREFIX } from "./assets.js";
 export { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
+export { PANELS_PER_SHEET, composeSheets, type Sheet } from "./board-sheet.js";
 export { Player, type PlayerEvent, type PlayerInfo } from "./player.js";

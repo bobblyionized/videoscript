@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Videoscript storyboard harness</title>
+    <style>
+      html, body { margin: 0; background: #1b1b1d; color: #d8d8d8; font: 13px/1.4 system-ui, sans-serif; }
+      p { margin: 8px; }
+      /* A fixed size on the page: the player changes the canvas's own size with the quality it draws at. */
+      #stage canvas { display: block; width: 270px; height: 480px; background: #000; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <p>Videoscript storyboard harness. Driven by the browser tests in <code>tests/browser/board.spec.ts</code>.</p>
+    <script type="module" src="./board.ts"></script>
+  </body>
+</html>

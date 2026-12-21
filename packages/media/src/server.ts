@@ -12,6 +12,8 @@
  *                          an export (`ExportStore`), driven by the page that
  *                          draws it; each step is told on the live socket as
  *                          `{ type: "export", … }` (`ExportMessage`)
+ *   PUT /api/board/sheet/N one sheet of a storyboard, as a PNG. Only a server
+ *                          that was started to draw one takes any (`board`)
  *   GET anything else      a file of the editor's folder; `/` is `index.html`
  *
  * The server keeps the state fresh itself. It watches the project's folder
@@ -56,6 +58,14 @@ import { VsError } from "./toolchain.js";
 /** Whether a segment is cached is the export's to say; the server only repeats it. */
 export { segmentFile };
 
+/** Where the sheets of a storyboard go while one is being drawn. */
+export interface SheetSink {
+  /** Whether sheets are expected now. While they are not, every one is refused. */
+  readonly open: boolean;
+  /** Keeps the bytes of a sheet, a whole PNG. Sheets are numbered from 1. */
+  put(sheet: number, png: Buffer): Promise<void>;
+}
+
 export interface ServerOptions {
   /** The open project. The server refreshes it; nothing else should while the server runs. */
   session: Session;
@@ -67,6 +77,12 @@ export interface ServerOptions {
   fontsDir: string;
   /** Watch the project's folder and refresh when something in it changes. On unless this is `false`. */
   watch?: boolean;
+  /**
+   * Set by a run that has a page draw a storyboard (`vs board`): the page hands
+   * the sheets to the server, and they go here. Left out, as `vs serve` does,
+   * no page can hand in anything.
+   */
+  board?: SheetSink;
 }
 
 export interface ServerHandle {
@@ -140,6 +156,10 @@ const MAX_INCOMING_BYTES = 64 * 1024;
 const MAX_JSON_BYTES = 16 * 1024;
 /** Two seconds at the highest bitrate are 50 MB. An encoder may overshoot, though not by this much. */
 const MAX_SEGMENT_BYTES = 128 * 1024 * 1024;
+/** A sheet of twelve large panels is about 1 MB. */
+const MAX_SHEET_BYTES = 32 * 1024 * 1024;
+/** The most sheets a storyboard can have: their files are numbered with two digits. */
+export const MAX_SHEETS = 99;
 /** The rest of a body that is too large is thrown away for this long, so that a client that writes first can read why. */
 const DRAIN_MS = 10_000;
 
@@ -252,6 +272,12 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
     req.on("data", take);
   });
 }
+
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** The last chunk of every PNG, whole: it is empty, so its bytes never differ. */
+const PNG_END = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+/** True for a PNG from its signature to its last chunk: not another kind of file, and not one cut short on the way. */
+const isPng = (bytes: Buffer): boolean => bytes.subarray(0, PNG_START.length).equals(PNG_START) && bytes.subarray(-PNG_END.length).equals(PNG_END);
 
 /** The body of a request as a JSON object. No body is an empty one. */
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -427,6 +453,7 @@ class LocalServer {
   private readonly firstPort: number;
 
   private readonly exports: ExportStore;
+  private readonly board: SheetSink | null;
 
   private readonly http: Server;
   private readonly live: WebSocketServer;
@@ -475,6 +502,7 @@ class LocalServer {
     this.firstPort = opts.port ?? DEFAULT_PORT;
 
     this.exports = new ExportStore(opts.session, opts.session.toolchain);
+    this.board = opts.board ?? null;
 
     this.routes = [
       { methods: ["GET"], path: "/api/state", handle: (call) => this.sendState(call) },
@@ -484,6 +512,7 @@ class LocalServer {
       { methods: ["POST"], path: "/api/export/begin", handle: (call) => this.replyJson(call, () => this.beginExport(call)) },
       { methods: ["PUT"], path: "/api/export/segment/:hash", handle: (call) => this.replyJson(call, () => this.storeSegment(call)) },
       { methods: ["POST"], path: "/api/export/finish", handle: (call) => this.replyJson(call, () => this.finishExport(call)) },
+      { methods: ["PUT"], path: "/api/board/sheet/:n", handle: (call) => this.replyJson(call, () => this.storeSheet(call)) },
     ];
     this.pages = { methods: ["GET"], path: "/*", handle: (call) => this.sendPage(call) };
     this.reserved = new Set(this.routes.map((route) => route.path.split("/")[1]!));
@@ -812,6 +841,30 @@ class LocalServer {
   /** Tells the clients of the live socket how an export is going, in its turn among the states. */
   private announce(message: ExportMessage): void {
     if (!this.closed) void this.queue(async () => this.broadcast(message));
+  }
+
+  // -------------------------------------------------------------------------
+  // The storyboard
+  // -------------------------------------------------------------------------
+
+  /**
+   * A PNG → `{ sheet }`, once it is kept. The page has no say in where: the run
+   * that started this server chose the folder, and names the file by the number.
+   */
+  private async storeSheet(call: Call): Promise<object> {
+    const expected = (): SheetSink => {
+      if (this.board === null || !this.board.open) throw new Refusal(409, "no-board", "no storyboard is being drawn on this server");
+      return this.board;
+    };
+    // Looked at before the body is read, and again after: it may have been over by the time the last byte came.
+    expected();
+    const n = call.params[0]!;
+    const sheet = /^[1-9]\d?$/.test(n) ? Number(n) : Number.NaN;
+    if (!(sheet <= MAX_SHEETS)) throw new Refusal(400, "bad-request", `the sheets of a storyboard are numbered from 1 to ${MAX_SHEETS}`);
+    const bytes = await readBody(call.req, MAX_SHEET_BYTES);
+    if (!isPng(bytes)) throw new Refusal(422, "not-png", "the sheet is not a whole PNG");
+    await expected().put(sheet, bytes);
+    return { sheet };
   }
 
   // -------------------------------------------------------------------------

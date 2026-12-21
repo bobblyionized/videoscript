@@ -16,6 +16,30 @@
  *
  * The grain is an integer hash of the pixel and the seed, so a frame is the
  * same on every GPU and every run. A grain of 0 skips it.
+ *
+ * With `uSketch` above 0 the pass draws the storyboard's look instead: pencil
+ * on paper. Steps 2 to 5 are applied, so a scene that has faded to black is
+ * dark on the board too. The split, the flash and the grain are left out: they
+ * hide a layout and are none of it. So is the vignette, whose rings would
+ * stand on the paper as shapes nobody drew. What is left is
+ *
+ *   fills  the luma, flattened to four even greys from 0.62 to 0.9
+ *   lines  in #2a2a2a wherever the picture has an edge, found with a Sobel
+ *          filter that reaches `uSketch` output pixels each way
+ *   paper  the two multiplied onto #f3efe6
+ *
+ * A line is drawn on the darker side of its edge, `uSketch` pixels wide, and
+ * a dark stroke thinner than that is all line. So lines never run into each
+ * other across a light gap, dark letters keep their shape, light ones stay
+ * light inside an outline, and small text can be read.
+ *
+ * An edge is a step in luma or, at half the weight, in any one channel: two
+ * colours can have the same luma, and a card must not be missing from the
+ * board because its colour is as bright as what is behind it. A step counts
+ * for more the darker the picture is around it, as it does to the eye, so a
+ * near-black card on black is outlined like a white one on off-white. What
+ * goes on changing at the same pace on both sides (a gradient, a soft shadow)
+ * is no edge: that much is taken off what the filter found.
  */
 export const FINISH_FRAG = `#version 300 es
 precision highp float;
@@ -30,7 +54,12 @@ uniform float uVignette;
 uniform vec4 uFlash;
 uniform float uGrain;
 uniform uint uSeed;
+uniform int uSketch;
 out vec4 outColor;
+
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const vec3 PAPER = vec3(243.0, 239.0, 230.0) / 255.0;
+const vec3 PENCIL = vec3(42.0 / 255.0);
 
 // A 32-bit mixer with low bias ("lowbias32").
 uint hash(uint x) {
@@ -42,8 +71,88 @@ uint hash(uint x) {
   return x;
 }
 
+// Steps 2 to 5: exposure, temperature, contrast, saturation.
+vec3 grade(vec3 c) {
+  c *= uGain;
+  c *= vec3(1.0 + 0.2 * uTemperature, 1.0, 1.0 - 0.2 * uTemperature);
+  c = max((c - 0.5) * uContrast + 0.5, 0.0);
+  return mix(vec3(dot(c, LUMA)), c, uSaturation);
+}
+
+// The picture at a pixel, for the sketch. The frame's border is no edge: outside it the picture goes on as it is there.
+vec3 seen(ivec2 cell) {
+  return clamp(grade(texelFetch(uScene, clamp(cell, ivec2(0), ivec2(uSize) - 1), 0).rgb), 0.0, 1.0);
+}
+
+// Of two changes, what they have in common: the smaller one where they go the same way, nothing where they do not.
+vec3 shared(vec3 a, vec3 b) {
+  return step(0.0, a * b) * sign(a) * min(abs(a), abs(b));
+}
+
+// The change d without what is only a slope: one that was there before it and goes on after it. An edge is flat on
+// one side at least, and keeps all of its change. A side that turns back says nothing of the slope (the edge of a
+// card, seen from its own shadow): there the other side is asked. Twice, because a shadow's slope is not even.
+vec3 abrupt(vec3 d, vec3 before, vec3 after) {
+  vec3 a = mix(before, after, vec3(lessThan(before * d, vec3(0.0))));
+  vec3 b = mix(after, before, vec3(lessThan(after * d, vec3(0.0))));
+  return d - shared(d, 2.0 * shared(a, b));
+}
+
+vec3 sketch(ivec2 cell) {
+  int r = uSketch;
+  vec3 nw = seen(cell + ivec2(-r, r));
+  vec3 n = seen(cell + ivec2(0, r));
+  vec3 ne = seen(cell + ivec2(r, r));
+  vec3 w = seen(cell + ivec2(-r, 0));
+  vec3 here = seen(cell);
+  vec3 e = seen(cell + ivec2(r, 0));
+  vec3 sw = seen(cell + ivec2(-r, -r));
+  vec3 s = seen(cell + ivec2(0, -r));
+  vec3 se = seen(cell + ivec2(r, -r));
+
+  // The Sobel filter, over 4, so that a straight edge between two flat areas measures the step between them.
+  vec3 dx = (ne + 2.0 * e + se - nw - 2.0 * w - sw) / 4.0;
+  vec3 dy = (nw + 2.0 * n + ne - sw - 2.0 * s - se) / 4.0;
+  dx = abrupt(dx, w - seen(cell - ivec2(3 * r, 0)), seen(cell + ivec2(3 * r, 0)) - e);
+  dy = abrupt(dy, s - seen(cell - ivec2(0, 3 * r)), seen(cell + ivec2(0, 3 * r)) - n);
+  vec3 channels = sqrt(dx * dx + dy * dy);
+  float inLuma = length(vec2(dot(dx, LUMA), dot(dy, LUMA)));
+  float edge = max(inLuma, 0.5 * max(channels.r, max(channels.g, channels.b)));
+
+  // The same nine pixels in luma: the four across, the four in the corners, the one in the middle.
+  float y = dot(here, LUMA);
+  vec4 across = vec4(dot(w, LUMA), dot(e, LUMA), dot(n, LUMA), dot(s, LUMA));
+  vec4 corners = vec4(dot(nw, LUMA), dot(se, LUMA), dot(ne, LUMA), dot(sw, LUMA));
+  // A dark stroke thinner than the filter's reach is lighter on both sides, and a change on neither.
+  vec4 opposite = vec4(min(across.x, across.y), min(across.z, across.w), min(corners.x, corners.y), min(corners.z, corners.w));
+  edge = max(edge, max(max(opposite.x, opposite.y), max(opposite.z, opposite.w)) - y);
+
+  // One level of 255 is no line even on black, so that a dark gradient is not drawn as its steps.
+  float light = (dot(across, vec4(1.0)) + dot(corners, vec4(1.0)) + y) / 9.0;
+  float line = smoothstep(0.017, 0.032, edge / (0.24 + 0.76 * light));
+
+  // How far this pixel is on the darker side of what is around it: 1 is all the way. Where only the colour changes
+  // neither side is darker, and both are drawn.
+  vec4 most = max(across, corners);
+  vec4 least = min(across, corners);
+  float high = max(y, max(max(most.x, most.y), max(most.z, most.w)));
+  float low = min(y, min(min(least.x, least.y), min(least.z, least.w)));
+  float darker = (high - y) / max(high - low, 0.001);
+  line *= mix(1.0, darker, smoothstep(0.2, 0.5, (high - low) / max(edge, 0.001)));
+
+  // A hair up: a grey that is a boundary but for rounding falls on the same side on every GPU.
+  float level = min(floor(y * 4.0 + 0.001), 3.0);
+  vec3 fill = vec3(0.62 + 0.28 * level / 3.0);
+  return mix(fill, PENCIL, line) * PAPER;
+}
+
 void main() {
   ivec2 cell = ivec2(gl_FragCoord.xy);
+  if (uSketch > 0) {
+    outColor = vec4(sketch(cell), 1.0);
+    return;
+  }
+
   vec2 uv = gl_FragCoord.xy / uSize;
   vec3 c = texelFetch(uScene, cell, 0).rgb;
 
@@ -53,10 +162,7 @@ void main() {
     c.b = texture(uScene, vec2(uv.x + shift, uv.y)).b;
   }
 
-  c *= uGain;
-  c *= vec3(1.0 + 0.2 * uTemperature, 1.0, 1.0 - 0.2 * uTemperature);
-  c = max((c - 0.5) * uContrast + 0.5, 0.0);
-  c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uSaturation);
+  c = grade(c);
 
   // 0 at the centre of the frame, 1 in its corners, whatever its shape.
   float reach = length(uv - 0.5) * 1.41421356;

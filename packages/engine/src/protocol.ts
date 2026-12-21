@@ -1,4 +1,4 @@
-import type { Segment, Timeline } from "@videoscript/lang";
+import type { Panel, Segment, Timeline } from "@videoscript/lang";
 
 /**
  * What the page and the engine's Worker say to each other. Every message is
@@ -9,6 +9,11 @@ import type { Segment, Timeline } from "@videoscript/lang";
  * can draw, or `error` if it cannot. After that the Worker draws on `seek`,
  * with the timeline it was last given, and answers each frame it draws with
  * `frame`. It answers anything that goes wrong with `error` and carries on.
+ *
+ * A storyboard is a job beside that: `board` asks for panels, each comes back
+ * as a `boardPanel`, and what the preview shows is not touched. The messages
+ * of a job carry its number, because the last panels of one job can still be
+ * on their way when the next is asked for.
  */
 
 export type ToWorker =
@@ -26,6 +31,13 @@ export type ToWorker =
    * outside the timeline is the nearest one inside it.
    */
   | { t: "seek"; frame: number; quality: "play" | "final" }
+  /**
+   * Draw these panels of the timeline as it is now, in the storyboard's look.
+   * Each is answered with a `boardPanel`, or the job as a whole with one
+   * `boardFailed`. The newest job wins: another `board`, or a new timeline,
+   * ends the one before without a word.
+   */
+  | { t: "board"; job: number; panels: Panel[] }
   | { t: "export"; job: ExportJob }
   | { t: "cancelExport" };
 
@@ -35,6 +47,10 @@ export type FromWorker =
   /** A seek was drawn: the frame (after clamping) and how long it took, from taking the seek up to the GPU being done. */
   | { t: "frame"; frame: number; ms: number }
   | { t: "error"; message: string }
+  /** A panel of a storyboard. `index` is its place in the job's list. The bitmap is the receiver's to close. */
+  | { t: "boardPanel"; job: number; index: number; bitmap: ImageBitmap }
+  /** The job cannot be finished: no more of its panels will come. */
+  | { t: "boardFailed"; job: number; message: string }
   | { t: "exportProgress"; index: number; done: number; total: number }
   | { t: "exportSegment"; index: number; hash: string; data: ArrayBuffer }
   | { t: "exportDone" };

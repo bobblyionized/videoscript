@@ -1,7 +1,7 @@
 import { identity, type DrawLayer, type FinishDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import {
-  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, anchored, finishUniforms, outputSize, textureBox, type LayerTexture,
+  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, anchored, finishUniforms, outputSize, sketchReach, textureBox, type LayerTexture,
 } from "./renderer.js";
 
 // Only the parts of the renderer that need no GPU are tested here. Everything that
@@ -38,6 +38,14 @@ describe("quality", () => {
   test("a canvas past the GPU's limit shrinks with its shape kept", () => {
     expect(outputSize(20000, 10000, 1, 16384)).toEqual({ width: 16384, height: 8192 });
     expect(outputSize(1080, 1920, 1, 16384)).toEqual({ width: 1080, height: 1920 });
+  });
+});
+
+describe("sketchReach", () => {
+  test("a line is as thick for its frame at every size, and never thinner than a pixel", () => {
+    expect([540, 960, 1080, 1920].map(sketchReach)).toEqual([2, 4, 4, 7]);
+    expect([100, 270, 1, 0].map(sketchReach)).toEqual([1, 1, 1, 1]);
+    expect(sketchReach(Number.NaN)).toBe(1);
   });
 });
 

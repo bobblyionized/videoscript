@@ -35,12 +35,13 @@
  * gave as the place for the output.
  */
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { mkdir, open, readdir, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, rename, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { segmentKey, type Segment, type Timeline } from "@videoscript/lang";
 import { sha256 } from "@videoscript/lang/node";
+import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
 import { fileProblem, type Session, type SourceFile } from "./session.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
@@ -72,14 +73,6 @@ const FFPROBE_TIMEOUT_MS = 2 * 60_000;
 const FFMPEG_TIMEOUT_MS = 30 * 60_000;
 /** Only the end of what FFmpeg says is of use. */
 const STDERR_KEPT = 16 * 1024;
-/** A rename that is refused because a file is in use is tried again after these waits. */
-const RENAME_WAITS_MS: readonly number[] = [20, 50, 100, 200, 400, 800];
-
-/** A file being written: the process that writes it, and a number of its own. */
-const TEMPORARY = /^\.vs-(\d+)-[0-9a-f]{12}\.part$/;
-/** A temporary file this old is nobody's, whatever process now has the number in its name. */
-const ABANDONED_MS = 24 * 3600 * 1000;
-
 /**
  * Where the encoded file of a segment is kept. A segment counts as cached when
  * this file exists; the export writes it. This function is the whole rule.
@@ -127,77 +120,8 @@ export function exportFileName(name: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// The disk
+// The disk (disk.ts has the rest)
 // ---------------------------------------------------------------------------
-
-const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-
-/** True for the errors Windows gives for a file that is in use, by a reader, a virus scanner, or a rename of a moment ago. */
-function inUse(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === "EPERM" || code === "EACCES" || code === "EBUSY";
-}
-
-/** Runs `change`, and again for as long as the file it is about is in use, up to about a second and a half. */
-async function patiently(change: () => Promise<void>, signal?: AbortSignal): Promise<void> {
-  for (const wait of RENAME_WAITS_MS) {
-    try {
-      return await change();
-    } catch (error) {
-      if (!inUse(error)) throw error;
-    }
-    await sleep(wait);
-    signal?.throwIfAborted();
-  }
-  return change();
-}
-
-/** Deletes a file that may not be there. */
-async function remove(file: string): Promise<void> {
-  try {
-    await patiently(() => unlink(file));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-}
-
-/** The same for a temporary file: one that cannot be deleted now is cleared away by a later export. */
-const discard = (file: string): Promise<void> => remove(file).catch(() => undefined);
-
-const temporaryIn = (folder: string): string => join(folder, `.vs-${process.pid}-${randomBytes(6).toString("hex")}.part`);
-
-/** Writes a new file and has the system put it on the disk, so that a name given to it afterwards never outlives its bytes. */
-async function writeThrough(file: string, data: Buffer): Promise<void> {
-  const handle = await open(file, "wx");
-  try {
-    await handle.writeFile(data);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0); // asks, and sends nothing
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Deletes the temporary files of processes that are gone. Another program may be exporting the same project: its files are left. */
-async function clearAway(folder: string): Promise<void> {
-  const entries = await readdir(folder).catch(() => [] as string[]);
-  for (const name of entries) {
-    const pid = TEMPORARY.exec(name)?.[1];
-    if (pid === undefined) continue;
-    const file = join(folder, name);
-    const info = await stat(file).catch(() => null);
-    if (info === null || (isAlive(Number(pid)) && Date.now() - info.mtimeMs < ABANDONED_MS)) continue;
-    await discard(file);
-  }
-}
 
 /** True while the file has the size and time it is known by. */
 const isUnchanged = (file: SourceFile, now: { size: number; mtimeMs: number } | null): boolean => now !== null && now.size === file.size && now.mtimeMs === file.mtimeMs;
