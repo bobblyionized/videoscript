@@ -11,7 +11,7 @@ A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner r
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 5, the compiler: `packages/lang/src/compile/`.
+- Task 6, the formatter, fixes and explain: `packages/lang/src/fmt.ts`, `fix.ts`, `explain.ts`.
 - Task 11, the rasterizer: `packages/lang/src/timeline/outline.ts` and its test, and `packages/engine/src/` (`raster*`, `lru*`).
 
 ## Where things are
@@ -20,7 +20,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** finish Task 5 (language track; then 6 and 7) and Task 11 (engine track; then 12 and 13)
+- **Next task:** Task 6 (language track; then 7, then 9) and Task 11 (engine track; then 12 and 13)
 
 ## Milestones
 
@@ -41,7 +41,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 2 Timeline types, easings, tracks (2026-12-20)
 - [x] 3 Matrices, camera, frame recipes, canonical JSON, segments (2026-12-20)
 - [x] 4 Lexer and parser (2026-12-20)
-- [ ] 5 Compiler
+- [x] 5 Compiler (2026-12-21)
 - [ ] 6 Formatter, fixes, explain
 - [ ] 7 Loader and incremental pipeline
 - [x] 8 Media core (2026-12-20)
@@ -81,6 +81,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-20: Media core: an animated GIF counts as an image; a video file is not a usable source yet; music with cover art is audio; a JPEG's EXIF quarter-turn swaps its width and height to match what a browser draws; a missing toolchain or an ffprobe that cannot start is error `X001`.
 - 2026-12-20: Parser: it never throws and reports at most one problem per line; `project` format and a scene's `for` are optional in the tree so the compiler reports them (`E211`, `E301`); a trailing `#word` is an ID only after a complete value; string escapes are `\\"`, `\\\\` and `\\n`; a gradient needs two stops and a literal angle.
 - 2026-12-20: Renderer: temperature shifts red and blue by up to 20%; the vignette is a smoothstep from 0.3 to the corners; grain is monochrome; RGB split is horizontal; the Windows software driver (WARP) counts as a software renderer; a layer whose homography is singular or that sits behind the camera is skipped; the harness server runs with hot reload off because another process editing source files mid-test caused one flaky run.
+- 2026-12-21: Compiler: a flash that starts after frame 0 gets a zero key at frame 0, so the picture is not flashed from the start (the same guard covers any camera or finish track whose first key is late); global backdrops come first in the layer list so a scene's `bg` always draws over them; a syntax error stops compilation, so only the parser's messages come back; `tempo` offset is in seconds; automatic IDs count every element (`SCENE/1`, backdrops `SCENE/bg1`, top level `top/…`) and a scene cannot be named `top`; lets, palette colours and marks share one namespace; a property set twice or a scene overriding a top-level animation is `E305`; a wrong number of values is `E110`; limits (`E209`): 32 nested groups, 1e9 frames, frame sides 1 to 16384, 240 fps, 3 or more sides or points.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 
