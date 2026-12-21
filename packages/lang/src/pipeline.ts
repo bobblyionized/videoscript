@@ -1,0 +1,270 @@
+/**
+ * The incremental pipeline: one open project, given its file again each time
+ * the file is saved, answering with what there is to show and what has to be
+ * drawn again.
+ *
+ * A save goes through three stages:
+ *
+ *   text → tree           `parse`
+ *   tree → timeline       `compileParsed`, with the sources and the fonts
+ *   timeline → segments   `segmentKey` of each two-second range, hashed
+ *
+ * Each stage remembers the hash of what it was last given and what it made of
+ * it, and does no work when it is given the same again. A stage that does run,
+ * and makes something that hashes the same as what it made before, hands on
+ * the object it made before; the stage after it is then given the same again
+ * and stops there. So a comment added at the end of a file is parsed and
+ * compiled, the timeline comes out the same, and nothing after that runs: the
+ * state holds the very timeline object it held before.
+ *
+ * Two things follow from what the stages read:
+ *   - A timeline records the line of each statement, and a frame does not. An
+ *     edit that only moves lines (a comment or a blank line put in the middle)
+ *     gives a new timeline, since whoever shows line numbers needs the new
+ *     ones, but the segments are neither cut again nor dirty.
+ *   - Sound is not part of a frame. Music replaced on disk gives a new
+ *     timeline and no dirty segment.
+ *
+ * A save that does not compile changes nothing that is shown: the state keeps
+ * the last timeline that did compile, with its segments, and carries the new
+ * diagnostics. The next good save is measured against that timeline.
+ *
+ * Everything here is pure: no clock, no randomness, no file access, no Node
+ * API. The hash function is the caller's, so this runs in a browser too.
+ */
+import { compileParsed, type CompileInput, type CompileResult } from "./compile/compile.js";
+import type { Diagnostic } from "./diagnostics.js";
+import type { File } from "./syntax/ast.js";
+import { parse } from "./syntax/parser.js";
+import type { Timeline } from "./timeline/ir.js";
+import { dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+
+/**
+ * What a project is after an update. The timeline, the diagnostics and the
+ * segments are shared with the project and with other states: read them, do
+ * not change them. `dirty` and `dirtyRanges` belong to the state.
+ */
+export interface ProjectState {
+  /**
+   * Counts the timelines the project has had: 0 before the first good compile,
+   * and one more each time `timeline` becomes a different one. It stands still
+   * through broken saves and through edits that leave the timeline as it was.
+   * The diagnostics can change while it stands still.
+   */
+  revision: number;
+  /** The last good timeline; null before the first good compile. The same object for as long as the revision is the same. */
+  timeline: Timeline | null;
+  /** Of this update's text, also when the timeline is an earlier one. */
+  diagnostics: Diagnostic[];
+  /** The segments of `timeline`, in order; empty when there is no timeline or it has no length. The same object for as long as no segment changes. */
+  segments: Segment[];
+  /**
+   * Indices into `segments` of those that are new or changed since the state
+   * before this one, in rising order. After the first good compile that is
+   * every segment. Segments that are gone because the piece got shorter are
+   * not listed: `segments` is simply shorter.
+   */
+  dirty: number[];
+  /** The frames of the dirty segments as [start, end) ranges, in order, with segments that touch joined into one range. */
+  dirtyRanges: [number, number][];
+}
+
+/** A file as the parser left it. */
+interface Parsed {
+  ast: File;
+  diagnostics: Diagnostic[];
+}
+
+/**
+ * The two hashes of a timeline. A frame is drawn from everything in a timeline
+ * but `statements`, which only says where in the file each statement is; so
+ * `picture` decides whether the segments can have changed, and both together
+ * decide whether the timeline has.
+ */
+interface Print {
+  picture: string;
+  lines: string;
+}
+
+/** What the parse stage last did. */
+interface ParseMemo {
+  /** Hash of the file name and the text. */
+  key: string;
+  out: Parsed;
+  /** Hash of `out`. */
+  hash: string;
+}
+
+/** What the compile stage last did. */
+interface CompileMemo {
+  /** Hash of the tree's hash, the file name, the sources and the fonts. */
+  key: string;
+  out: CompileResult;
+  /** The hashes of `out.timeline`; null when there is none. */
+  print: Print | null;
+}
+
+/** The last timeline that compiled, and what was made of it. */
+interface Good {
+  timeline: Timeline;
+  print: Print;
+  segments: Segment[];
+}
+
+/**
+ * A value as text, for hashing and nothing else. Object keys are sorted, so
+ * the text depends on what a value holds and not on the order it was built in;
+ * a key is read as a property of its own, so `__proto__` is a key like any
+ * other. Numbers are written exactly. That is the difference from
+ * `canonicalJson`, which rounds so that float noise cannot change a frame's
+ * key: this text decides whether a stage's input or output has changed, and
+ * taking "nearly the same" for "the same" there would show the author a stale
+ * result.
+ */
+function exactText(value: unknown): string {
+  switch (typeof value) {
+    case "string":
+      return JSON.stringify(value);
+    case "number":
+      return Object.is(value, -0) ? "-0" : String(value);
+    case "boolean":
+      return value ? "true" : "false";
+    case "object": {
+      if (value === null) return "null";
+      if (Array.isArray(value)) return "[" + value.map((v) => exactText(v)).join(",") + "]";
+      const record = value as Record<string, unknown>;
+      const parts: string[] = [];
+      for (const key of Object.keys(record).sort()) {
+        const v = record[key];
+        if (v !== undefined) parts.push(JSON.stringify(key) + ":" + exactText(v));
+      }
+      return "{" + parts.join(",") + "}";
+    }
+    default:
+      return "null"; // undefined; plain data holds no function, symbol or bigint
+  }
+}
+
+function sameSegments(a: Segment[], b: Segment[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((s, i) => {
+    const t = b[i]!;
+    return s.index === t.index && s.start === t.start && s.end === t.end && s.hash === t.hash;
+  });
+}
+
+/** The frames of the segments listed in `dirty` (rising indices), with segments that touch joined. */
+function frameRanges(dirty: number[], segments: Segment[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const index of dirty) {
+    const segment = segments[index];
+    if (segment === undefined) continue;
+    const last = out[out.length - 1];
+    if (last !== undefined && last[1] === segment.start) last[1] = segment.end;
+    else out.push([segment.start, segment.end]);
+  }
+  return out;
+}
+
+/**
+ * One open project. Make one for each file and each set of export settings,
+ * and call `update` with the file's text, sources and fonts every time any of
+ * them may have changed; calling it when nothing has changed costs two hashes
+ * (of the text, and of the sources and fonts) and no other work.
+ */
+export class Project {
+  private readonly settings: ExportSettings;
+  private readonly hash: (text: string) => string;
+  private parsed: ParseMemo | null = null;
+  private compiled: CompileMemo | null = null;
+  private good: Good | null = null;
+  private revision = 0;
+
+  /**
+   * `settings` go into every segment's hash and are fixed for the project's
+   * life: they are copied here, and a project for other settings is another
+   * `Project`. `hash` must give the same string for the same text, every time,
+   * and different strings for different texts as surely as SHA-256 does:
+   * everything the project takes for unchanged, it takes on the word of this
+   * function.
+   */
+  constructor(settings: ExportSettings, hash: (text: string) => string) {
+    this.settings = { ...settings };
+    this.hash = hash;
+  }
+
+  /**
+   * Takes the file as it is now and returns the project's new state. `input`
+   * is not changed and not kept.
+   *
+   * Never throws because of what the text says: an empty file, a half-written
+   * one and one full of errors are all states. If something does throw (the
+   * hash function, or a stage on a timeline it cannot handle), the project is
+   * left exactly as it was before the call, and can be updated again.
+   */
+  update(input: CompileInput): ProjectState {
+    // Everything is worked out first and stored at the end, in one go.
+    const parsed = this.parseStage(input);
+    const compiled = this.compileStage(parsed, input);
+    const before = this.good;
+    const timeline = compiled.out.timeline;
+
+    let good = before;
+    let revision = this.revision;
+    let dirty: number[] = [];
+    if (timeline !== null && compiled.print !== null && (before === null || timeline !== before.timeline)) {
+      const segments = before !== null && before.print.picture === compiled.print.picture ? before.segments : this.cut(timeline, before);
+      dirty = dirtySegments(before === null ? [] : before.segments, segments);
+      good = { timeline, print: compiled.print, segments };
+      revision++;
+    }
+    const segments = good === null ? [] : good.segments;
+    const dirtyRanges = frameRanges(dirty, segments);
+
+    this.parsed = parsed;
+    this.compiled = compiled;
+    this.good = good;
+    this.revision = revision;
+    return { revision, timeline: good === null ? null : good.timeline, diagnostics: compiled.out.diagnostics, segments, dirty, dirtyRanges };
+  }
+
+  /** Text → tree. */
+  private parseStage(input: CompileInput): ParseMemo {
+    const last = this.parsed;
+    const key = this.hash(exactText([input.file, input.text]));
+    if (last !== null && last.key === key) return last;
+    const out = parse(input.text, input.file);
+    const hash = this.hash(exactText([out.ast, out.diagnostics]));
+    // Other text, the same tree: spaces at the end of a line, another kind of line end.
+    return last !== null && last.hash === hash ? { key, out: last.out, hash } : { key, out, hash };
+  }
+
+  /** Tree → timeline. */
+  private compileStage(parsed: ParseMemo, input: CompileInput): CompileMemo {
+    const last = this.compiled;
+    const key = this.hash(exactText([parsed.hash, input.file, input.sources, input.fonts]));
+    if (last !== null && last.key === key) return last;
+    const out = compileParsed(parsed.out, input);
+    if (out.timeline === null) return { key, out, print: null };
+    const { statements, ...picture } = out.timeline;
+    const print: Print = { picture: this.hash(exactText(picture)), lines: this.hash(exactText(statements)) };
+    const good = this.good;
+    // Another tree, the same timeline: a comment, a colour written another way, a file that is named and not used.
+    if (good !== null && good.print.picture === print.picture && good.print.lines === print.lines) {
+      return { key, out: { timeline: good.timeline, diagnostics: out.diagnostics }, print: good.print };
+    }
+    return { key, out, print };
+  }
+
+  /** Timeline → segments. Run only when the picture's hash has changed; `before` is what it was last cut into. */
+  private cut(timeline: Timeline, before: Good | null): Segment[] {
+    const segments = segmentRanges(timeline).map((range): Segment => ({
+      index: range.index,
+      start: range.start,
+      end: range.end,
+      hash: this.hash(segmentKey(timeline, range.start, range.end, this.settings)),
+    }));
+    // Another picture hash, the same frames: music, a mark, a scene's notes.
+    return before !== null && sameSegments(before.segments, segments) ? before.segments : segments;
+  }
+}

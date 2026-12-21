@@ -315,7 +315,7 @@ class Compiler {
   private readonly flashes: Flash[] = [];
 
   constructor(
-    private readonly input: CompileInput,
+    private readonly input: Omit<CompileInput, "text">,
     private readonly ast: File,
   ) {}
 
@@ -1707,7 +1707,18 @@ class Compiler {
  * in fact there. Its diagnostics are the parser's, as they are.
  */
 export function compile(input: CompileInput): CompileResult {
-  const parsed = parse(input.text, input.file);
+  return compileParsed(parse(input.text, input.file), input);
+}
+
+/**
+ * `compile` for a file that is already parsed: `parsed` is what `parse` gave
+ * for the file's text. This is all of `compile` after the parse, so the result
+ * depends on the tree, the parser's diagnostics, the file name, the sources
+ * and the fonts, and on nothing else: the text is never seen here. A caller
+ * that keeps the tree (the incremental pipeline) can therefore skip this step
+ * whenever those are unchanged.
+ */
+export function compileParsed(parsed: { ast: File; diagnostics: Diagnostic[] }, input: Omit<CompileInput, "text">): CompileResult {
   if (parsed.diagnostics.some((d) => d.severity === "error")) return { timeline: null, diagnostics: parsed.diagnostics };
   const compiler = new Compiler(input, parsed.ast);
   const timeline = compiler.run();

@@ -1,0 +1,422 @@
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { describe, expect, test } from "vitest";
+import { compile, type SourceMeta } from "../compile/compile.js";
+import { Project } from "../pipeline.js";
+import { BUNDLED_FONTS } from "../timeline/fonts.js";
+import { sha256 } from "./hash.js";
+import * as nodeEntry from "./index.js";
+import { loadProject, type LoaderIO } from "./load.js";
+
+const P = 'project "t" 1080x1920 @30\n';
+const image = (id: string, path: string): SourceMeta => ({ id, path, kind: "image", duration: 0, width: 640, height: 480 });
+const audio = (id: string, path: string): SourceMeta => ({ id, path, kind: "audio", duration: 8, width: 0, height: 0 });
+
+/**
+ * A loader's view of a disk that is only two tables: text files by path, and
+ * what a probe says about media files by path. A path in neither table does
+ * not exist: reading it fails as the file system would, probing it gives null.
+ * `read` and `probed` list the paths asked for, in order.
+ */
+function fakeIO(files: Record<string, string>, mediaFiles: Record<string, SourceMeta> = {}, fonts: string[] = [...BUNDLED_FONTS]) {
+  const read: string[] = [];
+  const probed: string[] = [];
+  const io: LoaderIO = {
+    async readFile(path) {
+      read.push(path);
+      if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: "ENOENT" });
+      return files[path]!;
+    },
+    async probe(path) {
+      probed.push(path);
+      return Object.hasOwn(mediaFiles, path) ? mediaFiles[path]! : null;
+    },
+    fonts,
+  };
+  return { io, read, probed };
+}
+
+// ---------------------------------------------------------------------------
+// The test of the plan
+// ---------------------------------------------------------------------------
+
+describe("the plan's test", () => {
+  test("loadProject resolves refs relative to the entry file", async () => {
+    const dir = join("work", "halo");
+    const entry = join(dir, "main.vs");
+    const text = `${P}image badge = "assets/badge.png"\nimage ghost = "assets/ghost.png"\nmusic "bed.wav" gain -6db\nscene s for 1s:\n  image badge\n  image ghost\n`;
+    const badge = image("1111111111111111", join(dir, "assets", "badge.png"));
+    const bed = audio("2222222222222222", join(dir, "bed.wav"));
+    const { io, read, probed } = fakeIO({ [entry]: text }, { [badge.path]: badge, [bed.path]: bed });
+
+    const input = await loadProject(entry, io);
+
+    // Sources are keyed by the path as written; a path the probe cannot find maps to null.
+    expect(input.sources).toEqual({ "assets/badge.png": badge, "assets/ghost.png": null, "bed.wav": bed });
+    expect(Object.keys(input.sources)).toEqual(["assets/badge.png", "assets/ghost.png", "bed.wav"]);
+    expect(input.sources["assets/badge.png"]).toBe(badge);
+    // The probe was asked about files next to the entry file, in source order.
+    expect(probed).toEqual([join(dir, "assets", "badge.png"), join(dir, "assets", "ghost.png"), join(dir, "bed.wav")]);
+    expect(read).toEqual([entry]);
+    expect(input.text).toBe(text);
+    expect(input.file).toBe("main.vs");
+    expect(input.fonts).toEqual([...BUNDLED_FONTS]);
+
+    // And it is what `compile` wants: the found files become sources, the missing one a placeholder with a warning.
+    const result = compile(input);
+    expect(result.diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["W405 main.vs:3"]);
+    expect(Object.keys(result.timeline!.sources).sort()).toEqual(["1111111111111111", "2222222222222222", "missing:ghost"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The entry file
+// ---------------------------------------------------------------------------
+
+describe("the entry file", () => {
+  test("a missing entry file rejects with the reader's own error, and nothing is probed", async () => {
+    const { io, read, probed } = fakeIO({});
+    const entry = join("work", "nope.vs");
+    const error: unknown = await loadProject(entry, io).then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as NodeJS.ErrnoException).code).toBe("ENOENT");
+    expect(read).toEqual([entry]);
+    expect(probed).toEqual([]);
+
+    const boom = new Error("the disk is gone");
+    await expect(loadProject(entry, { ...io, readFile: () => Promise.reject(boom) })).rejects.toBe(boom);
+  });
+
+  test("the text comes back exactly as read: byte order mark, line ends and all", async () => {
+    for (const text of ["", "\uFEFF" + P, P.replace("\n", "\r\n") + "scene s for 1s:\r\n  rect 10 10\r\n", `${P}# no newline at the end`]) {
+      const { io, probed } = fakeIO({ "main.vs": text });
+      const input = await loadProject("main.vs", io);
+      expect(input.text).toBe(text);
+      expect(input.sources).toEqual({});
+      expect(probed).toEqual([]);
+    }
+  });
+
+  test("the file name diagnostics carry is the entry's own name, without its folders", async () => {
+    for (const entry of ["main.vs", join("work", "halo", "main.vs"), resolve("work", "halo", "main.vs"), "work/halo/main.vs"]) {
+      const { io } = fakeIO({ [entry]: P + "wibble\n" });
+      const input = await loadProject(entry, io);
+      expect(input.file, entry).toBe("main.vs");
+      expect(compile(input).diagnostics.map((d) => d.file), entry).toEqual(["main.vs"]);
+    }
+  });
+
+  test("a file with syntax errors still loads, with the files that could be read from it", async () => {
+    const text = `${P}image a = "a.png"\nwibble\nimage b = "unfinished\nmusic "bed.wav"\n`;
+    const pic = image("1111111111111111", "a.png");
+    const { io, probed } = fakeIO({ "main.vs": text }, { "a.png": pic });
+    const input = await loadProject("main.vs", io);
+    expect(input.text).toBe(text);
+    expect(input.sources).toEqual({ "a.png": pic, "bed.wav": null });
+    expect(probed).toEqual(["a.png", "bed.wav"]);
+    expect(compile(input).diagnostics.map((d) => d.code)).toEqual(["E111", "E103"]);
+  });
+
+  test("the fonts are the loader's list, as a copy", async () => {
+    const fonts = ["Inter", "My Face"];
+    const { io } = fakeIO({ "main.vs": `${P}scene s for 1s:\n  text "x":\n    font "My Face"\n` }, {}, fonts);
+    const input = await loadProject("main.vs", io);
+    expect(input.fonts).toEqual(["Inter", "My Face"]);
+    expect(input.fonts).not.toBe(fonts);
+    expect(compile(input).diagnostics).toEqual([]);
+  });
+
+  test("the fonts are read after the entry file, so a reader can decide them from the text", async () => {
+    const text = `${P}scene s for 1s:\n  text "x":\n    font "My Face"\n`;
+    const io: LoaderIO = {
+      async readFile() {
+        io.fonts = text.includes("My Face") ? ["Inter", "My Face"] : ["Inter"];
+        return text;
+      },
+      probe: async () => null,
+      fonts: [],
+    };
+    const input = await loadProject("main.vs", io);
+    expect(input.fonts).toEqual(["Inter", "My Face"]);
+    expect(compile(input).diagnostics).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The paths a script names
+// ---------------------------------------------------------------------------
+
+describe("the paths a script names", () => {
+  test("an entry given without a folder, with a relative one, and with an absolute one", async () => {
+    const text = `${P}image a = "media/a.png"\n`;
+    for (const dir of [".", join("work", "halo"), resolve("work", "halo")]) {
+      const entry = dir === "." ? "main.vs" : join(dir, "main.vs");
+      const { io, probed } = fakeIO({ [entry]: text });
+      await loadProject(entry, io);
+      const expected = dir === "." ? join("media", "a.png") : join(dir, "media", "a.png");
+      expect(probed, dir).toEqual([expected]);
+      // A relative entry is not made absolute: the loader never asks where the process is running.
+      expect(isAbsolute(probed[0]!), dir).toBe(isAbsolute(dir));
+    }
+  });
+
+  test("spaces and non-ASCII characters, in the entry's path and in the paths it names", async () => {
+    const dir = join("my projects", "vidéo 日本語");
+    const entry = join(dir, "main file ü.vs");
+    const decomposed = "media/u\u0308ber.png";             // u + combining diaeresis: not the same text as "über"
+    const text = `${P}image a = "media/odd name ünï.png"\nimage b = "写真 (1).png"\nimage c = "${decomposed}"\nmusic "sound/été – demo.wav"\n`;
+    const odd = image("1111111111111111", join(dir, "media", "odd name ünï.png"));
+    const photo = image("2222222222222222", join(dir, "写真 (1).png"));
+    const { io, probed } = fakeIO({ [entry]: text }, { [odd.path]: odd, [photo.path]: photo });
+
+    const input = await loadProject(entry, io);
+
+    expect(input.file).toBe("main file ü.vs");
+    expect(probed).toEqual([
+      join(dir, "media", "odd name ünï.png"), join(dir, "写真 (1).png"), join(dir, "media", "u\u0308ber.png"), join(dir, "sound", "été – demo.wav"),
+    ]);
+    expect(input.sources).toEqual({ "media/odd name ünï.png": odd, "写真 (1).png": photo, [decomposed]: null, "sound/été – demo.wav": null });
+    expect(Object.keys(input.sources)).toContain(decomposed);
+    expect(Object.keys(input.sources)).not.toContain(decomposed.normalize("NFC"));
+    expect(compile(input).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  test("`..` and `.` are worked out before the probe is asked; the key stays as written", async () => {
+    const dir = join("work", "halo");
+    const entry = join(dir, "main.vs");
+    const text = `${P}image a = "../shared/logo.png"\nimage b = "media/../b.png"\nimage c = "./media/./c.png"\nimage d = "../../up/d.png"\nimage e = "../../../e.png"\n`;
+    const logo = image("1111111111111111", join("work", "shared", "logo.png"));
+    const { io, probed } = fakeIO({ [entry]: text }, { [logo.path]: logo });
+
+    const input = await loadProject(entry, io);
+
+    expect(probed).toEqual([
+      join("work", "shared", "logo.png"), join(dir, "b.png"), join(dir, "media", "c.png"), join("up", "d.png"), join("..", "e.png"),
+    ]);
+    expect(Object.keys(input.sources)).toEqual(["../shared/logo.png", "media/../b.png", "./media/./c.png", "../../up/d.png", "../../../e.png"]);
+    expect(input.sources["../shared/logo.png"]).toBe(logo);
+  });
+
+  test("a path written in full is used as it is", async () => {
+    const elsewhere = resolve("elsewhere", "x y.png");
+    const written = elsewhere.replaceAll("\\", "/");
+    const pic = image("1111111111111111", elsewhere);
+    const { io, probed } = fakeIO({ [join("work", "main.vs")]: `${P}image a = "${written}"\n` }, { [elsewhere]: pic });
+    const input = await loadProject(join("work", "main.vs"), io);
+    expect(probed).toEqual([elsewhere]);
+    expect(input.sources).toEqual({ [written]: pic });
+  });
+
+  test("a file named twice is probed once", async () => {
+    const dir = join("work", "halo");
+    const entry = join(dir, "main.vs");
+    const text = `${P}image a = "pic.png"\nimage b = "pic.png"\nimage c = "./pic.png"\nimage d = "media/../pic.png"\nimage e = "gone.png"\nimage f = "./gone.png"\nmusic "pic.png"\n`;
+    const pic = image("1111111111111111", join(dir, "pic.png"));
+    const { io, probed } = fakeIO({ [entry]: text }, { [pic.path]: pic });
+
+    const input = await loadProject(entry, io);
+
+    expect(probed).toEqual([join(dir, "pic.png"), join(dir, "gone.png")]);
+    expect(Object.keys(input.sources)).toEqual(["pic.png", "./pic.png", "media/../pic.png", "gone.png", "./gone.png"]);
+    for (const key of ["pic.png", "./pic.png", "media/../pic.png"]) expect(input.sources[key]).toBe(pic);
+    expect(input.sources["gone.png"]).toBeNull();
+    expect(input.sources["./gone.png"]).toBeNull();
+  });
+
+  test("a path can be any text: names of object members are keys like any other, and an empty path is not found", async () => {
+    const text = `${P}image a = "__proto__"\nimage b = "constructor"\nimage c = "toString"\nimage d = ""\nimage e = "hasOwnProperty"\n`;
+    const proto = image("1111111111111111", "__proto__");
+    const ctor = image("2222222222222222", "constructor");
+    const { io, probed } = fakeIO({ "main.vs": text });
+    io.probe = async (path) => {
+      probed.push(path);
+      return path === "__proto__" ? proto : path === "constructor" ? ctor : null;
+    };
+
+    const input = await loadProject("main.vs", io);
+
+    expect(Object.keys(input.sources)).toEqual(["__proto__", "constructor", "toString", "", "hasOwnProperty"]);
+    expect(Object.getPrototypeOf(input.sources)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(input.sources, "__proto__")!.value).toBe(proto);
+    expect(Object.getOwnPropertyDescriptor(input.sources, "constructor")!.value).toBe(ctor);
+    expect(Object.getOwnPropertyDescriptor(input.sources, "toString")!.value).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(input.sources, "")!.value).toBeNull();
+    // The empty path is the entry's folder, which is no media file: the probe is not asked.
+    expect(probed).toEqual(["__proto__", "constructor", "toString", "hasOwnProperty"]);
+    const result = compile({ ...input, text: `${text}scene s for 1s:\n  image a\n  image b\n` });
+    expect(Object.keys(result.timeline!.sources).sort()).toEqual(["1111111111111111", "2222222222222222"]);
+  });
+
+  test("a script that names no files asks the probe nothing", async () => {
+    const { io, probed } = fakeIO({ "main.vs": `${P}scene s for 1s:\n  rect 10 10\n` });
+    const input = await loadProject("main.vs", io);
+    expect(input.sources).toEqual({});
+    expect(probed).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The probe
+// ---------------------------------------------------------------------------
+
+describe("the probe", () => {
+  test("files are probed one at a time, in source order", async () => {
+    const text = `${P}image a = "a.png"\nmusic "m.wav"\nimage b = "b.png"\nimage c = "c.png"\n`;
+    const { io } = fakeIO({ "main.vs": text });
+    const order: string[] = [];
+    let running = 0;
+    let most = 0;
+    io.probe = async (path) => {
+      order.push(`start ${path}`);
+      most = Math.max(most, ++running);
+      await new Promise((done) => setImmediate(done));
+      running--;
+      order.push(`end ${path}`);
+      return null;
+    };
+    await loadProject("main.vs", io);
+    expect(most).toBe(1);
+    expect(order).toEqual(["start a.png", "end a.png", "start m.wav", "end m.wav", "start b.png", "end b.png", "start c.png", "end c.png"]);
+  });
+
+  test("a probe that throws rejects the load with that same error, and nothing after it is probed", async () => {
+    const text = `${P}image a = "a.png"\nimage b = "b.png"\nimage c = "c.png"\n`;
+    const { io, probed } = fakeIO({ "main.vs": text });
+    const boom = Object.assign(new Error("toolchain missing: run setup again"), { code: "X001" });
+    io.probe = async (path) => {
+      probed.push(path);
+      if (path === "b.png") throw boom;
+      return null;
+    };
+    await expect(loadProject("main.vs", io)).rejects.toBe(boom);
+    expect(probed).toEqual(["a.png", "b.png"]);
+
+    // Not async: it throws before it returns a promise. Still a rejection, never a throw out of loadProject.
+    const sync = new Error("thrown, not rejected");
+    io.probe = () => {
+      throw sync;
+    };
+    const pending = loadProject("main.vs", io);
+    await expect(pending).rejects.toBe(sync);
+  });
+
+  test("a probe that answers undefined is taken as not found", async () => {
+    const { io } = fakeIO({ "main.vs": `${P}image a = "a.png"\n` });
+    io.probe = async () => undefined as unknown as null;
+    const input = await loadProject("main.vs", io);
+    expect(Object.getOwnPropertyDescriptor(input.sources, "a.png")!.value).toBeNull();
+  });
+
+  test("what the probe answers is passed on untouched", async () => {
+    const answer = Object.freeze({ ...image("1111111111111111", "somewhere/else.png"), extra: "kept" });
+    const { io } = fakeIO({ "main.vs": `${P}image a = "a.png"\n` }, { "a.png": answer });
+    const input = await loadProject("main.vs", io);
+    expect(input.sources["a.png"]).toBe(answer);
+  });
+
+  test("loading twice asks again: the loader keeps nothing between calls", async () => {
+    const { io, read, probed } = fakeIO({ "main.vs": `${P}image a = "a.png"\n` });
+    const first = await loadProject("main.vs", io);
+    const second = await loadProject("main.vs", io);
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+    expect(read).toEqual(["main.vs", "main.vs"]);
+    expect(probed).toEqual(["a.png", "a.png"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// With the pipeline
+// ---------------------------------------------------------------------------
+
+describe("loader and project together", () => {
+  test("a picture replaced on disk between two loads dirties what draws it", async () => {
+    const dir = join("work", "halo");
+    const entry = join(dir, "main.vs");
+    const text = `${P}image pic = "media/pic.png"\nscene one for 2s:\n  rect 300 300\nscene two for 2s:\n  image pic\n`;
+    const path = join(dir, "media", "pic.png");
+    const disk: Record<string, SourceMeta> = { [path]: image("1111111111111111", path) };
+    const { io } = fakeIO({ [entry]: text }, disk);
+    const project = new Project({ codec: "avc", bitrate: 12e6, engine: "test" }, sha256);
+
+    const a = project.update(await loadProject(entry, io));
+    expect(a.diagnostics).toEqual([]);
+    expect(a.dirty).toEqual([0, 1]);
+    expect(project.update(await loadProject(entry, io)).dirty).toEqual([]);
+
+    disk[path] = image("9999999999999999", path);
+    const b = project.update(await loadProject(entry, io));
+    expect(b.dirty).toEqual([1]);
+
+    delete disk[path];
+    const c = project.update(await loadProject(entry, io));
+    expect(c.diagnostics.map((d) => d.code)).toEqual(["W405"]);
+    expect(c.dirty).toEqual([1]);
+    expect(c.timeline).not.toBeNull();
+  });
+
+  test("the entry's folders do not reach the timeline: the same project in two places compiles to the same thing", async () => {
+    const text = `${P}scene one for 1s:\n  rect 300 300\n`;
+    const here = join("here", "main.vs");
+    const there = resolve("somewhere", "else", "main.vs");
+    const { io } = fakeIO({ [here]: text, [there]: text });
+    const a = compile(await loadProject(here, io));
+    const b = compile(await loadProject(there, io));
+    expect(a.timeline).not.toBeNull();
+    expect(b).toEqual(a);
+    expect(Object.values(a.timeline!.statements).map((s) => s.file)).toEqual(["main.vs"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// On a real disk
+// ---------------------------------------------------------------------------
+
+describe("on a real disk", () => {
+  test("the paths handed to the probe open the files the script names", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vs load ünï 日本 "));
+    try {
+      const dir = join(root, "my project");
+      await mkdir(join(dir, "media"), { recursive: true });
+      await mkdir(join(root, "shared"));
+      const text = `${P}image a = "media/odd name ünï.png"\nimage b = "../shared/logo.png"\nimage c = "media/nope.png"\nmusic "media/../bed track.wav"\n`;
+      const entry = join(dir, "main ü.vs");
+      await writeFile(entry, text, "utf8");
+      // Stand-ins: the loader never looks inside a media file, it only passes on what the probe says.
+      await writeFile(join(dir, "media", "odd name ünï.png"), "a picture");
+      await writeFile(join(root, "shared", "logo.png"), "a logo");
+      await writeFile(join(dir, "bed track.wav"), "a tune");
+      const io: LoaderIO = {
+        readFile: (path) => readFile(path, "utf8"),
+        probe: async (path) => {
+          const there = await stat(path).then((s) => s.isFile(), () => false);
+          return there ? image(sha256(await readFile(path, "utf8")).slice(0, 16), path) : null;
+        },
+        fonts: [...BUNDLED_FONTS],
+      };
+
+      const input = await loadProject(entry, io);
+
+      expect(input.file).toBe("main ü.vs");
+      expect(input.text).toBe(text);
+      expect(Object.entries(input.sources).map(([written, meta]) => [written, meta === null ? null : meta.path])).toEqual([
+        ["media/odd name ünï.png", join(dir, "media", "odd name ünï.png")],
+        ["../shared/logo.png", join(root, "shared", "logo.png")],
+        ["media/nope.png", null],
+        ["media/../bed track.wav", join(dir, "bed track.wav")],
+      ]);
+      expect(input.sources["../shared/logo.png"]!.id).toBe(sha256("a logo").slice(0, 16));
+      await expect(loadProject(join(dir, "nope.vs"), io)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the node entry", () => {
+  test("exports the loader beside the hash", () => {
+    expect(nodeEntry.loadProject).toBe(loadProject);
+    expect(typeof nodeEntry.sha256).toBe("function");
+  });
+});
