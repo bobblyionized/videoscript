@@ -256,3 +256,107 @@ describe("finish", () => {
     expect(r.camera.close).not.toEqual(r.camera.viewProj);
   });
 });
+
+describe("draw order", () => {
+  const ids = (t: Timeline, f = 0): string[] => frameRecipe(t, f).layers.map((l) => l.id);
+  const group = (tracks: Tracks): Layer => layer("g", { kind: "group", shape: null, fill: null, tracks });
+  const card = (over: Partial<Layer> = {}): Layer => layer("card", { parent: "g", shape: { kind: "rect", w: 760, h: 940, radius: 0 }, ...over });
+  const bar = (id: string, x: number, y: number): Layer =>
+    layer(id, { parent: "g", shape: { kind: "rect", w: 300, h: 40, radius: 0 }, tracks: { posX: key(x), posY: key(y) } });
+  const orbit = (yaw: number, pitch = 0): Partial<Timeline> => ({ camera: { lens: 50, tracks: { yaw: key(yaw), pitch: key(pitch) } } });
+
+  test("layers lying in one plane keep source order, however their group is turned", () => {
+    for (const tiltY of [-60, -28, 0, 28, 60]) {
+      for (const tiltX of [-40, 0, 40]) {
+        const t = timeline([group({ tiltY: key(tiltY), tiltX: key(tiltX) }), card(), bar("left", -200, 300), bar("right", 200, -300)]);
+        expect(ids(t), `tilt ${tiltX} ${tiltY}`).toEqual(["card", "left", "right"]);
+      }
+    }
+  });
+
+  test("layers lying in one plane keep source order while the camera orbits", () => {
+    for (const yaw of [-40, -12, 12, 40]) {
+      const flat = timeline([layer("a", { tracks: { posX: key(300) } }), layer("b", { tracks: { posX: key(700) } }), layer("c", { tracks: { posX: key(500), posY: key(1000) } })], orbit(yaw, 8));
+      expect(ids(flat), `yaw ${yaw}`).toEqual(["a", "b", "c"]);
+      const grouped = timeline([group({}), card(), bar("left", -200, 300), bar("right", 200, -300)], orbit(yaw, 8));
+      expect(ids(grouped), `yaw ${yaw}`).toEqual(["card", "left", "right"]);
+    }
+  });
+
+  test("a text on a card is in the card's plane", () => {
+    const label = layer("label", { parent: "g", kind: "text", shape: null, fill: null, tracks: { posX: key(250), posY: key(-300) },
+      text: { text: "Halo", font: "Inter", size: 80, weight: 700, color: [0, 0, 0, 1], align: "center", tracking: 0, stroke: null } });
+    for (const tiltY of [-50, 28, 50]) {
+      expect(ids(timeline([group({ tiltY: key(tiltY) }), card(), label])), `tilt ${tiltY}`).toEqual(["card", "label"]);
+    }
+  });
+
+  test("layers in separate planes go far to near, whatever the source order", () => {
+    const t = timeline([layer("near", { tracks: { posZ: key(-200) } }), layer("far", { tracks: { posZ: key(900) } }), layer("mid")]);
+    expect(ids(t)).toEqual(["far", "mid", "near"]);
+    expect(ids(timeline([layer("near", { tracks: { posZ: key(-200) } }), layer("far", { tracks: { posZ: key(900) } }), layer("mid")], orbit(25, 10)))).toEqual(["far", "mid", "near"]);
+  });
+
+  test("a layer lifted off its group's plane is drawn over it, and under it once the group has turned its back", () => {
+    const build = (tiltY: number): Timeline => timeline([
+      group({ tiltY: key(tiltY) }),
+      layer("badge", { parent: "g", shape: { kind: "rect", w: 100, h: 100, radius: 0 }, tracks: { posX: key(300), posZ: key(-40) } }),
+      card(),
+    ]);
+    expect(ids(build(0))).toEqual(["card", "badge"]);
+    expect(ids(build(40))).toEqual(["card", "badge"]);
+    expect(ids(build(-40))).toEqual(["card", "badge"]);
+    expect(ids(build(150))).toEqual(["badge", "card"]);
+  });
+
+  test("what stands on a floor is in front of the floor, wherever the floor's centre is", () => {
+    // The floor's centre is nearer the camera than the post, but every corner of the post is on the camera's side of the floor.
+    const post = layer("post", { shape: { kind: "rect", w: 200, h: 300, radius: 0 }, tracks: { posY: key(1200), posZ: key(800) } });
+    for (const tiltX of [80, -80]) {
+      const floor = layer("floor", { shape: { kind: "rect", w: 4000, h: 4000, radius: 0 }, tracks: { posY: key(1500), tiltX: key(tiltX) } });
+      expect(ids(timeline([post, floor])), `tilt ${tiltX}`).toEqual(["floor", "post"]);
+      expect(ids(timeline([floor, post])), `tilt ${tiltX}`).toEqual(["floor", "post"]);
+    }
+  });
+
+  test("a tile turning on the card it sits on stays on top of the card", () => {
+    for (const tiltY of [20, 70, 110, 160]) {
+      const tile = layer("tile", { parent: "g", shape: { kind: "rect", w: 200, h: 200, radius: 0 }, tracks: { posX: key(150), tiltY: key(tiltY) } });
+      expect(ids(timeline([group({ tiltY: key(15) }), card(), tile])), `tilt ${tiltY}`).toEqual(["card", "tile"]);
+      expect(ids(timeline([group({ tiltY: key(-35), tiltX: key(20) }), card(), tile])), `tilt ${tiltY}`).toEqual(["card", "tile"]);
+    }
+  });
+
+  test("layers in one plane that do not overlap put no order on each other", () => {
+    // `a` is in front of the wall and `b` is behind it. They share a plane but never overlap on screen,
+    // so their source order must not stand in the way of drawing b, then the wall, then a.
+    const a = layer("a", { shape: { kind: "rect", w: 200, h: 200, radius: 0 }, tracks: { posX: key(200) } });
+    const b = layer("b", { shape: { kind: "rect", w: 200, h: 200, radius: 0 }, tracks: { posX: key(900) } });
+    const wall = layer("wall", { shape: { kind: "rect", w: 3000, h: 600, radius: 0 }, tracks: { tiltY: key(70) } });
+    const drawn = ids(timeline([a, b, wall]));
+    const eyeSideFirst = drawn.indexOf("wall") < drawn.indexOf("a") ? ["b", "wall", "a"] : ["a", "wall", "b"];
+    expect(drawn).toEqual(eyeSideFirst);
+    expect(drawn.indexOf("wall")).toBe(1);
+  });
+
+  test("every layer is drawn once, in the same order every time, whatever the planes do", () => {
+    // A fixed scramble of tilted, scaled and shifted layers: some planes cross, some face away, one has no size at all.
+    let seed = 12345;
+    const rnd = (): number => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const layers = Array.from({ length: 40 }, (_, i) => layer(`l${i}`, {
+      shape: { kind: "rect", w: 100 + 500 * rnd(), h: 100 + 500 * rnd(), radius: 0 },
+      tracks: { posX: key(1080 * rnd()), posY: key(1920 * rnd()), posZ: key(1200 * rnd() - 300), tiltX: key(360 * rnd()), tiltY: key(360 * rnd()), rotate: key(360 * rnd()),
+        ...(i === 7 ? { scaleX: key(0), scaleY: key(0) } : {}) },
+    }));
+    const t = timeline(layers, orbit(20, 10));
+    const first = ids(t);
+    expect([...first].sort()).toEqual(layers.map((l) => l.id).sort());
+    expect(ids(t)).toEqual(first);
+    for (const l of frameRecipe(t, 0).layers) expect(Number.isFinite(l.depth)).toBe(true);
+  });
+
+  test("a flat piece of many layers is simply in source order", () => {
+    const many = Array.from({ length: 500 }, (_, i) => layer(`l${i}`, { tracks: { posX: key((i * 37) % 1080), posY: key((i * 91) % 1920) } }));
+    expect(ids(timeline(many))).toEqual(many.map((l) => l.id));
+  });
+});

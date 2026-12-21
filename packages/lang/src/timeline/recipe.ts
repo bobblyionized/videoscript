@@ -3,6 +3,7 @@ import {
   identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
   type Vec3,
 } from "./mat.js";
+import { drawOrder, type OrderItem } from "./order.js";
 import { pathBounds } from "./path.js";
 import { evalTrack } from "./tracks.js";
 
@@ -64,7 +65,7 @@ export interface FrameRecipe {
   frame: number;
   width: number;
   height: number;
-  /** Draw order: backdrops, then far to near. */
+  /** Draw order: backdrops, then far to near, with layers that lie in one plane in source order. */
   layers: DrawLayer[];
   camera: { viewProj: Mat4; open: Mat4; close: Mat4 };
   finish: FinishDraw;
@@ -89,6 +90,24 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * How far a layer's ink may reach past its box, in box pixels. Used only to tell whether two
+ * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
+ * so its whole size is guessed from its letters.
+ */
+function reachOf(layer: Layer): number {
+  let reach = 0;
+  const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
+  if (stroke) reach += 2 * Math.abs(stroke.width);
+  if (layer.shadow) reach += 1.5 * Math.abs(layer.shadow.blur) + Math.max(Math.abs(layer.shadow.x), Math.abs(layer.shadow.y));
+  if (layer.kind === "text" && layer.text) {
+    const lines = layer.text.text.split("\n");
+    const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
+    reach += Math.max(longest * (1.2 * Math.abs(layer.text.size) + Math.abs(layer.text.tracking)), lines.length * 1.2 * Math.abs(layer.text.size));
+  }
+  return reach;
+}
 
 function camera(tl: Timeline, frame: number): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
   const t = tl.camera.tracks;
@@ -216,7 +235,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
   const cam = camera(tl, frame);
   const view = cam.view;
   const backdrops: DrawLayer[] = [];
-  const placed: { draw: DrawLayer; order: number }[] = [];
+  const placed: { draw: DrawLayer; order: number; reach: number }[] = [];
 
   tl.layers.forEach((layer, order) => {
     if (layer.kind === "group" || !alive(layer)) return;
@@ -254,6 +273,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
 
     placed.push({
       order,
+      reach: reachOf(layer),
       draw: {
         id: layer.id,
         kind: layer.kind as "shape" | "text" | "image",
@@ -278,14 +298,17 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     });
   });
 
-  placed.sort((a, b) => (Math.abs(a.draw.depth - b.draw.depth) <= 1e-6 ? a.order - b.order : b.draw.depth - a.draw.depth));
+  const items: OrderItem[] = placed.map(({ draw, order, reach }) => ({
+    model: draw.model, width: draw.width, height: draw.height, ax: draw.ax, ay: draw.ay, reach, depth: draw.depth, order,
+  }));
+  const ordered = drawOrder(items, view).map((i) => placed[i]!.draw);
 
   const f = tl.finish;
   return {
     frame,
     width: tl.width,
     height: tl.height,
-    layers: [...backdrops, ...placed.map((p) => p.draw)],
+    layers: [...backdrops, ...ordered],
     camera: {
       viewProj: cam.viewProj,
       open: camera(tl, frame - SHUTTER).viewProj,
