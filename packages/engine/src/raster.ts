@@ -1,7 +1,9 @@
 import {
   canonicalJson, shapeOutline, trimPolylines,
-  type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type Shadow, type ShapeSpec,
+  type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type Shadow, type ShapeSpec, type TextSpec,
 } from "@videoscript/lang";
+import { cssColor as css } from "./color.js";
+import { drawText, textBox, textInks, textSpill } from "./text.js";
 
 /**
  * The rasterizer: draws one layer's content with a 2D canvas, ready to be
@@ -13,7 +15,9 @@ import {
  * the box; the rasterizer never sees where the layer is, only what it is, so a
  * layer that moves, turns or fades keeps its texture.
  *
- * Everything here but `rasterizeLayer` is plain arithmetic and runs anywhere.
+ * Everything here but `rasterizeLayer` is plain arithmetic and runs anywhere,
+ * with one exception: the box of a text is measured ("text.ts"), which takes a
+ * 2D canvas and the fonts loaded.
  */
 
 /** No texture is larger than this on a side, whatever the layer or the zoom. */
@@ -51,6 +55,14 @@ const SNAP = 1e-6;
  * one move by less than a pixel.
  */
 const EDGE = 1;
+
+/**
+ * One more clear texel round a text. The canvas does not put letters exactly
+ * where they were measured: it fits them to its pixels, by up to half a texel
+ * (see "text.ts"), so ink measured as ending at the box's edge may end a little
+ * past it.
+ */
+const TEXT_FIT = 1;
 
 /**
  * Joins are mitred up to this ratio of mitre length to stroke width (SVG's
@@ -138,13 +150,15 @@ function trimmedAway(trim: [number, number] | null): boolean {
  * The box a layer's content is drawn in, in layer pixels; `null` when there is
  * nothing to draw, and so no texture to make: a size that is not a number or
  * is negative, a shape with neither a fill that shows nor a stroke, a fill
- * with no area to fill, a trim that leaves nothing.
+ * with no area to fill, a trim that leaves nothing, a text with no letters, no
+ * size or no colour, an image with no source or no area.
  *
  * A box may be empty one way and still be drawn: a stroked horizontal line is
  * all stroke, in a box with no height.
  *
- * Text and images have no box here yet: they are drawn by "text.ts" and the
- * asset pool, which are still to come, and until then they are skipped.
+ * The box of a text is not in the recipe (its `width` and `height` are 0): it
+ * is measured here, from the text and its font. An image has a box whether or
+ * not its file can be had: a missing image is drawn as a placeholder that size.
  */
 export function contentBox(layer: DrawLayer): { width: number; height: number } | null {
   const { width, height } = layer;
@@ -158,9 +172,25 @@ export function contentBox(layer: DrawLayer): { width: number; height: number } 
       const filled = hasArea && inks(layer.fill);
       return filled || strokeWidth(layer) > 0 ? { width, height } : null;
     }
+    case "text": {
+      if (!layer.text || !textInks(layer.text)) return null;
+      const box = textBox(layer.text);
+      return box.width > 0 && box.height > 0 ? box : null;
+    }
+    case "image":
+      return hasArea && layer.source !== null ? { width, height } : null;
     default:
       return null;
   }
+}
+
+/**
+ * The size of the box a layer's texture is built round: the recipe's, except
+ * for a text, whose box is measured.
+ */
+function boxSize(layer: DrawLayer): { width: number; height: number } {
+  if (layer.kind === "text") return layer.text ? textBox(layer.text) : { width: 0, height: 0 };
+  return { width: layer.width, height: layer.height };
 }
 
 /** Shapes whose corners can be sharp enough for a mitre to reach well past the outline. */
@@ -184,11 +214,17 @@ function shadowReach(shadow: Shadow | null): number {
  * the shadow's offset and the reach of its blur. The margin of the texture is
  * this, at the texture's scale.
  *
+ * A text reaches as far as its letters overhang its box and half its own
+ * stroke (which is the text's, not the layer's, and has round joins); an image
+ * stays inside its box, and so does the placeholder of a missing one.
+ *
  * A stroke or a shadow that cannot be seen, or is not made of numbers, takes
  * no room. A backdrop is the frame and never spills.
  */
 export function spill(layer: DrawLayer): number {
   if (layer.kind === "backdrop") return 0;
+  if (layer.kind === "text") return (layer.text ? textSpill(layer.text) : 0) + shadowReach(layer.shadow);
+  if (layer.kind === "image") return shadowReach(layer.shadow);
   const stroke = (strokeWidth(layer) / 2) * (hasSharpCorners(layer.shape) ? MITER_LIMIT : 1);
   return stroke + shadowReach(layer.shadow);
 }
@@ -204,13 +240,16 @@ function texels(length: number): number {
  * plus on every side the spill at that scale and one clear texel.
  *
  * A backdrop has no pad: it is the frame, and it is filled to the last texel.
- * A texture is never empty, whatever the numbers.
+ * A text has one texel more than its spill asks for, for the canvas's fitting
+ * of its letters. A texture is never empty, whatever the numbers.
  */
 export function rasterSize(layer: DrawLayer, scale: number): { width: number; height: number; pad: number } {
   const s = positive(scale) || 1;
   const reach = spill(layer) * s;
-  const pad = layer.kind === "backdrop" ? 0 : (Number.isFinite(reach) ? Math.ceil(reach - SNAP) : 0) + EDGE;
-  return { width: texels(layer.width * s) + 2 * pad, height: texels(layer.height * s) + 2 * pad, pad };
+  const clear = EDGE + (layer.kind === "text" ? TEXT_FIT : 0);
+  const pad = layer.kind === "backdrop" ? 0 : (Number.isFinite(reach) ? Math.ceil(reach - SNAP) : 0) + clear;
+  const box = boxSize(layer);
+  return { width: texels(box.width * s) + 2 * pad, height: texels(box.height * s) + 2 * pad, pad };
 }
 
 /**
@@ -221,7 +260,8 @@ export function rasterSize(layer: DrawLayer, scale: number): { width: number; he
  */
 export function rasterScale(layer: DrawLayer, onScreen: number): number {
   const reach = 2 * spill(layer);
-  let n = stepExponent(onScreen, layer.width + reach, layer.height + reach);
+  const box = boxSize(layer);
+  let n = stepExponent(onScreen, box.width + reach, box.height + reach);
   // Bounded below so that a scale never underflows to zero, which would stop it shrinking.
   for (; n > -2000; n--) {
     const size = rasterSize(layer, stepScale(n));
@@ -236,15 +276,6 @@ function context(canvas: OffscreenCanvas): Context {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error(`could not get a 2D context for a ${canvas.width}x${canvas.height} canvas`);
   return ctx;
-}
-
-/**
- * A colour as CSS. Channels are rounded to bytes here, not by the canvas, so
- * that a colour which is a whole byte value arrives as exactly that value.
- */
-function css(color: RGBA): string {
-  const byte = (v: number): number => Math.round(unit(v) * 255);
-  return `rgba(${byte(color[0])}, ${byte(color[1])}, ${byte(color[2])}, ${unit(color[3])})`;
 }
 
 function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
@@ -350,6 +381,129 @@ function drawBackdrop(ctx: Context, layer: DrawLayer, scale: number, width: numb
 }
 
 /**
+ * What stands in for an image that is missing: a pale box the size of the
+ * image's, outlined and crossed corner to corner, with the image's name.
+ */
+const MISSING_FILL: RGBA = [243 / 255, 236 / 255, 234 / 255, 1];
+const MISSING_INK: RGBA = [196 / 255, 50 / 255, 39 / 255, 1];
+/** The width of the outline and of the diagonals, in layer pixels. */
+const MISSING_LINE = 2;
+const MISSING_FONT = "JetBrains Mono";
+const MISSING_WEIGHT = 500;
+/** The name is set this large, as a share of the box's shorter side, and smaller when it would not fit. */
+const MISSING_NAME_SIZE = 0.08;
+/** The name takes at most this share of the box's width. */
+const MISSING_NAME_ROOM = 0.84;
+/** The name is centred this far down the box: in the lower quarter, below where the diagonals cross. */
+const MISSING_NAME_AT = 0.86;
+/** IDs the compiler gives a source whose file it could not find. */
+const MISSING_PREFIX = "missing:";
+
+/** The name a placeholder shows: what follows "missing:" in the ID, else the ID, on one line. */
+function missingName(source: string): string {
+  const name = source.startsWith(MISSING_PREFIX) ? source.slice(MISSING_PREFIX.length) : source;
+  return name.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Draws the placeholder of a missing image over the layer's box, and nothing
+ * outside it: the outline lies inside the box's edge.
+ */
+function drawMissing(ctx: Context, layer: DrawLayer, source: string, scale: number, pad: number): void {
+  const w = layer.width;
+  const h = layer.height;
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, pad, pad);
+  // The ends of the diagonals are cut square to their own direction and would poke out of the corners.
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  ctx.fillStyle = css(MISSING_FILL);
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = css(MISSING_INK);
+  ctx.lineWidth = MISSING_LINE;
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "miter";
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(w, h);
+  ctx.moveTo(w, 0);
+  ctx.lineTo(0, h);
+  ctx.stroke();
+
+  const name = missingName(source);
+  let spec: TextSpec = {
+    text: name, font: MISSING_FONT, size: Math.min(w, h) * MISSING_NAME_SIZE, weight: MISSING_WEIGHT,
+    color: MISSING_INK, align: "center", tracking: 0, stroke: null,
+  };
+  let box = textBox(spec);
+  if (box.width > w * MISSING_NAME_ROOM) {
+    spec = { ...spec, size: (spec.size * w * MISSING_NAME_ROOM) / box.width };
+    box = textBox(spec);
+  }
+  if (name !== "" && box.width > 0) {
+    // A plate of the fill under the name, so that the diagonals do not run through the letters.
+    const margin = 0.5 * spec.size;
+    const x = (w - box.width) / 2;
+    const y = h * MISSING_NAME_AT - box.height / 2;
+    ctx.fillRect(x - margin, y - margin / 2, box.width + 2 * margin, box.height + margin);
+    drawText(ctx, spec, scale, pad + x * scale, pad + y * scale);
+  }
+
+  // Last, so that it is whole: over the ends of the diagonals and anything a long name reached.
+  ctx.beginPath();
+  ctx.rect(MISSING_LINE / 2, MISSING_LINE / 2, w - MISSING_LINE, h - MISSING_LINE);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Draws an image stretched over the layer's box. */
+function drawImage(ctx: Context, layer: DrawLayer, bitmap: ImageBitmap, scale: number, pad: number): void {
+  ctx.setTransform(scale, 0, 0, scale, pad, pad);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, 0, 0, layer.width, layer.height);
+}
+
+/**
+ * What a layer puts down on its canvas, before any shadow.
+ *
+ * `atOnce` says the drawing is a single canvas operation, which casts a single
+ * shadow by itself. Anything drawn in several steps (a fill and its stroke,
+ * the lines of a text) would cast a shadow at every step, the later ones
+ * falling on the ink of the earlier, and has to be drawn apart first.
+ */
+interface Ink {
+  draw(ctx: Context): void;
+  atOnce: boolean;
+}
+
+function inkOf(layer: DrawLayer, scale: number, pad: number, images: (id: string) => ImageBitmap | null): Ink | null {
+  switch (layer.kind) {
+    case "shape": {
+      const shape = layer.shape;
+      return shape ? { draw: (ctx) => drawShape(ctx, layer, shape, scale, pad), atOnce: false } : null;
+    }
+    case "text": {
+      const text = layer.text;
+      return text ? { draw: (ctx) => drawText(ctx, text, scale, pad, pad), atOnce: false } : null;
+    }
+    case "image": {
+      const source = layer.source;
+      if (source === null) return null;
+      const bitmap = images(source);
+      // A bitmap that has been closed has no size and cannot be drawn.
+      if (bitmap && bitmap.width > 0 && bitmap.height > 0) return { draw: (ctx) => drawImage(ctx, layer, bitmap, scale, pad), atOnce: true };
+      return { draw: (ctx) => drawMissing(ctx, layer, source, scale, pad), atOnce: false };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
  * Draws a layer's content at `scale` texels per layer pixel.
  *
  * The canvas is the size `rasterSize` gives: the layer's box starts `pad`
@@ -360,7 +514,9 @@ function drawBackdrop(ctx: Context, layer: DrawLayer, scale: number, width: numb
  * and lies under both.
  *
  * `images` finds a decoded image by its source ID, or `null` when it is
- * missing. Images and text are not drawn yet: such a layer comes back clear.
+ * missing: an image layer whose image is missing is drawn as a placeholder, a
+ * pale box with a 2 px outline, both diagonals and the image's name. Text
+ * needs its font loaded first (`loadFonts`).
  */
 export function rasterizeLayer(layer: DrawLayer, scale: number, images: (id: string) => ImageBitmap | null): { canvas: OffscreenCanvas; pad: number } {
   const s = positive(scale) || 1;
@@ -370,27 +526,32 @@ export function rasterizeLayer(layer: DrawLayer, scale: number, images: (id: str
 
   if (layer.kind === "backdrop") {
     drawBackdrop(ctx, layer, s, width, height);
-  } else if (layer.kind === "shape" && layer.shape) {
-    const shadow = layer.shadow;
-    if (shadow && shadowReach(shadow) > 0) {
-      // Drawn straight onto the canvas, the fill and the stroke would each cast a shadow, and the
-      // stroke's would fall on the fill. So the shape is drawn apart, and laid down once with its shadow.
-      const ink = new OffscreenCanvas(width, height);
-      drawShape(context(ink), layer, layer.shape, s, pad);
-      // Shadow lengths are in canvas pixels whatever the transform, so they are scaled by hand.
-      ctx.shadowColor = css(shadow.color);
-      ctx.shadowBlur = Math.max(0, shadow.blur) * s;
-      ctx.shadowOffsetX = shadow.x * s;
-      ctx.shadowOffsetY = shadow.y * s;
-      ctx.drawImage(ink, 0, 0);
-      // Its pixels have been copied: give its memory back at once rather than when it is collected.
-      ink.width = 0;
-      ink.height = 0;
-    } else {
-      drawShape(ctx, layer, layer.shape, s, pad);
-    }
+    return { canvas, pad };
   }
-  // "text" and "image" are drawn here once text.ts and the asset pool exist; `images` is for them.
-  void images;
+  const ink = inkOf(layer, s, pad, images);
+  if (!ink) return { canvas, pad };
+
+  const shadow = layer.shadow;
+  if (!shadow || !(shadowReach(shadow) > 0)) {
+    ink.draw(ctx);
+    return { canvas, pad };
+  }
+  // Shadow lengths are in canvas pixels whatever the transform, so they are scaled by hand.
+  ctx.shadowColor = css(shadow.color);
+  ctx.shadowBlur = Math.max(0, shadow.blur) * s;
+  ctx.shadowOffsetX = shadow.x * s;
+  ctx.shadowOffsetY = shadow.y * s;
+  if (ink.atOnce) {
+    ink.draw(ctx);
+  } else {
+    // Drawn straight onto the canvas, the fill and the stroke would each cast a shadow, and the
+    // stroke's would fall on the fill. So the ink is drawn apart, and laid down once with its shadow.
+    const apart = new OffscreenCanvas(width, height);
+    ink.draw(context(apart));
+    ctx.drawImage(apart, 0, 0);
+    // Its pixels have been copied: give its memory back at once rather than when it is collected.
+    apart.width = 0;
+    apart.height = 0;
+  }
   return { canvas, pad };
 }

@@ -93,6 +93,22 @@ export function layerHomography(viewProj: Mat4, model: Mat4, frameW: number, fra
 }
 
 /**
+ * The homography of a layer whose content is moved by (`dx`, `dy`) layer
+ * pixels within its own plane: `h` applied after that shift.
+ *
+ * A text is placed this way. Its box is not known when the recipe is made, so
+ * its world matrix carries no anchor; once the box is measured the anchor
+ * becomes a shift of (-ax x width, -ay x height).
+ */
+export function shiftHomography(h: number[], dx: number, dy: number): number[] {
+  return [
+    h[0]!, h[1]!, h[0]! * dx + h[1]! * dy + h[2]!,
+    h[3]!, h[4]!, h[3]! * dx + h[4]! * dy + h[5]!,
+    h[6]!, h[7]!, h[6]! * dx + h[7]! * dy + h[8]!,
+  ];
+}
+
+/**
  * Inverse of a 3x3 matrix, or `null` when it has none (singular, or singular
  * but for rounding noise, or not finite).
  *

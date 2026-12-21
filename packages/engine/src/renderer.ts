@@ -2,7 +2,7 @@ import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
-import { invert3, layerHomography, quadBounds } from "./math.js";
+import { invert3, layerHomography, quadBounds, shiftHomography } from "./math.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -19,7 +19,7 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
  */
 
 /** Part of every export segment's key: change it whenever the same recipe would draw differently. */
-export const ENGINE_VERSION = "0.0.1";
+export const ENGINE_VERSION = "0.0.2";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
@@ -49,6 +49,23 @@ export interface LayerTexture {
   scale: number;
   /** The transparent margin, in texels, on every side of the layer's box. */
   pad: number;
+  /**
+   * The layer's box in layer pixels, when whoever made the texture knows it
+   * exactly. Without it the box is what the texture holds inside its margin,
+   * `(size - 2 x pad) / scale`, which is the box rounded up to whole texels.
+   * That is close enough to cover a layer and not to anchor one: a text is
+   * placed by its box, and must not shift by a part of a texel whenever it is
+   * rasterized at another scale. So a text's texture carries its measured box.
+   */
+  box?: { width: number; height: number };
+}
+
+/** The box of the layer a texture was made for, in layer pixels: the one it carries, else the one its size implies. */
+export function textureBox(texture: LayerTexture): { width: number; height: number } {
+  return texture.box ?? {
+    width: (texture.width - 2 * texture.pad) / texture.scale,
+    height: (texture.height - 2 * texture.pad) / texture.scale,
+  };
 }
 
 /** Finds the texture for a layer of the recipe being drawn. `null`: the layer is skipped. */
@@ -178,6 +195,16 @@ interface Size {
   height: number;
 }
 
+/**
+ * The homography of a layer whose model does not hold its anchor (a text),
+ * with the anchor applied: the layer's box, as its texture gives it, shifted
+ * so that the anchor point lies where the model puts the box's corner.
+ */
+export function anchored(homography: number[], layer: DrawLayer, texture: LayerTexture): number[] {
+  const box = textureBox(texture);
+  return shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height);
+}
+
 /** One draw of pass 1. */
 interface PlacedLayer {
   texture: LayerTexture;
@@ -248,6 +275,10 @@ export class Renderer {
    * it, or when its geometry is degenerate: scaled to nothing, edge-on, behind
    * the camera, off the frame, or not finite. A skipped layer leaves the frame
    * exactly as it was.
+   *
+   * A text layer is placed by its anchor here: its `model` puts the top left
+   * corner of its box on its position, and the box, which the texture knows,
+   * is then shifted by (-ax x width, -ay x height).
    */
   render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
     this.assertAlive();
@@ -351,7 +382,7 @@ export class Renderer {
       if (!homography) continue;
       const texture = textures(layer);
       if (!texture) continue;
-      const cover = this.cover(homography, texture, size);
+      const cover = this.cover(layer.kind === "text" ? anchored(homography, layer, texture) : homography, texture, size);
       if (cover) placed.push({ texture, opacity, blend: layer.blend, rect: cover.rect, inverse: cover.inverse });
     }
     return placed;
@@ -366,6 +397,8 @@ export class Renderer {
    */
   private cover(homography: number[], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "inverse"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
+    // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
+    // every texel that may have ink in it is covered.
     const boxWidth = (texture.width - 2 * texture.pad) / texture.scale;
     const boxHeight = (texture.height - 2 * texture.pad) / texture.scale;
     const bounds = quadBounds(homography, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);

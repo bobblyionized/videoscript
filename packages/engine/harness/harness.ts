@@ -4,6 +4,15 @@
 //   vsRender(recipe, quality?)           draw a recipe, return the canvas as RGBA bytes, top row first
 //   vsRenderFlat(recipe, quality?, tex?) the same, with the flat textures below in place of the rasterizer
 //   vsRenderOffscreen(recipe, quality?)  the same as vsRender on a renderer and a cache of their own, made and disposed of for the call
+//   vsRenderWithAssets(recipe, assets, quality?)
+//                                        draw a recipe after loading its images from `assets` (source ID to URL) with an
+//                                        asset pool made and disposed of for the call; return the canvas packed (below)
+//   vsAssets(recipe, assets, disposeEarly?)
+//                                        run an asset pool through its life for a recipe and report what it did
+//   vsTextBox(spec)                      the box the engine measures for a text
+//   vsFonts()                            the font faces registered in the page
+//   vsLoadFonts(baseUrl)                 register the bundled fonts again; "" or what went wrong
+//   vsFontsInWorker(spec, baseUrl)       load the fonts in a Worker and measure a text there
 //   vsRasterStats()                      what the page's raster cache holds, and how many layers it has rasterized
 //   vsRasterBudget(maxBytes?)            replace the page's raster cache with an empty one of that budget (the engine's default when left out)
 //   vsInfo()                             the GPU the renderer found
@@ -11,15 +20,25 @@
 // `quality` may be partial; what is missing comes from QUALITY_FINAL.
 //
 // vsRender draws the way the engine does: every layer rasterized by the engine
-// and cached from one call to the next. vsRenderFlat gives every layer a flat
-// texture of its solid fill colour instead, with a density and a margin the
-// caller picks, so the compositor can be tested apart from whatever makes the
-// textures.
+// and cached from one call to the next. It has no images: every image layer is
+// drawn as missing. vsRenderFlat gives every layer a flat texture of its solid
+// fill colour instead, with a density and a margin the caller picks, so the
+// compositor can be tested apart from whatever makes the textures.
+//
+// vsRenderWithAssets shares the page's raster cache with vsRender, and returns
+// its picture as base64 of the RGBA bytes: a full-size frame as an array of
+// numbers takes longer to hand to a test than the test may run.
+//
+// The bundled fonts are loaded from /fonts/ before the page says it is ready.
 
 import {
-  QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, type LayerTexture, type Quality, type TextureLookup,
+  AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, loadFonts, textBox,
+  type LayerTexture, type Quality, type TextureLookup,
 } from "@videoscript/engine";
-import type { FrameRecipe } from "@videoscript/lang";
+import type { FrameRecipe, TextSpec } from "@videoscript/lang";
+
+/** Where the harness server serves the bundled fonts. */
+const FONTS = "/fonts";
 
 /** How a flat texture is built: texels per layer pixel, and a transparent margin in texels. */
 interface FlatTexture {
@@ -36,6 +55,12 @@ declare global {
     vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
+    vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
+    vsAssets(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly?: boolean): Promise<AssetReport>;
+    vsTextBox(spec: TextSpec): { width: number; height: number };
+    vsFonts(): FontReport[];
+    vsLoadFonts(baseUrl: string): Promise<string>;
+    vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
     vsRasterStats(): { bytes: number; textures: number; rasters: number };
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): { vendor: string; renderer: string; software: boolean };
@@ -48,6 +73,41 @@ interface OffscreenResult {
   width: number;
   height: number;
   afterDispose: string;
+}
+
+/** A picture packed for the trip to a test: its size, and its RGBA bytes (top row first) in base64. */
+interface PackedPicture {
+  width: number;
+  height: number;
+  rgba: string;
+}
+
+/** What an asset pool did over its life. */
+interface AssetReport {
+  /** Each image the recipe draws: the size of its bitmap once `prepare` resolved, or null when it is missing. */
+  images: Record<string, { width: number; height: number } | null>;
+  /** What the pool has for an ID it was never asked to prepare: always null. */
+  unknown: null | "something";
+  /** Whether `dispose` closed each bitmap the pool held. */
+  closed: Record<string, boolean>;
+  /** What `image` and `prepare` say once the pool is disposed of. */
+  imageAfterDispose: string;
+  prepareAfterDispose: string;
+}
+
+/** One registered font face. */
+interface FontReport {
+  family: string;
+  weight: string;
+  style: string;
+  status: string;
+}
+
+/** What a Worker found after loading the fonts itself: its faces and the box it measures for a text, or why it could not. */
+interface WorkerFontReport {
+  fonts: FontReport[];
+  box: { width: number; height: number };
+  error: string;
 }
 
 /** No flat texture is made larger than this on a side; a bigger layer gets a coarser one. */
@@ -114,16 +174,122 @@ function assertContext(renderer: Renderer): void {
   if (renderer.gl.isContextLost()) throw new Error("the WebGL context is lost (the GPU was reset, or the browser took the context back)");
 }
 
-/** Nothing here has images yet: every source is missing. */
+/** vsRender has no images: every source is missing. */
 const noImages = (): ImageBitmap | null => null;
 
-/** Draws with the engine's rasterizer, keeping textures in `cache` for the next call. */
-function draw(renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, quality: Partial<Quality> | undefined): number[] {
+/** Draws with the engine's rasterizer, keeping textures in `cache` for the next call. Returns the canvas's bytes. */
+function drawBytes(
+  renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, quality: Partial<Quality> | undefined, images: (id: string) => ImageBitmap | null,
+): Uint8Array {
   assertContext(renderer);
   const full = { ...QUALITY_FINAL, ...quality };
-  renderer.render(recipe, cache.lookupFor(recipe, full, noImages), full);
+  renderer.render(recipe, cache.lookupFor(recipe, full, images), full);
   // Read in the same task as the draw: after the frame is presented the buffer is gone.
-  return Array.from(renderer.readPixels());
+  return renderer.readPixels();
+}
+
+function draw(renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, quality: Partial<Quality> | undefined): number[] {
+  return Array.from(drawBytes(renderer, cache, recipe, quality, noImages));
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  // In pieces: a call cannot take millions of arguments.
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** A pool whose sources are the entries of `assets`. A source with no entry has no address, and is missing. */
+function poolOf(assets: Record<string, string>): AssetPool {
+  return new AssetPool({
+    urlFor(id) {
+      if (!Object.hasOwn(assets, id)) throw new Error(`no address for the source ${id}`);
+      return assets[id]!;
+    },
+  });
+}
+
+/** The source IDs of the image layers of a recipe, each once. */
+function imageSources(recipe: FrameRecipe): string[] {
+  return [...new Set(recipe.layers.flatMap((layer) => (layer.kind === "image" && layer.source !== null ? [layer.source] : [])))];
+}
+
+/** Loads the recipe's images with a pool of its own, draws, and disposes of the pool. */
+async function drawWithAssets(
+  renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, assets: Record<string, string>, quality: Partial<Quality> | undefined,
+): Promise<PackedPicture> {
+  const pool = poolOf(assets);
+  try {
+    await pool.prepare(recipe);
+    const bytes = drawBytes(renderer, cache, recipe, quality, (id) => pool.image(id));
+    return { width: renderer.gl.drawingBufferWidth, height: renderer.gl.drawingBufferHeight, rgba: base64(bytes) };
+  } finally {
+    pool.dispose();
+  }
+}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Runs a pool through its life: prepares the recipe twice at once and once
+ * more, notes what it holds, disposes of it (twice: the second must be
+ * harmless), and notes what it says when used after that. With `disposeEarly`
+ * it is disposed of while the first `prepare` is still waiting instead.
+ */
+async function assetReport(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly: boolean): Promise<AssetReport> {
+  const pool = poolOf(assets);
+  const ids = imageSources(recipe);
+  const images: AssetReport["images"] = {};
+  const held: Record<string, ImageBitmap> = {};
+  let unknown: AssetReport["unknown"] = null;
+  if (disposeEarly) {
+    const waiting = pool.prepare(recipe);
+    pool.dispose();
+    await waiting;
+    for (const id of ids) images[id] = null;
+  } else {
+    await Promise.all([pool.prepare(recipe), pool.prepare(recipe)]);
+    await pool.prepare(recipe);
+    for (const id of ids) {
+      const bitmap = pool.image(id);
+      images[id] = bitmap ? { width: bitmap.width, height: bitmap.height } : null;
+      if (bitmap) held[id] = bitmap;
+    }
+    unknown = pool.image("an ID that was never prepared") === null ? null : "something";
+    pool.dispose();
+  }
+  pool.dispose();
+  // A closed bitmap has no size.
+  const closed = Object.fromEntries(Object.entries(held).map(([id, bitmap]) => [id, bitmap.width === 0 && bitmap.height === 0]));
+  let imageAfterDispose = "";
+  try {
+    pool.image(ids[0] ?? "");
+  } catch (err) {
+    imageAfterDispose = message(err);
+  }
+  const prepareAfterDispose = await pool.prepare(recipe).then(() => "", message);
+  return { images, unknown, closed, imageAfterDispose, prepareAfterDispose };
+}
+
+/** A font family as it was given: browsers hand some back in quotes. */
+const unquoted = (family: string): string => family.replace(/^["']|["']$/g, "");
+
+function fontReport(fonts: Iterable<FontFace>): FontReport[] {
+  return [...fonts].map((font) => ({ family: unquoted(font.family), weight: font.weight, style: font.style, status: font.status }));
+}
+
+/** Starts a Worker that loads the fonts for itself and measures a text, and waits for its answer. */
+function fontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport> {
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL("./font-worker.ts", import.meta.url), { type: "module" });
+    const done = (report: WorkerFontReport): void => {
+      worker.terminate();
+      resolve(report);
+    };
+    worker.onmessage = (event: MessageEvent<WorkerFontReport>) => done(event.data);
+    worker.onerror = (event) => done({ fonts: [], box: { width: 0, height: 0 }, error: `the Worker failed: ${event.message}` });
+    worker.postMessage({ spec, baseUrl });
+  });
 }
 
 /** Draws with flat one-colour textures made for the call. */
@@ -175,9 +341,17 @@ try {
   if (!(canvas instanceof HTMLCanvasElement)) throw new Error('the page has no <canvas id="view">');
   const renderer = new Renderer(canvas);
   let cache = new RasterCache(renderer.gl);
+  // Before anything is measured or drawn: a text rasterized in a fallback font would stay in the cache.
+  await loadFonts(FONTS);
   window.vsRender = async (recipe, quality) => draw(renderer, cache, recipe, quality);
   window.vsRenderFlat = async (recipe, quality, texture) => drawFlat(renderer, recipe, quality, texture ?? {});
   window.vsRenderOffscreen = async (recipe, quality) => drawOffscreen(recipe, quality);
+  window.vsRenderWithAssets = (recipe, assets, quality) => drawWithAssets(renderer, cache, recipe, assets, quality);
+  window.vsAssets = (recipe, assets, disposeEarly) => assetReport(recipe, assets, disposeEarly === true);
+  window.vsTextBox = (spec) => textBox(spec);
+  window.vsFonts = () => fontReport(document.fonts);
+  window.vsLoadFonts = (baseUrl) => loadFonts(baseUrl).then(() => "", message);
+  window.vsFontsInWorker = (spec, baseUrl) => fontsInWorker(spec, baseUrl);
   window.vsRasterStats = () => cache.stats();
   window.vsRasterBudget = (maxBytes) => {
     cache.dispose();

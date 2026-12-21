@@ -1,7 +1,7 @@
 import type { DrawLayer, FrameRecipe } from "@videoscript/lang";
 import { createTexture, deleteTexture } from "./gl/targets.js";
 import { Lru } from "./lru.js";
-import { layerHomography, onScreenScale } from "./math.js";
+import { layerHomography, onScreenScale, shiftHomography } from "./math.js";
 import { contentBox, contentKey, rasterScale, rasterizeLayer } from "./raster.js";
 import type { LayerTexture, Quality, TextureLookup } from "./renderer.js";
 
@@ -44,6 +44,12 @@ export class RasterCache {
    * numbers, or that the camera cannot see as an area gets `null`, and the
    * renderer skips it.
    *
+   * `images` finds a decoded image by its source ID, or `null` when it is
+   * missing; a layer whose image is missing gets a placeholder. The texture of
+   * an image is kept under its source ID: one ID must mean one picture for as
+   * long as the cache lives. Text needs its fonts loaded before the first
+   * lookup, since a texture drawn in a fallback font would be kept.
+   *
    * Every texture a lookup returns stays alive until the next call of
    * `lookupFor` (or `dispose`), even when the budget has pushed it out of the
    * cache meanwhile: a frame whose layers do not all fit the budget is still
@@ -70,7 +76,9 @@ export class RasterCache {
       if (onScreen === null) return null;
       const scale = rasterScale(layer, onScreen * qualityScale);
 
-      const key = `${content}@${scale}`;
+      // A placeholder is not the picture: when the image turns up, it is drawn, not the texture of its absence.
+      const placeholder = layer.kind === "image" && layer.source !== null && images(layer.source) === null;
+      const key = `${content}@${scale}${placeholder ? "?" : ""}`;
       const cached = this.textures.get(key);
       if (cached) return cached;
 
@@ -82,6 +90,8 @@ export class RasterCache {
         scale,
         pad,
       };
+      // Only the rasterizer knows the box of a text, and the renderer anchors the text by it.
+      if (layer.kind === "text") texture.box = box;
       // The pixels are on the GPU now: give the canvas's memory back at once rather than when it is collected.
       canvas.width = 0;
       canvas.height = 0;
@@ -129,6 +139,9 @@ export class RasterCache {
     // A backdrop skips the camera: its box is the frame.
     if (layer.kind === "backdrop") return 1;
     const homography = layerHomography(recipe.camera.viewProj, layer.model, recipe.width, recipe.height);
-    return homography ? onScreenScale(homography, box.width, box.height) : null;
+    if (!homography) return null;
+    // A text's model leaves its anchor out: its box lies where the renderer will shift it to.
+    const placed = layer.kind === "text" ? shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height) : homography;
+    return onScreenScale(placed, box.width, box.height);
   }
 }

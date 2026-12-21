@@ -2,7 +2,7 @@ import {
   frameRecipe, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, translation, type Mat4, type Timeline,
 } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
-import { invert3, layerHomography, onScreenScale, quadBounds } from "./math.js";
+import { invert3, layerHomography, onScreenScale, quadBounds, shiftHomography } from "./math.js";
 
 const W = 1080;
 const H = 1920;
@@ -155,6 +155,28 @@ describe("invert3", () => {
     const inv = invert3(h)!;
     const [px, py] = apply(h, 50, 50);
     expect(inv[6]! * px + inv[7]! * py + inv[8]!).toBeLessThan(0);
+  });
+});
+
+describe("shiftHomography", () => {
+  test("is the layer moved in its own plane, whatever the camera makes of that plane", () => {
+    const flat = layerHomography(vp, translation(100, 810, 0), W, H)!;
+    const tilted = layerHomography(vp, multiply(multiply(translation(540, 960, 200), rotationY(50)), rotationZ(20)), W, H)!;
+    for (const h of [flat, tilted]) {
+      const shifted = shiftHomography(h, -37.5, 12.25);
+      for (const [x, y] of [[0, 0], [400, 300], [-80, 55.5]] as const) {
+        const want = apply(h, x - 37.5, y + 12.25);
+        expect(apply(shifted, x, y)).toEqual([expect.closeTo(want[0], 6), expect.closeTo(want[1], 6)]);
+      }
+    }
+    // A layer at depth 0 seen one to one moves by as many output pixels.
+    expect(apply(shiftHomography(flat, -50, 20), 0, 0)).toEqual([expect.closeTo(50, 6), expect.closeTo(830, 6)]);
+  });
+
+  test("no shift is no change, and the scale on screen is unchanged by any", () => {
+    const h = layerHomography(vp, multiply(translation(540, 960, 0), scaling(2, 2, 1)), W, H)!;
+    expect(shiftHomography(h, 0, 0)).toEqual(h);
+    expect(onScreenScale(shiftHomography(h, -120, 45), 100, 100)).toBeCloseTo(onScreenScale(h, 100, 100), 9);
   });
 });
 

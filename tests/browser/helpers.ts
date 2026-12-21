@@ -1,7 +1,14 @@
-import type { Page } from "@playwright/test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Quality } from "@videoscript/engine";
-import { frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Timeline, type Track, type Tracks } from "@videoscript/lang";
+import {
+  frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type TextSpec, type Timeline, type Track, type Tracks,
+} from "@videoscript/lang";
+import pixelmatch from "pixelmatch";
+import { PNG } from "pngjs";
 
 export interface GpuInfo {
   vendor: string;
@@ -30,6 +37,55 @@ export interface OffscreenResult {
   afterDispose: string;
 }
 
+/** A picture as the page sends it: its size, and its RGBA bytes (top row first) in base64. */
+export interface PackedPicture {
+  width: number;
+  height: number;
+  rgba: string;
+}
+
+/** A picture in the test process: RGBA bytes, top row first. */
+export interface Picture {
+  width: number;
+  height: number;
+  bytes: Uint8Array;
+}
+
+/** The size of a decoded image. */
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+/** What an asset pool did over its life, as the page reports it. */
+export interface AssetReport {
+  /** Each image the recipe draws: the size of its bitmap once `prepare` resolved, or null when it is missing. */
+  images: Record<string, ImageSize | null>;
+  /** What the pool has for an ID it was never asked to prepare: always null. */
+  unknown: null | "something";
+  /** Whether `dispose` closed each bitmap the pool held. */
+  closed: Record<string, boolean>;
+  /** What `image` and `prepare` say once the pool is disposed of. */
+  imageAfterDispose: string;
+  prepareAfterDispose: string;
+}
+
+/** One registered font face. */
+export interface FontReport {
+  family: string;
+  weight: string;
+  style: string;
+  status: string;
+}
+
+/** What a Worker found after loading the fonts itself: its faces and the box it measures for a text, or why it could not. */
+export interface WorkerFontReport {
+  fonts: FontReport[];
+  box: ImageSize;
+  /** Empty when the fonts loaded. */
+  error: string;
+}
+
 declare global {
   interface Window {
     vsReady?: boolean;
@@ -37,6 +93,12 @@ declare global {
     vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
+    vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
+    vsAssets(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly?: boolean): Promise<AssetReport>;
+    vsTextBox(spec: TextSpec): ImageSize;
+    vsFonts(): FontReport[];
+    vsLoadFonts(baseUrl: string): Promise<string>;
+    vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;
@@ -77,6 +139,29 @@ export function backdrop(color: RGBA, id = "bg", over: Partial<Layer> = {}): Lay
   return { ...rect(id, 0, 0, color), kind: "backdrop", shape: null, ...over };
 }
 
+/**
+ * A text, lasting the whole test timeline and anchored at the centre of its box: Inter at weight 700
+ * and 100 px, white, centred, as the language's defaults are, with whatever `spec` changes.
+ */
+export function text(id: string, value: string, spec: Partial<TextSpec> = {}, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
+  return {
+    ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "text", shape: null, fill: null,
+    text: { text: value, font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec },
+    ...over,
+  };
+}
+
+/** An image layer drawing the source `source`, at the source's own size unless the tracks `w` and `h` say otherwise. */
+export function image(id: string, source: string, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
+  return { ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "image", shape: null, fill: null, source, ...over };
+}
+
+/** An image source of a size, as the compiler lists it. */
+export const source = (id: string, width: number, height: number): Source => ({ id, kind: "image", path: `${id}.png`, duration: 0, width, height });
+
+/** The `extra` for `tlOf` that lists image sources. */
+export const sources = (...list: Source[]): Partial<Timeline> => ({ sources: Object.fromEntries(list.map((s) => [s.id, s])) });
+
 /** A `Timeline` literal: 30 fps, 90 frames, lens 50, no scenes, the given layers in source order. */
 export function tlOf(width: number, height: number, layers: Layer[], extra: Partial<Timeline> = {}): Timeline {
   return {
@@ -92,11 +177,42 @@ export const camera = (values: Record<string, number | Track>): Partial<Timeline
 /** The `extra` for `tlOf` that sets finish tracks: `finish({ exposure: 1 })`. */
 export const finish = (values: Record<string, number | Track>): Partial<Timeline> => ({ finish: tracksOf(values) });
 
-/** Opens the harness page and waits until its renderer is up. */
+/** How long the harness page may take to come up. Well inside a test's own time, so that a page that never does is said to be that. */
+const STARTUP_MS = 20_000;
+
+/**
+ * Opens the harness page and waits until its renderer is up and its fonts are loaded.
+ *
+ * A page that does not come up says nothing by itself: a module that fails to load (a source
+ * file with a syntax error, an import that is not there) never runs, so it can set no error.
+ * What the page logged and what it failed to fetch while starting is kept, and told if it fails.
+ */
 export async function openHarness(page: Page): Promise<void> {
   page.on("pageerror", (err) => console.error(`[harness] ${err.message}`));
-  await page.goto("/");
-  await page.waitForFunction(() => window.vsReady === true || typeof window.vsError === "string");
+  const trouble: string[] = [];
+  const onConsole = (message: { type(): string; text(): string }): void => {
+    if (message.type() === "error") trouble.push(`console: ${message.text()}`);
+  };
+  const onResponse = (response: { status(): number; url(): string }): void => {
+    if (response.status() >= 400) trouble.push(`HTTP ${response.status()} for ${response.url()}`);
+  };
+  const onFailed = (request: { url(): string; failure(): { errorText: string } | null }): void => {
+    trouble.push(`${request.failure()?.errorText ?? "failed"}: ${request.url()}`);
+  };
+  page.on("console", onConsole);
+  page.on("response", onResponse);
+  page.on("requestfailed", onFailed);
+  try {
+    await page.goto("/");
+    await page.waitForFunction(() => window.vsReady === true || typeof window.vsError === "string", undefined, { timeout: STARTUP_MS });
+  } catch (err) {
+    const seen = trouble.length > 0 ? trouble.join("\n  ") : "the page logged no error and no request of its failed";
+    throw new Error(`the harness did not start: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}\n  ${seen}`);
+  } finally {
+    page.off("console", onConsole);
+    page.off("response", onResponse);
+    page.off("requestfailed", onFailed);
+  }
   const error = await page.evaluate(() => window.vsError ?? null);
   if (error) throw new Error(`the harness failed to start: ${error}`);
 }
@@ -125,6 +241,35 @@ export function renderFlat(page: Page, tl: Timeline, frame: number, texture: Fla
  */
 export function renderOffscreen(page: Page, tl: Timeline, frame: number, quality?: Partial<Quality>): Promise<OffscreenResult> {
   return page.evaluate(([r, q]) => window.vsRenderOffscreen(r, q), [frameRecipe(tl, frame), quality] as const);
+}
+
+/**
+ * Renders one frame of a timeline with the images in `assets` (source ID to URL) loaded first; a
+ * source with no URL, or one that does not load, is missing.
+ *
+ * The picture comes back packed, so this is also the way to render a large frame: a full
+ * 1080x1920 frame as an array of numbers takes the page longer than a test may run.
+ */
+export async function renderPicture(page: Page, tl: Timeline, frame: number, assets: Record<string, string> = {}, quality?: Partial<Quality>): Promise<Picture> {
+  const packed = await page.evaluate(([r, a, q]) => window.vsRenderWithAssets(r, a, q), [frameRecipe(tl, frame), assets, quality] as const);
+  const bytes = Buffer.from(packed.rgba, "base64");
+  if (bytes.length !== packed.width * packed.height * 4) throw new Error(`the page sent ${bytes.length} bytes for a ${packed.width}x${packed.height} picture`);
+  return { width: packed.width, height: packed.height, bytes };
+}
+
+/**
+ * Runs an asset pool through its life in the page, for one frame of a timeline, and reports what
+ * it did: it prepares the frame three times (twice at once), notes what it holds, and is disposed
+ * of. With `disposeEarly` it is disposed of while the first `prepare` is still waiting.
+ */
+export function assetReport(page: Page, tl: Timeline, frame: number, assets: Record<string, string>, disposeEarly = false): Promise<AssetReport> {
+  return page.evaluate(([r, a, early]) => window.vsAssets(r, a, early), [frameRecipe(tl, frame), assets, disposeEarly] as const);
+}
+
+/** The box the engine measures for a text, in layer pixels. */
+export function textBox(page: Page, spec: Partial<TextSpec> & { text: string }): Promise<ImageSize> {
+  const whole: TextSpec = { font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec };
+  return page.evaluate((s) => window.vsTextBox(s), whole);
 }
 
 /** What the page's raster cache holds, and how many layers it has rasterized so far. */
@@ -203,4 +348,96 @@ export function bounds(
     y1 = Math.max(y1, y);
   }
   return x1 >= x0 ? { x0, y0, x1, y1 } : null;
+}
+
+/** The repository root. */
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+/** Where the golden pictures are kept, and committed. */
+const GOLDEN_DIR = join(ROOT, "tests", "golden");
+/** Where a failed comparison leaves what it drew and where it differs. Not in the working tree. */
+const GOLDEN_FAILURES = join(ROOT, "node_modules", ".cache", "videoscript-browser-tests", "golden-failures");
+
+/** How different two pixels must be to count, as pixelmatch measures it (0 to 1). */
+const GOLDEN_THRESHOLD = 0.1;
+/** The share of pixels that may differ before a picture no longer matches its golden. */
+const GOLDEN_MAX_DIFFERING = 0.005;
+
+function encodePng(bytes: Uint8Array, width: number, height: number): Buffer {
+  const png = new PNG({ width, height });
+  png.data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return PNG.sync.write(png);
+}
+
+/**
+ * Compares a picture (RGBA bytes, top row first) with the golden picture `name` in tests/golden.
+ * It fails when more than 0.5% of the pixels differ, and then leaves the picture and a map of the
+ * differences in node_modules/.cache/videoscript-browser-tests/golden-failures.
+ *
+ * With UPDATE_GOLDENS=1 in the environment it writes the golden instead. A golden is only as
+ * good as the look someone took at it: open the file before committing it.
+ */
+export function expectGolden(name: string, bytes: ArrayLike<number>, width: number, height: number): void {
+  const actual = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  expect(actual.length, `${name}: the picture is not ${width}x${height}`).toBe(width * height * 4);
+  const file = join(GOLDEN_DIR, name);
+
+  if (process.env.UPDATE_GOLDENS === "1") {
+    mkdirSync(GOLDEN_DIR, { recursive: true });
+    writeFileSync(file, encodePng(actual, width, height));
+    return;
+  }
+  if (!existsSync(file)) throw new Error(`there is no golden tests/golden/${name}: run with UPDATE_GOLDENS=1 to make it, then look at it`);
+
+  const golden = PNG.sync.read(readFileSync(file));
+  expect([golden.width, golden.height], `${name}: the size of the golden`).toEqual([width, height]);
+  const map = new Uint8Array(width * height * 4);
+  const differing = pixelmatch(golden.data, actual, map, width, height, { threshold: GOLDEN_THRESHOLD });
+  const share = differing / (width * height);
+  if (share > GOLDEN_MAX_DIFFERING) {
+    mkdirSync(GOLDEN_FAILURES, { recursive: true });
+    writeFileSync(join(GOLDEN_FAILURES, name.replace(/\.png$/, ".actual.png")), encodePng(actual, width, height));
+    writeFileSync(join(GOLDEN_FAILURES, name.replace(/\.png$/, ".diff.png")), encodePng(map, width, height));
+  }
+  expect(share, `${name}: ${differing} pixels differ from the golden (${(share * 100).toFixed(2)}%)`).toBeLessThanOrEqual(GOLDEN_MAX_DIFFERING);
+}
+
+/** The smallest box of whole pixels, inside `area` (edges inclusive), holding every pixel there that satisfies `test`; null when there are none. */
+export function boundsIn(
+  bytes: ArrayLike<number>, width: number, area: { x0: number; y0: number; x1: number; y1: number },
+  test: (r: number, g: number, b: number, a: number) => boolean,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (let y = area.y0; y <= area.y1; y++) {
+    for (let x = area.x0; x <= area.x1; x++) {
+      const i = (y * width + x) * 4;
+      if (!test(bytes[i]!, bytes[i + 1]!, bytes[i + 2]!, bytes[i + 3]!)) continue;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  return x1 >= x0 ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * The centre of the light in a picture: the mean position of its pixels weighted by their red
+ * channel, at pixel centres. It moves smoothly as a picture moves by a fraction of a pixel, where
+ * a bounding box moves in whole pixels. Null for a picture with no red in it.
+ */
+export function centreOfLight(bytes: ArrayLike<number>, width: number): { x: number; y: number } | null {
+  let sum = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < bytes.length; i += 4) {
+    const v = bytes[i]!;
+    if (v === 0) continue;
+    sum += v;
+    sumX += v * (((i / 4) % width) + 0.5);
+    sumY += v * (Math.floor(i / 4 / width) + 0.5);
+  }
+  return sum > 0 ? { x: sumX / sum, y: sumY / sum } : null;
 }

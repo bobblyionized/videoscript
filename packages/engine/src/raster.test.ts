@@ -1,4 +1,4 @@
-import { identity, translation, type DrawLayer, type RGBA } from "@videoscript/lang";
+import { identity, translation, type DrawLayer, type RGBA, type TextSpec } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
 
@@ -174,6 +174,70 @@ describe("contentBox", () => {
       "a backdrop with no fill": { kind: "backdrop", shape: null, fill: null },
     };
     for (const [name, over] of Object.entries(none)) expect(contentBox(layerOf(over)), name).toBeNull();
+  });
+});
+
+describe("contentBox of images and text", () => {
+  const image = (over: Partial<DrawLayer> = {}) => layerOf({ kind: "image", shape: null, fill: null, source: "badge", width: 640, height: 480, ...over });
+  const text = (over: Partial<TextSpec> = {}, layer: Partial<DrawLayer> = {}) => layerOf({
+    kind: "text", shape: null, fill: null, width: 0, height: 0,
+    text: { text: "Halo", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null, ...over }, ...layer,
+  });
+
+  test("an image is drawn in its box, whether or not its file can be had", () => {
+    expect(contentBox(image())).toEqual({ width: 640, height: 480 });
+    expect(contentBox(image({ source: "missing:badge", width: 400, height: 400 }))).toEqual({ width: 400, height: 400 });
+  });
+
+  test("an image with no source or no area has no box", () => {
+    expect(contentBox(image({ source: null }))).toBeNull();
+    expect(contentBox(image({ width: 0 }))).toBeNull();
+    expect(contentBox(image({ height: 0 }))).toBeNull();
+    expect(contentBox(image({ width: -640 }))).toBeNull();
+    expect(contentBox(image({ height: Number.NaN }))).toBeNull();
+  });
+
+  test("a text with nothing to show has no box, and is not even measured", () => {
+    // Nothing here reaches the canvas, which Node does not have.
+    const none: Record<string, DrawLayer> = {
+      "no text": text({}, { text: null }),
+      "an empty text": text({ text: "" }),
+      "only spaces": text({ text: "   " }),
+      "only newlines": text({ text: "\n\n" }),
+      "a size of zero": text({ size: 0 }),
+      "a negative size": text({ size: -40 }),
+      "a size that is not a number": text({ size: Number.NaN }),
+      "no colour and no stroke": text({ color: [1, 1, 1, 0] }),
+      "no colour and a stroke with no width": text({ color: [1, 1, 1, 0], stroke: { color: BLACK, width: 0 } }),
+    };
+    for (const [name, layer] of Object.entries(none)) expect(contentBox(layer), name).toBeNull();
+  });
+
+  test("an image spills only by its shadow, and its texture is its box and a margin", () => {
+    expect(spill(image())).toBe(0);
+    // A stroke means nothing on an image.
+    expect(spill(image({ stroke: { color: BLACK, width: 10, dash: null } }))).toBe(0);
+    expect(spill(image({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(50);
+    expect(rasterSize(image(), 1)).toEqual({ width: 642, height: 482, pad: 1 });
+    expect(rasterSize(image(), 0.5)).toEqual({ width: 322, height: 242, pad: 1 });
+    // Shown one to one, an 8000x6000 image is rasterized at half size: 4000x3000 and a margin.
+    const huge = image({ width: 8000, height: 6000 });
+    expect(rasterScale(huge, 1)).toBe(0.5);
+    expect(rasterSize(huge, rasterScale(huge, 1))).toEqual({ width: 4002, height: 3002, pad: 1 });
+  });
+
+  test("images of different sources, and texts that differ in anything, have different keys", () => {
+    expect(contentKey(image())).not.toBe(contentKey(image({ source: "other" })));
+    expect(contentKey(image())).not.toBe(contentKey(image({ width: 641 })));
+    const base = contentKey(text());
+    const changed: Partial<TextSpec>[] = [
+      { text: "Halo " }, { font: "Anton" }, { size: 41 }, { weight: 600 }, { color: [1, 1, 1, 0.5] }, { align: "left" }, { tracking: 1 },
+      { stroke: { color: BLACK, width: 2 } },
+    ];
+    const keys = new Set([base, ...changed.map((over) => contentKey(text(over)))]);
+    expect(keys.size).toBe(changed.length + 1);
+    // Where the text is anchored is placement, not content.
+    expect(contentKey(text({}, { ax: 0, ay: 1, opacity: 0.3 }))).toBe(base);
   });
 });
 
