@@ -1,0 +1,311 @@
+import { identity, translation, type DrawLayer, type RGBA } from "@videoscript/lang";
+import { describe, expect, test } from "vitest";
+import { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
+
+// Only the parts of the rasterizer that need no canvas are tested here: what a layer's
+// texture is keyed by, how large it is, and how much margin it needs. Everything that
+// draws is tested in a real browser: tests/browser/raster.spec.ts.
+
+const WHITE: RGBA = [1, 1, 1, 1];
+const BLACK: RGBA = [0, 0, 0, 1];
+
+/** A 100x100 white rect layer, with whatever is given changed. */
+function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
+  const m = identity();
+  return {
+    id: "a", kind: "shape", opacity: 1, blend: "normal",
+    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, shadow: null, trim: null,
+    text: null, source: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, depth: 0,
+    ...over,
+  };
+}
+
+const star = (): Partial<DrawLayer> => ({ shape: { kind: "star", points: 5, r: 50, inner: 20 } });
+
+test("scale steps", () => {
+  expect(scaleStep(1, 100, 100)).toBeCloseTo(1, 6);
+  expect(scaleStep(1.2, 100, 100)).toBeCloseTo(Math.SQRT2, 6);
+  expect(scaleStep(0.3, 100, 100)).toBeCloseTo(0.353553, 5);
+  expect(scaleStep(8, 1000, 1000)).toBeCloseTo(4, 6);          // 8000 px would pass the 4096 cap
+});
+
+test("contentKey ignores placement", () => {
+  const a = layerOf();
+  const b = layerOf({ id: "b", model: translation(300, 40, 90), open: translation(1, 2, 3), close: translation(4, 5, 6), opacity: 0.25, depth: 812, blend: "add", ax: 0, ay: 1 });
+  expect(contentKey(b)).toBe(contentKey(a));
+});
+
+describe("scaleStep", () => {
+  test("every step is a whole power of the square root of two", () => {
+    for (const onScreen of [0.02, 0.1, 0.37, 0.5, 0.71, 1, 1.01, 1.5, 2, 2.9, 5, 17, 100]) {
+      const step = scaleStep(onScreen, 10, 10);
+      expect(step, `for ${onScreen}`).toBeGreaterThanOrEqual(onScreen * 0.99);
+      expect(step, `for ${onScreen}`).toBeLessThan(onScreen * Math.SQRT2 * 1.01);
+      const exponent = 2 * Math.log2(step);
+      expect(Math.abs(exponent - Math.round(exponent)), `for ${onScreen}`).toBeLessThan(1e-9);
+    }
+  });
+
+  test("whole powers of two are exact, so a layer at 100% or 200% maps texel to pixel", () => {
+    expect(scaleStep(1, 100, 100)).toBe(1);
+    expect(scaleStep(2, 100, 100)).toBe(2);
+    expect(scaleStep(0.5, 100, 100)).toBe(0.5);
+    expect(scaleStep(0.25, 100, 100)).toBe(0.25);
+  });
+
+  test("rounding noise above a step does not buy the next step", () => {
+    expect(scaleStep(1 + 1e-9, 100, 100)).toBe(1);
+    expect(scaleStep(1.0005, 100, 100)).toBe(1);
+    expect(scaleStep(2.0000001, 100, 100)).toBe(2);
+    expect(scaleStep(0.5000001, 100, 100)).toBe(0.5);
+    // But a real difference does.
+    expect(scaleStep(1.01, 100, 100)).toBeCloseTo(Math.SQRT2, 9);
+  });
+
+  test("the cap is on the longer side", () => {
+    expect(scaleStep(8, 1000, 10)).toBe(4);
+    expect(scaleStep(8, 10, 1000)).toBe(4);
+    expect(scaleStep(1, 4096, 4096)).toBe(1);
+    // 4097 px no longer fits at 1.
+    expect(scaleStep(1, 4097, 100)).toBeCloseTo(Math.SQRT1_2, 9);
+    expect(scaleStep(1, 8000, 6000)).toBe(0.5);
+    for (const [w, h] of [[1000, 1000], [8000, 6000], [5, 300000], [4096, 1]] as const) {
+      expect(Math.max(w, h) * scaleStep(1000, w, h)).toBeLessThanOrEqual(MAX_TEXTURE_SIDE);
+    }
+  });
+
+  test("a layer shown very small is still rasterized at a sixty-fourth of its size", () => {
+    expect(scaleStep(0.001, 100, 100)).toBe(1 / 64);
+    expect(scaleStep(1e-12, 100, 100)).toBe(1 / 64);
+    // Unless even that is too large for a texture.
+    expect(scaleStep(0.001, 1e6, 1e6) * 1e6).toBeLessThanOrEqual(MAX_TEXTURE_SIDE);
+  });
+
+  test("a scale that is not a positive number means the layer's own resolution", () => {
+    for (const bad of [0, -2, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(scaleStep(bad, 100, 100), `for ${bad}`).toBe(1);
+    }
+  });
+
+  test("a box that is not a positive size puts no cap on the step, which still stays finite", () => {
+    for (const side of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(scaleStep(2, side, side), `for ${side}`).toBe(2);
+      const step = scaleStep(1e300, side, side);
+      expect(Number.isFinite(step) && step > 0, `for ${side}`).toBe(true);
+      expect(step, `for ${side}`).toBeLessThanOrEqual(MAX_TEXTURE_SIDE);
+    }
+  });
+});
+
+describe("contentKey", () => {
+  test("everything that changes what is drawn changes the key", () => {
+    const base = contentKey(layerOf());
+    const changed: Record<string, Partial<DrawLayer>> = {
+      kind: { kind: "backdrop" },
+      "shape size": { shape: { kind: "rect", w: 100, h: 101, radius: 0 } },
+      "shape radius": { shape: { kind: "rect", w: 100, h: 100, radius: 8 } },
+      "shape kind": { shape: { kind: "ellipse", w: 100, h: 100 } },
+      "fill colour": { fill: { kind: "solid", color: [1, 1, 0.99, 1] } },
+      "fill alpha": { fill: { kind: "solid", color: [1, 1, 1, 0.5] } },
+      "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } },
+      "no fill": { fill: null },
+      stroke: { stroke: { color: BLACK, width: 4, dash: null } },
+      shadow: { shadow: { color: BLACK, blur: 10, x: 0, y: 4 } },
+      trim: { trim: [0, 0.5] },
+      text: { text: { text: "hi", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null } },
+      source: { source: "badge" },
+      width: { width: 120 },
+      height: { height: 80 },
+    };
+    const keys = new Set([base]);
+    for (const [name, over] of Object.entries(changed)) {
+      const key = contentKey(layerOf(over));
+      expect(key, name).not.toBe(base);
+      keys.add(key);
+    }
+    expect(keys.size).toBe(Object.keys(changed).length + 1);
+  });
+
+  test("a dash, a stroke width and a gradient angle are all part of it", () => {
+    const stroked = (width: number, dash: number[] | null) => contentKey(layerOf({ stroke: { color: BLACK, width, dash } }));
+    expect(stroked(4, null)).not.toBe(stroked(5, null));
+    expect(stroked(4, [20, 20])).not.toBe(stroked(4, null));
+    expect(stroked(4, [20, 20])).not.toBe(stroked(4, [20, 10]));
+    const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], angle } }));
+    expect(linear(0)).not.toBe(linear(90));
+  });
+
+  test("the same content written twice has the same key", () => {
+    const one = layerOf({ stroke: { color: BLACK, width: 4, dash: [6, 2] }, trim: [0.1, 0.9] });
+    const two = layerOf({ trim: [0.1, 0.9], stroke: { dash: [6, 2], width: 4, color: [0, 0, 0, 1] } });
+    expect(contentKey(two)).toBe(contentKey(one));
+    // Differences below a millionth are not differences.
+    expect(contentKey(layerOf({ width: 100.0000001 }))).toBe(contentKey(layerOf()));
+  });
+});
+
+describe("contentBox", () => {
+  test("a shape and a backdrop are drawn in their box", () => {
+    expect(contentBox(layerOf())).toEqual({ width: 100, height: 100 });
+    expect(contentBox(layerOf({ kind: "backdrop", shape: null, width: 1080, height: 1920 }))).toEqual({ width: 1080, height: 1920 });
+  });
+
+  test("a stroked line has a box with no height, and is still drawn", () => {
+    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: { color: WHITE, width: 10, dash: null } });
+    expect(contentBox(line)).toEqual({ width: 160, height: 0 });
+    // Without its stroke there is nothing to see.
+    expect(contentBox({ ...line, stroke: null })).toBeNull();
+  });
+
+  test("a layer with nothing to draw has no box", () => {
+    const none: Record<string, Partial<DrawLayer>> = {
+      "an empty box": { shape: { kind: "rect", w: 0, h: 0, radius: 0 }, width: 0, height: 0 },
+      "no width": { width: 0 },
+      "a negative size": { width: -10 },
+      "a size that is not a number": { height: Number.NaN },
+      "an infinite size": { width: Number.POSITIVE_INFINITY },
+      "no shape": { shape: null },
+      "no fill and no stroke": { fill: null },
+      "a fill with no alpha": { fill: { kind: "solid", color: [1, 1, 1, 0] } },
+      "a stroke with no width": { fill: null, stroke: { color: WHITE, width: 0, dash: null } },
+      "a stroke with no alpha": { fill: null, stroke: { color: [1, 1, 1, 0], width: 4, dash: null } },
+      "a stroke whose width is not a number": { fill: null, stroke: { color: WHITE, width: Number.NaN, dash: null } },
+      "an empty trim": { trim: [0.4, 0.4] },
+      "a backdrop with no fill": { kind: "backdrop", shape: null, fill: null },
+    };
+    for (const [name, over] of Object.entries(none)) expect(contentBox(layerOf(over)), name).toBeNull();
+  });
+});
+
+describe("spill", () => {
+  const stroke = (width: number, color: RGBA = BLACK) => ({ color, width, dash: null });
+
+  test("a plain fill stays inside its box", () => {
+    expect(spill(layerOf())).toBe(0);
+  });
+
+  test("a stroke reaches half its width past the outline", () => {
+    expect(spill(layerOf({ stroke: stroke(10) }))).toBe(5);
+    expect(spill(layerOf({ shape: { kind: "ellipse", w: 100, h: 100 }, stroke: stroke(6) }))).toBe(3);
+    expect(spill(layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: stroke(10) }))).toBe(5);
+  });
+
+  test("a shape that can have sharp corners leaves room for their mitres", () => {
+    expect(spill(layerOf({ ...star(), stroke: stroke(10) }))).toBe(20);
+    expect(spill(layerOf({ shape: { kind: "poly", sides: 3, r: 50 }, stroke: stroke(10) }))).toBe(20);
+    expect(spill(layerOf({ shape: { kind: "path", d: "M 0 0 L 100 0 L 50 100 Z" }, stroke: stroke(10) }))).toBe(20);
+  });
+
+  test("a stroke that cannot be seen takes no room", () => {
+    expect(spill(layerOf({ stroke: stroke(0) }))).toBe(0);
+    expect(spill(layerOf({ stroke: stroke(-4) }))).toBe(0);
+    expect(spill(layerOf({ stroke: stroke(10, [0, 0, 0, 0]) }))).toBe(0);
+    expect(spill(layerOf({ stroke: stroke(Number.NaN) }))).toBe(0);
+  });
+
+  test("a shadow reaches its offset plus one and a half times its blur", () => {
+    expect(spill(layerOf({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(50);
+    expect(spill(layerOf({ shadow: { color: BLACK, blur: 0, x: -30, y: 4 } }))).toBe(30);
+    // Past the stroke, where there is one.
+    expect(spill(layerOf({ stroke: stroke(10), shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(55);
+    // A shadow with no alpha, or one that is not made of numbers, is no shadow.
+    expect(spill(layerOf({ shadow: { color: [0, 0, 0, 0], blur: 20, x: 0, y: 20 } }))).toBe(0);
+    expect(spill(layerOf({ shadow: { color: BLACK, blur: Number.NaN, x: 0, y: 20 } }))).toBe(0);
+    // A negative blur is no blur.
+    expect(spill(layerOf({ shadow: { color: BLACK, blur: -8, x: 3, y: 0 } }))).toBe(3);
+  });
+
+  test("a backdrop never spills", () => {
+    expect(spill(layerOf({ kind: "backdrop", shape: null, stroke: stroke(10), shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(0);
+  });
+});
+
+describe("rasterSize", () => {
+  test("the box times the scale, rounded up, inside a margin with one clear texel for the filter", () => {
+    expect(rasterSize(layerOf(), 1)).toEqual({ width: 102, height: 102, pad: 1 });
+    expect(rasterSize(layerOf(), 2)).toEqual({ width: 202, height: 202, pad: 1 });
+    expect(rasterSize(layerOf(), 0.5)).toEqual({ width: 52, height: 52, pad: 1 });
+    // 141.42 texels: the last one is covered in part.
+    expect(rasterSize(layerOf(), Math.SQRT2)).toEqual({ width: 144, height: 144, pad: 1 });
+    expect(rasterSize(layerOf({ width: 30, height: 70 }), 1)).toEqual({ width: 32, height: 72, pad: 1 });
+  });
+
+  test("the margin holds the spill at the texture's scale", () => {
+    const stroked = layerOf({ stroke: { color: BLACK, width: 10, dash: null } });
+    expect(rasterSize(stroked, 1)).toEqual({ width: 112, height: 112, pad: 6 });
+    expect(rasterSize(stroked, 2)).toEqual({ width: 222, height: 222, pad: 11 });
+    expect(rasterSize(stroked, 0.5)).toEqual({ width: 58, height: 58, pad: 4 });
+    const shadowed = layerOf({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } });
+    expect(rasterSize(shadowed, 1)).toEqual({ width: 202, height: 202, pad: 51 });
+  });
+
+  test("a backdrop has no margin: it is the frame", () => {
+    const bg = layerOf({ kind: "backdrop", shape: null, width: 1080, height: 1920 });
+    expect(rasterSize(bg, 1)).toEqual({ width: 1080, height: 1920, pad: 0 });
+    expect(rasterSize(bg, 0.5)).toEqual({ width: 540, height: 960, pad: 0 });
+    expect(rasterSize({ ...bg, width: 1081 }, 0.5)).toEqual({ width: 541, height: 960, pad: 0 });
+  });
+
+  test("a texture is never empty", () => {
+    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: { color: WHITE, width: 10, dash: null } });
+    expect(rasterSize(line, 1)).toEqual({ width: 172, height: 13, pad: 6 });
+    expect(rasterSize(layerOf(), 1 / 1024)).toEqual({ width: 3, height: 3, pad: 1 });
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const size = rasterSize(layerOf(), bad);
+      expect(size.width, `for ${bad}`).toBeGreaterThanOrEqual(1);
+      expect(size.height, `for ${bad}`).toBeGreaterThanOrEqual(1);
+      expect(Number.isFinite(size.width) && Number.isFinite(size.height) && Number.isFinite(size.pad), `for ${bad}`).toBe(true);
+    }
+    const noBox = rasterSize(layerOf({ width: Number.NaN }), 1);
+    expect(noBox.width).toBeGreaterThanOrEqual(1);
+    expect(Number.isFinite(noBox.width)).toBe(true);
+  });
+
+  test("a box a hair over a whole texel does not buy another one", () => {
+    expect(rasterSize(layerOf({ width: 100 + 1e-9, height: 100 - 1e-9 }), 1)).toEqual({ width: 102, height: 102, pad: 1 });
+  });
+});
+
+describe("rasterScale", () => {
+  test("it is the scale step when the texture fits", () => {
+    expect(rasterScale(layerOf(), 1)).toBe(1);
+    expect(rasterScale(layerOf(), 1.2)).toBeCloseTo(Math.SQRT2, 9);
+    expect(rasterScale(layerOf(), 0.3)).toBeCloseTo(0.353553, 5);
+    expect(rasterScale(layerOf({ kind: "backdrop", shape: null, width: 1080, height: 1920 }), 0.5)).toBe(0.5);
+  });
+
+  test("the margin counts toward the cap", () => {
+    const big = layerOf({ width: 1000, height: 1000 });
+    expect(rasterScale(big, 8)).toBe(4);
+    // With a 150 px margin each side the texture would be 5200 texels at 4.
+    const shadowed = { ...big, shadow: { color: BLACK, blur: 100, x: 0, y: 0 } };
+    expect(rasterScale(shadowed, 8)).toBeCloseTo(2 * Math.SQRT2, 9);
+  });
+
+  test("no texture is ever larger than the limit on a side", () => {
+    const layers: DrawLayer[] = [
+      layerOf({ width: 4096, height: 4096 }),
+      layerOf({ width: 4095.5, height: 10 }),
+      layerOf({ width: 4000, height: 4000 }),
+      layerOf({ width: 2048, height: 2047, stroke: { color: BLACK, width: 3, dash: null } }),
+      layerOf({ width: 1e6, height: 3, shadow: { color: BLACK, blur: 40, x: 12, y: -7 } }),
+      layerOf({ ...star(), width: 100, height: 100, stroke: { color: BLACK, width: 500, dash: null } }),
+      layerOf({ kind: "backdrop", shape: null, width: 8000, height: 6000 }),
+      layerOf({ width: 0.001, height: 0.001 }),
+    ];
+    for (const layer of layers) {
+      for (const onScreen of [0.001, 0.5, 1, 3, 1000, 1e9]) {
+        const scale = rasterScale(layer, onScreen);
+        const size = rasterSize(layer, scale);
+        const label = `${layer.width}x${layer.height} at ${onScreen}`;
+        expect(scale > 0 && Number.isFinite(scale), label).toBe(true);
+        expect(size.width, label).toBeLessThanOrEqual(MAX_TEXTURE_SIDE);
+        expect(size.height, label).toBeLessThanOrEqual(MAX_TEXTURE_SIDE);
+      }
+    }
+  });
+
+  test("a 4000 px layer shown one to one keeps its own resolution", () => {
+    expect(rasterScale(layerOf({ width: 4000, height: 4000 }), 1)).toBe(1);
+  });
+});

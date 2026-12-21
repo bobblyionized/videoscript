@@ -1,19 +1,24 @@
 // The page the browser tests drive (tests/browser). It owns one Renderer on one
-// canvas and exposes it on `window`:
+// canvas, with one RasterCache for its textures, and exposes them on `window`:
 //
 //   vsRender(recipe, quality?)           draw a recipe, return the canvas as RGBA bytes, top row first
-//   vsRenderFlat(recipe, quality?, tex?) the same, always with the flat textures below
-//   vsRenderOffscreen(recipe, quality?)  the same on a renderer of its own, made and disposed of for the call
+//   vsRenderFlat(recipe, quality?, tex?) the same, with the flat textures below in place of the rasterizer
+//   vsRenderOffscreen(recipe, quality?)  the same as vsRender on a renderer and a cache of their own, made and disposed of for the call
+//   vsRasterStats()                      what the page's raster cache holds, and how many layers it has rasterized
+//   vsRasterBudget(maxBytes?)            replace the page's raster cache with an empty one of that budget (the engine's default when left out)
 //   vsInfo()                             the GPU the renderer found
 //
 // `quality` may be partial; what is missing comes from QUALITY_FINAL.
 //
-// Until the rasterizer exists, vsRender gives every layer a flat texture of its
-// solid fill colour: one texel per layer pixel, no margin. vsRenderFlat stays on
-// flat textures for good, with a density and a margin the caller picks, so the
-// compositor can be tested apart from whatever makes the textures.
+// vsRender draws the way the engine does: every layer rasterized by the engine
+// and cached from one call to the next. vsRenderFlat gives every layer a flat
+// texture of its solid fill colour instead, with a density and a margin the
+// caller picks, so the compositor can be tested apart from whatever makes the
+// textures.
 
-import { QUALITY_FINAL, Renderer, createTexture, deleteTexture, type LayerTexture, type Quality, type TextureLookup } from "@videoscript/engine";
+import {
+  QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, type LayerTexture, type Quality, type TextureLookup,
+} from "@videoscript/engine";
 import type { FrameRecipe } from "@videoscript/lang";
 
 /** How a flat texture is built: texels per layer pixel, and a transparent margin in texels. */
@@ -31,6 +36,8 @@ declare global {
     vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
+    vsRasterStats(): { bytes: number; textures: number; rasters: number };
+    vsRasterBudget(maxBytes?: number): void;
     vsInfo(): { vendor: string; renderer: string; software: boolean };
   }
 }
@@ -102,15 +109,31 @@ class FlatTextures {
   }
 }
 
-function draw(renderer: Renderer, recipe: FrameRecipe, quality: Partial<Quality> | undefined, flat: FlatTexture): number[] {
-  // Said plainly, so a GPU reset under a test reads as what it is and not as a wrong pixel.
+/** Said plainly, so a GPU reset under a test reads as what it is and not as a wrong pixel. */
+function assertContext(renderer: Renderer): void {
   if (renderer.gl.isContextLost()) throw new Error("the WebGL context is lost (the GPU was reset, or the browser took the context back)");
+}
+
+/** Nothing here has images yet: every source is missing. */
+const noImages = (): ImageBitmap | null => null;
+
+/** Draws with the engine's rasterizer, keeping textures in `cache` for the next call. */
+function draw(renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, quality: Partial<Quality> | undefined): number[] {
+  assertContext(renderer);
+  const full = { ...QUALITY_FINAL, ...quality };
+  renderer.render(recipe, cache.lookupFor(recipe, full, noImages), full);
+  // Read in the same task as the draw: after the frame is presented the buffer is gone.
+  return Array.from(renderer.readPixels());
+}
+
+/** Draws with flat one-colour textures made for the call. */
+function drawFlat(renderer: Renderer, recipe: FrameRecipe, quality: Partial<Quality> | undefined, flat: FlatTexture): number[] {
+  assertContext(renderer);
   const scale = flat.scale !== undefined && flat.scale > 0 ? flat.scale : 1;
   const pad = flat.pad !== undefined && flat.pad > 0 ? Math.round(flat.pad) : 0;
   const textures = new FlatTextures(renderer.gl, scale, pad);
   try {
     renderer.render(recipe, textures.lookup, { ...QUALITY_FINAL, ...quality });
-    // Read in the same task as the draw: after the frame is presented the buffer is gone.
     return Array.from(renderer.readPixels());
   } finally {
     textures.dispose();
@@ -119,14 +142,19 @@ function draw(renderer: Renderer, recipe: FrameRecipe, quality: Partial<Quality>
 
 /**
  * Draws on a renderer of its own on an OffscreenCanvas, the kind of canvas the
- * engine has in a Worker, then disposes of it (twice: the second must be
- * harmless) and records what it does when asked to draw again.
+ * engine has in a Worker, with a raster cache of its own; then disposes of
+ * both (twice: the second must be harmless) and records what the renderer does
+ * when asked to draw again.
  */
 function drawOffscreen(recipe: FrameRecipe, quality: Partial<Quality> | undefined): OffscreenResult {
   const canvas = new OffscreenCanvas(1, 1);
   const renderer = new Renderer(canvas);
+  // The cache's textures live in the renderer's context and are the cache's to free, before the renderer goes.
+  const cache = new RasterCache(renderer.gl);
   try {
-    const bytes = draw(renderer, recipe, quality, {});
+    const bytes = draw(renderer, cache, recipe, quality);
+    cache.dispose();
+    cache.dispose();
     renderer.dispose();
     renderer.dispose();
     let afterDispose = "";
@@ -137,6 +165,7 @@ function drawOffscreen(recipe: FrameRecipe, quality: Partial<Quality> | undefine
     }
     return { bytes, width: canvas.width, height: canvas.height, afterDispose };
   } finally {
+    cache.dispose();
     renderer.dispose();
   }
 }
@@ -145,9 +174,15 @@ try {
   const canvas = document.getElementById("view");
   if (!(canvas instanceof HTMLCanvasElement)) throw new Error('the page has no <canvas id="view">');
   const renderer = new Renderer(canvas);
-  window.vsRender = async (recipe, quality) => draw(renderer, recipe, quality, {});
-  window.vsRenderFlat = async (recipe, quality, texture) => draw(renderer, recipe, quality, texture ?? {});
+  let cache = new RasterCache(renderer.gl);
+  window.vsRender = async (recipe, quality) => draw(renderer, cache, recipe, quality);
+  window.vsRenderFlat = async (recipe, quality, texture) => drawFlat(renderer, recipe, quality, texture ?? {});
   window.vsRenderOffscreen = async (recipe, quality) => drawOffscreen(recipe, quality);
+  window.vsRasterStats = () => cache.stats();
+  window.vsRasterBudget = (maxBytes) => {
+    cache.dispose();
+    cache = new RasterCache(renderer.gl, maxBytes);
+  };
   window.vsInfo = () => renderer.info();
   window.vsReady = true;
 } catch (err) {

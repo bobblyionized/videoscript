@@ -13,6 +13,7 @@ export {
   type Vec3,
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
+export { shapeOutline, trimPolylines } from "./timeline/outline.js";
 export { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
 export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";

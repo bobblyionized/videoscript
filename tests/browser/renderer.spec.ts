@@ -8,8 +8,10 @@ import {
 
 // Every test draws a 200x200 frame: lens 50 gives a focal length of 50 x 200 / 36 = 277.78 px,
 // so the default camera sits at (100, 100, -277.78) and a layer at depth 0 is drawn one to one.
-// The harness gives each layer a flat texture of its fill colour, so every edge here is hard
-// and pixel values can be compared as numbers.
+// The layers here are solid rectangles whose edges fall on whole pixels wherever a test counts
+// pixels, so every edge is hard and pixel values can be compared as numbers. They are drawn by
+// the engine's rasterizer (tests/browser/raster.spec.ts tests what it draws); only renderFlat
+// puts flat one-colour textures in its place.
 
 const SIZE = 200;
 const FOCAL = (50 * SIZE) / 36;

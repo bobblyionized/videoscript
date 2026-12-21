@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Quality } from "@videoscript/engine";
-import { frameRecipe, type FrameRecipe, type Layer, type RGBA, type Timeline, type Track, type Tracks } from "@videoscript/lang";
+import { frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Timeline, type Track, type Tracks } from "@videoscript/lang";
 
 export interface GpuInfo {
   vendor: string;
@@ -13,6 +13,13 @@ export interface GpuInfo {
 export interface FlatTexture {
   scale?: number;
   pad?: number;
+}
+
+/** What the page's raster cache holds, and how many layers it has rasterized since the page opened. */
+export interface RasterStats {
+  bytes: number;
+  textures: number;
+  rasters: number;
 }
 
 /** What a throwaway renderer on an OffscreenCanvas drew, and what it said when asked to draw after `dispose`. */
@@ -30,6 +37,8 @@ declare global {
     vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
+    vsRasterStats(): RasterStats;
+    vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;
   }
 }
@@ -54,6 +63,14 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
     tracks: tracksOf(tracks), anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false,
     ...over,
   };
+}
+
+/**
+ * Any shape, lasting the whole test timeline and anchored at the centre of its box.
+ * White fill, no stroke and no shadow unless `over` says otherwise.
+ */
+export function shape(id: string, spec: ShapeSpec, over: Partial<Layer> = {}, tracks: Record<string, number | Track> = {}): Layer {
+  return { ...rect(id, 0, 0, [1, 1, 1, 1], tracks), shape: spec, ...over };
 }
 
 export function backdrop(color: RGBA, id = "bg", over: Partial<Layer> = {}): Layer {
@@ -110,6 +127,16 @@ export function renderOffscreen(page: Page, tl: Timeline, frame: number, quality
   return page.evaluate(([r, q]) => window.vsRenderOffscreen(r, q), [frameRecipe(tl, frame), quality] as const);
 }
 
+/** What the page's raster cache holds, and how many layers it has rasterized so far. */
+export function rasterStats(page: Page): Promise<RasterStats> {
+  return page.evaluate(() => window.vsRasterStats());
+}
+
+/** Replaces the page's raster cache with an empty one that may hold `maxBytes` of textures (the engine's default when left out). */
+export function rasterBudget(page: Page, maxBytes?: number): Promise<void> {
+  return page.evaluate((bytes) => window.vsRasterBudget(bytes), maxBytes);
+}
+
 export function info(page: Page): Promise<GpuInfo> {
   return page.evaluate(() => window.vsInfo());
 }
@@ -149,4 +176,31 @@ export function centroidX(bytes: ArrayLike<number>, width: number, test: (r: num
     }
   }
   return n === 0 ? null : sum / n;
+}
+
+/** The sum of one channel (0 red, 1 green, 2 blue, 3 alpha) over the image, in units of full pixels: a white 10x10 square sums to 100. */
+export function coverage(bytes: ArrayLike<number>, channel = 0): number {
+  let sum = 0;
+  for (let i = channel; i < bytes.length; i += 4) sum += bytes[i]!;
+  return sum / 255;
+}
+
+/** The smallest box of whole pixels holding every pixel that satisfies `test`, all four edges inclusive; null when there are none. */
+export function bounds(
+  bytes: ArrayLike<number>, width: number, test: (r: number, g: number, b: number, a: number) => boolean,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i < bytes.length; i += 4) {
+    if (!test(bytes[i]!, bytes[i + 1]!, bytes[i + 2]!, bytes[i + 3]!)) continue;
+    const x = (i / 4) % width;
+    const y = Math.floor(i / 4 / width);
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return x1 >= x0 ? { x0, y0, x1, y1 } : null;
 }
