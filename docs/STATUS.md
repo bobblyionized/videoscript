@@ -34,7 +34,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [x] 1 Capability and benchmark spike (2026-12-20, results in `docs/perf.md`)
 - [x] 2 Timeline types, easings, tracks (2026-12-20)
 - [x] 3 Matrices, camera, frame recipes, canonical JSON, segments (2026-12-20)
-- [ ] 4 Lexer and parser
+- [x] 4 Lexer and parser (2026-12-20)
 - [ ] 5 Compiler
 - [ ] 6 Formatter, fixes, explain
 - [ ] 7 Loader and incremental pipeline
@@ -73,6 +73,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - 2026-12-20: Camera convention: positive yaw moves the eye to the right of what it looks at, positive pitch raises it, positive roll turns the picture clockwise. Pitch is clamped to 89 degrees and zoom to 0.001-1000.
 - 2026-12-20: TypeScript 7 no longer loads `@types/node` by default, so the base config lists it.
 - 2026-12-20: Media core: an animated GIF counts as an image; a video file is not a usable source yet; music with cover art is audio; a JPEG's EXIF quarter-turn swaps its width and height to match what a browser draws; a missing toolchain or an ffprobe that cannot start is error `X001`.
+- 2026-12-20: Parser: it never throws and reports at most one problem per line; `project` format and a scene's `for` are optional in the tree so the compiler reports them (`E211`, `E301`); a trailing `#word` is an ID only after a complete value; string escapes are `\\"`, `\\\\` and `\\n`; a gradient needs two stops and a literal angle.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

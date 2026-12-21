@@ -16,3 +16,6 @@ export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type Path
 export { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
 export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
+export type * from "./syntax/ast.js";
+export { parse } from "./syntax/parser.js";

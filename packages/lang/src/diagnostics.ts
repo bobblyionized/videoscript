@@ -1,0 +1,87 @@
+/**
+ * Diagnostics: the one shape every stage (lexer, parser, compiler, loader)
+ * reports problems in, and the one way they are printed.
+ */
+import type { Span } from "./syntax/ast.js";
+
+/**
+ * One problem in one place. Lines and columns are 1-based and end columns are
+ * exclusive, as in `Span`. `suggestion` is the word the author probably meant;
+ * `fix` is an edit that can be applied without asking: replace the range with
+ * `text` (a range of zero width inserts).
+ */
+export interface Diagnostic {
+  code: string;
+  severity: "error" | "warning" | "info";
+  file: string;
+  line: number;
+  col: number;
+  endLine: number;
+  endCol: number;
+  message: string;
+  suggestion?: string;
+  fix?: { line: number; col: number; endLine: number; endCol: number; text: string };
+}
+
+/** Every code any stage may report, in the order of the language reference. */
+export const ALL_CODES: string[] = [
+  "E101", // unexpected character
+  "E102", // bad indentation
+  "E103", // unterminated string
+  "E110", // unexpected token
+  "E111", // unknown statement
+  "E201", // unknown name (image, palette colour, let)
+  "E202", // unknown property
+  "E203", // unknown easing
+  "E204", // wrong unit
+  "E205", // unknown mark or scene
+  "E206", // duplicate name or ID
+  "E208", // unknown font
+  "E209", // value out of range
+  "E210", // beats used without tempo
+  "E211", // project needs a size and a frame rate
+  "E212", // property does not apply to this element
+  "E301", // scene needs a duration
+  "E302", // element extends past its scene
+  "E303", // zero or negative duration
+  "E304", // time before the start
+  "E305", // overlapping animations of one property
+  "W401", // unused let, image or palette colour
+  "W404", // no scenes
+  "W405", // file not found
+];
+
+/** The severity a code stands for: its first letter says it, so no stage can label a code differently from another. */
+export function severityOf(code: string): Diagnostic["severity"] {
+  if (code.startsWith("E")) return "error";
+  if (code.startsWith("W")) return "warning";
+  return "info";
+}
+
+/** Builds a diagnostic for a source range. Optional parts that are not given are left out, not set to undefined. */
+export function diagnostic(
+  code: string, file: string, span: Span, message: string,
+  extra: { suggestion?: string; fix?: Diagnostic["fix"] } = {},
+): Diagnostic {
+  const d: Diagnostic = {
+    code, severity: severityOf(code), file,
+    line: span.line, col: span.col, endLine: span.endLine, endCol: span.endCol,
+    message,
+  };
+  if (extra.suggestion !== undefined) d.suggestion = extra.suggestion;
+  if (extra.fix !== undefined) d.fix = extra.fix;
+  return d;
+}
+
+/**
+ * One line of text for a terminal or a log:
+ * `CODE file:line:col message`, then ` → did you mean "x"?` and
+ * ` fix: L:C-L:C="text"` when present. The fix text is written as a JSON
+ * string so the line stays one line whatever the text holds.
+ */
+export function formatDiagnostic(d: Diagnostic): string {
+  let out = `${d.code} ${d.file}:${d.line}:${d.col} ${d.message}`;
+  if (d.suggestion !== undefined) out += ` → did you mean "${d.suggestion}"?`;
+  if (d.fix !== undefined) out += ` fix: ${d.fix.line}:${d.fix.col}-${d.fix.endLine}:${d.fix.endCol}=${JSON.stringify(d.fix.text)}`;
+  return out;
+}
