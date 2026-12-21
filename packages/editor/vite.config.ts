@@ -9,6 +9,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  *
  * Each page is an entry of `input`:
  *
+ *   index.html   the editor (`vs serve`)
  *   board.html   draws a project's storyboard, by itself (`vs board`)
  *
  * Packages resolve to their sources, the same way vitest.config.ts maps them,
@@ -36,7 +37,10 @@ export default defineConfig({
     target: "esnext",
     modulePreload: { polyfill: false },
     rollupOptions: {
-      input: { board: here("./board.html") },
+      input: { index: here("./index.html"), board: here("./board.html") },
+      // What the pages share. It would be named after a module that is in it, which may be the Worker's address:
+      // then two files are called "worker", and only one of them is it.
+      output: { chunkFileNames: "assets/shared-[hash].js" },
     },
   },
 });

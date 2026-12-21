@@ -1,0 +1,217 @@
+import { describe, expect, test } from "vitest";
+import type { Diagnostic, Layer, SceneInfo, Timeline, Track } from "@videoscript/lang";
+import type { StatePayload } from "./api.js";
+import { alive, barTicks, clock, counts, layerRows, rulerTicks, sceneAt, seconds, takeState, timecode, type Project } from "./state.js";
+
+const layer = (id: string, over: Partial<Layer> = {}): Layer => ({
+  id, kind: "shape", parent: null, scene: null, start: 0, end: 180, shape: { kind: "rect", w: 1, h: 1, radius: 0 }, text: null, source: null,
+  fill: null, stroke: null, shadow: null, tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, ...over,
+});
+const scene = (name: string, start: number, end: number): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0] });
+const timeline = (over: Partial<Timeline> = {}): Timeline => ({
+  version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 180, tempo: null, palette: {}, sources: {}, layers: [], camera: { lens: 50, tracks: {} },
+  finish: {}, audio: [], marks: {}, scenes: [], statements: {}, ...over,
+});
+const problem = (severity: Diagnostic["severity"]): Diagnostic => ({ code: "E111", severity, file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 1, message: "m" });
+const payload = (over: Partial<StatePayload> = {}): StatePayload => ({ revision: 1, file: "t.vs", timeline: timeline(), diagnostics: [], segments: [], dirtyRanges: [], ...over });
+
+describe("takeState", () => {
+  const held = (over: Partial<StatePayload> = {}): Project => takeState(null, payload(over), true).project;
+
+  test("the first state is taken whole", () => {
+    const { project, picture, changed } = takeState(null, payload({ dirtyRanges: [[0, 180]] }), true);
+    expect(project).toMatchObject({ revision: 1, file: "t.vs" });
+    expect(picture).toBe(true);
+    // Nothing was seen before it, so nothing has changed since.
+    expect(changed).toEqual([]);
+  });
+
+  test("a new revision is a new picture, and says which frames are not what they were", () => {
+    const next = takeState(held(), payload({ revision: 2, timeline: timeline({ name: "u" }), dirtyRanges: [[60, 120]] }), false);
+    expect(next.picture).toBe(true);
+    expect(next.changed).toEqual([[60, 120]]);
+    expect(next.project.timeline!.name).toBe("u");
+  });
+
+  test("the same revision with other diagnostics keeps the very timeline that is shown", () => {
+    const before = held();
+    const next = takeState(before, payload({ diagnostics: [problem("error")], dirtyRanges: [[0, 180]] }), false);
+    expect(next.picture).toBe(false);
+    expect(next.changed).toEqual([]);
+    expect(next.project.timeline).toBe(before.timeline);
+    expect(next.project.diagnostics).toHaveLength(1);
+  });
+
+  test("after a reconnect the revision proves nothing: another server may count from 1 again", () => {
+    const before = held();
+    const other = takeState(before, payload({ timeline: timeline({ name: "u" }) }), true);
+    expect(other.picture).toBe(true);
+    expect(other.project.timeline!.name).toBe("u");
+    // The same piece under another number is the same picture: nothing is drawn again.
+    const same = takeState(before, payload({ revision: 7 }), true);
+    expect(same.picture).toBe(false);
+    expect(same.project.revision).toBe(7);
+    expect(same.project.timeline).toBe(before.timeline);
+  });
+
+  test("a server that has no timeline does not take away the one that is held, unless it is of another file", () => {
+    const before = held({ segments: [{ index: 0, start: 0, end: 60, hash: "a", cached: true }] });
+    const broken = takeState(before, payload({ revision: 0, timeline: null, diagnostics: [problem("error")] }), true);
+    expect(broken.picture).toBe(false);
+    expect(broken.project.timeline).toBe(before.timeline);
+    expect(broken.project.segments).toEqual(before.segments);
+    const another = takeState(before, payload({ revision: 0, file: "other.vs", timeline: null }), true);
+    expect(another.picture).toBe(true);
+    expect(another.project.timeline).toBeNull();
+  });
+});
+
+describe("layerRows", () => {
+  test("each layer once, in source order, under its group and one step in", () => {
+    const rows = layerRows(timeline({
+      layers: [layer("bg", { kind: "backdrop" }), layer("card", { kind: "group" }), layer("face", { parent: "card" }), layer("inner", { kind: "group", parent: "card" }), layer("dot", { parent: "inner" }), layer("after")],
+    }));
+    expect(rows.map((r) => [r.id, r.depth])).toEqual([["bg", 0], ["card", 0], ["face", 1], ["inner", 1], ["dot", 2], ["after", 0]]);
+  });
+
+  test("a child that is listed away from its group is still put under it; one whose group is not there, or that is in a ring, is not lost", () => {
+    const rows = layerRows(timeline({
+      layers: [layer("early", { parent: "g" }), layer("other"), layer("g", { kind: "group" }), layer("orphan", { parent: "gone" }), layer("a", { parent: "b" }), layer("b", { parent: "a" })],
+    }));
+    expect(rows.map((r) => r.id).sort()).toEqual(["a", "b", "early", "g", "orphan", "other"]);
+    const at = (id: string): number => rows.findIndex((r) => r.id === id);
+    expect(at("early")).toBe(at("g") + 1);
+  });
+
+  test("where a layer moves: between keys that differ, not over a hold or a step", () => {
+    const track = (...keys: Track["keys"]): Track => ({ keys });
+    const [row] = layerRows(timeline({
+      layers: [layer("x", {
+        tracks: {
+          posX: track({ f: 10, v: 0 }, { f: 40, v: 5 }, { f: 60, v: 5 }, { f: 80, v: 9 }),
+          opacity: track({ f: 30, v: 0 }, { f: 50, v: 1 }),
+          scaleX: track({ f: 100, v: 1 }, { f: 120, v: 2, ease: { kind: "hold" } }),
+        },
+      })],
+    }));
+    expect(row!.moves).toEqual([[10, 50], [60, 80]]);
+  });
+
+  test("moves are held to the layer's own time", () => {
+    const [row] = layerRows(timeline({ layers: [layer("x", { start: 20, end: 60, tracks: { rotate: { keys: [{ f: 0, v: 0 }, { f: 90, v: 90 }] } } })] }));
+    expect(row).toMatchObject({ start: 20, end: 60, moves: [[20, 60]] });
+  });
+
+  test("what a layer shows is said in words: a text's own, an image's file", () => {
+    const rows = layerRows(timeline({
+      sources: { abc: { id: "abc", kind: "image", path: "media/still.png", duration: 0, width: 1, height: 1 } },
+      layers: [
+        layer("t", { kind: "text", text: { text: "Halo\n One", font: "Inter", size: 10, weight: 400, color: [0, 0, 0, 1], align: "left", tracking: 0, stroke: null } }),
+        layer("i", { kind: "image", source: "abc" }), layer("m", { kind: "image", source: "missing:badge" }), layer("s"),
+      ],
+    }));
+    expect(rows.map((r) => r.words)).toEqual(["Halo One", "still.png", "badge", ""]);
+  });
+
+  test("a layer is on screen only while the groups around it are", () => {
+    const rows = layerRows(timeline({ layers: [layer("g", { kind: "group", start: 60, end: 120 }), layer("x", { parent: "g", start: 0, end: 180 })] }));
+    expect(rows.map((r) => alive(r, 59))).toEqual([false, false]);
+    expect(rows.map((r) => alive(r, 60))).toEqual([true, true]);
+    expect(rows.map((r) => alive(r, 120))).toEqual([false, false]);
+  });
+});
+
+describe("the ruler", () => {
+  /** An upper bound for a label's width in the page's 11 px JetBrains Mono (0.6 em a character). */
+  const room = (label: string): number => label.length * 6.6;
+
+  test("labels never run into each other, and there are always some, whatever the length and the width", () => {
+    for (const fps of [10, 24, 29.97, 60, 240]) {
+      for (const length of [1, 0.4, 2, 6, 59, 61, 600, 3599, 3601, 36_000, 4_000_000]) {
+        for (const width of [300, 760, 1400, 2400]) {
+          const duration = Math.max(1, Math.round(length * fps));
+          const labelled = rulerTicks(duration, fps, width).filter((t) => t.label !== "");
+          const what = `${length} s at ${fps} on ${width} px`;
+          expect(labelled.length, what).toBeGreaterThanOrEqual(1);
+          expect(labelled.length, what).toBeLessThan(80);
+          expect(labelled[0], what).toMatchObject({ x: 0 });
+          for (const [i, tick] of labelled.slice(1).entries()) expect(tick.x - labelled[i]!.x, `${what}: "${labelled[i]!.label}" and "${tick.label}"`).toBeGreaterThan(room(labelled[i]!.label) + 8);
+          // Each says its own time, so no two say the same.
+          expect(new Set(labelled.map((t) => t.label)).size, what).toBe(labelled.length);
+        }
+      }
+    }
+  });
+
+  test("ticks go up, stay on the ruler and are not a grey smear", () => {
+    const ticks = rulerTicks(18_000, 30, 760);
+    for (const [i, tick] of ticks.slice(1).entries()) expect(tick.x - ticks[i]!.x).toBeGreaterThanOrEqual(5);
+    expect(ticks.at(-1)!.x).toBeLessThanOrEqual(760);
+  });
+
+  test("seconds while there are few, minutes when there are many", () => {
+    expect(rulerTicks(180, 30, 760).filter((t) => t.label).map((t) => t.label)).toEqual(["0s", "1s", "2s", "3s", "4s", "5s"]);
+    expect(rulerTicks(18_000, 30, 760).filter((t) => t.label).map((t) => t.label).slice(0, 3)).toEqual(["0:00", "1:00", "2:00"]);
+    expect(rulerTicks(12, 30, 760).filter((t) => t.label).map((t) => t.label)).toContain("0.2s");
+  });
+
+  test("a piece without a length has no ticks", () => {
+    expect(rulerTicks(0, 30, 760)).toEqual([]);
+    expect(rulerTicks(180, 0, 760)).toEqual([]);
+    expect(rulerTicks(180, 30, 0)).toEqual([]);
+  });
+
+  test("bars are where the tempo puts them, counted from 1, and thinned out by whole powers of two", () => {
+    // 120 beats a minute: a bar is 2 s, 60 frames.
+    const bars = barTicks({ bpm: 120, offset: 0 }, 180, 30, 900).filter((t) => t.label);
+    expect(bars.map((t) => [t.label, t.x])).toEqual([["1", 0], ["2", 300], ["3", 600]]);
+    // The first bar begins at the offset.
+    expect(barTicks({ bpm: 120, offset: 0.5 }, 180, 30, 900).filter((t) => t.label).map((t) => [t.label, t.x])).toEqual([["1", 75], ["2", 375], ["3", 675]]);
+    // Beats between them while there is room.
+    expect(barTicks({ bpm: 120, offset: 0 }, 180, 30, 900).length).toBe(12);
+    const many = barTicks({ bpm: 174, offset: 0 }, 18_000, 30, 760).filter((t) => t.label);
+    for (const [i, tick] of many.slice(1).entries()) expect(tick.x - many[i]!.x).toBeGreaterThan(room(many[i]!.label) + 8);
+    const step = Number(many[1]!.label) - Number(many[0]!.label);
+    expect(Math.log2(step) % 1).toBe(0);
+  });
+
+  test("a tempo that is no tempo has no bars", () => {
+    for (const bpm of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(barTicks({ bpm, offset: 0 }, 180, 30, 900)).toEqual([]);
+  });
+});
+
+test("the timecode is in seconds, as the file is, and no two frames share one", () => {
+  expect(timecode(0, 30)).toBe("00:00.00");
+  expect(timecode(96, 30)).toBe("00:03.20");
+  expect(timecode(18_000, 30)).toBe("10:00.00");
+  expect(timecode(30 * 3725, 30)).toBe("1:02:05.00");
+  // A frame's own hundredth, never the one after it: 59.99 does not become 60.00.
+  expect(timecode(3599, 60)).toBe("00:59.98");
+  expect(new Set(Array.from({ length: 60 }, (_, f) => timecode(f, 60))).size).toBe(60);
+  expect(timecode(5, 0)).toBe("00:00.00");
+});
+
+test("a length in seconds, and a time on the ruler", () => {
+  expect(seconds(180, 30)).toBe("6 s");
+  expect(seconds(185, 30)).toBe("6.17 s");
+  expect(seconds(18_000, 30)).toBe("10 min");
+  expect(seconds(18_300, 30)).toBe("10 min 10 s");
+  expect(clock(75, false)).toBe("1:15");
+  expect(clock(3675, false)).toBe("1:01:15");
+  expect(clock(7, true)).toBe("7s");
+});
+
+test("the scene a frame is in", () => {
+  const tl = timeline({ scenes: [scene("a", 0, 60), scene("b", 60, 120)] });
+  expect(sceneAt(tl, 0)?.name).toBe("a");
+  expect(sceneAt(tl, 59)?.name).toBe("a");
+  expect(sceneAt(tl, 60)?.name).toBe("b");
+  expect(sceneAt(tl, 120)).toBeNull();
+});
+
+test("problems are counted by what they are", () => {
+  expect(counts([])).toEqual({ errors: 0, warnings: 0, words: "" });
+  expect(counts([problem("error")]).words).toBe("1 error");
+  expect(counts([problem("warning"), problem("warning")]).words).toBe("2 warnings");
+  expect(counts([problem("error"), problem("error"), problem("warning"), problem("info")])).toEqual({ errors: 2, warnings: 1, words: "2 errors, 1 warning" });
+});

@@ -15,7 +15,6 @@ The Fable model's own limit stopped both running agents on 2026-12-21 at about 1
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 17, the editor: `packages/editor/` (`index.html`, `src/main.ts`, `src/ui/`, …), `tests/browser/editor.spec.ts`.
 - Task 18, the export, in two parts: the store, the routes and the joining in `packages/media/src/export.ts` and `server.ts` (done 2026-12-21), then the exporter in the worker (`packages/engine/src/exporter.ts`) and the page's side of it (`packages/editor/src/export.ts`, whose interface is agreed and which the editor's button calls).
 
 ## Where things are
@@ -24,7 +23,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 17 (editor) and the browser half of Task 18 (export) side by side, then 19, then 20
+- **Next task:** the browser half of Task 18 (export), then 19, then 20
 
 ## Milestones
 
@@ -57,7 +56,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 14 Worker and player (2026-12-21)
 - [x] 15 Media server and `vs serve` (2026-12-21)
 - [x] 16 Storyboard (2026-12-21)
-- [ ] 17 Editor v0
+- [x] 17 Editor v0 (2026-12-21)
 - [ ] 18 Export
 - [ ] 19 Headless render and board driver, GPU guard, raw fallback
 - [ ] 20 Demo project, end-to-end, plugin bundle, docs
@@ -101,6 +100,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Worker and player: the playhead runs on the wall clock and is eased toward the AudioContext's clock (which moves in 10 to 20 ms steps), and the music restarts at the playhead when the two are more than 80 ms apart, so the picture never waits for sound a browser is holding back; `play` on the last frame starts from the first; a seek while playing carries on from there; a new timeline with the same music and rate does not disturb playback; the Worker draws only the newest seek and waits for the GPU before it reports a frame; an image that failed to load is tried again with the next timeline; the Worker is its own module, `@videoscript/engine/worker`, and Node can read the version from `@videoscript/engine/version`. Measured on the Iris Xe with the fixture: 180 of 180 frames drawn in 6 s, none skipped; median 1.3 to 1.5 ms a frame at play quality and 2.5 ms at final quality.
 - 2026-12-21: Known limit: the browser draws a 2D canvas on the GPU, and rasterizing the same text again can round a pixel on a letter's edge the other way (59 of 98 repeats differed, each by 1 of 255 levels). It cannot be seen. Drawing on the CPU was measured too and would cost up to 6 times more for a card with a shadow, so it stays on the GPU; tests that compare two rasters of one text allow that 1 level.
 - 2026-12-21: Storyboard sheets: the board is drawn on its own canvas and context, so the preview never changes; a board that is overtaken, or whose timeline is replaced, rejects with an `AbortError`; in the sketch look a colour change counts as an edge at half weight, because two colours of equal brightness would otherwise merge, and the vignette is left out; edges are drawn on the darker side only; sheets get their names only when all have arrived, so a failed run leaves the last board alone; the plan's sketch test uses a middle blue, because pure blue cannot come out lighter than 180 in the plan's greys; new codes `X006`, `X202`, `X203`, `X204`; `npm run build` also builds the editor's pages. Two scripts in one folder share `.videoscript/out`, so a board of one replaces the other's sheets. Measured: 2 to 3 s for the fixture, 3.8 s for 40 scenes.
+- 2026-12-21: Editor: a scene's intent and notes are shown once per scene, not under each of its panels; the first view follows `hasMotion` until the user picks one; the page reconnects by itself (0.25 s growing to 8 s) and compares timelines, not revisions, because a new server counts from 1 again; opening the storyboard stops playback; a clicked button does not keep the focus, so space stays the player's; an End key was added; a long piece fits the width, with no horizontal zoom yet. The build does not copy the two interface fonts' licences: the plugin bundle (Task 20) must add them.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 
