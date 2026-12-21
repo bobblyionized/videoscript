@@ -8,6 +8,10 @@
  *   GET /media/source/ID   the bytes of a source file of the current timeline,
  *                          by its content id, with `Range`
  *   GET /fonts/NAME        a file of the fonts folder
+ *   POST /api/export/begin, PUT /api/export/segment/HASH, POST /api/export/finish
+ *                          an export (`ExportStore`), driven by the page that
+ *                          draws it; each step is told on the live socket as
+ *                          `{ type: "export", … }` (`ExportMessage`)
  *   GET anything else      a file of the editor's folder; `/` is `index.html`
  *
  * The server keeps the state fresh itself. It watches the project's folder
@@ -32,7 +36,9 @@
  * Adding a route: put an entry in `routes` in the constructor. It is matched
  * after the trust check, its path's `:name` parts arrive decoded in
  * `call.params`, and a method it does not list is answered with 405. A second
- * socket is a second `WebSocketServer` in `sockets`, keyed by its path.
+ * socket is a second `WebSocketServer` in `sockets`, keyed by its path. A route
+ * that takes a body reads it with `readBody` or `readJson`, which hold it to a
+ * size, and is run by `replyJson`, which turns what goes wrong into an answer.
  */
 import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open, readdir, stat, type FileHandle } from "node:fs/promises";
@@ -43,8 +49,12 @@ import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Diagnostic, ProjectState, Segment, Timeline } from "@videoscript/lang";
+import { ExportStore, MAX_BITRATE, MIN_BITRATE, UnknownExport, exportFileName, segmentFile } from "./export.js";
 import type { Session } from "./session.js";
 import { VsError } from "./toolchain.js";
+
+/** Whether a segment is cached is the export's to say; the server only repeats it. */
+export { segmentFile };
 
 export interface ServerOptions {
   /** The open project. The server refreshes it; nothing else should while the server runs. */
@@ -63,7 +73,9 @@ export interface ServerHandle {
   /** `http://127.0.0.1:PORT`, with no slash at the end. */
   url: string;
   port: number;
-  /** Stops watching, closes every socket and connection, and frees the port. Safe to call twice. */
+  /** The exports the routes drive. A caller in Node can finish one at any path on the disk; a page cannot. */
+  exports: ExportStore;
+  /** Stops watching and exporting, closes every socket and connection, and frees the port. Safe to call twice. */
   close(): Promise<void>;
 }
 
@@ -93,6 +105,18 @@ export interface StatePayload {
   dirtyRanges: [number, number][];
 }
 
+/** What the live socket says of exports, whoever drives them. */
+export type ExportMessage =
+  /** An export was begun: how many segments it has, and how many of them have to be drawn. The rest are in the cache. */
+  | { type: "export"; phase: "begun"; jobId: string; total: number; missing: number }
+  /** A segment was checked and stored. It may belong to more than one export. */
+  | { type: "export"; phase: "segment"; hash: string }
+  /** The segments are being joined. `done` or `failed` follows. */
+  | { type: "export"; phase: "finishing"; jobId: string }
+  /** `output` is the path from the project's folder. */
+  | { type: "export"; phase: "done"; jobId: string; output: string; frames: number; seconds: number }
+  | { type: "export"; phase: "failed"; jobId: string; code: string; message: string };
+
 /** The port `vs serve` asks for first. */
 export const DEFAULT_PORT = 4717;
 
@@ -112,19 +136,17 @@ const REWATCH_MS = 500;
 const CLOSE_GRACE_MS = 500;
 /** The live socket only talks. Anything longer than this from a client closes that client. */
 const MAX_INCOMING_BYTES = 64 * 1024;
+/** A request in JSON is a few names and numbers. */
+const MAX_JSON_BYTES = 16 * 1024;
+/** Two seconds at the highest bitrate are 50 MB. An encoder may overshoot, though not by this much. */
+const MAX_SEGMENT_BYTES = 128 * 1024 * 1024;
+/** The rest of a body that is too large is thrown away for this long, so that a client that writes first can read why. */
+const DRAIN_MS = 10_000;
 
 /** The id of a source: the first 16 hex characters of the hash of its bytes. */
 const SOURCE_ID = /^[0-9a-f]{16}$/;
 /** A change, named from the project's folder, that is inside the folder of caches and outputs. */
 const OWN_FOLDER = /^\.videoscript(?:[\\/]|$)/i;
-
-/**
- * Where the encoded file of a segment is kept. A segment counts as cached when
- * this file exists; the export writes it. This function is the whole rule.
- */
-export function segmentFile(cacheDir: string, hash: string): string {
-  return join(cacheDir, "segments", `${hash}.mp4`);
-}
 
 /** Content types by file extension. Anything else is `application/octet-stream`, which a browser will only download. */
 const TYPES: Readonly<Record<string, string>> = {
@@ -172,6 +194,78 @@ const REASONS: Readonly<Record<number, string>> = {
   426: "upgrade required",
   500: "internal error",
 };
+
+/** The status of an answer that carries a code of this package. 409 is for what beginning again puts right; any other code is a fault on this machine: 500. */
+const STATUS: Readonly<Record<string, number>> = { X002: 409, X101: 409, X102: 422, X103: 409 };
+
+/** A request that a route will not act on. The client is told the status, the code and the message. */
+class Refusal extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** The client hung up before its request was complete. There is nobody to answer. */
+class ClientGone extends Error {}
+
+/** A failure as a client is told of it. The words of an error that is not meant for anyone are kept back. */
+function failure(error: unknown): { status: number; code: string; message: string } {
+  if (error instanceof Refusal) return { status: error.status, code: error.code, message: error.message };
+  if (error instanceof UnknownExport) return { status: 404, code: error.code, message: error.message };
+  if (error instanceof VsError) return { status: STATUS[error.code] ?? 500, code: error.code, message: error.message };
+  return { status: 500, code: "internal", message: "internal error" };
+}
+
+/**
+ * The whole body of a request, up to `limit` bytes.
+ *
+ * A body that is longer is refused with 413, by its declared length when it has
+ * one, else when it passes the limit. What is still on its way is read and
+ * thrown away for a while, because a browser reads an answer only after it has
+ * written its request; a client that is not done by then is cut off.
+ *
+ * Rejects with `ClientGone` when the connection ends before the body does, so
+ * what an interrupted upload has sent never reaches the caller.
+ */
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let chunks: Buffer[] = [];
+    let size = 0;
+    const take = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) refuse();
+      else chunks.push(chunk);
+    };
+    const refuse = () => {
+      chunks = [];
+      req.off("data", take);
+      req.resume();
+      const cut = setTimeout(() => req.destroy(), DRAIN_MS);
+      req.once("close", () => clearTimeout(cut));
+      reject(new Refusal(413, "too-large", `the body is larger than ${limit} bytes`));
+    };
+    req.on("error", () => reject(new ClientGone()));
+    req.once("close", () => reject(new ClientGone()));
+    req.once("end", () => (req.complete ? resolve(Buffer.concat(chunks, size)) : reject(new ClientGone())));
+    if (req.destroyed) return reject(new ClientGone());
+    if (Number(req.headers["content-length"]) > limit) return refuse();
+    req.on("data", take);
+  });
+}
+
+/** The body of a request as a JSON object. No body is an empty one. */
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const text = (await readBody(req, MAX_JSON_BYTES)).toString("utf8");
+  if (text.trim() === "") return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    value = null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Refusal(400, "bad-request", "the body is not a JSON object");
+  return value as Record<string, unknown>;
+}
 
 /** One request on its way through a route. */
 interface Call {
@@ -332,6 +426,8 @@ class LocalServer {
   private readonly watching: boolean;
   private readonly firstPort: number;
 
+  private readonly exports: ExportStore;
+
   private readonly http: Server;
   private readonly live: WebSocketServer;
   /** The sockets, by path. */
@@ -378,11 +474,16 @@ class LocalServer {
     this.watching = opts.watch !== false;
     this.firstPort = opts.port ?? DEFAULT_PORT;
 
+    this.exports = new ExportStore(opts.session, opts.session.toolchain);
+
     this.routes = [
       { methods: ["GET"], path: "/api/state", handle: (call) => this.sendState(call) },
       { methods: ["GET"], path: "/api/live", handle: (call) => this.sendUpgradeRequired(call) },
       { methods: ["GET"], path: "/media/source/:id", handle: (call) => this.sendSource(call) },
       { methods: ["GET"], path: "/fonts/:file", handle: (call) => this.sendFont(call) },
+      { methods: ["POST"], path: "/api/export/begin", handle: (call) => this.replyJson(call, () => this.beginExport(call)) },
+      { methods: ["PUT"], path: "/api/export/segment/:hash", handle: (call) => this.replyJson(call, () => this.storeSegment(call)) },
+      { methods: ["POST"], path: "/api/export/finish", handle: (call) => this.replyJson(call, () => this.finishExport(call)) },
     ];
     this.pages = { methods: ["GET"], path: "/*", handle: (call) => this.sendPage(call) };
     this.reserved = new Set(this.routes.map((route) => route.path.split("/")[1]!));
@@ -433,7 +534,7 @@ class LocalServer {
     this.pushed = fingerprint(payload);
     this.pushedFrom = state;
     if (this.watching) this.watchFolder();
-    return { url: `http://${HOST}:${this.port}`, port: this.port, close: () => this.close() };
+    return { url: `http://${HOST}:${this.port}`, port: this.port, exports: this.exports, close: () => this.close() };
   }
 
   /** Listens on one port of the loopback address. Rejects with the system's error when it cannot. */
@@ -471,6 +572,7 @@ class LocalServer {
     const gone = [...this.sockets.values()].flatMap((hub) => [...hub.clients].map(farewell));
     for (const hub of this.sockets.values()) hub.close();
     this.http.closeAllConnections();
+    await this.exports.close();
     await Promise.all(gone);
     await stopped;
     // A refresh under way is let finish, so that nothing of this server touches the disk after it has closed.
@@ -571,7 +673,8 @@ class LocalServer {
   private async sendSource(call: Call): Promise<void> {
     const id = call.params[0]!;
     // The session answers only for ids of the timeline now shown, and only while the file still holds those bytes.
-    const path = SOURCE_ID.test(id) ? this.session.sourcePath(id) : null;
+    // An export under way is of the timeline it began with, which may name files that the one now shown does not.
+    const path = SOURCE_ID.test(id) ? (this.session.sourcePath(id) ?? this.exports.sourcePath(id)) : null;
     if (path === null) return this.sendReason(call, 404);
     await this.sendFile(call, path, true);
   }
@@ -629,6 +732,86 @@ class LocalServer {
     } finally {
       await file.close().catch(() => undefined);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Exports
+  // -------------------------------------------------------------------------
+
+  /** Answers a request with what `work` gives, as JSON; when it fails, with `{ code, message }` and a status that goes with it. */
+  private async replyJson(call: Call, work: () => Promise<object>): Promise<void> {
+    let status = 200;
+    let body: object;
+    try {
+      body = await work();
+    } catch (error) {
+      if (error instanceof ClientGone || this.closed) {
+        call.res.destroy();
+        return;
+      }
+      const { status: refused, code, message } = failure(error);
+      status = refused;
+      body = { code, message };
+    }
+    this.send(call, status, "application/json; charset=utf-8", JSON.stringify(body));
+  }
+
+  /**
+   * `{ bitrate? }` → the job, with the timeline its segments are cut from. The
+   * page has to draw that one: its own copy may be of an earlier save, and a
+   * picture drawn from it would be kept under the name of another.
+   */
+  private async beginExport(call: Call): Promise<object> {
+    const { bitrate = this.session.settings.bitrate } = await readJson(call.req);
+    if (typeof bitrate !== "number" || !Number.isInteger(bitrate) || bitrate < MIN_BITRATE || bitrate > MAX_BITRATE) {
+      throw new Refusal(400, "bad-request", `"bitrate" is a whole number of bits per second from ${MIN_BITRATE} to ${MAX_BITRATE}`);
+    }
+    // One after the other with nothing awaited between them, so that both are of one refresh.
+    const { jobId, all, missing } = this.exports.begin(bitrate);
+    const { revision, timeline } = this.session.state();
+    this.announce({ type: "export", phase: "begun", jobId, total: all.length, missing: missing.length });
+    return { jobId, bitrate, revision, timeline, all, missing };
+  }
+
+  /** The bytes of one encoded segment → `{ hash }`, once they have been checked and stored. */
+  private async storeSegment(call: Call): Promise<object> {
+    const hash = call.params[0]!;
+    await this.exports.putSegment(hash, await readBody(call.req, MAX_SEGMENT_BYTES));
+    this.announce({ type: "export", phase: "segment", hash });
+    await this.publish();
+    return { hash };
+  }
+
+  /**
+   * `{ jobId, out? }` → `{ output, frames, seconds }`. `out` is a file name and
+   * never a path, and the file goes to the folder of outputs: a page has no
+   * say in where on the disk anything is written.
+   */
+  private async finishExport(call: Call): Promise<object> {
+    const { jobId, out } = await readJson(call.req);
+    if (typeof jobId !== "string") throw new Refusal(400, "bad-request", '"jobId" is the id that begin answered with');
+    // A name is fit to be a file's when making it fit changes nothing.
+    if (out !== undefined && (typeof out !== "string" || !out.endsWith(".mp4") || exportFileName(out.slice(0, -".mp4".length)) !== out)) {
+      throw new Refusal(400, "bad-request", '"out" is a plain file name that ends in .mp4, with no folder: the file goes to .videoscript/out');
+    }
+    this.announce({ type: "export", phase: "finishing", jobId });
+    try {
+      const { output, frames, seconds } = await this.exports.finish(jobId, out === undefined ? undefined : join(this.exports.outDir, out));
+      const made = { output: `.videoscript/out/${basename(output)}`, frames, seconds };
+      this.announce({ type: "export", phase: "done", jobId, ...made });
+      return made;
+    } catch (error) {
+      const { code, message } = failure(error);
+      this.announce({ type: "export", phase: "failed", jobId, code, message });
+      // Files that could not be used have been taken out of the cache.
+      if (!this.closed) await this.publish();
+      throw error;
+    }
+  }
+
+  /** Tells the clients of the live socket how an export is going, in its turn among the states. */
+  private announce(message: ExportMessage): void {
+    if (!this.closed) void this.queue(async () => this.broadcast(message));
   }
 
   // -------------------------------------------------------------------------

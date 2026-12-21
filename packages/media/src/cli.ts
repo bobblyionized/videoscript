@@ -216,6 +216,18 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
     "X005",
     'X005 the project could not be read again. A running server looked at the project after a change on disk and failed, for a reason that is a fault in the program and not in the file. It appears in the editor\'s list of problems, at the top of the file since it has no place in the text; what is shown is the project as it was before the change. Saving the file again makes the server look again. If the code comes back, run "vs check" on the file in a terminal: it reads the project the same way and prints the failure itself.',
   ],
+  [
+    "X101",
+    "X101 segments missing. A video is exported in pieces of two seconds, which are drawn and encoded one by one, kept in .videoscript/cache/segments, and joined at the end. The code is given when the pieces are to be joined and some are not there: not all of them were drawn, the cache was emptied meanwhile, or files in it turned out to be damaged or to come from another encoder than the newest, and were deleted because they cannot be joined. Export again: only the missing pieces are drawn.",
+  ],
+  [
+    "X102",
+    "X102 invalid segment. An encoded piece of the video was handed in and is not what it should be: it was cut short on the way, it is not H.264 with 8-bit 4:2:0 colour, its frame size, frame rate or number of frames is not the project's, or no export that is under way is waiting for it. Nothing of it is kept. Export again; if the code comes back with the same reason, the encoder of this browser or graphics driver is at fault, and another browser may do better.",
+  ],
+  [
+    "X103",
+    "X103 nothing to export. The file has never compiled since it was opened, or it has no scenes and so no length: \"vs check\" lists what is wrong. The code is also given when an export is to be finished that the server does not know, because it was started again since the export began, or because many others were begun after it. Export again: the pieces that were already drawn are kept and used.",
+  ],
 ]);
 
 /** A number as the language writes one. */

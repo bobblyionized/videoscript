@@ -45,6 +45,11 @@ interface Stamp {
   mtimeMs: number;
 }
 
+/** A source file on this machine, and the size and modification time it had when it was found to hold its id's bytes. */
+export interface SourceFile extends Stamp {
+  path: string;
+}
+
 /** What ffprobe said about a file when it had this size and modification time; `null` for a file that is not media. */
 interface Probed extends Stamp {
   meta: SourceMeta | null;
@@ -100,9 +105,12 @@ export class Session {
   readonly entry: string;
   /** Absolute path of `.videoscript/cache` beside the entry. It is created when there is something to keep in it. */
   readonly cacheDir: string;
+  /** The tools the project is read with; the export uses the same ones. */
+  readonly toolchain: Toolchain;
+  /** What the hashes of the state's segments are for. */
+  readonly settings: Readonly<ExportSettings>;
 
   private readonly folder: string;
-  private readonly tc: Toolchain;
   private readonly project: Project;
   private readonly hashes: HashCache;
   /** Absolute path to what was last learnt about the file there. */
@@ -119,7 +127,8 @@ export class Session {
     this.entry = entry;
     this.folder = dirname(entry);
     this.cacheDir = join(this.folder, ".videoscript", "cache");
-    this.tc = tc;
+    this.toolchain = tc;
+    this.settings = Object.freeze({ ...settings });
     this.project = new Project(settings, sha256);
     this.hashes = new HashCache(this.cacheDir);
   }
@@ -194,12 +203,22 @@ export class Session {
    * placeholder (`missing:NAME`) has no file.
    */
   sourcePath(id: string): string | null {
+    return this.sourceFile(id)?.path ?? null;
+  }
+
+  /**
+   * The same file with what it is known by. A caller that will read it later
+   * (an export, minutes from now) can tell from these whether it still holds
+   * the bytes the id stands for.
+   */
+  sourceFile(id: string): SourceFile | null {
     const timeline = this.current.timeline;
     if (timeline === null || !Object.hasOwn(timeline.sources, id)) return null;
     const path = this.paths.get(id);
     // The timeline may be older than the disk (a broken save keeps the last good one). A file that has since been
     // replaced no longer holds the bytes this id stands for, and an id must never answer with other bytes.
-    return path !== undefined && this.probes.get(path)?.meta?.id === id ? path : null;
+    const known = path === undefined ? undefined : this.probes.get(path);
+    return path !== undefined && known?.meta?.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
   }
 
   private async reload(): Promise<ProjectState> {
@@ -287,7 +306,7 @@ export class Session {
     const known = this.probes.get(absolute);
     if (known !== undefined && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs) return this.remember(absolute, known.meta);
 
-    const found = await probe(this.tc, absolute);
+    const found = await probe(this.toolchain, absolute);
     let meta: SourceMeta | null = null;
     if (found !== null) {
       let hash: string;
