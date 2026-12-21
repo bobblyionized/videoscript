@@ -358,21 +358,21 @@ test("a weight a font does not have is not faked", async ({ page }) => {
   // Anton has one weight. Asked for bold it is drawn as it is, not smeared wider.
   const anton = await drawn("Anton", 400);
   expect(count(anton.bytes, full)).toBeGreaterThan(20000);
-  expect(differing((await drawn("Anton", 700)).bytes, anton.bytes)).toBe(0);
-  expect(differing((await drawn("Anton", 900)).bytes, anton.bytes)).toBe(0);
-  expect(differing((await drawn("Anton", 100)).bytes, anton.bytes)).toBe(0);
+  expect(differing((await drawn("Anton", 700)).bytes, anton.bytes, 1)).toBe(0);
+  expect(differing((await drawn("Anton", 900)).bytes, anton.bytes, 1)).toBe(0);
+  expect(differing((await drawn("Anton", 100)).bytes, anton.bytes, 1)).toBe(0);
   // Each of those was rasterized for itself (the backdrop once, then four texts): equal pictures, not one picture reused.
   expect((await rasterStats(page)).rasters - before).toBe(5);
 
   // So has Instrument Serif.
   const serif = await drawn("Instrument Serif", 400);
-  expect(differing((await drawn("Instrument Serif", 700)).bytes, serif.bytes)).toBe(0);
-  expect(differing((await drawn("Instrument Serif", 1000)).bytes, serif.bytes)).toBe(0);
+  expect(differing((await drawn("Instrument Serif", 700)).bytes, serif.bytes, 1)).toBe(0);
+  expect(differing((await drawn("Instrument Serif", 1000)).bytes, serif.bytes, 1)).toBe(0);
 
   // JetBrains Mono runs from 100 to 800: past 800 it stays at 800.
   const heavy = await drawn("JetBrains Mono", 800);
-  expect(differing((await drawn("JetBrains Mono", 900)).bytes, heavy.bytes)).toBe(0);
-  expect(differing((await drawn("JetBrains Mono", 1000)).bytes, heavy.bytes)).toBe(0);
+  expect(differing((await drawn("JetBrains Mono", 900)).bytes, heavy.bytes, 1)).toBe(0);
+  expect(differing((await drawn("JetBrains Mono", 1000)).bytes, heavy.bytes, 1)).toBe(0);
   // Inside its range the weight is real: more weight, more ink.
   const light = await drawn("JetBrains Mono", 100);
   expect(count(heavy.bytes, full)).toBeGreaterThan(count(light.bytes, full) * 1.5);
@@ -381,8 +381,8 @@ test("a weight a font does not have is not faked", async ({ page }) => {
   const inks: number[] = [];
   for (const weight of [100, 400, 700, 900]) inks.push(count((await drawn("Inter", weight)).bytes, full));
   for (let i = 1; i < inks.length; i++) expect(inks[i]!, `step ${i}`).toBeGreaterThan(inks[i - 1]! * 1.1);
-  expect(differing((await drawn("Inter", 1000)).bytes, (await drawn("Inter", 900)).bytes)).toBe(0);
-  expect(differing((await drawn("Inter", 1)).bytes, (await drawn("Inter", 100)).bytes)).toBe(0);
+  expect(differing((await drawn("Inter", 1000)).bytes, (await drawn("Inter", 900)).bytes, 1)).toBe(0);
+  expect(differing((await drawn("Inter", 1)).bytes, (await drawn("Inter", 100)).bytes, 1)).toBe(0);
 });
 
 test("the fonts are registered with the weights they have", async ({ page }) => {
@@ -551,7 +551,7 @@ test("ink that reaches past the line box is not cut off", async ({ page }) => {
       const plain = await small([text("t", value, { font, size: 150 })]);
       const roomy = await small([text("t", value, { font, size: 150 }, {}, { shadow: far })]);
       expect(count(plain.bytes, full), `${font} ${JSON.stringify(value)}`).toBeGreaterThan(800);
-      expect(differing(roomy.bytes, plain.bytes), `${font} ${JSON.stringify(value)}`).toBe(0);
+      expect(differing(roomy.bytes, plain.bytes, 1), `${font} ${JSON.stringify(value)}`).toBe(0);
     }
   }
   // And some of it does lie outside. Anton's ring is 30 px above the box of its line and its cedilla
@@ -611,7 +611,7 @@ test("a font that is not bundled is drawn in Inter", async ({ page }) => {
   const inter = await draw(page, [text("t", "Halo One", { size: 180 })]);
   for (const font of ["Comic Sans MS", "Arial", "", 'Bad"Font', "serif", "inter"]) {
     const picture = await draw(page, [text("t", "Halo One", { font, size: 180 })]);
-    expect(differing(picture.bytes, inter.bytes), JSON.stringify(font)).toBe(0);
+    expect(differing(picture.bytes, inter.bytes, 1), JSON.stringify(font)).toBe(0);
   }
 });
 

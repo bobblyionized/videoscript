@@ -181,13 +181,14 @@ export const finish = (values: Record<string, number | Track>): Partial<Timeline
 const STARTUP_MS = 20_000;
 
 /**
- * Opens the harness page and waits until its renderer is up and its fonts are loaded.
+ * Opens a harness page and waits until its renderer is up and its fonts are loaded: the
+ * renderer's page unless `path` names another (`/player.html` is the player's).
  *
  * A page that does not come up says nothing by itself: a module that fails to load (a source
  * file with a syntax error, an import that is not there) never runs, so it can set no error.
  * What the page logged and what it failed to fetch while starting is kept, and told if it fails.
  */
-export async function openHarness(page: Page): Promise<void> {
+export async function openHarness(page: Page, path = "/"): Promise<void> {
   page.on("pageerror", (err) => console.error(`[harness] ${err.message}`));
   const trouble: string[] = [];
   const onConsole = (message: { type(): string; text(): string }): void => {
@@ -203,7 +204,7 @@ export async function openHarness(page: Page): Promise<void> {
   page.on("response", onResponse);
   page.on("requestfailed", onFailed);
   try {
-    await page.goto("/");
+    await page.goto(path);
     await page.waitForFunction(() => window.vsReady === true || typeof window.vsError === "string", undefined, { timeout: STARTUP_MS });
   } catch (err) {
     const seen = trouble.length > 0 ? trouble.join("\n  ") : "the page logged no error and no request of its failed";
@@ -300,12 +301,21 @@ export function count(bytes: ArrayLike<number>, test: (r: number, g: number, b: 
   return n;
 }
 
-/** How many pixels differ between two images of the same size. */
-export function differing(a: ArrayLike<number>, b: ArrayLike<number>): number {
+/**
+ * How many pixels differ between two images of the same size, in any channel
+ * by more than `beyond` levels of 255.
+ *
+ * Leave `beyond` out when both pictures came from the same textures: then they
+ * are equal to the byte. Give 1 when the same text was rasterized twice. The
+ * browser draws a 2D canvas on the GPU, and once enough has been drawn it
+ * rounds a pixel or two on a letter's edge the other way (measured in Edge: 59
+ * of 98 repeats of one text differed, each by 1 level).
+ */
+export function differing(a: ArrayLike<number>, b: ArrayLike<number>, beyond = 0): number {
   if (a.length !== b.length) throw new Error(`images differ in size: ${a.length} and ${b.length} bytes`);
   let n = 0;
   for (let i = 0; i < a.length; i += 4) {
-    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++;
+    if (Math.abs(a[i]! - b[i]!) > beyond || Math.abs(a[i + 1]! - b[i + 1]!) > beyond || Math.abs(a[i + 2]! - b[i + 2]!) > beyond || Math.abs(a[i + 3]! - b[i + 3]!) > beyond) n++;
   }
   return n;
 }

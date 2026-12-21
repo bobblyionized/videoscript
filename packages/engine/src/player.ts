@@ -1,0 +1,543 @@
+import type { AudioClip, Timeline } from "@videoscript/lang";
+import { MISSING_PREFIX } from "./assets.js";
+import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protocol.js";
+
+/**
+ * The preview: a canvas that shows one frame of a timeline, and a playhead
+ * that can be moved and played.
+ *
+ * The player draws nothing itself. It hands its canvas to the engine's Worker
+ * and tells it which frame to draw: at final quality while the playhead
+ * stands still, at play quality (half size, no motion blur) while it runs.
+ * What it owns is the clock. Without music that is the wall clock; with music
+ * the playhead is held to the AudioContext's clock, so that the picture and
+ * the sound cannot drift apart.
+ */
+
+/** The GPU the Worker draws with. `software` is true for a CPU rasterizer. */
+export interface PlayerInfo {
+  vendor: string;
+  renderer: string;
+  software: boolean;
+}
+
+/**
+ * What a player says, and what comes with it:
+ *
+ *   "frame"  { frame, ms }       the Worker has drawn a frame, in `ms` milliseconds
+ *   "state"  { playing, frame }  playing began, or stopped (by `pause` or at the end), at that frame
+ *   "error"  { message }         something failed: the Worker could not start or draw, the music could not be loaded
+ */
+export type PlayerEvent = "frame" | "state" | "error";
+
+/** How far apart, in seconds, the playhead and the music may be and still be the same playback. Past it the music is started again at the playhead. */
+export const CLOCK_SLIP = 0.08;
+/** How fast the playhead closes on the music: the time, in milliseconds, in which about two thirds of the gap between them goes. */
+export const CLOCK_EASE_MS = 150;
+/** How long, in milliseconds, the audio clock may stand still before it is taken to have stopped. */
+const STALL_MS = 100;
+/**
+ * How far ahead, in seconds, the music is scheduled. The context's clock as a
+ * page reads it is up to a step old, and a start in the past would begin
+ * whenever the audio thread got to it: late by an amount nobody can know. A
+ * start a little ahead begins exactly when and where it was told to.
+ */
+const AUDIO_LEAD = 0.04;
+/** What a user does that lets a browser start audio. */
+const USER_ACTIONS = ["pointerdown", "pointerup", "keydown"] as const;
+
+/**
+ * Where playback is, in seconds into the timeline.
+ *
+ * It runs on the wall clock, which is smooth: a frame is shown for as long as
+ * a frame lasts. An AudioContext's clock is not. It moves in steps of 10 to 20
+ * milliseconds, so a playhead read straight off it shows one frame for three
+ * screen refreshes and the next for one. So the music does not set the
+ * position; it corrects it. `follow` is told where the music is and moves the
+ * position a part of the way there, every time it is called: the steps average
+ * out, and over any length of time the playhead keeps the music's pace
+ * exactly.
+ *
+ * It never runs backwards: the most `follow` takes back in a stretch of time
+ * is `CLOCK_SLIP / CLOCK_EASE_MS` of that stretch, about half of it.
+ */
+export class PlayClock {
+  /** Seconds into the timeline at `wall`. */
+  private position: number;
+  /** Milliseconds on the wall clock (`performance.now()`). */
+  private wall: number;
+
+  constructor(position: number, wall: number) {
+    this.position = position;
+    this.wall = wall;
+  }
+
+  /** Seconds into the timeline at wall time `wall`. */
+  at(wall: number): number {
+    return this.position + (wall - this.wall) / 1000;
+  }
+
+  /** Starts again from `position` at wall time `wall`. */
+  reset(position: number, wall: number): void {
+    this.position = position;
+    this.wall = wall;
+  }
+
+  /**
+   * Moves the position toward where the music is (`heard`, seconds into the
+   * timeline) and returns true; or, when the two are more than `CLOCK_SLIP`
+   * apart, changes nothing and returns false: they are no longer the same
+   * playback, and it is the music that has to come to the playhead.
+   */
+  follow(wall: number, heard: number): boolean {
+    const position = this.at(wall);
+    const gap = heard - position;
+    if (!(Math.abs(gap) <= CLOCK_SLIP)) return false;
+    const share = 1 - Math.exp(-Math.max(0, wall - this.wall) / CLOCK_EASE_MS);
+    this.position = position + gap * share;
+    this.wall = wall;
+    return true;
+  }
+}
+
+/**
+ * When and from where a clip has to be started so that it is in place at
+ * `position` (seconds into the timeline): `delay` seconds from now, `offset`
+ * seconds into its source.
+ */
+export function clipStart(clip: AudioClip, fps: number, position: number): { delay: number; offset: number } {
+  const begins = clip.start / fps;
+  return position >= begins ? { delay: 0, offset: clip.sourceIn + (position - begins) } : { delay: begins - position, offset: clip.sourceIn };
+}
+
+/** A gain in decibels as the factor a gain node takes. Minus infinity is silence; anything else that is no finite number changes nothing. */
+export function gainOf(db: number): number {
+  if (db === Number.NEGATIVE_INFINITY) return 0;
+  return Number.isFinite(db) ? Math.pow(10, db / 20) : 1;
+}
+
+/** Whether two timelines sound the same: the same clips of the same sources, in the same places, at the same gains. */
+export function sameMusic(a: readonly AudioClip[] | undefined, b: readonly AudioClip[] | undefined): boolean {
+  const one = a ?? [];
+  const other = b ?? [];
+  return one.length === other.length && one.every((clip, i) => {
+    const against = other[i]!;
+    return clip.source === against.source && clip.start === against.start && clip.sourceIn === against.sourceIn && clip.gainDb === against.gainDb;
+  });
+}
+
+/** Whether a timeline can be played: it has frames, and a rate to play them at. */
+function playable(tl: Timeline): boolean {
+  return tl.duration >= 1 && Number.isFinite(tl.fps) && tl.fps > 0;
+}
+
+const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** One source of music: its buffer once it is decoded, null while it is on its way. */
+interface Music {
+  buffer: AudioBuffer | null;
+}
+
+/** The music as it is sounding: its nodes, and where it was started. */
+interface Sound {
+  nodes: AudioNode[];
+  sources: AudioBufferSourceNode[];
+  /** The context's time when it was started, and the timeline position (seconds) that time stands for. */
+  time: number;
+  position: number;
+  /** The last value seen on the context's clock, and the wall time it was first seen at: `-Infinity` until the clock has moved. */
+  heard: number;
+  heardAt: number;
+}
+
+export class Player {
+  /** The engine's Worker. The exporter and the storyboard post their jobs through it and listen for their own answers. */
+  readonly worker: Worker;
+
+  /** Where sources are fetched from, as an absolute address. */
+  private readonly mediaBase: string;
+  private readonly listeners: Record<PlayerEvent, Set<(data: unknown) => void>> = { frame: new Set(), state: new Set(), error: new Set() };
+  private readonly whenReady: Promise<PlayerInfo>;
+  /** How to settle `whenReady`; null once it is settled. */
+  private answer: { resolve(info: PlayerInfo): void; reject(reason: Error): void } | null = null;
+
+  private timeline: Timeline | null = null;
+  /** The playhead. */
+  private current = 0;
+  /** The clock of the playback under way; null while paused. */
+  private clock: PlayClock | null = null;
+  private animation = 0;
+  private disposed = false;
+
+  /** Made when a timeline first has music. A browser may keep it suspended until the user has acted. */
+  private context: AudioContext | null = null;
+  /** The music of the current timeline by source ID: decoded, or still on its way. One that failed is forgotten, to be tried with the next timeline. */
+  private readonly music = new Map<string, Music>();
+  private sound: Sound | null = null;
+  /** Stops the fetches under way when the player is disposed of. */
+  private readonly stop = new AbortController();
+
+  /**
+   * Starts the Worker at `workerUrl` (the engine's worker module, as a module
+   * Worker) and hands it the canvas, for good: a canvas can be given to one
+   * player only, and stays the Worker's after `dispose`. The canvas's own size
+   * changes with the quality being drawn, so give it a size on the page in
+   * CSS.
+   *
+   * `mediaBase` is the address a source's ID is appended to and `fontsBase`
+   * the folder of the bundled fonts; both may be relative to the page.
+   */
+  constructor(canvas: HTMLCanvasElement, opts: { mediaBase: string; fontsBase: string; workerUrl: URL }) {
+    this.mediaBase = new URL(opts.mediaBase, document.baseURI).href;
+    const fontsBase = new URL(opts.fontsBase, document.baseURI).href;
+    this.whenReady = new Promise<PlayerInfo>((resolve, reject) => {
+      this.answer = { resolve, reject };
+    });
+    // A host that never asks is not an unhandled rejection.
+    this.whenReady.catch(() => undefined);
+
+    this.worker = new Worker(opts.workerUrl, { type: "module", name: "videoscript-engine" });
+    this.worker.addEventListener("message", this.onMessage);
+    this.worker.addEventListener("error", this.onWorkerError);
+    this.worker.addEventListener("messageerror", this.onMessageError);
+    let offscreen: OffscreenCanvas;
+    try {
+      offscreen = canvas.transferControlToOffscreen();
+    } catch (err) {
+      this.worker.terminate();
+      throw new Error(`the canvas cannot be handed to the engine's Worker (it has been drawn on, or belongs to another player): ${describe(err)}`);
+    }
+    this.post({ t: "init", canvas: offscreen, mediaBase: this.mediaBase, fontsBase }, [offscreen]);
+    for (const action of USER_ACTIONS) window.addEventListener(action, this.wake, { capture: true, passive: true });
+  }
+
+  /**
+   * Resolves with the GPU the Worker draws with, once it can draw. Rejects
+   * when it cannot: no WebGL2, the bundled fonts cannot be loaded, the Worker
+   * did not start, or the player was disposed of first. Timelines and seeks
+   * given before it resolves are kept and drawn when it does.
+   */
+  ready(): Promise<PlayerInfo> {
+    return this.whenReady;
+  }
+
+  /** The playhead: the frame last asked for, or the frame the clock is at while playing. */
+  get frame(): number {
+    return this.current;
+  }
+
+  get playing(): boolean {
+    return this.clock !== null;
+  }
+
+  /**
+   * Shows a timeline: the first one, or a new version of the piece. The
+   * playhead stays on its frame, held to the new length, and that frame is
+   * drawn again. Playback carries on: undisturbed when the piece has the rate
+   * and the music it had, from the playhead's frame when either is new. If
+   * the new piece has no frame left to play, playback stops.
+   */
+  setTimeline(tl: Timeline): void {
+    if (this.disposed) return;
+    const before = this.timeline;
+    const kept = this.current;
+    this.timeline = tl;
+    this.current = clampFrame(this.current, tl.duration);
+    this.post({ t: "timeline", timeline: tl });
+    this.loadMusic(tl);
+    if (this.clock) {
+      if (!playable(tl)) {
+        this.halt();
+        return;
+      }
+      const undisturbed = before !== null && this.current === kept && before.fps === tl.fps && sameMusic(before.audio, tl.audio);
+      if (!undisturbed) {
+        // Another rate, other music or another frame: the clock and the music start again from the frame.
+        this.silence();
+        this.clock.reset(this.current / tl.fps, performance.now());
+      }
+    }
+    this.request();
+  }
+
+  /**
+   * Starts playing from the playhead; from the first frame when the playhead
+   * is on the last one, since there is nothing after it to play. Does nothing
+   * while playing, and nothing without a timeline that has frames.
+   */
+  play(): void {
+    const tl = this.timeline;
+    if (this.disposed || this.clock || !tl || !playable(tl)) return;
+    if (this.current >= clampFrame(Number.POSITIVE_INFINITY, tl.duration)) this.current = 0;
+    this.clock = new PlayClock(this.current / tl.fps, performance.now());
+    // Play is most often a user's action, the one thing that lets a held context start.
+    this.wake();
+    this.request();
+    this.animation = requestAnimationFrame(this.tick);
+    this.emit("state", { playing: true, frame: this.current });
+  }
+
+  /** Stops playing and draws the frame the playhead is on at final quality. Does nothing while paused. */
+  pause(): void {
+    if (this.disposed || !this.clock) return;
+    this.halt();
+  }
+
+  /**
+   * Moves the playhead to a frame and draws it: at final quality while
+   * paused, and while playing at play quality, with playback carrying on from
+   * there. A frame outside the timeline is the nearest one in it, a time
+   * inside a frame is that frame, and a value that is no number is ignored.
+   * Before there is a timeline the frame is kept for the one that comes.
+   */
+  seek(frame: number): void {
+    if (this.disposed || typeof frame !== "number" || Number.isNaN(frame)) return;
+    const tl = this.timeline;
+    this.current = tl ? clampFrame(frame, tl.duration) : Math.max(0, Math.floor(frame));
+    if (this.clock && tl) {
+      this.silence();
+      this.clock.reset(this.current / tl.fps, performance.now());
+    }
+    this.request();
+  }
+
+  /** Calls `cb` with the event's data (see `PlayerEvent`) every time the event happens. Returns a function that stops it. */
+  on(event: PlayerEvent, cb: (data: unknown) => void): () => void {
+    const listeners = this.listeners[event];
+    if (!listeners) throw new Error(`a player has no event "${String(event)}"`);
+    listeners.add(cb);
+    return () => {
+      listeners.delete(cb);
+    };
+  }
+
+  /**
+   * Stops everything: playback, the music, the Worker. Listeners hear nothing
+   * more, and whoever waits on `ready` is answered. Harmless when called
+   * again; every other method does nothing afterwards.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.animation);
+    this.clock = null;
+    this.silence();
+    this.stop.abort();
+    this.music.clear();
+    void this.context?.close().catch(() => undefined);
+    this.context = null;
+    for (const action of USER_ACTIONS) window.removeEventListener(action, this.wake, { capture: true });
+    this.worker.removeEventListener("message", this.onMessage);
+    this.worker.removeEventListener("error", this.onWorkerError);
+    this.worker.removeEventListener("messageerror", this.onMessageError);
+    this.worker.terminate();
+    this.answer?.reject(new Error("the player was disposed of before it was ready"));
+    this.answer = null;
+    for (const listeners of Object.values(this.listeners)) listeners.clear();
+  }
+
+  private post(message: ToWorker, transfer: Transferable[] = []): void {
+    this.worker.postMessage(message, transfer);
+  }
+
+  /** Asks the Worker for the playhead's frame, at the quality the state calls for. */
+  private request(): void {
+    if (!this.timeline) return;
+    this.post({ t: "seek", frame: this.current, quality: this.clock ? "play" : "final" });
+  }
+
+  private emit(event: PlayerEvent, data: unknown): void {
+    for (const listener of [...this.listeners[event]]) {
+      try {
+        listener(data);
+      } catch (err) {
+        // A listener's own failure is the page's to hear of, and nobody else's to pay for.
+        setTimeout(() => {
+          throw err;
+        }, 0);
+      }
+    }
+  }
+
+  /** Something failed. Before the Worker is ready, that is why it will not be. */
+  private fail(message: string): void {
+    this.answer?.reject(new Error(message));
+    this.answer = null;
+    this.emit("error", { message });
+  }
+
+  private readonly onMessage = (event: MessageEvent<FromWorker>): void => {
+    const message = event.data;
+    switch (message.t) {
+      case "ready":
+        this.answer?.resolve(message.info);
+        this.answer = null;
+        break;
+      case "frame":
+        this.emit("frame", { frame: message.frame, ms: message.ms });
+        break;
+      case "error":
+        this.fail(message.message);
+        break;
+      default:
+        // The answers to an export or a storyboard are for whoever posted the job.
+        break;
+    }
+  };
+
+  private readonly onWorkerError = (event: ErrorEvent): void => {
+    this.fail(event.message ? `the engine's Worker failed: ${event.message}` : "the engine's Worker could not be started");
+  };
+
+  private readonly onMessageError = (): void => {
+    this.fail("a message from the engine's Worker could not be read");
+  };
+
+  /** Stops playing where the playhead is, and has that frame drawn as a still. */
+  private halt(): void {
+    cancelAnimationFrame(this.animation);
+    this.clock = null;
+    this.silence();
+    this.request();
+    this.emit("state", { playing: false, frame: this.current });
+  }
+
+  /** One animation frame of playback: reads the clock and asks for the frame it is at. */
+  private readonly tick = (): void => {
+    const tl = this.timeline;
+    const clock = this.clock;
+    if (!tl || !clock) return;
+    const position = this.keepTime(clock, tl, performance.now());
+    // A hair over, so that a position that is a frame's start but for rounding is that frame.
+    const frame = Math.floor(position * tl.fps + 1e-6);
+    if (frame >= tl.duration) {
+      // The last frame has had its time.
+      this.current = clampFrame(frame, tl.duration);
+      this.halt();
+      return;
+    }
+    // The clock never runs backwards, so a frame is asked for once, when the playhead first reaches it.
+    if (frame > this.current) {
+      this.current = frame;
+      this.request();
+    }
+    this.animation = requestAnimationFrame(this.tick);
+  };
+
+  /**
+   * Where playback is at wall time `now`, in seconds, after seeing to the
+   * music: it is started when it can sound and is not sounding, the clock is
+   * eased toward it while it runs, and it is started again at the playhead
+   * when the two have come apart. The playhead never waits for the music.
+   */
+  private keepTime(clock: PlayClock, tl: Timeline, now: number): number {
+    const context = this.context;
+    const sound = this.sound;
+    if (sound && context) {
+      const time = context.currentTime;
+      if (time !== sound.heard) {
+        sound.heard = time;
+        sound.heardAt = now;
+      }
+      if (context.state !== "running") {
+        this.silence();
+      } else if (now - sound.heardAt <= STALL_MS && !clock.follow(now, sound.position + (time - sound.time))) {
+        // The context's clock stood still for a while, or jumped. The picture went on; the music joins it again below.
+        this.silence();
+      }
+    }
+    if (!this.sound && context && context.state === "running" && !this.musicOnItsWay()) this.sing(context, tl, clock.at(now));
+    return clock.at(now);
+  }
+
+  /** Whether some music of the current timeline is still being fetched or decoded. The music starts when all of it can. */
+  private musicOnItsWay(): boolean {
+    for (const entry of this.music.values()) if (entry.buffer === null) return true;
+    return false;
+  }
+
+  /**
+   * Starts every clip of the timeline whose music is decoded, so that the
+   * context's time now stands for `position` seconds into the timeline. The
+   * clips start `AUDIO_LEAD` from now, from where they will have to be by then.
+   */
+  private sing(context: AudioContext, tl: Timeline, position: number): void {
+    const time = context.currentTime;
+    const nodes: AudioNode[] = [];
+    const sources: AudioBufferSourceNode[] = [];
+    for (const clip of tl.audio ?? []) {
+      const buffer = this.music.get(clip.source)?.buffer;
+      if (!buffer) continue;
+      const { delay, offset } = clipStart(clip, tl.fps, position + AUDIO_LEAD);
+      // Past the end of the file: the rest of the piece has no music.
+      if (!(offset >= 0 && offset < buffer.duration)) continue;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      const gain = context.createGain();
+      gain.gain.value = gainOf(clip.gainDb);
+      source.connect(gain);
+      gain.connect(context.destination);
+      source.start(time + AUDIO_LEAD + delay, offset);
+      sources.push(source);
+      nodes.push(source, gain);
+    }
+    if (sources.length === 0) return;
+    this.sound = { nodes, sources, time, position, heard: time, heardAt: Number.NEGATIVE_INFINITY };
+  }
+
+  /** Stops the music that is sounding, if any. */
+  private silence(): void {
+    const sound = this.sound;
+    if (!sound) return;
+    this.sound = null;
+    for (const source of sound.sources) {
+      try {
+        source.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    for (const node of sound.nodes) node.disconnect();
+  }
+
+  /** Asks a suspended context to start. It will when the browser lets it: at once, or at the user's next action. */
+  private readonly wake = (): void => {
+    const context = this.context;
+    if (context && context.state === "suspended") void context.resume().catch(() => undefined);
+  };
+
+  /** Fetches and decodes the music of a timeline that is not here yet, and lets go of what the timeline no longer uses. */
+  private loadMusic(tl: Timeline): void {
+    const wanted = new Set<string>();
+    // A source the compiler marked missing has no file: the piece is silent there.
+    for (const clip of tl.audio ?? []) if (!clip.source.startsWith(MISSING_PREFIX)) wanted.add(clip.source);
+    for (const id of [...this.music.keys()]) if (!wanted.has(id)) this.music.delete(id);
+    for (const id of wanted) {
+      if (this.music.has(id)) continue;
+      const entry: Music = { buffer: null };
+      this.music.set(id, entry);
+      const name = tl.sources?.[id]?.path ?? id;
+      this.fetchMusic(id).then(
+        (buffer) => {
+          entry.buffer = buffer;
+        },
+        (err: unknown) => {
+          // Music the piece has dropped meanwhile is nobody's loss.
+          if (this.disposed || this.music.get(id) !== entry) return;
+          // Forgotten, so that the next timeline tries again; until then the piece plays without it.
+          this.music.delete(id);
+          this.emit("error", { message: `could not load the music ${name}: ${describe(err)}` });
+        },
+      );
+    }
+  }
+
+  /** One source, fetched and decoded. The context is made here, the first time there is music to decode. */
+  private async fetchMusic(id: string): Promise<AudioBuffer> {
+    this.context ??= new AudioContext({ latencyHint: "interactive" });
+    const context = this.context;
+    const response = await fetch(sourceUrl(this.mediaBase, id), { signal: this.stop.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await context.decodeAudioData(await response.arrayBuffer());
+  }
+}

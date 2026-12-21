@@ -18,8 +18,8 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
  * data, so another backend can draw the same thing.
  */
 
-/** Part of every export segment's key: change it whenever the same recipe would draw differently. */
-export const ENGINE_VERSION = "0.0.3";
+/** Part of every export segment's key. It lives in version.ts, which Node code can import without loading the renderer. */
+export { ENGINE_VERSION } from "./version.js";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */

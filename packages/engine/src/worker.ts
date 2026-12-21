@@ -1,0 +1,261 @@
+import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang";
+import { AssetPool, MISSING_PREFIX } from "./assets.js";
+import { loadFonts } from "./fonts.js";
+import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protocol.js";
+import { RasterCache } from "./raster-cache.js";
+import { QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
+
+/**
+ * The engine's Worker: the module a host starts as a Worker (`Player` does),
+ * and talks to in the messages of protocol.ts. Loaded anywhere else it does
+ * nothing.
+ *
+ * It owns the canvas it is handed and everything that draws on it: one
+ * `Renderer`, one `RasterCache` for its textures, and an `AssetPool` for the
+ * images of the piece. It keeps the timeline it was last given, and draws a
+ * frame of it for each `seek`: the recipe of the frame, its images awaited,
+ * then the render.
+ *
+ * Seeks are not queued. While a frame is being drawn the newest seek waits and
+ * the ones before it are forgotten, so however fast a playhead is dragged, the
+ * Worker is never more than one frame behind it.
+ */
+
+type Init = Extract<ToWorker, { t: "init" }>;
+type Seek = Extract<ToWorker, { t: "seek" }>;
+
+/** The Worker's own scope: its way back to the page, and the messages that come from it. */
+interface Scope {
+  postMessage(message: FromWorker, transfer?: Transferable[]): void;
+  addEventListener(type: "message", listener: (event: MessageEvent<ToWorker>) => void): void;
+}
+
+/** What the preview is drawn with, once the Worker has started. */
+interface Stage {
+  renderer: Renderer;
+  cache: RasterCache;
+}
+
+const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Whether this module is running as a Worker's own script. */
+function inWorker(): boolean {
+  return "DedicatedWorkerGlobalScope" in globalThis && typeof (globalThis as { postMessage?: unknown }).postMessage === "function";
+}
+
+function run(scope: Scope): void {
+  const post = (message: FromWorker, transfer: Transferable[] = []): void => scope.postMessage(message, transfer);
+
+  /** Set by `init`; settles once the Worker can draw, with null when it cannot. */
+  let started: Promise<Stage | null> | null = null;
+  /** Where to fetch from, as `init` gave it: sources by ID, and the bundled fonts. */
+  let env: { mediaBase: string; fontsBase: string } | null = null;
+
+  let timeline: Timeline | null = null;
+  /** Counts the timelines given: a frame that waited for its images checks that it is still a frame of the same one. */
+  let revision = 0;
+
+  /** The images of the piece. Made when first needed, and made anew when the piece's images change. */
+  let pool: AssetPool | null = null;
+  /** The image sources of the timeline the pool was last checked against. */
+  let poolSources = "";
+  /** Whether the pool has an image that should have loaded and did not. It never tries one again. */
+  let poolFailed = false;
+
+  /** The seek to draw next: the newest one that came in. */
+  let wanted: Seek | null = null;
+  let drawing = false;
+
+  /** A message to itself: whatever was queued before it was posted is handled before it arrives. */
+  const channel = new MessageChannel();
+  let resume: (() => void) | null = null;
+  channel.port1.onmessage = () => {
+    const go = resume;
+    resume = null;
+    go?.();
+  };
+  /** Resolves after every message already in the Worker's queue has been handled. */
+  const queueHandled = (): Promise<void> => new Promise((resolve) => {
+    resume = resolve;
+    channel.port2.postMessage(null);
+  });
+
+  /** One byte, to read back: see `settle`. */
+  const pixel = new Uint8Array(4);
+
+  /**
+   * Waits for the GPU to finish the frame, by reading one pixel of it back.
+   * A draw call only queues work; without this the time a frame took would be
+   * the time it took to ask for it, and a Worker faster than its GPU would
+   * pile frames up behind the one on screen.
+   */
+  function settle(gl: WebGL2RenderingContext): void {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  }
+
+  async function start(message: Init): Promise<Stage | null> {
+    let renderer: Renderer | null = null;
+    try {
+      renderer = new Renderer(message.canvas);
+      // Before anything is measured or drawn: a text rasterized in a fallback font would stay in the cache.
+      // Fonts that cannot be had are a Worker that cannot draw, not a preview in the wrong letters.
+      await loadFonts(message.fontsBase);
+      const stage: Stage = { renderer, cache: new RasterCache(renderer.gl) };
+      post({ t: "ready", info: renderer.info() });
+      return stage;
+    } catch (err) {
+      renderer?.dispose();
+      post({ t: "error", message: describe(err) });
+      return null;
+    }
+  }
+
+  /** The IDs of a timeline's image sources as one string, the same for the same set. Empty for a timeline that lists none it can read. */
+  function imageSources(tl: Timeline): string {
+    try {
+      return Object.values(tl.sources).filter((source) => source.kind === "image").map((source) => source.id).sort().join("\n");
+    } catch {
+      return "";
+    }
+  }
+
+  function images(): AssetPool {
+    if (!pool) {
+      // Without an address every image is missing: `init` comes before anything is drawn.
+      const base = env?.mediaBase ?? "";
+      pool = new AssetPool({ urlFor: (id) => sourceUrl(base, id) });
+      poolFailed = false;
+    }
+    return pool;
+  }
+
+  /** Notes an image that is drawn as missing though the compiler found its file: the pool will never have it. */
+  function noteFailures(from: AssetPool, sources: Iterable<string | null>): void {
+    if (from !== pool) return;
+    for (const id of sources) {
+      if (id !== null && !id.startsWith(MISSING_PREFIX) && from.image(id) === null) poolFailed = true;
+    }
+  }
+
+  /**
+   * Starts loading every image of the piece, so that playback does not stop
+   * at the first frame that shows one. Nothing waits for this; a frame that
+   * needs an image still on its way waits for that image alone.
+   */
+  async function warm(tl: Timeline, into: AssetPool): Promise<void> {
+    try {
+      const sources = new Set<string>();
+      const loads: Promise<void>[] = [];
+      for (const layer of tl.layers) {
+        if (layer.kind !== "image" || layer.source === null || sources.has(layer.source)) continue;
+        sources.add(layer.source);
+        // The frame the layer first shows in: its recipe names the image, and whatever else is on with it.
+        loads.push(into.prepare(frameRecipe(tl, layer.start)));
+      }
+      await Promise.all(loads);
+      noteFailures(into, sources);
+    } catch {
+      // A timeline no recipe can be made of, or a pool that was replaced meanwhile: the frame that is asked for will say.
+    }
+  }
+
+  function setTimeline(next: Timeline): void {
+    timeline = next;
+    revision++;
+    // An ID names one picture for good, so the images already loaded are kept while the piece uses the same ones.
+    // When it does not, or when one of them failed to load, a new pool starts over: what is no longer used is
+    // let go of, and what failed is tried again.
+    const sources = imageSources(next);
+    if (pool && (sources !== poolSources || poolFailed)) {
+      pool.dispose();
+      pool = null;
+    }
+    poolSources = sources;
+    if (started && sources !== "") void warm(next, images());
+  }
+
+  /** Draws one seek. Resolves without drawing when the page has moved on meanwhile. */
+  async function draw(stage: Stage, seek: Seek): Promise<void> {
+    const tl = timeline;
+    // Nothing to draw before there is a piece.
+    if (!tl) return;
+    const began = performance.now();
+    const drawingRevision = revision;
+    const frame = clampFrame(seek.frame, tl.duration);
+    const recipe: FrameRecipe = frameRecipe(tl, frame);
+    const from = images();
+    await from.prepare(recipe);
+    // While the images loaded, messages were handled. A new timeline: this picture is of the old one, and the
+    // seek is taken again with the new. A newer seek: this frame is no longer the one wanted.
+    if (drawingRevision !== revision) {
+      wanted ??= seek;
+      return;
+    }
+    if (wanted) return;
+
+    const { renderer, cache } = stage;
+    if (renderer.gl.isContextLost()) throw new Error("the WebGL context is lost (the GPU was reset, or the browser took the context back): reload the page");
+    const quality = seek.quality === "play" ? QUALITY_PLAY : QUALITY_FINAL;
+    renderer.render(recipe, cache.lookupFor(recipe, quality, (id) => from.image(id)), quality);
+    settle(renderer.gl);
+    noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
+    post({ t: "frame", frame, ms: performance.now() - began });
+  }
+
+  /** Draws the wanted seek, and whichever is wanted by the time that is done, until none is. */
+  async function pump(): Promise<void> {
+    if (drawing) return;
+    drawing = true;
+    try {
+      while (wanted) {
+        const stage = started ? await started : null;
+        // Seeks that are already queued are taken before this one is drawn: of all of them only the newest is.
+        await queueHandled();
+        const seek = wanted;
+        wanted = null;
+        // A Worker that could not start has said so once; it draws nothing.
+        if (!stage || !seek) continue;
+        try {
+          await draw(stage, seek);
+        } catch (err) {
+          post({ t: "error", message: describe(err) });
+        }
+      }
+    } finally {
+      drawing = false;
+    }
+  }
+
+  scope.addEventListener("message", (event) => {
+    const message = event.data;
+    try {
+      switch (message?.t) {
+        case "init":
+          if (started) throw new Error("the engine's Worker was started twice");
+          env = { mediaBase: message.mediaBase, fontsBase: message.fontsBase };
+          started = start(message);
+          break;
+        case "timeline":
+          setTimeline(message.timeline);
+          break;
+        case "seek":
+          wanted = message;
+          void pump();
+          break;
+        case "export":
+          throw new Error("export is not built yet: this engine's Worker only draws the preview");
+        case "cancelExport":
+          // Nothing is being exported.
+          break;
+        default:
+          throw new Error(`the engine's Worker does not know the message ${JSON.stringify((message as { t?: unknown } | null)?.t)}`);
+      }
+    } catch (err) {
+      post({ t: "error", message: describe(err) });
+    }
+  });
+}
+
+if (inWorker()) run(globalThis as unknown as Scope);

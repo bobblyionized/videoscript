@@ -10,12 +10,13 @@ A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner r
 
 The Fable model's own limit stopped both running agents on 2026-12-21 at about 13:27 (it resets on 2026-12-27). The owner switched the session to Opus 5.6 the same afternoon and said to continue.
 
+**Agents:** since 2026-12-21, by the owner's instruction, every build agent runs on Opus 5.6 at extra effort (`xhigh`). This replaces the earlier plan to use Haiku for checkers and graders. A resumed agent keeps the model it was started with, so an agent started on another model is replaced by a new one, not resumed.
+
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 16, the storyboard, in two parts: the panel logic in `packages/lang/src/board.ts` (done 2026-12-21), then the sketch look, sheets, worker message, `board.html` and `vs board` once Task 14 is reviewed.
+- Task 16, the storyboard, in two parts: the panel logic in `packages/lang/src/board.ts` (done 2026-12-21), then the sketch look, sheets, worker message, `board.html` and `vs board` (started 2026-12-21).
 - Task 18, the export, in two parts: the store, the routes and the joining in `packages/media/src/export.ts` and `server.ts` (done 2026-12-21), then the exporter in the worker and the editor's button, once Tasks 16 and 17 have what it builds on.
-- Task 14, worker and player: `packages/engine/src/` (`protocol.ts`, `worker.ts`, `player.ts`), `tests/browser/player.spec.ts`.
 
 ## Where things are
 
@@ -23,7 +24,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 14 (worker and player) and Task 16 (storyboard), then 17 and 18 side by side
+- **Next task:** the rest of Task 16 (storyboard), then 17 and the browser half of 18 side by side
 
 ## Milestones
 
@@ -53,7 +54,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 11 Rasterizer and raster cache (2026-12-21)
 - [x] 12 Text, fonts, images (2026-12-21)
 - [x] 13 Motion blur (2026-12-21)
-- [ ] 14 Worker and player
+- [x] 14 Worker and player (2026-12-21)
 - [x] 15 Media server and `vs serve` (2026-12-21)
 - [ ] 16 Storyboard
 - [ ] 17 Editor v0
@@ -97,6 +98,8 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Media server: beyond the plan's Host and Origin checks, a request whose `Sec-Fetch-Site` is not `same-origin` or `none` is refused unless it is a top-level page navigation (this closes another site's `<img>` or `<script>` aimed at the server), and every answer carries `Cross-Origin-Resource-Policy: same-origin`, `nosniff` and `no-store`; static paths are matched letter for letter against a real directory listing, so no request path reaches the file system and dot-names such as `.videoscript` are never served; a state is pushed only when the revision, diagnostics or cached flags change; the watcher covers the whole project folder (not `.videoscript/`), debounced 80 ms with a 500 ms cap, and retries while the entry is unreadable; a segment counts as cached when `<cacheDir>/segments/<hash>.mp4` exists (`segmentFile`); new codes `X004` (cannot listen) and `X005` (refresh failed); diagnostics may start with a synthetic `X0xx` entry at 1:1 when the picture is older than the disk; the port falls through up to 20 ports. Known limits: assets outside the project folder are not watched; a project folder renamed away on Windows gives no event.
 - 2026-12-21: Storyboard panels: two recipes count as the same picture when they differ only in frame number, grain seed or the two ends of the shutter (the plan named the first two; a panel is drawn without motion blur, so a move ending exactly on the pose frame would otherwise give two identical panels); arrows follow what is seen on screen, so a camera pan gives every still layer an arrow and a layer the camera follows gets none; a caption lists every text alive at some point in the scene, also one the pose does not show; `hasMotion` does not count a step (a scene-level `zoom` or `saturation`), so a board laid out before anything is animated opens on the Storyboard view.
 - 2026-12-21: Export, server half: a segment gets its trusted name only after it was flushed to disk and decoded in full (H.264, the project's frame size, 8-bit 4:2:0, exactly its frames); an export at a bitrate other than the session's gets its own hashes, so segments of two bitrates are never confused; `begin` answers with the timeline the exporter must draw from, so a save during an export cannot mix two versions; `finish` refuses to join segments of two encoders, deletes the older ones and answers `X101`, because FFmpeg joins them without complaint into a file with wrong times; the picture is tagged BT.709 and keeps its range; over HTTP the output can only be a plain `.mp4` name in `.videoscript/out/`; limits are 128 MiB a segment and 100 kbps to 200 Mbps. To do in the browser half: an image that fails to load fails the export instead of drawing a placeholder into a cached segment; an odd frame width or height needs a clear message, because 4:2:0 H.264 cannot hold it; `vs serve` must open its session with the engine's version. Not planned yet: nothing prunes old segments from the cache.
+- 2026-12-21: Worker and player: the playhead runs on the wall clock and is eased toward the AudioContext's clock (which moves in 10 to 20 ms steps), and the music restarts at the playhead when the two are more than 80 ms apart, so the picture never waits for sound a browser is holding back; `play` on the last frame starts from the first; a seek while playing carries on from there; a new timeline with the same music and rate does not disturb playback; the Worker draws only the newest seek and waits for the GPU before it reports a frame; an image that failed to load is tried again with the next timeline; the Worker is its own module, `@videoscript/engine/worker`, and Node can read the version from `@videoscript/engine/version`. Measured on the Iris Xe with the fixture: 180 of 180 frames drawn in 6 s, none skipped; median 1.3 to 1.5 ms a frame at play quality and 2.5 ms at final quality.
+- 2026-12-21: Known limit: the browser draws a 2D canvas on the GPU, and rasterizing the same text again can round a pixel on a letter's edge the other way (59 of 98 repeats differed, each by 1 of 255 levels). It cannot be seen. Drawing on the CPU was measured too and would cost up to 6 times more for a card with a shadow, so it stays on the GPU; tests that compare two rasters of one text allow that 1 level.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

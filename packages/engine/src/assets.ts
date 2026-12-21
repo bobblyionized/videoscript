@@ -12,8 +12,8 @@ import { MAX_TEXTURE_SIDE } from "./raster.js";
  * throws for a bad file.
  */
 
-/** IDs the compiler gives a source whose file it could not find. There is nothing to fetch for one. */
-const MISSING_PREFIX = "missing:";
+/** IDs the compiler gives a source whose file it could not find start with this. There is nothing to fetch for one. */
+export const MISSING_PREFIX = "missing:";
 
 interface Entry {
   /** The decoded image; null while it loads and when it is missing. */
