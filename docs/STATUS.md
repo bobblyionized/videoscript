@@ -4,9 +4,14 @@ This file is the single place that says where the build is. Claude reads it at t
 
 ## Mode
 
-**Continuous.** The owner asked Claude on 2026-12-20 to keep building milestone after milestone without pausing for approval, until told to pause. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later.
+**Paused by the owner on 2026-12-20.** Nothing is running. To resume, the owner says "continue".
 
-**To pause:** the owner says "pause". Claude finishes the current step, commits, and stops.
+When running, the mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later.
+
+**In progress when paused (uncommitted in the working tree):**
+- Task 5, the compiler: partial work in `packages/lang/src/compile/`.
+- Task 11, the rasterizer: partial work in `packages/lang/src/timeline/outline.ts` and its test, and the first tests in `packages/engine/src/` (`raster.test.ts`, `lru.test.ts`).
+- On resume: continue both tasks from these files (the plan's steps apply unchanged), then review and commit each.
 
 ## Where things are
 
@@ -14,7 +19,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Tasks 4, 8 and 10 can run side by side (language, media and engine tracks); then 5, 6, 7 on the language track and 11, 12, 13 on the engine track
+- **Next task:** finish Task 5 (language track; then 6 and 7) and Task 11 (engine track; then 12 and 13)
 
 ## Milestones
 
