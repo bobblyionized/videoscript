@@ -38,7 +38,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [ ] 5 Compiler
 - [ ] 6 Formatter, fixes, explain
 - [ ] 7 Loader and incremental pipeline
-- [ ] 8 Media core
+- [x] 8 Media core (2026-12-20)
 - [ ] 9 CLI: check, fmt, explain, compile
 - [ ] 10 Renderer core and browser harness
 - [ ] 11 Rasterizer and raster cache
@@ -72,6 +72,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - 2026-12-20: The rewritten Milestone 1 plan landed. Calls it made: a missing asset is a warning (`W405`) and draws a labelled placeholder, so a storyboard can be made before assets exist; `project` must state its size and frame rate (`E211`); `look` inside a scene is relative to the scene's `origin`; paint `none` exists.
 - 2026-12-20: Camera convention: positive yaw moves the eye to the right of what it looks at, positive pitch raises it, positive roll turns the picture clockwise. Pitch is clamped to 89 degrees and zoom to 0.001-1000.
 - 2026-12-20: TypeScript 7 no longer loads `@types/node` by default, so the base config lists it.
+- 2026-12-20: Media core: an animated GIF counts as an image; a video file is not a usable source yet; music with cover art is audio; a JPEG's EXIF quarter-turn swaps its width and height to match what a browser draws; a missing toolchain or an ffprobe that cannot start is error `X001`.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 
