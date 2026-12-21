@@ -8,10 +8,12 @@ This file is the single place that says where the build is. Claude reads it at t
 
 A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner returned on 2026-12-21. Since then a recurring timer in the session (every 30 minutes) restarts the work after any limit reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 
+The Fable model's own limit stopped both running agents on 2026-12-21 at about 13:27 (it resets on 2026-12-27). The owner switched the session to Opus 5.6 the same afternoon and said to continue.
+
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 16, the storyboard, in two parts: the panel logic in `packages/lang/src/board.ts` (started), then the sketch look, sheets, worker message, `board.html` and `vs board` once Task 14 is reviewed.
+- Task 16, the storyboard, in two parts: the panel logic in `packages/lang/src/board.ts` (done 2026-12-21), then the sketch look, sheets, worker message, `board.html` and `vs board` once Task 14 is reviewed.
 - Task 14, worker and player: `packages/engine/src/` (`protocol.ts`, `worker.ts`, `player.ts`), `tests/browser/player.spec.ts`.
 
 ## Where things are
@@ -62,7 +64,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 
 1. Read this file and the current plan's next unchecked task.
 2. Do that task the way the plan says: failing test, implementation, passing test. Independent tasks may go to parallel subagents; each task's result is reviewed (tests re-run, diff read) before it is checked off.
-3. Commit with a message ending in `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` and push.
+3. Commit with a message ending in the `Co-Authored-By` line of the model doing the work, and push.
 4. Tick the task here, set "Next task", and add any decision or finding.
 5. When a milestone's tasks are all ticked: run its whole test suite, review the branch, record the demo, then write the next milestone's plan (writing-plans skill) and continue.
 6. Never weaken a test to make it pass, and never claim a result that was not observed. A blocked task is written up under "Blocked" and work moves to the next task that does not depend on it.
@@ -92,6 +94,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Motion blur: taps are equally weighted at `(i + 0.5) / N`, at most 32; one tap means the layer exactly at the frame, so still frames are byte-identical with blur on and off; a layer with `blur off` still blurs under a moving camera; a backdrop is never blurred; if any tap is singular or behind the camera the whole layer draws nothing for that frame; a layer whose on-screen size changes more than 64-fold across one shutter draws nothing (layers that pass through the camera plane, such as a floor, are exempt). Measured on the Iris Xe at 1080x1920: a 12-tap full-frame layer costs about 1.0 to 1.2 ms more than the same layer unblurred; three moving full-frame layers at 12 taps take 6.8 ms for the whole frame.
 - 2026-12-21: **Cuts no longer smear.** The compiler writes scene changes as `hold` keys, and the shutter opened a quarter of a frame before them, so the first frame of every scene was blurred between two cameras. Shutter ends are now read from the frame's side of any step (`evalTrackFrom` in `packages/lang/src/timeline/tracks.ts`).
 - 2026-12-21: Media server: beyond the plan's Host and Origin checks, a request whose `Sec-Fetch-Site` is not `same-origin` or `none` is refused unless it is a top-level page navigation (this closes another site's `<img>` or `<script>` aimed at the server), and every answer carries `Cross-Origin-Resource-Policy: same-origin`, `nosniff` and `no-store`; static paths are matched letter for letter against a real directory listing, so no request path reaches the file system and dot-names such as `.videoscript` are never served; a state is pushed only when the revision, diagnostics or cached flags change; the watcher covers the whole project folder (not `.videoscript/`), debounced 80 ms with a 500 ms cap, and retries while the entry is unreadable; a segment counts as cached when `<cacheDir>/segments/<hash>.mp4` exists (`segmentFile`); new codes `X004` (cannot listen) and `X005` (refresh failed); diagnostics may start with a synthetic `X0xx` entry at 1:1 when the picture is older than the disk; the port falls through up to 20 ports. Known limits: assets outside the project folder are not watched; a project folder renamed away on Windows gives no event.
+- 2026-12-21: Storyboard panels: two recipes count as the same picture when they differ only in frame number, grain seed or the two ends of the shutter (the plan named the first two; a panel is drawn without motion blur, so a move ending exactly on the pose frame would otherwise give two identical panels); arrows follow what is seen on screen, so a camera pan gives every still layer an arrow and a layer the camera follows gets none; a caption lists every text alive at some point in the scene, also one the pose does not show; `hasMotion` does not count a step (a scene-level `zoom` or `saturation`), so a board laid out before anything is animated opens on the Storyboard view.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

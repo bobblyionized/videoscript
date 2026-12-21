@@ -27,3 +27,4 @@ export { format } from "./fmt.js";
 export { applyFixes } from "./fix.js";
 export { explainAt, explainCode } from "./explain.js";
 export { Project, type ProjectState } from "./pipeline.js";
+export { boardPanels, hasMotion, type Panel } from "./board.js";
