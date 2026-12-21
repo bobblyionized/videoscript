@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * The `vs` command: check, fmt, explain and compile.
+ * The `vs` command: check, fmt, explain, compile and serve.
  *
  * `main` takes the arguments and a function that receives each line of output,
  * and returns the exit code. It never ends the process and never prints any
  * other way, so a test (or another program) can call it and see everything it
  * did. The exit codes:
  *
- *   0  the command did what it was asked
+ *   0  the command did what it was asked (`serve`: it ran until it was stopped)
  *   1  the `.vs` file needs work: it has errors, or is not in canonical form
  *   2  the command could not be run: a wrong command line, a file that cannot
  *      be read or written, a toolchain that is not there
@@ -17,13 +17,14 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
+import { startServer } from "./server.js";
 import { Session, fileProblem, unreadable } from "./session.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
@@ -38,6 +39,10 @@ const USAGE: readonly string[] = [
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
   "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "  vs serve FILE [--port N] [--no-watch]",
+  "                                     keep the project open for the editor, on this machine only, and print the address:",
+  "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
+  "                                     the project is read again whenever a file changes, unless --no-watch; Ctrl+C stops it",
   "",
   "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
   "  -h, --help    this text",
@@ -52,6 +57,8 @@ const OPTIONS = {
   write: { type: "boolean" },
   check: { type: "boolean" },
   out: { type: "string", short: "o" },
+  port: { type: "string" },
+  "no-watch": { type: "boolean" },
   data: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -66,7 +73,17 @@ interface Command {
   args: readonly [number, number];
   /** Said when the number of arguments is wrong. */
   takes: string;
-  run(args: string[], flags: Flags, out: Out): Promise<number>;
+  run(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number>;
+}
+
+/** What the caller of `main` can say about a run, beside the command line. */
+export interface RunOptions {
+  /**
+   * Ends a command that would otherwise go on until the process is
+   * interrupted (`serve`): when it aborts, the command closes what it opened
+   * and `main` resolves with 0. Without one, such a command ends on Ctrl+C.
+   */
+  signal?: AbortSignal;
 }
 
 /** A command line that cannot be acted on. The message is printed above the usage text. */
@@ -190,6 +207,14 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X003",
     'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, or the output of "vs compile -o", cannot be written: the file is read-only or in use, the folder cannot be created, or a file is where a folder would have to be. Free the file or choose another path.',
+  ],
+  [
+    "X004",
+    'X004 the server cannot listen. "vs serve" listens on 127.0.0.1 only, on port 4717 or the one given with --port; when that port is taken it tries the next, up to twenty in all. The code is given when every one of them is taken or set aside by the system, when the number is not a port, and when the system refuses for a reason of its own, which the message then gives. Stop the program that holds the port, or give another with --port; --port 0 takes any free port.',
+  ],
+  [
+    "X005",
+    'X005 the project could not be read again. A running server looked at the project after a change on disk and failed, for a reason that is a fault in the program and not in the file. It appears in the editor\'s list of problems, at the top of the file since it has no place in the text; what is shown is the project as it was before the change. Saving the file again makes the server look again. If the code comes back, run "vs check" on the file in a terminal: it reads the project the same way and prints the failure itself.',
   ],
 ]);
 
@@ -381,6 +406,63 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
 }
 
 // ---------------------------------------------------------------------------
+// serve
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the editor's built files and the engine's fonts are: beside this file
+ * when it is the one-file program (`editor` and `fonts`), in their packages
+ * when it is run from the repository. The first that exists is taken; when
+ * neither does, the server is given the first and answers 404 for it.
+ */
+function assetFolders(): { editorDir: string; fontsDir: string } {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const first = (folders: string[]): string => folders.find((folder) => existsSync(folder)) ?? folders[0]!;
+  return {
+    editorDir: first([join(here, "editor"), join(here, "..", "..", "editor", "dist")]),
+    fontsDir: first([join(here, "fonts"), join(here, "..", "..", "engine", "assets", "fonts")]),
+  };
+}
+
+/** Resolves when the signal aborts; without a signal, when the process is told to stop (Ctrl+C). */
+function stopped(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((done) => {
+    if (signal !== undefined) {
+      if (signal.aborted) done();
+      else signal.addEventListener("abort", () => done(), { once: true });
+      return;
+    }
+    // Heard once: if closing down hangs, a second Ctrl+C ends the process the usual way.
+    const stop = () => {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      done();
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+}
+
+async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
+  let port: number | undefined;
+  if (flags.port !== undefined) {
+    port = /^\d{1,5}$/.test(flags.port) ? Number(flags.port) : Number.NaN;
+    if (!(port <= 65535)) throw new UsageError(`"--port" takes a number from 0 to 65535, not "${flags.port}"`);
+  }
+  const session = await Session.open(args[0]!, toolchain(flags));
+  const folders = assetFolders();
+  const server = await startServer({ session, port, watch: flags["no-watch"] !== true, ...folders });
+  try {
+    out(`serving ${basename(session.entry)} at ${server.url}`);
+    if (!existsSync(join(folders.editorDir, "index.html"))) out("the editor is not built: this address serves the project's state and media, and no page");
+    await stopped(run.signal);
+  } finally {
+    await server.close();
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // The command line
 // ---------------------------------------------------------------------------
 
@@ -389,6 +471,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   fmt: { options: ["write", "check"], args: [1, 1], takes: "one file", run: fmt },
   explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
+  serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 
 /** What the user typed, sorted into arguments and options. An option is kept as it was typed, for messages. */
@@ -403,7 +486,7 @@ function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<Op
     if (!Object.hasOwn(OPTIONS, token.name)) throw new UsageError(`unknown option "${token.rawName}"`);
     const name = token.name as OptionName;
     typed.set(name, token.rawName);
-    if (name === "out" || name === "data") {
+    if (name === "out" || name === "data" || name === "port") {
       // "--data --fix" is a value that was left out, not a directory called "--fix"; "--data=-x" says otherwise.
       if (typeof token.value !== "string" || (!token.inlineValue && token.value.startsWith("-"))) throw new UsageError(`"${token.rawName}" needs a value`);
       flags[name] = token.value;
@@ -415,7 +498,7 @@ function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<Op
   return { args, flags, typed };
 }
 
-async function dispatch(argv: string[], out: Out): Promise<number> {
+async function dispatch(argv: string[], out: Out, run: RunOptions): Promise<number> {
   const { args, flags, typed } = readArgs(argv);
   const name = args[0];
   if (flags.help || name === "help") {
@@ -430,7 +513,7 @@ async function dispatch(argv: string[], out: Out): Promise<number> {
   }
   const rest = args.slice(1);
   if (rest.length < command.args[0] || rest.length > command.args[1]) throw new UsageError(`"vs ${name}" takes ${command.takes}`);
-  return command.run(rest, flags, out);
+  return command.run(rest, flags, out, run);
 }
 
 /** Prints to standard output. */
@@ -442,10 +525,13 @@ function print(line: string): void {
  * Runs one command. `argv` is what follows the program's name; `out` receives
  * each line of output and defaults to standard output. Resolves with the exit
  * code and never rejects: every failure is a line of output and a code.
+ *
+ * `vs serve` resolves only once it has been stopped: by `run.signal`, or by
+ * Ctrl+C when there is none.
  */
-export async function main(argv: string[], out: Out = print): Promise<number> {
+export async function main(argv: string[], out: Out = print, run: RunOptions = {}): Promise<number> {
   try {
-    return await dispatch(argv, out);
+    return await dispatch(argv, out, run);
   } catch (error) {
     if (error instanceof UsageError) {
       if (error.message !== "") out(error.message);

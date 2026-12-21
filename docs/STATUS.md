@@ -11,7 +11,7 @@ A usage limit stopped the build from about 22:28 on 2026-12-20 until the owner r
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 15, the media server and `vs serve`: `packages/media/src/server.ts` and its test, `cli.ts` (`serve`), dependency `ws`.
+- Task 16, the storyboard, in two parts: the panel logic in `packages/lang/src/board.ts` (started), then the sketch look, sheets, worker message, `board.html` and `vs board` once Task 14 is reviewed.
 - Task 14, worker and player: `packages/engine/src/` (`protocol.ts`, `worker.ts`, `player.ts`), `tests/browser/player.spec.ts`.
 
 ## Where things are
@@ -20,7 +20,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 15 (media server; then 16) and Task 14 (worker and player)
+- **Next task:** Task 14 (worker and player) and Task 16 (storyboard), then 17 and 18 side by side
 
 ## Milestones
 
@@ -51,7 +51,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 12 Text, fonts, images (2026-12-21)
 - [x] 13 Motion blur (2026-12-21)
 - [ ] 14 Worker and player
-- [ ] 15 Media server and `vs serve`
+- [x] 15 Media server and `vs serve` (2026-12-21)
 - [ ] 16 Storyboard
 - [ ] 17 Editor v0
 - [ ] 18 Export
@@ -91,6 +91,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: CLI and `Session`: exit codes are 0 done, 1 the file needs work, 2 the command could not run; a clean `check` prints nothing; `vs explain FILE 1s` works without the `@`, because PowerShell drops an unquoted `@1s` (the docs must say so); new codes `X002` (entry unreadable) and `X003` (cannot write); `compile` without `-o` prints only JSON; source paths in a timeline are relative to the entry's folder with forward slashes, never absolute; `Session.sourcePath` answers only for ids in the current timeline whose file still holds those bytes; an unreadable entry on refresh keeps the last state and `problem()` says why; refreshes are serialized. To do in Task 18: pass the engine's version into the session's export settings (the default is `unversioned`), so segments cached under one engine are not trusted by the next.
 - 2026-12-21: Motion blur: taps are equally weighted at `(i + 0.5) / N`, at most 32; one tap means the layer exactly at the frame, so still frames are byte-identical with blur on and off; a layer with `blur off` still blurs under a moving camera; a backdrop is never blurred; if any tap is singular or behind the camera the whole layer draws nothing for that frame; a layer whose on-screen size changes more than 64-fold across one shutter draws nothing (layers that pass through the camera plane, such as a floor, are exempt). Measured on the Iris Xe at 1080x1920: a 12-tap full-frame layer costs about 1.0 to 1.2 ms more than the same layer unblurred; three moving full-frame layers at 12 taps take 6.8 ms for the whole frame.
 - 2026-12-21: **Cuts no longer smear.** The compiler writes scene changes as `hold` keys, and the shutter opened a quarter of a frame before them, so the first frame of every scene was blurred between two cameras. Shutter ends are now read from the frame's side of any step (`evalTrackFrom` in `packages/lang/src/timeline/tracks.ts`).
+- 2026-12-21: Media server: beyond the plan's Host and Origin checks, a request whose `Sec-Fetch-Site` is not `same-origin` or `none` is refused unless it is a top-level page navigation (this closes another site's `<img>` or `<script>` aimed at the server), and every answer carries `Cross-Origin-Resource-Policy: same-origin`, `nosniff` and `no-store`; static paths are matched letter for letter against a real directory listing, so no request path reaches the file system and dot-names such as `.videoscript` are never served; a state is pushed only when the revision, diagnostics or cached flags change; the watcher covers the whole project folder (not `.videoscript/`), debounced 80 ms with a 500 ms cap, and retries while the entry is unreadable; a segment counts as cached when `<cacheDir>/segments/<hash>.mp4` exists (`segmentFile`); new codes `X004` (cannot listen) and `X005` (refresh failed); diagnostics may start with a synthetic `X0xx` entry at 1:1 when the picture is older than the disk; the port falls through up to 20 ports. Known limits: assets outside the project folder are not watched; a project folder renamed away on Windows gives no event.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 
