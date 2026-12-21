@@ -10,7 +10,7 @@ Legend: [S n] = stated by fetched source n (third-party tutorials of uneven qual
 
 ### A1. Black-and-white halftone cutout
 Subject isolated, crushed to two tones, mid-tones replaced by dots.
-- **AE:** Cut out with Object Matte / Roto Brush, duplicate, keep the background on the lower copy [S6]. On the cutout: Threshold, then Noise above it to break the edge; halftone texture underneath with Track Matte = cutout; cutout blend mode Linear Burn [S6]. Procedural dots: CC Ball Action on a solid, Ball Size 18-20 / Grid Spacing 5 [S5], or 30 / 5 at 1080p [S4]; Camera Lens Blur with Blur Map = footage precomp, Invert Blur Map on [S5]; then on alpha Levels 45/50, Gaussian Blur 5, Levels 50/100 [S4].
+- **AE:** Cut out with Object Matte / Roto Brush, duplicate, keep the background on the lower copy [S6]. On the cutout: Threshold, then Noise above it to smooth the threshold edge; halftone texture underneath with Track Matte = cutout; cutout blend mode Linear Burn [S6]. Procedural dots: CC Ball Action on a solid, Ball Size 18-20 / Grid Spacing 5 [S5], or 30 / 5 at 1080p [S4]; Camera Lens Blur with Blur Map = footage precomp, Invert Blur Map on [S5]; then on alpha Levels 45/50, Gaussian Blur 5, Levels 50/100 [S4].
 - **Algorithm:** (1) sidecar matte -> alpha. (2) L = 0.2126R + 0.7152G + 0.0722B; L' = smoothstep(0.25, 0.75, L) [P]. (3) Rotate screen coordinates 45 degrees; cell pitch p = 8-12 px [P]. (4) Read L' once per cell, at its centre, from a blurred copy. (5) r = 0.7 p sqrt(1 - L'); ink = smoothstep(r + 0.75, r - 0.75, distance) [P]. (6) L' < 0.3 solid ink, > 0.8 paper, dots between [P].
 - **Polish:** Round antialiased dots; dots merge into a solid mass when the grid is too tight, and sizes must be rebuilt per resolution [S4]; grid locked to the screen, not the subject [P].
 
@@ -21,7 +21,7 @@ Subject isolated, crushed to two tones, mid-tones replaced by dots.
 
 ### A3. Stepped colour-block wipe
 3-5 flat palette rectangles slide across in discrete jumps and hide the cut.
-- **AE:** Solids with Hold position keyframes staggered 1-2 frames [P], or Posterize Time 8-12 fps [S1]. Total 6-10 frames ("eight frames at 24 fps"); past about 12 it stops reading as a transition [S1].
+- **AE:** Solids with Hold position keyframes staggered 1-2 frames [P], or Posterize Time 8-12 fps [S1]. Total 6-10 frames ("eight frames at 24 fps"); past about 12 it stops reading as a transition [S1] (figures from glitch-transition guidance, applied here by analogy).
 - **Algorithm:** t_i = clamp((t - i * stagger) / dur); x_i = start + (end - start) * floor(ease(t_i) * n) / n, n = 3-4; switch source at full coverage, then step out [P].
 - **Polish:** Steps on the beat; unequal block heights (1/2, 1/3, 1/6); no easing inside a step, no motion blur [P].
 

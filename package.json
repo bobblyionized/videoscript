@@ -18,10 +18,17 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pngjs": "^6.0.5",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "mediabunny": "^1.66.8",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
+    "tinyglobby": "^0.2.17",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   }
 }

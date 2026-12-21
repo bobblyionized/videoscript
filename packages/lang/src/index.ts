@@ -1,7 +1,18 @@
-/** Videoscript language: timeline types, easings, and (as the milestone proceeds) the parser and compiler. */
-export const LANG_VERSION = "0.0.2";
+/**
+ * Videoscript language. Everything exported here is pure and runs in Node and in
+ * a browser; Node-only helpers are in "@videoscript/lang/node".
+ */
+export const LANG_VERSION = "0.0.3";
 
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";
 export { evalTrack } from "./timeline/tracks.js";
 export { BUNDLED_FONTS, type BundledFont } from "./timeline/fonts.js";
+export {
+  identity, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
+  type Vec3,
+} from "./timeline/mat.js";
+export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
+export { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
+export { canonicalJson } from "./timeline/canonical.js";
+export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";

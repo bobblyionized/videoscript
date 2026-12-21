@@ -14,7 +14,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 3 (first confirm the rewritten plan file exists and skim it; it was being written by a background agent on 2026-12-20)
+- **Next task:** Tasks 4, 8 and 10 can run side by side (language, media and engine tracks); then 5, 6, 7 on the language track and 11, 12, 13 on the engine track
 
 ## Milestones
 
@@ -33,7 +33,7 @@ This file is the single place that says where the build is. Claude reads it at t
 
 - [x] 1 Capability and benchmark spike (2026-12-20, results in `docs/perf.md`)
 - [x] 2 Timeline types, easings, tracks (2026-12-20)
-- [ ] 3 Matrices, camera, frame recipes, canonical JSON, segments
+- [x] 3 Matrices, camera, frame recipes, canonical JSON, segments (2026-12-20)
 - [ ] 4 Lexer and parser
 - [ ] 5 Compiler
 - [ ] 6 Formatter, fixes, explain
@@ -69,6 +69,9 @@ This file is the single place that says where the build is. Claude reads it at t
 - 2026-12-20: Shapes and text are rasterized with a 2D canvas into textures; WebGL composites them.
 - 2026-12-20: People cutouts will not use RobustVideoMatting (GPL-3.0).
 - 2026-12-20: The demo content is original. No real brands, logos or creators' artwork.
+- 2026-12-20: The rewritten Milestone 1 plan landed. Calls it made: a missing asset is a warning (`W405`) and draws a labelled placeholder, so a storyboard can be made before assets exist; `project` must state its size and frame rate (`E211`); `look` inside a scene is relative to the scene's `origin`; paint `none` exists.
+- 2026-12-20: Camera convention: positive yaw moves the eye to the right of what it looks at, positive pitch raises it, positive roll turns the picture clockwise. Pitch is clamped to 89 degrees and zoom to 0.001-1000.
+- 2026-12-20: TypeScript 7 no longer loads `@types/node` by default, so the base config lists it.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

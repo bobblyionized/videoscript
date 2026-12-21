@@ -1,0 +1,258 @@
+import { describe, expect, test } from "vitest";
+import { canonicalJson } from "./canonical.js";
+import { EASINGS } from "./easing.js";
+import type { Layer, Timeline, Tracks } from "./ir.js";
+import { identity, project, transformPoint } from "./mat.js";
+import { SHUTTER, cameraAt, frameRecipe, shapeBox } from "./recipe.js";
+
+const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
+const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });
+
+function layer(id: string, over: Partial<Layer> = {}): Layer {
+  return {
+    id, kind: "shape", parent: null, scene: null, start: 0, end: 90,
+    shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
+    fill: { kind: "solid", color: [1, 0, 0, 1] }, stroke: null, shadow: null,
+    tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
+    ...over,
+  };
+}
+
+function timeline(layers: Layer[], over: Partial<Timeline> = {}): Timeline {
+  return {
+    version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 90, tempo: null, palette: {},
+    sources: {}, layers, camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {},
+    scenes: [{ name: "s1", start: 0, end: 60, intent: null, notes: [], origin: [0, 0, 0] }], statements: {},
+    ...over,
+  };
+}
+
+/** The fixture from the plan: a backdrop, a moving card, a far ellipse, and a child inside a turned, half-faded group. */
+function fixture(cardScale = 1): Layer[] {
+  return [
+    layer("bg", { kind: "backdrop", shape: null, fill: { kind: "solid", color: [0, 0, 0, 1] } }),
+    layer("card", {
+      scene: "s1", end: 60, shape: { kind: "rect", w: 400, h: 300, radius: 0 },
+      tracks: { posX: ramp(0, 600, 0, 30), ...(cardScale === 1 ? {} : { scaleX: key(cardScale), scaleY: key(cardScale) }) },
+    }),
+    layer("far", { shape: { kind: "ellipse", w: 100, h: 100 }, tracks: { posZ: key(1500) } }),
+    layer("g", { kind: "group", shape: null, fill: null, tracks: { rotate: key(90), opacity: key(0.5) } }),
+    layer("kid", { parent: "g", shape: { kind: "rect", w: 50, h: 50, radius: 0 }, tracks: { posX: key(100), opacity: key(0.5) } }),
+  ];
+}
+
+const tl = timeline(fixture());
+const withCamera = (cam: Record<string, number>, opts: { cardScale?: number } = {}): Timeline =>
+  timeline(fixture(opts.cardScale ?? 1), { camera: { lens: 50, tracks: Object.fromEntries(Object.entries(cam).map(([k, v]) => [k, key(v)])) } });
+
+describe("camera", () => {
+  test("the default camera maps the frame one to one", () => {
+    const vp = frameRecipe(tl, 0).camera.viewProj; // f = 50 x 1080 / 36 = 1500
+    const a = project(vp, [0, 0, 0]);
+    expect(a.x).toBeCloseTo(-1, 6);
+    expect(a.y).toBeCloseTo(1, 6);
+    expect(a.w).toBeCloseTo(1500, 6);
+    const b = project(vp, [1080, 1920, 0]);
+    expect(b.x).toBeCloseTo(1, 6);
+    expect(b.y).toBeCloseTo(-1, 6);
+  });
+
+  test("a layer at depth f appears at half size", () => {
+    expect(project(frameRecipe(tl, 0).camera.viewProj, [1080, 960, 1500]).x).toBeCloseTo(0.5, 6);
+  });
+
+  test("zoom 200% doubles a depth-0 layer", () => {
+    expect(project(frameRecipe(withCamera({ zoom: 2 }), 0).camera.viewProj, [810, 960, 0]).x).toBeCloseTo(1, 6);
+  });
+
+  test("look moves what is centred", () => {
+    const p = project(frameRecipe(withCamera({ lookX: 200, lookY: 300 }), 0).camera.viewProj, [200, 300, 0]);
+    expect(p.x).toBeCloseTo(0, 6);
+    expect(p.y).toBeCloseTo(0, 6);
+  });
+
+  test("yaw 90 puts the eye on the side; pitch raises it; roll turns the picture clockwise", () => {
+    const side = cameraAt(withCamera({ yaw: 90 }), 0).eye;
+    expect(side[0]).toBeCloseTo(2040, 4);
+    expect(side[1]).toBeCloseTo(960, 4);
+    expect(side[2]).toBeCloseTo(0, 4);
+    expect(cameraAt(withCamera({ pitch: 30 }), 0).eye[1]).toBeCloseTo(960 - 750, 4);
+    const p = project(frameRecipe(withCamera({ roll: 90 }), 0).camera.viewProj, [1080, 960, 0]);
+    expect(p.x).toBeCloseTo(0, 6);
+    expect(p.y).toBeCloseTo(-0.5625, 6);
+  });
+
+  test("pitch is clamped so the camera never looks straight down its own up vector", () => {
+    const r = frameRecipe(withCamera({ pitch: 90 }), 0);
+    expect(r.camera.viewProj.every(Number.isFinite)).toBe(true);
+    expect(cameraAt(withCamera({ pitch: 500 }), 0).eye).toEqual(cameraAt(withCamera({ pitch: 89 }), 0).eye);
+  });
+});
+
+describe("layers", () => {
+  test("layers active at the frame, far to near, source order on ties", () => {
+    const r = frameRecipe(tl, 15);
+    expect(r.layers.map((l) => l.id)).toEqual(["bg", "far", "card", "kid"]);
+    expect(r.layers[0]).toMatchObject({ kind: "backdrop", width: 1080, height: 1920, model: identity() });
+    // The card belongs to a scene that ends at frame 60.
+    expect(frameRecipe(tl, 60).layers.map((l) => l.id)).toEqual(["bg", "far", "kid"]);
+  });
+
+  test("model, shutter open and shutter close", () => {
+    expect(SHUTTER).toBe(0.25);
+    const card = frameRecipe(tl, 15).layers.find((l) => l.id === "card")!;
+    const centre = transformPoint(card.model, [200, 150, 0]);
+    expect(centre[0]).toBeCloseTo(300, 6);
+    expect(centre[1]).toBeCloseTo(960, 6);
+    expect(centre[2]).toBeCloseTo(0, 6);
+    expect(transformPoint(card.model, [0, 0, 0])[0]).toBeCloseTo(100, 6);
+    expect(transformPoint(card.open, [200, 150, 0])[0]).toBeCloseTo(295, 6); // frame 14.75
+    expect(transformPoint(card.close, [200, 150, 0])[0]).toBeCloseTo(305, 6); // frame 15.25
+    expect(card.depth).toBeCloseTo(1500, 6);
+    expect([card.width, card.height, card.ax, card.ay]).toEqual([400, 300, 0.5, 0.5]);
+  });
+
+  test("groups move and fade their children and are not drawn", () => {
+    const kid = frameRecipe(tl, 15).layers.find((l) => l.id === "kid")!;
+    const centre = transformPoint(kid.model, [25, 25, 0]);
+    expect(centre[0]).toBeCloseTo(540, 6);
+    expect(centre[1]).toBeCloseTo(1060, 6);
+    expect(centre[2]).toBeCloseTo(0, 6);
+    expect(kid.opacity).toBeCloseTo(0.25, 6);
+  });
+
+  test("a child is hidden while its group is not alive", () => {
+    const t = timeline([
+      layer("g", { kind: "group", shape: null, fill: null, start: 30, end: 60 }),
+      layer("child", { parent: "g" }),
+    ]);
+    expect(frameRecipe(t, 10).layers).toEqual([]);
+    expect(frameRecipe(t, 40).layers.map((l) => l.id)).toEqual(["child"]);
+  });
+
+  test("a scene origin shifts its elements", () => {
+    const t = timeline([layer("a", { scene: "s1", shape: { kind: "rect", w: 400, h: 300, radius: 0 } })], {
+      scenes: [{ name: "s1", start: 0, end: 60, intent: null, notes: [], origin: [2000, 0, 0] }],
+    });
+    const centre = transformPoint(frameRecipe(t, 0).layers[0]!.model, [200, 150, 0]);
+    expect(centre[0]).toBeCloseTo(2540, 6);
+    expect(centre[1]).toBeCloseTo(960, 6);
+    expect(centre[2]).toBeCloseTo(0, 6);
+  });
+
+  test("rotation, tilt and scale turn about the anchor", () => {
+    const m = frameRecipe(timeline([layer("a", { tracks: { posX: key(300), posY: key(400), rotate: key(90), scaleX: key(2), scaleY: key(2) } })]), 0).layers[0]!.model;
+    // The box centre (100, 50) is the anchor, so it lands on the position whatever the rotation and scale.
+    const centre = transformPoint(m, [100, 50, 0]);
+    expect(centre[0]).toBeCloseTo(300, 6);
+    expect(centre[1]).toBeCloseTo(400, 6);
+    // 10 px right of the anchor: doubled, then a quarter turn clockwise puts it below.
+    const right = transformPoint(m, [110, 50, 0]);
+    expect(right[0]).toBeCloseTo(300, 6);
+    expect(right[1]).toBeCloseTo(420, 6);
+    // Positive tilt about the vertical axis sends the right edge away from the viewer.
+    const tilted = frameRecipe(timeline([layer("a", { tracks: { tiltY: key(90) } })]), 0).layers[0]!.model;
+    expect(transformPoint(tilted, [200, 50, 0])[2]).toBeCloseTo(100, 6);
+  });
+
+  test("motionBlur off pins open and close to the frame", () => {
+    const t = timeline(fixture().map((l) => (l.id === "card" ? { ...l, motionBlur: false } : l)));
+    const card = frameRecipe(t, 15).layers.find((l) => l.id === "card")!;
+    expect(card.open).toEqual(card.model);
+    expect(card.close).toEqual(card.model);
+  });
+
+  test("animated shape numbers and fill are resolved in the recipe", () => {
+    const a = frameRecipe(timeline([layer("a", { tracks: { w: ramp(100, 200, 0, 30), fillR: key(0), fillG: key(0.5), fillB: key(1), fillA: key(1) } })]), 15).layers[0]!;
+    expect(a.shape).toEqual({ kind: "rect", w: 150, h: 100, radius: 0 });
+    expect(a.width).toBe(150);
+    expect(a.fill).toEqual({ kind: "solid", color: [0, 0.5, 1, 1] });
+    // The anchor stays at the centre of the box as the box grows.
+    expect(transformPoint(a.model, [75, 50, 0])[0]).toBeCloseTo(540, 6);
+  });
+
+  test("trim tracks become a range; without them the whole outline is drawn", () => {
+    const a = frameRecipe(timeline([layer("a", { tracks: { trimStart: key(0.25), trimEnd: key(0.75) } })]), 0).layers[0]!;
+    expect(a.trim).toEqual([0.25, 0.75]);
+    expect(frameRecipe(timeline([layer("b")]), 0).layers[0]!.trim).toBeNull();
+  });
+
+  test("text has no box in the recipe, so its model carries no anchor shift", () => {
+    const t = timeline([layer("t", {
+      kind: "text", shape: null,
+      text: { text: "hi", font: "Inter", size: 80, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null },
+    })]);
+    const d = frameRecipe(t, 0).layers[0]!;
+    expect([d.width, d.height]).toEqual([0, 0]);
+    expect(transformPoint(d.model, [0, 0, 0])).toEqual([540, 960, 0]);
+  });
+
+  test("an image uses its source size unless it has size tracks", () => {
+    const sources = { abc: { id: "abc", kind: "image" as const, path: "a.png", duration: 0, width: 640, height: 480 } };
+    const img = layer("i", { kind: "image", shape: null, fill: null, source: "abc" });
+    expect(frameRecipe(timeline([img], { sources }), 0).layers[0]).toMatchObject({ width: 640, height: 480 });
+    expect(frameRecipe(timeline([{ ...img, tracks: { w: key(320), h: key(240) } }], { sources }), 0).layers[0]).toMatchObject({ width: 320, height: 240 });
+    expect(frameRecipe(timeline([{ ...img, source: "missing" }], { sources }), 0).layers[0]).toMatchObject({ width: 0, height: 0 });
+  });
+
+  test("shapeBox for each kind", () => {
+    expect(shapeBox({ kind: "rect", w: 400, h: 300, radius: 20 })).toEqual({ w: 400, h: 300 });
+    expect(shapeBox({ kind: "ellipse", w: 200, h: 100 })).toEqual({ w: 200, h: 100 });
+    expect(shapeBox({ kind: "poly", sides: 6, r: 50 })).toEqual({ w: 100, h: 100 });
+    expect(shapeBox({ kind: "star", points: 5, r: 80, inner: 30 })).toEqual({ w: 160, h: 160 });
+    expect(shapeBox({ kind: "line", x1: 100, y1: 40, x2: 0, y2: 10 })).toEqual({ w: 100, h: 30 });
+    expect(shapeBox({ kind: "path", d: "M 10 20 L 110 70" })).toEqual({ w: 100, h: 50 });
+  });
+});
+
+describe("robustness", () => {
+  test("out of range frames give an empty recipe instead of throwing", () => {
+    expect(frameRecipe(tl, -5).layers).toEqual([]);
+    expect(frameRecipe(tl, 100000).layers).toEqual([]);
+  });
+
+  test("degenerate values never produce NaN or Infinity", () => {
+    for (const cam of [{ zoom: 0 }, { zoom: -3 }, { zoom: 1e9 }]) {
+      for (const scale of [0, 1]) {
+        const r = frameRecipe(withCamera(cam, { cardScale: scale }), 15);
+        const nums = [...r.camera.viewProj, ...r.camera.open, ...r.camera.close, ...r.layers.flatMap((l) => [...l.model, ...l.open, ...l.close, l.depth])];
+        expect(nums.every(Number.isFinite)).toBe(true);
+        expect(() => canonicalJson(r)).not.toThrow();
+      }
+    }
+  });
+
+  test("a layer behind the camera has a negative depth and finite matrices", () => {
+    const d = frameRecipe(timeline([layer("a", { tracks: { posZ: key(-99999) } })]), 0).layers[0]!;
+    expect(d.depth).toBeLessThan(0);
+    expect(d.model.every(Number.isFinite)).toBe(true);
+  });
+
+  test("a parent cycle does not hang", () => {
+    const t = timeline([layer("a", { parent: "b" }), layer("b", { parent: "a" })]);
+    expect(() => frameRecipe(t, 0)).not.toThrow();
+  });
+});
+
+describe("finish", () => {
+  test("defaults", () => {
+    const r = frameRecipe(tl, 7);
+    expect(r.finish).toEqual({
+      exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0,
+      flash: 0, flashColor: [1, 1, 1], seed: 7,
+    });
+    expect([r.frame, r.width, r.height]).toEqual([7, 1080, 1920]);
+  });
+
+  test("finish and camera tracks are evaluated at the frame, with shutter matrices for the camera", () => {
+    const t = timeline([], {
+      finish: { saturation: ramp(1, 0, 0, 10), flashR: key(1), flashG: key(0), flashB: key(0) },
+      camera: { lens: 50, tracks: { zoom: ramp(1, 2, 0, 30) } },
+    });
+    const r = frameRecipe(t, 5);
+    expect(r.finish.saturation).toBeCloseTo(0.5, 6);
+    expect(r.finish.flashColor).toEqual([1, 0, 0]);
+    expect(r.camera.open).not.toEqual(r.camera.viewProj);
+    expect(r.camera.close).not.toEqual(r.camera.viewProj);
+  });
+});

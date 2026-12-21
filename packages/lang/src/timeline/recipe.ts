@@ -1,0 +1,307 @@
+import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import {
+  identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
+  type Vec3,
+} from "./mat.js";
+import { pathBounds } from "./path.js";
+import { evalTrack } from "./tracks.js";
+
+/** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
+export const SHUTTER = 0.25;
+
+const RAD = Math.PI / 180;
+const MIN_ZOOM = 0.001;
+const MAX_ZOOM = 1000;
+const MAX_PITCH = 89;
+const NEAR = 1;
+const FAR = 1e6;
+/** Depth reported for backdrops, which sit behind everything. */
+const BACKDROP_DEPTH = 1e9;
+const MAX_PARENT_DEPTH = 64;
+
+/** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
+export interface DrawLayer {
+  id: string;
+  kind: "shape" | "text" | "image" | "backdrop";
+  opacity: number;
+  blend: BlendMode;
+  /** Shape with its numbers resolved at the frame. */
+  shape: ShapeSpec | null;
+  fill: Paint | null;
+  stroke: Stroke | null;
+  shadow: Shadow | null;
+  /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
+  trim: [number, number] | null;
+  text: TextSpec | null;
+  source: string | null;
+  /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
+  width: number;
+  height: number;
+  ax: number;
+  ay: number;
+  /** World matrix at the frame, at shutter open, and at shutter close. Maps box coordinates to the world. */
+  model: Mat4;
+  open: Mat4;
+  close: Mat4;
+  /** Distance of the layer's position in front of the camera. */
+  depth: number;
+}
+
+export interface FinishDraw {
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  temperature: number;
+  vignette: number;
+  grain: number;
+  rgbsplit: number;
+  flash: number;
+  flashColor: [number, number, number];
+  seed: number;
+}
+
+export interface FrameRecipe {
+  frame: number;
+  width: number;
+  height: number;
+  /** Draw order: backdrops, then far to near. */
+  layers: DrawLayer[];
+  camera: { viewProj: Mat4; open: Mat4; close: Mat4 };
+  finish: FinishDraw;
+}
+
+/** Size of the box a shape occupies. */
+export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
+  switch (shape.kind) {
+    case "rect":
+    case "ellipse":
+      return { w: shape.w, h: shape.h };
+    case "poly":
+    case "star":
+      return { w: 2 * shape.r, h: 2 * shape.r };
+    case "line":
+      return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
+    case "path": {
+      const b = pathBounds(shape.d);
+      return { w: b.w, h: b.h };
+    }
+  }
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+function camera(tl: Timeline, frame: number): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
+  const t = tl.camera.tracks;
+  const look: Vec3 = [evalTrack(t.lookX, frame, tl.width / 2), evalTrack(t.lookY, frame, tl.height / 2), evalTrack(t.lookZ, frame, 0)];
+  const zoom = clamp(evalTrack(t.zoom, frame, 1), MIN_ZOOM, MAX_ZOOM);
+  const yaw = evalTrack(t.yaw, frame, 0) * RAD;
+  const pitch = clamp(evalTrack(t.pitch, frame, 0), -MAX_PITCH, MAX_PITCH) * RAD;
+  const roll = evalTrack(t.roll, frame, 0) * RAD;
+  const f = (tl.camera.lens * tl.width) / 36;
+  const d = f / zoom;
+  const eye: Vec3 = [
+    look[0] + d * Math.sin(yaw) * Math.cos(pitch),
+    look[1] - d * Math.sin(pitch),
+    look[2] - d * Math.cos(yaw) * Math.cos(pitch),
+  ];
+  // Camera axes without roll, then the up vector turned about the view axis.
+  // Positive roll turns the picture clockwise, so the camera turns the other way.
+  const base = lookAt(eye, look, [0, -1, 0]);
+  const right0: Vec3 = [base[0]!, base[4]!, base[8]!];
+  const down0: Vec3 = [base[1]!, base[5]!, base[9]!];
+  const s = Math.sin(roll);
+  const c = Math.cos(roll);
+  const up: Vec3 = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
+  const view = lookAt(eye, look, up);
+  return { eye, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
+}
+
+/** Camera position and combined view-projection matrix at a (possibly fractional) frame. */
+export function cameraAt(tl: Timeline, frame: number): { eye: Vec3; viewProj: Mat4 } {
+  const { eye, viewProj } = camera(tl, frame);
+  return { eye, viewProj };
+}
+
+interface Resolved {
+  shape: ShapeSpec | null;
+  width: number;
+  height: number;
+}
+
+/** Shape numbers and box size at a frame. */
+function resolveBox(tl: Timeline, layer: Layer, frame: number): Resolved {
+  if (layer.kind === "shape" && layer.shape) {
+    let shape = layer.shape;
+    if (shape.kind === "rect") {
+      shape = {
+        kind: "rect",
+        w: evalTrack(layer.tracks.w, frame, shape.w),
+        h: evalTrack(layer.tracks.h, frame, shape.h),
+        radius: evalTrack(layer.tracks.radius, frame, shape.radius),
+      };
+    } else if (shape.kind === "ellipse") {
+      shape = { kind: "ellipse", w: evalTrack(layer.tracks.w, frame, shape.w), h: evalTrack(layer.tracks.h, frame, shape.h) };
+    }
+    const box = shapeBox(shape);
+    return { shape, width: box.w, height: box.h };
+  }
+  if (layer.kind === "image") {
+    const src = layer.source ? tl.sources[layer.source] : undefined;
+    return {
+      shape: null,
+      width: evalTrack(layer.tracks.w, frame, src?.width ?? 0),
+      height: evalTrack(layer.tracks.h, frame, src?.height ?? 0),
+    };
+  }
+  return { shape: null, width: 0, height: 0 };
+}
+
+export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
+  const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const origins = new Map(tl.scenes.map((s) => [s.name, s.origin] as const));
+  const worldCache = new Map<string, Mat4>();
+
+  const alive = (layer: Layer): boolean => {
+    let cur: Layer | undefined = layer;
+    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+      if (!(frame >= cur.start && frame < cur.end)) return false;
+      cur = cur.parent ? byId.get(cur.parent) : undefined;
+    }
+    return true;
+  };
+
+  /** World matrix of a layer's position frame (before its own anchor shift) at time t. */
+  const world = (layer: Layer, t: number, depth = 0): Mat4 => {
+    const cacheKey = layer.id + "@" + t;
+    const hit = worldCache.get(cacheKey);
+    if (hit) return hit;
+    const tr = layer.tracks;
+    const root = layer.parent === null;
+    let m = translation(
+      evalTrack(tr.posX, t, root ? tl.width / 2 : 0),
+      evalTrack(tr.posY, t, root ? tl.height / 2 : 0),
+      evalTrack(tr.posZ, t, 0),
+    );
+    const rotate = evalTrack(tr.rotate, t, 0);
+    const tiltY = evalTrack(tr.tiltY, t, 0);
+    const tiltX = evalTrack(tr.tiltX, t, 0);
+    if (rotate !== 0) m = multiply(m, rotationZ(rotate));
+    if (tiltY !== 0) m = multiply(m, rotationY(tiltY));
+    if (tiltX !== 0) m = multiply(m, rotationX(tiltX));
+    const sx = evalTrack(tr.scaleX, t, 1);
+    const sy = evalTrack(tr.scaleY, t, 1);
+    if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
+
+    const parent = layer.parent ? byId.get(layer.parent) : undefined;
+    if (parent && depth < MAX_PARENT_DEPTH) {
+      m = multiply(world(parent, t, depth + 1), m);
+    } else if (layer.scene) {
+      const o = origins.get(layer.scene);
+      if (o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0)) m = multiply(translation(o[0], o[1], o[2]), m);
+    }
+    worldCache.set(cacheKey, m);
+    return m;
+  };
+
+  const opacityOf = (layer: Layer): number => {
+    let o = 1;
+    let cur: Layer | undefined = layer;
+    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+      o *= clamp(evalTrack(cur.tracks.opacity, frame, 1), 0, 1);
+      cur = cur.parent ? byId.get(cur.parent) : undefined;
+    }
+    return o;
+  };
+
+  const cam = camera(tl, frame);
+  const view = cam.view;
+  const backdrops: DrawLayer[] = [];
+  const placed: { draw: DrawLayer; order: number }[] = [];
+
+  tl.layers.forEach((layer, order) => {
+    if (layer.kind === "group" || !alive(layer)) return;
+    const tr = layer.tracks;
+
+    let fill = layer.fill;
+    if (tr.fillR || tr.fillG || tr.fillB || tr.fillA) {
+      const base: RGBA = layer.fill?.kind === "solid" ? layer.fill.color : [0, 0, 0, 1];
+      fill = {
+        kind: "solid",
+        color: [evalTrack(tr.fillR, frame, base[0]), evalTrack(tr.fillG, frame, base[1]), evalTrack(tr.fillB, frame, base[2]), evalTrack(tr.fillA, frame, base[3])],
+      };
+    }
+
+    if (layer.kind === "backdrop") {
+      const m = identity();
+      backdrops.push({
+        id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
+        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null,
+        width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, depth: BACKDROP_DEPTH,
+      });
+      return;
+    }
+
+    const box = resolveBox(tl, layer, frame);
+    const withAnchor = (t: number): Mat4 => {
+      const b = t === frame ? box : resolveBox(tl, layer, t);
+      const w = world(layer, t);
+      const dx = -layer.anchorX * b.width;
+      const dy = -layer.anchorY * b.height;
+      return dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
+    };
+    const model = withAnchor(frame);
+    const depth = transformPoint(multiply(view, world(layer, frame)), [0, 0, 0])[2];
+
+    placed.push({
+      order,
+      draw: {
+        id: layer.id,
+        kind: layer.kind as "shape" | "text" | "image",
+        opacity: opacityOf(layer),
+        blend: layer.blend,
+        shape: box.shape,
+        fill,
+        stroke: layer.stroke,
+        shadow: layer.shadow,
+        trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, frame, 0), 0, 1), clamp(evalTrack(tr.trimEnd, frame, 1), 0, 1)] : null,
+        text: layer.text,
+        source: layer.source,
+        width: box.width,
+        height: box.height,
+        ax: layer.anchorX,
+        ay: layer.anchorY,
+        model,
+        open: layer.motionBlur ? withAnchor(frame - SHUTTER) : model,
+        close: layer.motionBlur ? withAnchor(frame + SHUTTER) : model,
+        depth,
+      },
+    });
+  });
+
+  placed.sort((a, b) => (Math.abs(a.draw.depth - b.draw.depth) <= 1e-6 ? a.order - b.order : b.draw.depth - a.draw.depth));
+
+  const f = tl.finish;
+  return {
+    frame,
+    width: tl.width,
+    height: tl.height,
+    layers: [...backdrops, ...placed.map((p) => p.draw)],
+    camera: {
+      viewProj: cam.viewProj,
+      open: camera(tl, frame - SHUTTER).viewProj,
+      close: camera(tl, frame + SHUTTER).viewProj,
+    },
+    finish: {
+      exposure: evalTrack(f.exposure, frame, 0),
+      contrast: evalTrack(f.contrast, frame, 1),
+      saturation: evalTrack(f.saturation, frame, 1),
+      temperature: evalTrack(f.temperature, frame, 0),
+      vignette: evalTrack(f.vignette, frame, 0),
+      grain: evalTrack(f.grain, frame, 0),
+      rgbsplit: evalTrack(f.rgbsplit, frame, 0),
+      flash: evalTrack(f.flash, frame, 0),
+      flashColor: [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
+      seed: frame,
+    },
+  };
+}
