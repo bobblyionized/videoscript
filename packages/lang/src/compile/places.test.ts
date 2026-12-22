@@ -10,6 +10,10 @@ const lines = (...all: string[]): string => all.join("\n");
 const saidOf = (body: string): string => compile(inputOf(scene(body))).diagnostics.map((d) => `${d.code} ${d.line}:${d.col} ${d.message}`).join("\n");
 /** The things that are drawn, from the back to the front. */
 const orderOf = (body: string, frame = 0): string[] => frameRecipe(compileOk(scene(body)), frame).picture.layers.map((l) => l.id);
+const sizeOf = (tl: Timeline, id: string): [number, number] => {
+  const { w, h } = boxOf(tl, id, 0);
+  return [w, h];
+};
 /** The two ends of a line, in the piece. */
 const endsOf = (tl: Timeline, id: string, frame = 0): [number, number][] => {
   const [l, at] = [layer(tl, id), layersAt(tl, frame)];
@@ -55,6 +59,29 @@ describe("around", () => {
   it("has a margin that suits the letters when none is given", () => {
     const tl = compileOk(scene(lines('text "ab":  #t', "  size 100px", "rect around t  #r")));
     expect(boxOf(tl, "r", 0)).toEqual({ x: -25, y: -10, w: 150, h: 110 });
+  });
+
+  it("leaves the words beside a word alone when no margin is given", () => {
+    // Letters 10 apart in one word, 70 between two: a tenth of the size on each side stays clear of both.
+    const tl = compileOk(scene(lines('text "ab cd ef":  #t', "  size 100px", "rect around t.2  #r")));
+    expect(sizeOf(tl, "r")).toEqual([130, 90]);
+  });
+
+  it("goes round the corners of what it goes round, as an ellipse without a margin of its own", () => {
+    const corner = (of: string[], name: string): { reach: number; gaps: [number, number] } => {
+      const tl = compileOk(scene(lines(...of, `ellipse around ${name}  #r`, `rect around ${name} 0px  #b`)));
+      const [[w, h], [bw, bh]] = [sizeOf(tl, "r"), sizeOf(tl, "b")] as [[number, number], [number, number]];
+      return { reach: Math.hypot(bw / w, bh / h), gaps: [(w - bw) / 2, (h - bh) / 2] };
+    };
+    for (const [of, name] of [[['text "abcdef":  #t', "  size 40px"], "t"], [['text "ab cde f":  #t', "  size 40px"], "t.2"], [["rect 60 10  #x"], "x"], [["star 5 40 20  #x"], "x"]] as [string[], string][]) {
+      const { reach, gaps } = corner(of, name);
+      // Its edge is just outside the corners, and as far away to the sides as above.
+      expect(reach).toBeLessThan(1);
+      expect(reach).toBeGreaterThan(0.85);
+      expect(Math.abs(gaps[0] - gaps[1])).toBeLessThan(0.01);
+    }
+    // What is round itself has no corners.
+    expect(sizeOf(compileOk(scene(lines("ellipse 60 60  #x", "ellipse around x  #r"))), "r")).toEqual([62, 62]);
   });
 
   it("takes the place, the turn, the size and the time of what it goes round", () => {

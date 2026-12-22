@@ -38,11 +38,26 @@ const HANDED_ON: readonly string[] = [
   "dx", "dy", "dz", "dRotate", "dTiltX", "dTiltY", "dScale", "dOpacity",
 ];
 
-/** The space around letters, and between them and a line below, when none is written: shares of the size of the font. */
+/**
+ * The space around a text, around one word of it, which has others beside it, and between letters and a line below, when
+ * none is written: shares of the size of the font.
+ */
 const AROUND = 0.2;
+const AROUND_WORD = 0.1;
 const UNDER = 0.12;
 /** The same for what has no letters: a share of the shorter side of the frame. */
 const FREE = 0.012;
+
+/** How far from the sides of a box an ellipse goes that runs through its corners, when it is as far from all four. */
+function throughCorners(w: number, h: number): number {
+  let [near, far] = [0, (Math.max(w, h) / 2) * (Math.SQRT2 - 1)];
+  for (let i = 0; i < 40; i++) {
+    const m = (near + far) / 2;
+    if (Math.hypot(w / (w + 2 * m), h / (h + 2 * m)) > 1) near = m;
+    else far = m;
+  }
+  return far;
+}
 
 /** A track whose every value is `by` times what it was, and then `plus` more; never below `least`. */
 function reckoned(track: Track, by: number, plus: number, least = -Infinity): Track {
@@ -181,9 +196,13 @@ export class Places extends Elements {
     home.tracks = tracks;
   }
 
-  /** The distances in the header; those that are not written are what suits the letters, or the frame. */
-  private spaceAround({ stmt }: Beside, { line }: Place, share: number, what: string): [number, number] {
-    const rest = tidy(Math.round(line === null ? FREE * Math.min(this.width, this.height) : share * line.size));
+  /** What suits the letters, or without any the frame: `share` of the size of the font. */
+  private freeSpace({ line }: Place, share: number): number {
+    return Math.round(line === null ? FREE * Math.min(this.width, this.height) : share * line.size);
+  }
+
+  /** The distances in the header; what is not written is `rest`. */
+  private distancesOf({ stmt }: Beside, rest: number, what: string): [number, number] {
     const [x = rest, y = x] = stmt.args.map((arg) => this.number(arg, "length", what) ?? 0);
     return [x, y];
   }
@@ -192,8 +211,11 @@ export class Places extends Elements {
     const { layer } = one;
     const { shape } = layer;
     if (shape?.kind !== "rect" && shape?.kind !== "ellipse") return;
-    const margins = this.spaceAround(one, place, AROUND, "the space around it");
     const { x, y, w, h } = place.ink;
+    let rest = this.freeSpace(place, place.word === undefined ? AROUND : AROUND_WORD);
+    // An ellipse as far away as a rect would cut off the corners, except of what is round itself.
+    if (shape.kind === "ellipse" && place.layer.shape?.kind !== "ellipse") rest = tidy(throughCorners(w, h) + rest / 2);
+    const margins = this.distancesOf(one, rest, "the space around it");
     const [width, height] = [Math.max(0, tidy(w + 2 * margins[0])), Math.max(0, tidy(h + 2 * margins[1]))];
     layer.shape = { ...shape, w: width, h: height };
     if (this.changes(place)) {
@@ -205,7 +227,7 @@ export class Places extends Elements {
 
   private runUnder(one: Beside, place: Place): void {
     const { layer } = one;
-    const [gap] = this.spaceAround(one, place, UNDER, "the distance down to the line");
+    const [gap] = this.distancesOf(one, this.freeSpace(place, UNDER), "the distance down to the line");
     const { ink, line } = place;
     // What has no letters has a lower edge.
     const [x, y, w] = line === null ? [ink.x, ink.y + ink.h, ink.w] : [line.x, line.baseline, line.w];
