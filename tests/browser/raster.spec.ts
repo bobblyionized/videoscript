@@ -294,7 +294,8 @@ test("a stop lies where it is put, and a gradient turns on its way", async ({ pa
   const down = await render(page, scene([shape("p", all, { fill: sky })]), 0);
   expect(at(down, 100, 66)).toEqual(OPAQUE_WHITE);
   expect(Math.abs(at(down, 100, 135)[0] - 127)).toBeLessThanOrEqual(4);
-  expect(at(down, 100, 197)[0]).toBeLessThan(5);
+  // The middle of that row is an 80th before the end, so 4.9 of its red are left.
+  expect(Math.abs(at(down, 100, 197)[0] - 4.9)).toBeLessThanOrEqual(1);
 
   // From top to bottom to left to right, its first colour from white to black, and the hard edge of two stops in one place from a quarter to three.
   const fill: Paint = { kind: "linear", values: { angle: 90 }, stops: [{ at: 0.25, color: WHITE }, { at: 0.25, color: RED }] };
