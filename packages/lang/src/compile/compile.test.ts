@@ -1940,4 +1940,34 @@ scene two for 1s origin 3000px 0px 0px:
     const moving = frameRecipe(tl, 35).layers.find((l) => l.id === "b")!;
     expect(moving.open).not.toEqual(moving.model);
   });
+
+  test("a scene's edge is a cut also when both scenes have the same value there", () => {
+    const cut = (one: string, two: string): Timeline => clean(`${P60}\nscene one for 1s:\n  ${one}\nscene two for 1s:\n  ${two}\n`);
+    const hits = [
+      cut("zoom 100% -> 200% ease depart over 20f at 40f", "zoom 200% -> 100% ease arrive over 20f"),
+      // Also when the move ends a fraction of a frame before the edge.
+      cut("zoom 100% -> 200% ease depart over 19.9f at 40f", "zoom 200% -> 100% ease arrive over 20f"),
+      // Also when the second scene is where the property rests, and says nothing.
+      cut("zoom 200% -> 100% ease depart over 20f at 40f", "rect 1 1"),
+      cut("look 0 960 -> 540 960 ease depart over 20f at 40f", "rect 1 1"),
+    ];
+    for (const [i, tl] of hits.entries()) {
+      const first = frameRecipe(tl, 60);
+      expect(first.camera.open, String(i)).toEqual(first.camera.viewProj);
+      const last = frameRecipe(tl, 59);
+      expect(last.camera.open, String(i)).not.toEqual(last.camera.viewProj);
+    }
+    // The second scene's own move still blurs its first frame on the other side.
+    const first = frameRecipe(hits[0]!, 60);
+    expect(first.camera.close).not.toEqual(first.camera.viewProj);
+  });
+
+  test("two statements that meet at the same value are one move, and blur through", () => {
+    const tl = clean(`${P60}\nscene s for 1s:\n  rect 10 10:\n    pos 0 0 -> 200 0 ease depart over 20f\n    pos 200 0 -> 400 0 ease arrive over 20f at 20f\n  zoom 100% -> 200% ease depart over 20f\n  zoom 200% -> 300% ease arrive over 20f at 20f\n`);
+    const r = frameRecipe(tl, 20);
+    expect(r.layers[0]!.open).not.toEqual(r.layers[0]!.model);
+    expect(r.layers[0]!.close).not.toEqual(r.layers[0]!.model);
+    expect(r.camera.open).not.toEqual(r.camera.viewProj);
+    expect(r.camera.close).not.toEqual(r.camera.viewProj);
+  });
 });

@@ -244,6 +244,20 @@ function jump(keys: Key[], f: number, v: number): void {
 }
 
 /**
+ * The edge of a scene, on the track of a camera or finish property: a jump to
+ * `v` that is a cut even when the track is at `v` already. `evalTrackFrom`
+ * takes two keys on one frame for a cut, so when a move has ended a fraction of
+ * a frame before the edge, on this very value, the edge gets a key to end it.
+ */
+function cut(keys: Key[], f: number, v: number): void {
+  jump(keys, f, v);
+  const before = keys[keys.length - 2];
+  if (before !== undefined && before.v === v && before.f < f && before.f > f - 1 && before.ease?.kind !== "hold") {
+    keys.splice(keys.length - 1, 0, { f, v, ease: hold() });
+  }
+}
+
+/**
  * Writes one statement on one track, after everything that is before it in
  * time. `i` is the track's place among the statement's values.
  *
@@ -1631,6 +1645,7 @@ class Compiler {
    * property's default, or the still value written at the top level. An
    * animation that starts later holds its first value until then, as on a
    * layer; only a step (a still value with `at`) starts from the value at rest.
+   * Both edges of the scene are cuts: no frame is blurred across them.
    *
    * `look` has one more rule, because its default depends on the scene: once
    * any scene has an origin or a look of its own, every scene start gets a key
@@ -1687,12 +1702,12 @@ class Compiler {
         const value = opening === undefined ? home : opening.keys[0]!.v[i]!;
         // An opening move that starts just before the frame the scene does is on its way by then: the cut is where it starts.
         const start = Math.min(scene.info.start, opening?.t0 ?? Infinity);
-        if (everyScene || wrote || value !== base[i]) jump(keys, start, value);
+        if (everyScene || wrote || value !== base[i]) cut(keys, start, value);
         for (const m of ms) write(keys, m, i);
         wrote = ms.length > 0;
       });
       const last = this.scenes[this.scenes.length - 1];
-      if (wrote && !look && last !== undefined) jump(keys, last.info.end, base[i]!);
+      if (wrote && !look && last !== undefined) cut(keys, last.info.end, base[i]!);
       // A track holds its first value before its first key, so one that starts late needs its resting value first.
       if (keys.length > 0 && keys[0]!.f > EPS) keys.unshift({ f: 0, v: base[i]!, ease: hold() });
       if (keys.length > 0) out.set(track, keys);

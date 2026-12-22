@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
-import type { Layer, Timeline, Tracks } from "./ir.js";
+import type { Key, Layer, Timeline, Tracks } from "./ir.js";
 import { identity, project, transformPoint } from "./mat.js";
-import { SHUTTER, cameraAt, frameRecipe, shapeBox } from "./recipe.js";
+import { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer } from "./recipe.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
 const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });
@@ -437,11 +437,18 @@ describe("the shutter does not cross a cut", () => {
     expect(r.camera.open).not.toEqual(r.camera.viewProj);
   });
 
-  test("a hold key that changes nothing is not a cut", () => {
-    const t = timeline([layer("a", { tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, { f: 30, v: 300, ease: HOLD }, { f: 60, v: 600, ease: EASINGS.linear! }] } } })]);
-    const r = frameRecipe(t, 30).layers[0]!;
-    expect(transformPoint(r.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
-    expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
+  test("one key where two moves meet is no cut; a second key on its frame makes it one, though the value is the same", () => {
+    const meet = (...extra: Key[]): DrawLayer => {
+      const posX = { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, ...extra, { f: 60, v: 600, ease: EASINGS.linear! }] };
+      return frameRecipe(timeline([layer("a", { tracks: { posX } })]), 30).layers[0]!;
+    };
+    const through = meet();
+    expect(transformPoint(through.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
+    expect(transformPoint(through.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
+    // What the compiler writes at the edge of a scene whose last value is the next scene's first.
+    const cut = meet({ f: 30, v: 300, ease: HOLD });
+    expect(transformPoint(cut.open, [100, 50, 0])[0]).toBeCloseTo(300, 6);
+    expect(transformPoint(cut.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
   });
 });
 
