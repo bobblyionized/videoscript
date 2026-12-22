@@ -6,7 +6,7 @@ import { mixColor } from "../timeline/color.js";
 import { EASINGS, evalEase } from "../timeline/easing.js";
 import type { ColorTrack, Layer, Paint, RGBA, Timeline } from "../timeline/ir.js";
 import { frameRecipe, type FrameRecipe } from "../timeline/recipe.js";
-import { segmentKey } from "../timeline/segments.js";
+import { frameKeys } from "../timeline/segments.js";
 import { compile } from "./compile.js";
 
 const [RED, BLUE, BLACK, WHITE, GREEN]: [RGBA, RGBA, RGBA, RGBA, RGBA] = [[1, 0, 0, 1], [0, 0, 1, 1], [0, 0, 0, 1], [1, 1, 1, 1], [0, 1, 0, 1]];
@@ -298,8 +298,8 @@ describe("a palette that changes", () => {
   it("leaves the recipes of what does not change as they are", () => {
     const body = "rect 1 1:\n    fill tint\n  bg linear(moss, mix(tint, moss, 30%))\n";
     const [named, plain] = [`${head}palette tint red, moss green\nscene a for 1s:\n  ${body}scene b for 1s:\n  palette moss blue\n  rect 1 1:\n    fill moss\n`, `${head}palette tint red, moss green\nscene a for 1s:\n  ${body}scene b for 1s:\n  rect 1 1:\n    fill blue\n`].map((t) => compileOk(t));
-    const key = (tl: Timeline): string => segmentKey(tl, 0, 20, { codec: "avc", bitrate: 1, engine: "e" });
-    expect(key(named!)).toBe(key(plain!));
+    const keys = (tl: Timeline): string[] => Array.from({ length: 20 }, (_, f) => frameKeys(tl, (text) => text)(f));
+    expect(keys(named!)).toEqual(keys(plain!));
     expect(named!.layers.filter((l) => l.scene === "a")).toEqual(plain!.layers.filter((l) => l.scene === "a"));
     // A change that changes nothing is none.
     expect(tint("palette tint red over 3f").layers[0]!.fill).toEqual({ kind: "solid", color: RED });

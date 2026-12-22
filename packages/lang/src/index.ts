@@ -21,7 +21,9 @@ export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/pictur
 export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";
 export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe, type TransitionDraw } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
-export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+export { changedFrames, movedScenes } from "./timeline/changes.js";
+export { mayDiffer, type Run } from "./timeline/differ.js";
+export { SEGMENT_SECONDS, dirtySegments, frameKeys, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
 export type * from "./syntax/ast.js";
 export type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./fonts/types.js";

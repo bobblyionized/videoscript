@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+import { canonicalJson } from "./canonical.js";
+import { compile } from "../compile/compile.js";
+import { compileOk, inputOf, layerOf, sceneOf, timelineOf } from "../testing.js";
+import { mayDiffer, type Run } from "./differ.js";
+import { EASINGS } from "./easing.js";
+import type { Layer, Timeline, Track } from "./ir.js";
+import { frameRecipe } from "./recipe.js";
+
+/** What is seen on a frame, as text: nothing in it is called by its name. */
+const seen = (tl: Timeline, frame: number): string =>
+  JSON.stringify({ ...frameRecipe(tl, frame), glyphs: null }, (key, value: unknown) => (key === "id" ? undefined : value));
+
+/** The frames of `after` that are not in `runs` although they look other than in `before`. */
+function missed(before: Timeline, after: Timeline, runs: readonly Run[]): number[] {
+  const out: number[] = [];
+  const format = canonicalJson([before.width, before.height, before.fps]) === canonicalJson([after.width, after.height, after.fps]);
+  for (let f = 0; f < after.duration; f++) {
+    if (runs.some(({ from, to }) => f >= from && f < to)) continue;
+    if (!format || f >= before.duration || seen(before, f) !== seen(after, f)) out.push(f);
+  }
+  return out;
+}
+
+const piece = (body: string, head = "100x100 @10"): Timeline => compileOk(`project "t" ${head}\n${body}`);
+const track = (...keys: [f: number, v: number][]): Track => ({ keys: keys.map(([f, v]) => ({ f, v })) });
+const alone = (over: Partial<Layer>, piece_: Partial<Timeline> = {}): Timeline => timelineOf([layerOf("a", over)], piece_);
+
+describe("where two versions of a piece may differ", () => {
+  it("is nowhere for the same piece, whatever its things are called", () => {
+    const one = piece("scene a for 1s:\n  rect 4 4\n  group:\n    ellipse 5 5\n");
+    const other = piece("# a note\nscene b for 1s intent \"the same\":\n  note \"nothing\"\n  rect 4 4:  #x\n    opacity 100%\n  group:  #g\n    ellipse 5 5\n");
+    expect(mayDiffer(one, one)).toEqual([]);
+    // A track that says what is the case without it is another thing, and only the frames can tell that it looks the same.
+    expect(mayDiffer(one, piece("scene b for 1s:\n  rect 4 4:  #x\n    pos 50% 50%\n  group:  #g\n    ellipse 5 5\n"))).toEqual([{ from: 0, to: 10 }]);
+    expect(missed(one, other, mayDiffer(one, other))).toEqual([]);
+    const named = piece("scene b for 1s intent \"the same\":\n  note \"nothing\"\n  rect 4 4  #x\n  group:  #g\n    ellipse 5 5\n");
+    expect(mayDiffer(one, named)).toEqual([]);
+  });
+
+  it("is the life of what was changed, added or taken away", () => {
+    const with_ = (line: string) => piece(`scene a for 3s:\n  ellipse 9 9\n${line === "" ? "" : `  ${line}\n`}`);
+    expect(mayDiffer(with_("rect 4 4 at 1s for 1s"), with_("rect 5 4 at 1s for 1s"))).toEqual([{ from: 10, to: 20 }]);
+    expect(mayDiffer(with_(""), with_("rect 4 4 at 1s for 1s"))).toEqual([{ from: 10, to: 20 }]);
+    expect(mayDiffer(with_("rect 4 4 at 1s for 1s"), with_(""))).toEqual([{ from: 10, to: 20 }]);
+  });
+
+  it("is the time that something is there for longer, and not all of its life", () => {
+    const lives = (when: string, more = "") => piece(`scene a for 3s:\n  ellipse 9 9\n  group ${when}:\n    rect 4 4\n${more}`);
+    expect(mayDiffer(lives("at 1s for 5f"), lives("at 1s for 1s"))).toEqual([{ from: 15, to: 20 }]);
+    expect(mayDiffer(lives("at 5f for 1s"), lives("at 7f for 1s"))).toEqual([{ from: 5, to: 7 }, { from: 15, to: 17 }]);
+    // Steps are counted from its start, so it is another one all through.
+    const step = "    step 5fps\n";
+    expect(mayDiffer(lives("at 5f for 1s", step), lives("at 7f for 1s", step))).toEqual([{ from: 5, to: 17 }]);
+  });
+
+  it("is between the keys around those that differ, and as far as the shutter reaches", () => {
+    const moving = (v: number) => alone({ tracks: { posX: track([10, 0], [20, 5], [30, v], [40, 5], [50, 0]) } });
+    expect(mayDiffer(moving(1), moving(2))).toEqual([{ from: 20, to: 41 }]);
+    // The shutter is open a quarter of a frame to each side, so a key between two frames can be seen on both.
+    const odd = (v: number) => alone({ tracks: { posX: track([10.1, 0], [20.1, 5], [30, v], [40.9, 5], [50, 0]) } });
+    expect(mayDiffer(odd(1), odd(2))).toEqual([{ from: 20, to: 42 }]);
+    const first = (v: number) => alone({ tracks: { posX: track([10, v], [20, 5], [30, 0]) } });
+    expect(mayDiffer(first(1), first(2))).toEqual([{ from: 0, to: 21 }]);
+    const last = (v: number) => alone({ tracks: { posX: track([10, 1], [20, 5], [30, v]) } });
+    expect(mayDiffer(last(1), last(2))).toEqual([{ from: 20, to: 90 }]);
+  });
+
+  it("knows a key that was put in, taken out or eased another way", () => {
+    const keys = (...at: [number, number][]) => alone({ tracks: { posX: track(...at) } });
+    expect(mayDiffer(keys([0, 0], [20, 1], [60, 2]), keys([0, 0], [20, 1], [40, 3], [60, 2]))).toEqual([{ from: 20, to: 61 }]);
+    const eased = (name: string) => alone({ tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 10, v: 1 }, { f: 20, v: 2, ease: EASINGS[name]! }, { f: 30, v: 3 }] } } });
+    // The way to a key is its own: once there, all is as it was.
+    expect(mayDiffer(eased("pro"), eased("soft"))).toEqual([{ from: 10, to: 21 }]);
+    const jump = (v: number) => alone({ tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 20, v, ease: { kind: "hold" } }, { f: 40, v: 1, ease: { kind: "hold" } }] } } });
+    expect(mayDiffer(jump(2), jump(3))).toEqual([{ from: 20, to: 41 }]);
+  });
+
+  it("goes on for as long as a step holds a time that has gone", () => {
+    const stepped = (v: number) => alone({ step: 7, tracks: { posX: track([10, 0], [20, v], [30, 0]) } });
+    // Of the time 30, at which they meet again, the last frame is 7 later at most.
+    expect(mayDiffer(stepped(1), stepped(2))).toEqual([{ from: 10, to: 38 }]);
+    const echoed = (v: number) => alone({ echo: { count: 3, every: 4, fade: 1 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } });
+    expect(mayDiffer(echoed(1), echoed(2))).toEqual([{ from: 10, to: 43 }]);
+  });
+
+  it("is all that comes after a drift that was changed", () => {
+    const drifting = (amount: number) => alone({ tracks: { posX: { keys: [], moves: [{ kind: "sway", amount, period: 20, from: 30, seed: 0 }] } } });
+    expect(mayDiffer(drifting(1), drifting(2))).toEqual([{ from: 30, to: 90 }]);
+  });
+
+  it("follows the camera and the finish of the scene that is on", () => {
+    const zoomed = (v: number, own = false) => timelineOf([layerOf("a")], {
+      camera: { lens: 50, tracks: { zoom: track([0, 1], [40, v], [50, 1]) } },
+      scenes: [sceneOf("one", 0, 30), sceneOf("two", 30, 45, own ? { camera: { zoom: track([30, 2]) } } : {}), sceneOf("three", 45, 90)],
+    });
+    expect(mayDiffer(zoomed(2), zoomed(3))).toEqual([{ from: 0, to: 51 }]);
+    // The second scene has a zoom of its own, and does not see that of the piece.
+    expect(mayDiffer(zoomed(2, true), zoomed(3, true))).toEqual([{ from: 0, to: 30 }, { from: 45, to: 51 }]);
+    const graded = (v: number) => timelineOf([layerOf("a")], { finish: { exposure: track([0, 0], [40, v], [50, 0]) } });
+    expect(mayDiffer(graded(1), graded(2))).toEqual([{ from: 0, to: 51 }]);
+  });
+
+  it("knows who has a colour of the palette, and in which scene it is another", () => {
+    const palette = (ink: string, inTwo = "") => piece(`palette ink ${ink}, sun #ffb52e, half mix(ink, sun, 50%)\nscene one for 1s:\n  rect 4 4:\n    fill ink\nscene two for 1s:\n${inTwo}  rect 4 4:\n    fill half\nscene three for 1s:\n  rect 4 4:\n    fill sun\n`);
+    expect(mayDiffer(palette("#000000"), palette("#101010"))).toEqual([{ from: 0, to: 20 }]);
+    // It is ink that changes, five frames into the scene, and what is made from it.
+    expect(mayDiffer(palette("#000000", "  palette ink #ff0000 at 5f\n"), palette("#000000", "  palette ink #ff8800 at 5f\n"))).toEqual([{ from: 15, to: 20 }]);
+    // What is outside the scenes has the colours of the one that is on.
+    const outside = (red: string) => piece(`palette ink #000000\nrect 4 4:\n  fill ink\nscene one for 1s:\n  rect 4 4\nscene two for 1s:\n  palette ink ${red}\n  rect 4 4\n`);
+    expect(mayDiffer(outside("#ff0000"), outside("#ff8800"))).toEqual([{ from: 10, to: 20 }]);
+  });
+
+  it("follows the element that is in focus, also after it has gone", () => {
+    const focus = (z: number) => piece(`scene a for 1s:\n  dof 10px focus far\n  rect 4 4 for 4f:  #far\n    pos 10px 10px ${z}px\n  rect 4 4 at 6f\nscene b for 1s:\n  rect 4 4\n`);
+    expect(missed(focus(100), focus(200), mayDiffer(focus(100), focus(200)))).toEqual([]);
+    expect(mayDiffer(focus(100), focus(200))).toEqual([{ from: 0, to: 10 }]);
+  });
+
+  it("is everywhere for another format, and at the end of a piece that has become longer", () => {
+    const long = (s: number, head?: string) => piece(`scene a for 1s:\n  rect 4 4\nscene b for ${s}s:\n  rect 5 5\n`, head);
+    for (const head of ["200x100 @10", "100x200 @10"]) expect(mayDiffer(long(1), long(1, head)), head).toEqual([{ from: 0, to: 20 }]);
+    expect(mayDiffer(long(1), long(1, "100x100 @20"))).toEqual([{ from: 0, to: 40 }]);
+    expect(mayDiffer(long(1), long(2))).toEqual([{ from: 20, to: 30 }]);
+    expect(mayDiffer(long(2), long(1))).toEqual([]);
+    expect(mayDiffer(piece(""), long(1))).toEqual([{ from: 0, to: 20 }]);
+    expect(mayDiffer(long(1), piece(""))).toEqual([]);
+  });
+
+  it("does not take a thing for another that only stands elsewhere in the order", () => {
+    const at = (a: string, b: string) => piece(`scene a for 1s:\n  ${a}\n  ${b}\n`);
+    expect(mayDiffer(at("rect 40 40", "ellipse 40 40"), at("ellipse 40 40", "rect 40 40"))).toEqual([{ from: 0, to: 10 }]);
+    // The same things in the same order, and one of them is no longer in the group.
+    const inside = (is: boolean) => piece(`scene a for 1s:\n  group:\n    opacity 50%\n    rect 1 1\n${is ? "  " : ""}  rect 4 4\n`);
+    expect(mayDiffer(inside(true), inside(false))).toEqual([{ from: 0, to: 10 }]);
+  });
+});
+
+/** A piece with something of everything that a frame is made of. */
+const EVERYTHING = `project "t" 200x200 @10
+palette ink #16181d, paper #eceae4, sun #ffb52e, warm mix(sun, ink, 30%)
+bg paper -> ink over 1s at 1s
+zoom 100% -> 120% over 1s at 2s
+grain 4%
+rect 30 30:  #rider
+  fill warm
+  pos 20px 20px -> 180px 180px ease pro over 3s
+  step 5fps
+scene one for 1.5s intent "first":
+  note "words"
+  palette sun #ff5b2e over 5f at 5f
+  look 100px 100px -> 110px 90px over 1s
+  dof 12px focus card -> 12px focus near over 5f at 5f
+  panel 80 60 radius 8:  #card
+    fill sun
+    stroke ink 2px -> ink 6px over 5f
+    tilt 0deg 0deg -> 10deg 30deg over 1s
+    text "Hey you" at 2f:
+      size 20px
+      color paper
+      wiggle pos 2px 2px every 5f
+    rect 40 30:
+      size 50% 50%
+      fill linear(ink, sun, 30deg)
+      mask hole
+    ellipse 20 20:  #hole
+      pos 0px 0px -> 10px 10px over 8f
+  rect 20 20 for 8f:  #near
+    pos 40px 150px 60px
+    shadow alpha(ink, 40%) 4px 0px 2px -> alpha(ink, 80%) 8px 0px 4px over 5f
+  flash sun 3f at 1s
+scene two for 1.5s origin 300 0 0:
+  orbit 0deg 0deg -> 20deg 10deg over 1s
+  exposure 0 -> 0.5 over 5f
+  group:  #all
+    pos 100px 100px
+    rotate 0deg -> 40deg over 1s
+    glow 4px
+    repeat 3 stagger 2f:  #dots
+      ellipse 12 12:
+        fill sun
+        pos ($i * 20px) 0px ($i * 30px)
+        scale 0% -> 100% ease spring.stiff over 6f
+  text "One\\nTwo" until end-3f:
+    size 24px
+    opacity 0% -> 100% over 4f
+    blur 6px -> 0px over 4f
+scene three for 1s:
+  bg sun
+  line 10 10 90 90:
+    stroke ink 4px
+    trim 0% 0% -> 0% 100% over 8f
+    dash 4px 4px
+  star 5 30 12 at 3f:
+    blend multiply
+`;
+
+/**
+ * Small edits of a script, one at a time: a line gone, twice or changed places with the next, and every number another.
+ * Those that no longer compile are left out.
+ */
+function* editsOf(text: string): Generator<[what: string, text: string]> {
+  const lines = text.split("\n");
+  for (let i = 1; i < lines.length - 1; i++) {
+    const line = lines[i]!;
+    const now = (...put: string[]): string => [...lines.slice(0, i), ...put, ...lines.slice(i + 1)].join("\n");
+    yield [`without line ${i + 1}, ${line.trim()}`, now()];
+    yield [`with line ${i + 1} twice, ${line.trim()}`, now(line, line)];
+    yield [`with lines ${i + 1} and ${i + 2} the other way round`, [...lines.slice(0, i), lines[i + 1]!, line, ...lines.slice(i + 2)].join("\n")];
+    for (const match of line.matchAll(/(?<![#\w.])\d+(\.\d+)?/g)) {
+      const other = String(Math.round((Number(match[0]) * 1.5 + 1) * 10) / 10);
+      yield [`with ${other} for ${match[0]} in line ${i + 1}, ${line.trim()}`, now(line.slice(0, match.index) + other + line.slice(match.index + match[0].length))];
+    }
+  }
+}
+
+describe("nothing that differs is missed", () => {
+  const before = compileOk(EVERYTHING);
+
+  it("in any small edit of a piece that has everything in it", () => {
+    let compiled = 0;
+    let spared = 0;
+    for (const [what, text] of editsOf(EVERYTHING)) {
+      const { timeline: after } = compile(inputOf(text));
+      if (after === null) continue;
+      compiled++;
+      for (const [a, b] of [[before, after], [after, before]] as const) {
+        const runs = mayDiffer(a, b);
+        expect(missed(a, b, runs), what).toEqual([]);
+        for (const [i, { from, to }] of runs.entries()) {
+          expect(from, what).toBeGreaterThan(i === 0 ? -1 : runs[i - 1]!.to);
+          expect(to, what).toBeGreaterThan(from);
+          expect(to, what).toBeLessThanOrEqual(b.duration);
+        }
+        if (runs.reduce((sum, { from, to }) => sum + to - from, 0) < b.duration / 2) spared++;
+      }
+    }
+    expect(compiled).toBeGreaterThan(150);
+    // Most edits are of one thing, which is there for a while, and leave the rest of the piece alone.
+    expect(spared / (2 * compiled)).toBeGreaterThan(0.5);
+  }, 60_000);
+});

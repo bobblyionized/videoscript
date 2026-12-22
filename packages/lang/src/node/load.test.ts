@@ -399,7 +399,7 @@ describe("loader and project together", () => {
     const path = join(dir, "media", "pic.png");
     const disk: Record<string, SourceMeta> = { [path]: image("1111111111111111", path) };
     const { io } = fakeIO({ [entry]: text }, disk);
-    const project = new Project({ codec: "avc", bitrate: 12e6, engine: "test" }, sha256);
+    const project = new Project({ codec: "avc", bitrate: 12e6, engine: "test", scale: 1 }, sha256);
 
     const a = project.update(await loadProject(entry, io));
     expect(a.diagnostics).toEqual([]);
