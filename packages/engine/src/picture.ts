@@ -152,6 +152,8 @@ interface Found {
   calm: number;
   /** null for one that is in focus everywhere. */
   soft: Soft | null;
+  /** What it is cut by, in the pixels of the layer from the corner of the texture's box; null for a layer that is seen whole. */
+  edges: DrawLayer["edges"];
   /** `by` is null for a mask that covers nothing. */
   mask: { by: Found | null; invert: boolean } | null;
 }
@@ -173,6 +175,7 @@ interface Drawn {
   levels: boolean;
   calm: number;
   soft: Soft | null;
+  edges: DrawLayer["edges"];
   /** Target pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
   inverses: Float32Array;
 }
@@ -294,11 +297,17 @@ export class Painter {
     const treatment: Treatment = { effects: layer.effects, blur: view.calm > 0 ? 0 : layer.blur };
 
     let texture: LayerTexture | null;
+    let { edges } = layer;
+    /** What is drawn in the layer's place begins at another point of it. */
+    const from = ({ x, y }: { x: number; y: number }): void => {
+      homographies = homographies.map((h) => shiftHomography(h, x, y));
+      edges &&= edges.map((edge) => ({ ...edge, d: edge.d - edge.x * x - edge.y * y }));
+    };
     if (layer.picture !== null) {
       const sheet = this.sheetOf(layer, layer.picture, homographies, view, treatment);
       if (!sheet) return null;
       texture = sheet.texture;
-      homographies = homographies.map((h) => shiftHomography(h, sheet.corner.x, sheet.corner.y));
+      from(sheet.corner);
     } else {
       texture = this.textures(layer, view);
       if (!texture) return null;
@@ -308,20 +317,20 @@ export class Painter {
       const treated = this.treat(texture, treatment, layer.defocus, homographies, view);
       if (!treated) return null;
       texture = treated.texture;
-      homographies = homographies.map((h) => shiftHomography(h, treated.corner.x, treated.corner.y));
+      from(treated.corner);
     }
     const soft = softOn(layer.defocus, homographies, boxOf(texture), view);
     const mask = layer.mask === null ? null : { by: this.find(layer.mask.layer, view), invert: layer.mask.invert };
-    return { texture, homographies, opacity, blend: layer.blend, calm: texture.picture === true ? view.calm : 0, soft, mask };
+    return { texture, homographies, opacity, blend: layer.blend, calm: texture.picture === true ? view.calm : 0, soft, edges, mask };
   }
 
   /** Where something is drawn on a target of this size; `null` when nothing of it shows. */
   private put(found: Found, size: Size): Placed | null {
-    const { texture, homographies, opacity, blend, calm, soft, mask } = found;
+    const { texture, homographies, opacity, blend, calm, soft, edges, mask } = found;
     if (mask !== null && soft !== null) return this.putSoft(found, soft, size);
     const cover = this.cover(homographies, texture, size, soft);
     if (!cover) return null;
-    const plain: Drawn = { texture, opacity, blend, calm, soft, ...cover };
+    const plain: Drawn = { texture, opacity, blend, calm, soft, edges, ...cover };
     if (mask === null) return plain;
     const by = mask.by === null ? null : this.put(mask.by, size);
     if (by === null) return mask.invert ? plain : null;
@@ -533,7 +542,7 @@ export class Painter {
     const all = this.boxesOf(picture.clip);
     const [x0, y0, x1, y1] = [all.x0 * view.scale - 0.5, all.y0 * view.scale - 0.5, all.x1 * view.scale + 0.5, all.y1 * view.scale + 0.5];
     const homography = aimHomography([(x1 - x0) / ground.width, 0, x0, 0, (y1 - y0) / ground.height, y0, 0, 0, 1], view.x, view.y);
-    return this.put({ texture, homographies: [homography], opacity: 1, blend: "normal", calm: 0, soft: null, mask: null }, view);
+    return this.put({ texture, homographies: [homography], opacity: 1, blend: "normal", calm: 0, soft: null, edges: null, mask: null }, view);
   }
 
   /** The least box around a box that may move while the shutter is open. */
@@ -663,7 +672,7 @@ export class Painter {
     const inverses = new Float32Array(9);
     writeNormalized(inverses, 0, [1, 0, -apart.x0, 0, 1, -apart.y0, 0, 0, 1]);
     const texture: LayerTexture = { tex: target.texture, ...size, scale: 1, pad: 0, drawn: { width: target.width, height: target.height } };
-    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, strips: 1, levels: soft !== null, calm: 0, soft, inverses } };
+    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, strips: 1, levels: soft !== null, calm: 0, soft, edges: null, inverses } };
   }
 
   private into(framebuffer: WebGLFramebuffer, { width, height }: Size): void {
@@ -671,7 +680,7 @@ export class Painter {
     this.gl.viewport(0, 0, width, height);
   }
 
-  private drawOne({ texture, opacity, rect, taps, reads, strips, levels, calm, soft, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
+  private drawOne({ texture, opacity, rect, taps, reads, strips, levels, calm, soft, edges, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
     const { gl } = this;
     if ((levels || calm > 0) && !texture.levels) {
       makeLevels(gl, texture.tex);
@@ -691,6 +700,8 @@ export class Painter {
     gl.uniform1i(uniform(program, "uTaps"), taps);
     gl.uniform1i(uniform(program, "uReads"), reads);
     gl.uniform1f(uniform(program, "uStrips"), strips);
+    gl.uniform1i(uniform(program, "uEdges"), edges?.length ?? 0);
+    if (edges !== null) gl.uniform3fv(uniform(program, "uEdge"), edges.flatMap(({ x, y, d }) => [x, y, d]));
     if (calm > 0) gl.uniform1f(uniform(program, "uCalm"), calm);
     else if (soft !== null) {
       gl.uniform3f(uniform(program, "uNear"), ...soft.near);

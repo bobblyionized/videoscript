@@ -251,15 +251,21 @@ function onOneLevel(items: OrderItem[], indices: number[], view: Mat4): number[]
   const things = new Map<string, number[]>();
   for (const i of indices) {
     const { of } = items[i]!;
-    if (of !== null) things.set(of, [...(things.get(of) ?? []), i]);
+    if (of === null) continue;
+    const pieces = things.get(of);
+    if (pieces === undefined) things.set(of, [i]);
+    else pieces.push(i);
   }
+  /** Asked once for each thing, and not for each of its pieces: a text may have hundreds. */
+  const flat = new Set([...things].filter(([, pieces]) => {
+    const first = flats.get(pieces[0]!)!;
+    return first.normal !== null && pieces.length > 1 && pieces.every((k) => classify(first, flats.get(k)!) === ON_PLANE);
+  }).map(([of]) => of));
   const units: number[][] = [];
   for (const i of indices) {
     const { of } = items[i]!;
-    const pieces = of === null ? undefined : things.get(of)!;
-    const first = pieces && flats.get(pieces[0]!)!;
-    if (!pieces || !first?.normal || pieces.length === 1 || !pieces.every((k) => classify(first, flats.get(k)!) === ON_PLANE)) units.push([i]);
-    else if (i === pieces[0]) units.push(pieces);
+    if (of === null || !flat.has(of)) units.push([i]);
+    else if (i === things.get(of)![0]) units.push(things.get(of)!);
   }
   return byPlanes(units.map((unit) => (unit.length === 1 ? flats.get(unit[0]!)! : asOne(unit.map((i) => flats.get(i)!))))).flatMap((u) => units[u]!);
 }

@@ -199,14 +199,24 @@ export class Places extends Elements {
     for (const one of this.besides) if (left.has(one)) settle(one);
   }
 
-  /** Has a home stand where something stands, for as long as it is there, and move as it does. */
+  /** The homes that have their place, each with what it stands by. */
+  private readonly homes: { home: Layer; what: Layer }[] = [];
+
+  /** Has a home stand where something stands, for as long as it is there. How it moves comes later (see `handOn`). */
   private settleHome({ layer, home }: Beside, what: Layer): void {
     const { parent, scene, start, end, slot, step, fixed, z } = what;
     Object.assign(home, { parent, scene, start, end, step, fixed, slot: slot && { ...slot } });
     Object.assign(layer, { scene, z });
-    const tracks: Tracks = {};
-    for (const name of HANDED_ON) if (what.tracks[name] !== undefined) tracks[name] = copyTrack(what.tracks[name]!);
-    home.tracks = tracks;
+    this.homes.push({ home, what });
+  }
+
+  /** Has every home move as what it stands by does, also while that comes and goes: so this is done when it is known how it does. */
+  protected handOn(): void {
+    for (const { home, what } of this.homes) {
+      const tracks: Tracks = {};
+      for (const name of HANDED_ON) if (what.tracks[name] !== undefined) tracks[name] = copyTrack(what.tracks[name]!);
+      home.tracks = tracks;
+    }
   }
 
   /** What suits the letters, or without any the frame: `share` of the size of the font. */

@@ -43,7 +43,7 @@ export class Layouts extends Parts {
     const stmt: ElementStmt = { kind: "element", element: kind, args: [], body: [], span: first.span };
     for (const what of ELEMENTS.get(kind)!.args) stmt.args.push(this.firstNumber(what, wordsOf(kind)));
     const options: LayoutOptions = {};
-    while (this.option(kind, options) || this.staggered(stmt) || this.when(stmt));
+    while (this.option(kind, options) || this.staggered(stmt, "child") || this.when(stmt));
     if (Object.keys(options).length > 0) stmt.layout = options;
     // How much later each child starts is worked out before the compiler sees it.
     if (stmt.stagger !== undefined) this.live = true;

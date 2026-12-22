@@ -9,11 +9,13 @@
  * show what travels and turns, and words say what the camera does.
  */
 import { cameraWords } from "./board/camera.js";
+import { changesBetween } from "./board/changes.js";
 import { looksTheSame, poseFrames, recipeAt } from "./board/frames.js";
 import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
 import { areaOf, outlineOf, stageOf, wholeFrames, type Stage } from "./board/stage.js";
 import { isMove } from "./timeline/color.js";
 import type { ColorTracks, Layer, SceneInfo, Timeline, Track, Tracks } from "./timeline/ir.js";
+import { isOver } from "./timeline/placement.js";
 
 export interface Panel extends Moves {
   /** Name of the scene. */
@@ -28,6 +30,8 @@ export interface Panel extends Moves {
   caption: { title: string; time: string; intent: string | null; notes: string[]; texts: string[] };
   /** What the camera does until the next panel: `pushes in`, `pans left`. Two at most, and none when it stands still. */
   camera: string[];
+  /** What comes and goes until then, by the lines that say so: `Loop: in scatter by letter`. */
+  changes: string[];
 }
 
 /** A text is looked for on no more frames of a scene than this. */
@@ -61,10 +65,11 @@ function textsDuring(stage: Stage): string[] {
   const seen = stage.tl.layers.filter((layer) => {
     // The words of a piece are in those of the text it is a piece of.
     if (layer.of !== null || layer.words === null || layer.words.trim() === "") return false;
-    const pieces = layer.kind === "group" ? stage.tl.layers.filter((l) => l.of === layer.id) : [layer];
+    const pieces = layer.kind === "group" ? stage.tl.layers.filter((l) => l.of === layer.id && !isOver(l)) : [layer];
     const { first, last } = stage.life.get(layer.id)!;
     const keys = [first, last, ...cameraKeys];
     for (let cur: Layer | undefined = layer, i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) keys.push(...keyFrames(Object.values(cur.tracks)));
+    if (layer.kind === "group") for (const piece of pieces) keys.push(piece.start, ...keyFrames(Object.values(piece.tracks)));
     const stops = [...new Set(keys.map(Math.round))].filter((f) => f >= first && f <= last).sort((a, b) => a - b);
     const frames = stops.flatMap((f, i) => (i === 0 ? [f] : [Math.round((stops[i - 1]! + f) / 2), f]));
     const every = Math.max(1, frames.length / LOOKS);
@@ -128,10 +133,13 @@ export function boardPanels(tl: Timeline): Panel[] {
     const shots = shotsOf(stage);
     shots.forEach(({ label, frame }, i) => {
       const next = shots[i + 1]?.frame ?? span.last;
+      // What has begun before the first panel is said under that one, and nothing is said twice.
+      const changes = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
+      const { arrows, turns, also } = movesBetween(stage, frame, next);
       panels.push({
         scene: scene.name, index: panels.length, frame, time: seconds(tl, frame), label, caption: captionOf(tl, scene, texts),
         camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
-        ...movesBetween(stage, frame, next),
+        changes, arrows, turns, also: { ...also, names: also.names.filter((name) => !changes.some((change) => change.startsWith(`${name}: `))) },
       });
     });
   }
@@ -140,13 +148,15 @@ export function boardPanels(tl: Timeline): Panel[] {
 
 /**
  * Whether anything in the piece moves: some track goes from one value to
- * another over time, or wiggles or sways. A step is a cut and not a move, and so is a scene with a
- * `zoom` or a `saturation` of its own: a storyboard laid out that way is still a
- * piece without motion.
+ * another over time, or wiggles or sways, or a text is typed or shows other
+ * letters from frame to frame. A step is a cut and not a move, and so is a scene
+ * with a `zoom` or a `saturation` of its own: a storyboard laid out that way is
+ * still a piece without motion.
  */
 export function hasMotion(tl: Timeline): boolean {
   const moves = (tracks: Tracks): boolean =>
     Object.values(tracks).some((track) => track !== undefined && ((track.moves ?? []).some((m) => m.amount !== 0) || track.keys.some((k, i) => isMove(track.keys[i - 1], k))));
   const fades = (colors: ColorTracks): boolean => Object.values(colors).some(({ keys }) => keys.some((k, i) => isMove(keys[i - 1], k)));
-  return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish) || fades(s.colors)) || tl.layers.some((l) => moves(l.tracks) || fades(l.colors));
+  return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish) || fades(s.colors))
+    || tl.layers.some((l) => moves(l.tracks) || fades(l.colors) || (l.film?.length ?? 0) > 1) || Object.values(tl.statements).some((s) => s.moves !== undefined);
 }

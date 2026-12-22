@@ -13,7 +13,7 @@ function move(way: "in" | "out", name: MoveName, over: Partial<MoveInput> = {}):
   const [from, to] = way === "in" ? [0, 5] : [5, 10];
   return MOVES[name].write({
     way, from, to, life: LIFE, fps: 10, ease: easeOf(name, way), index: 0, count: 1, box: { x: -20, y: -10, w: 40, h: 20 }, scale: { x: 1, y: 1 },
-    type: null, far: 30, filled: true, random: new Random(1, "a"), angle: 0, ...over,
+    type: null, far: 30, filled: true, random: new Random(1, "a"), angle: 0, passing: false, ...over,
   });
 }
 const REST: Record<string, number> = { dScale: 1, dOpacity: 1, opacity: 1, trimEnd: 1, wipeIn: 1 };
@@ -137,8 +137,9 @@ describe("a block", () => {
   it("uncovers a word down to the width of a cursor, which stands for a moment and is gone", () => {
     const out = move("in", "uncover", word);
     expect(out.over).toMatchObject([{ start: 0, end: 7 }]);
-    expect(span(out, 0)).toEqual([-6, 126]);
-    expect(span(out, 5)).toEqual([expect.closeTo(118, 9), 126]);
+    // It is 8 wide, and as far behind the word as the block that covers it reaches: not on its last letter.
+    expect(span(out, 0)).toEqual([-6, 134]);
+    expect(span(out, 5)).toEqual([expect.closeTo(126, 9), 134]);
     expect(span(out, 6.9)).toEqual(span(out, 5));
     // The word is under it from the start.
     expect(read(out.tracks, 0, "dOpacity")).toBe(1);
@@ -147,13 +148,22 @@ describe("a block", () => {
   it("comes back as a cursor and covers the word again when it leaves", () => {
     const out = move("out", "uncover", word);
     expect(out.over).toMatchObject([{ start: 3, end: 10 }]);
-    expect([3, 5, 10].map((f) => Math.round(span(out, f)[0]))).toEqual([118, 118, -6]);
+    expect([3, 5, 10].map((f) => Math.round(span(out, f)[0]))).toEqual([126, 126, -6]);
   });
 
-  it("reaches as far as the ink, and past the ends of nothing that is no text", () => {
+  it("leaves no cursor behind a word that others come after", () => {
+    const [there, back] = [move("in", "uncover", { ...word, passing: true }), move("out", "uncover", { ...word, passing: true })];
+    expect([there.over, back.over]).toMatchObject([[{ start: 0, end: 5 }], [{ start: 5, end: 10 }]]);
+    expect([span(there, 0), span(there, 5)]).toEqual([[-6, 126], [126, 126]]);
+    expect([span(back, 5), span(back, 10)]).toEqual([[126, 126], [-6, 126]]);
+  });
+
+  it("reaches as far as the ink, and a pixel and a half past what is no text, whatever its scale", () => {
     const deep = { ...word, type: { ...word.type, ink: { x: -20, y: -4, w: 150, h: 130 } } };
     expect(move("in", "cover", deep).over[0]!.box).toEqual({ x: -20, y: -4, w: 150, h: 130 });
-    expect(move("in", "cover").over[0]!.box).toEqual({ x: -20, y: -10, w: 40, h: 20 });
+    expect(move("in", "cover").over[0]).toMatchObject({ box: { x: -21.5, y: -11.5, w: 43, h: 23 }, past: 1.5 });
+    expect(move("in", "cover", { scale: { x: 0.5, y: -2 } }).over[0]).toMatchObject({ box: { x: -23, y: -13, w: 46, h: 26 }, past: 3 });
+    expect(move("in", "uncover").over[0]!.box).toEqual({ x: -21.5, y: -11.5, w: 43, h: 23 });
   });
 
   it("stays in the life of what it covers", () => {
@@ -176,6 +186,9 @@ describe("an outline", () => {
     const { tracks, over } = move("in", "draw", { to: 10 });
     expect(over).toMatchObject([{ kind: "outline", start: 0 }]);
     expect([0, 10].map((f) => read(over[0]!.tracks, f, "trimEnd"))).toEqual([0, 1]);
+    // From end to end when half of the fill is there: it does not come over a line with gaps in it.
+    expect(read(over[0]!.tracks, 7, "trimEnd")).toBeLessThan(1);
+    expect(read(over[0]!.tracks, 8, "trimEnd")).toBe(1);
     expect([5.9, 6.1, 10].map((f) => read(tracks, f, "dOpacity"))).toEqual([0, expect.closeTo(0, 1), 1]);
     expect(read(tracks, 6.1, "dOpacity")).toBeGreaterThan(0);
   });
@@ -189,6 +202,7 @@ describe("an outline", () => {
   it("is eaten from its start, once the fill has gone", () => {
     const { tracks, over } = move("out", "draw", { from: 0 });
     expect([0, 10].map((f) => [read(over[0]!.tracks, f, "trimStart"), read(over[0]!.tracks, f, "trimEnd")])).toEqual([[0, 1], [1, 1]]);
+    expect([2, 3].map((f) => read(over[0]!.tracks, f, "trimStart") > 0)).toEqual([false, true]);
     expect([0, 4, 7].map((f) => read(tracks, f, "dOpacity"))).toEqual([1, 0, 0]);
   });
 

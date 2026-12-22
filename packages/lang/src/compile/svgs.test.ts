@@ -169,4 +169,10 @@ describe("the lines of an svg", () => {
     expect(told).toContain("  #l  svg logo 200x100 in 2 parts  t.vs:4\n    trim 0% 50%, fill #ff0000, stroke #0000ff 4px\n");
     expect(told).not.toContain("l.1");
   });
+  it("is told of as long as nothing of it is seen, and with how far it is uncovered", () => {
+    const tl = logo("svg logo:  #l", "  in wipe 4f ease linear");
+    expect(explainAt(tl, 0)).toMatch(/groups:\n  #l  svg logo 100x50 in 2 parts, of which nothing is seen  t\.vs:4\n(    .*\n)*    in wipe, from frame 0 to 4, on now: an edge that goes to the right uncovers it\n/);
+    expect(explainAt(tl, 3)).toContain("  #l  svg logo 100x50 in 2 parts  t.vs:4\n    uncovered as far as 75% (moving until frame 4), fill #ff0000, stroke #0000ff 2px\n");
+    expect(explainAt(tl, 0) + explainAt(tl, 3)).not.toMatch(/NaN|undefined/);
+  });
 });

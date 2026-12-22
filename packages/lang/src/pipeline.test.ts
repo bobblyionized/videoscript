@@ -407,6 +407,18 @@ describe("edits that change no picture", () => {
     }
   });
 
+  test("what is expected of a piece is judged anew on every edit, and changes nothing that is drawn", () => {
+    const a = project.update(input(SRC));
+    const b = project.update(input(SRC + "expect palette <= 2\nexpect still <= 1s\n"));
+    expect(b.diagnostics.map((d) => [d.code, d.line])).toEqual([["W502", 11], ["W506", 12]]);
+    expect([b.timeline, b.revision, b.segments, b.dirty]).toEqual([a.timeline, a.revision, a.segments, []]);
+    expect(b.timeline).toBe(a.timeline);
+    // The expectations are the same. Two scenes that look alike are one colour less, and one long time in which nothing moves.
+    const c = project.update(input(edit(SRC, "#00ff00", "#ff0000") + "expect palette <= 2\nexpect still <= 1s\n"));
+    expect(c.diagnostics.map((d) => [d.code, d.message.slice(0, 45)])).toEqual([["W506", "nothing moves for 4.00 s, from 0.00s to 4.00s"]]);
+    expect(c.dirty).toHaveLength(1);
+  });
+
   test("the diagnostics follow the text even when the timeline stays the same one", () => {
     const a = project.update(input(SRC + "let spare = 3\n"));
     expect(a.diagnostics.map((d) => [d.code, d.line])).toEqual([["W401", 11]]);

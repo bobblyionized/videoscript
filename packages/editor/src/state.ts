@@ -218,7 +218,7 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
     if (list) list.push(layer);
     else inside.set(parent, [layer]);
   }
-  // What a text is painted with, and how that changes, is on its pieces.
+  // What a text is painted with, and how that changes, is on its pieces; and what lies over something for a while belongs to that.
   const pieces = new Map<string | null, Layer[]>();
   for (const layer of tl.layers) if (layer.of !== null) pieces.set(layer.of, [...(pieces.get(layer.of) ?? []), layer]);
   const rows: Row[] = [];
@@ -231,7 +231,10 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
     const end = Math.max(start, Math.min(to, layer.end, home?.end ?? to));
     // A drawing is one shape to its author, in however many layers it is drawn.
     const inParts = pieces.get(layer.id)?.some((piece) => piece.parent === layer.id) === true;
-    rows.push({ id: layer.id, kind: layer.words !== null ? "text" : inParts ? "shape" : layer.kind, depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
+    rows.push({
+      id: layer.id, kind: layer.words !== null ? "text" : inParts ? "shape" : layer.kind, depth, start, end,
+      moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], tl.statements[layer.id]?.moves ?? [], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file),
+    });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
@@ -253,9 +256,9 @@ function wordsOf(tl: Timeline, layer: Layer): string {
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }
 
-/** The stretches between two keys that differ, over all the tracks of a row's layers, joined where they overlap. A step is not one. */
-function movesOf(layers: readonly Layer[], start: number, end: number): [number, number][] {
-  const spans: [number, number][] = [];
+/** The stretches between two keys that differ, over all the tracks of a row's layers, and those in which it comes, goes or is typed, joined where they overlap. A step is not one. */
+function movesOf(layers: readonly Layer[], ways: readonly { start: number; end: number }[], start: number, end: number): [number, number][] {
+  const spans = ways.map((way): [number, number] => [Math.max(start, way.start), Math.min(end, way.end)]).filter(([from, to]) => from < to);
   for (const { keys } of layers.flatMap(({ tracks, colors }) => [...Object.values(tracks), ...Object.values(colors)])) {
     for (const [i, key] of keys.entries()) {
       if (!isMove(keys[i - 1], key)) continue;

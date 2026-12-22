@@ -1,12 +1,16 @@
 /**
  * What is written once and drawn many times: `def` and `use`, the loops
- * `repeat` and `each` with their `stagger`, and `include`.
+ * `repeat` and `each` with their `stagger`, `each letter` for what is in a
+ * text, and `include`.
  *
  * Built on elements.ts, as one of the classes that make up the parser (parser.ts
  * lists them). Only the form is read here. What a name stands for, how many
  * values a part takes and what comes of a loop is for expand/expand.ts.
  */
-import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, Stagger, UseStmt, Value } from "../ast.js";
+import { UNIT_KINDS } from "../../compile/pieces.js";
+import { suggest } from "../../compile/names.js";
+import { correction } from "../../diagnostics.js";
+import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, Stagger, UnitKind, UnitsStmt, UseStmt, Value } from "../ast.js";
 import { STAGGER_FROM } from "../../expand/stagger.js";
 import type { Token } from "../lexer.js";
 import { isPunct, isWord } from "./cursor.js";
@@ -94,18 +98,18 @@ export class Parts extends Elements {
   }
 
   /** Takes `stagger D` or `spread D`, with `from WORD`. False when there is neither here. */
-  protected staggered(stmt: { stagger?: Stagger }): boolean {
+  protected staggered(stmt: { stagger?: Stagger }, one = "copy"): boolean {
     const t = this.tok;
     if (!isWord(t, "stagger") && !isWord(t, "spread")) return false;
     if (stmt.stagger !== undefined) {
       this.once(t, stmt.stagger.total === isWord(t, "spread") ? stmt.stagger : undefined);
-      this.fail(t.span, '"stagger" is from one copy to the next, and "spread" from the first to the last: write one of the two');
+      this.fail(t.span, `"stagger" is from one ${one} to the next, and "spread" from the first to the last: write one of the two`);
     }
     this.pos++;
-    stmt.stagger = { total: isWord(t, "spread"), by: this.scalar(isWord(t, "spread") ? "how much later the last copy starts than the first" : "how much later each copy starts than the one before"), span: t.span };
+    stmt.stagger = { total: isWord(t, "spread"), by: this.scalar(isWord(t, "spread") ? `how much later the last ${one} starts than the first` : `how much later each ${one} starts than the one before`), span: t.span };
     if (isWord(this.tok, "from")) {
       this.pos++;
-      stmt.stagger.from = this.nameValue(`which copy goes first after "from": ${STAGGER_FROM.join(", ")}`);
+      stmt.stagger.from = this.nameValue(`which ${one} goes first after "from": ${STAGGER_FROM.join(", ")}`);
     }
     return true;
   }
@@ -132,6 +136,46 @@ export class Parts extends Elements {
     }
     while (this.staggered(stmt) || this.when(stmt));
     this.needColon('":" and, under it, what to draw for each item');
+    return this.finish(stmt, first);
+  }
+
+  /**
+   * Whether an `each` is one for the letters, words or lines of a text, and not a loop, which goes on with a list. In a
+   * text there are no loops, so there every one is. Elsewhere it is only one when it goes on as such a line does.
+   */
+  protected takesApart(inText: boolean): boolean {
+    const [name, next] = [this.peek(1), this.peek(2)];
+    if (isWord(next, "in") || isPunct(next, ",")) return false;
+    return inText || (UNIT_KINDS.some((by) => isWord(name, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2)));
+  }
+
+  /** What a text is taken apart by. */
+  protected unitKind(what: string): UnitKind {
+    const t = this.tok;
+    const by = UNIT_KINDS.find((kind) => isWord(t, kind));
+    if (by === undefined) {
+      if (t.kind !== "ident") return this.expected(what);
+      return this.fail(t.span, `a text is taken apart by "letter", "word" or "line", not by "${t.name}"`, "E110", correction(t.span, suggest(t.name, UNIT_KINDS)));
+    }
+    this.pos++;
+    return by;
+  }
+
+  protected units(first: Token): UnitsStmt {
+    this.pos++;
+    this.live = true;
+    const by = this.unitKind('"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
+    const stmt: UnitsStmt = { kind: "units", by, body: [], span: first.span };
+    for (;;) {
+      const word = this.tok;
+      if (isWord(word, "for") || isWord(word, "until")) this.fail(word.span, `each ${by} is there as long as the text: "${word.text}" goes with the text itself`);
+      if (isWord(word, "at")) {
+        this.once(word, stmt.at);
+        this.pos++;
+        stmt.at = this.time('a time after "at"');
+      } else if (!this.staggered(stmt, by)) break;
+    }
+    this.needColon(`":" and, under it, what each ${by} does`);
     return this.finish(stmt, first);
   }
 

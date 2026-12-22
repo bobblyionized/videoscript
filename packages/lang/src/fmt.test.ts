@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
 import { EFFECTS, isEffect } from "./compile/effects.js";
+import { MOVES, MOVE_NAMES } from "./compile/moves.js";
 import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
 import * as lang from "./index.js";
-import { isHeader, isLayout, type ElementKind, type File, type Stmt } from "./syntax/ast.js";
+import { holdsOthers, isHeader, isLayout, type ElementKind, type File, type Stmt } from "./syntax/ast.js";
 import { parse } from "./syntax/parser.js";
 import { inputOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
@@ -487,6 +488,18 @@ describe("animations", () => {
   ])("time: %s", (src, expected) => {
     expect(under("rect 10 10", src)).toEqual([expected]);
     expect(under("rect 10 10", expected)).toEqual([expected]);
+  });
+
+  test.each([
+    ["expect   text  readable   #r", "expect text readable  #r"],
+    ["expect palette<=5", "expect palette <= 5"],
+    ["expect fonts <=  (1+1)", "expect fonts <= (1 + 1)"],
+    ["expect contrast>= 4.50", "expect contrast >= 4.5"],
+    ["expect margin >= .04", "expect margin >= 4%"],
+    ["expect still <= .5b", "expect still <= 0.5b"],
+  ])("what is expected: %s", (src, expected) => {
+    expect(format(`${src}\n`, "t.vs")).toBe(`${expected}\n`);
+    expect(format(`scene a for 1s:\n    ${src}\n`, "t.vs")).toBe(`scene a for 1s:\n  ${expected}\n`);
   });
 
   test.each([
@@ -1085,6 +1098,33 @@ function generate(seed: number): string {
     if (chance(0.3)) text = words(text, "at", pick(again.length > 1 ? ["2f", "0.1s"] : ["2f", "0.1s", "end-18f", "end - 19f"]));
     return text;
   };
+  /** How something comes and goes; a text, by its letters, words or lines. The lines of a block have their own lines after them, two further in. */
+  const comings = (kind: ElementKind, specs: readonly PropertySpec[]): string[] => {
+    const has = (name: string): boolean => specs.some((spec) => spec.name === name);
+    const isText = kind === "text";
+    const unit = pick(has("count") ? ["word", "line"] : ["letter", "word", "line"]);
+    const typed = isText && unit === "letter" && chance(0.3);
+    const later = (): string => words(pick(["stagger", "spread"]), pick(["1f", "20ms", "(1f+1f)"]), ...(chance(0.5) ? ["from", pick(["start", "end", "center", "edges", "random"])] : []));
+    const move = (way: "in" | "out", by: boolean): string => {
+      const hasNoOutline = holdsOthers(kind) || kind === "pixels" || kind === "image";
+      const names = MOVE_NAMES.filter((name) => !(name === "draw" && (hasNoOutline || has("trim"))) && !(name === "scatter" && has("count")));
+      const name = pick(names);
+      const { takes } = MOVES[name];
+      const args = takes === "color" ? [colour()] : takes === "angle" && chance(0.5) ? [pick(["45", "90deg", "( 30deg*2)"])] : [];
+      const clauses = [
+        ...(by && chance(0.6) ? [`by${gap()}${unit}`, ...(chance(0.6) ? [later()] : [])] : []),
+        ...(chance(0.3) ? [words("ease", pick(["linear", "pop", "spring( .4 )"]))] : []), ...(chance(0.3) ? [words("at", way === "in" ? pick(["2f", ".1s"]) : pick(["end-9f", "end - .3s"]))] : []),
+      ];
+      return words(way, name, ...args, ...(chance(0.7) ? [pick(["4f", "0.1s", "(2f*2)"])] : []), ...shuffle(clauses));
+    };
+    const lines = (["in", "out"] as const).filter(() => chance(0.5)).map((way) => move(way, isText));
+    if (typed) lines.push(pick(["type", "type 1f cursor  block", "type over .5s at 2f", "type 1f at 1f cursor none", "decode", "decode 6f stagger 1f from end at 2f"]));
+    if (!isText || !chance(0.4)) return shuffle(lines);
+    const block = [words("each", unit, ...(!typed && chance(0.5) ? [later()] : [])) + pick([":", " :"])];
+    if (chance(0.7)) block.push(`  ${words("rotate", pick(["($i*3deg)", "4", "20 -> 0 over 3f"]))}`);
+    block.push(`  ${chance(0.5) ? move("in", false) : words("opacity", "0%", "->", "100%", "over", "3f")}`);
+    return [...shuffle(lines), ...block];
+  };
   /** A motion on top of a property. */
   const added = (place: PropertyPlace, sized = true): string => {
     const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && !isEffect(p.name) && p.name !== "pin" && (sized || p.name !== "size") && findProperty(p.name, place) === p));
@@ -1134,8 +1174,12 @@ function generate(seed: number): string {
     const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "row", "stack", "grid", "ring", "rect", "ellipse", "poly", "star", "line", "burst", "path", "pixels", "text", "image", "svg"] : ["rect", "ellipse", "text"]);
     /** Whether its size is that of something else, or of what is in it. */
     const by = chance(0.2) ? { panel: "hug", rect: "around", ellipse: "around", line: "under" }[kind as string] : undefined;
-    const holds = kind === "group" || kind === "panel" || isLayout(kind);
+    const holds = holdsOthers(kind);
     const size = (): string => `${int(1, 400)}${chance(0.2) ? "px" : ""}`;
+    // A point that it is pinned by is its anchor, and what has its size from something else is given none.
+    const specs = propertiesOf(kind).filter((spec, _, all) => (spec.name !== "anchor" || !all.some((other) => other.name === "pin")) && (by === undefined || (spec.name !== "size" && (by === "hug" || spec.name !== "pin"))));
+    // The letters of a text are trimmed where they have an outline.
+    if (kind === "text" && specs.some((spec) => spec.name === "trim") && !specs.some((spec) => spec.name === "stroke")) specs.push(findProperty("stroke", kind) as PropertySpec);
     const args: Record<ElementKind, () => string[]> = {
       group: () => [],
       row: () => [],
@@ -1151,7 +1195,7 @@ function generate(seed: number): string {
       burst: () => [String(int(1, 9)), size(), size()],
       pixels: () => [size()],
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
-      text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
+      text: () => [specs.some((spec) => spec.name === "count") ? pick(['"{}%"', '"{,} of {}"']) : pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
       svg: () => pick([["logo"], ["logo", size()]]),
     };
@@ -1168,12 +1212,11 @@ function generate(seed: number): string {
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
     // What comes later than its layout and ends with it is there for less time.
     if (depth === 0 && chance(0.3)) clauses.push(pick([...(staggered ? [] : ["for 20f"]), "for  1s", "for 40f", "until 45f", "until  end-5f"]));
-    // A point that it is pinned by is its anchor, and what has its size from something else is given none.
-    const specs = propertiesOf(kind).filter((spec, _, all) => (spec.name !== "anchor" || !all.some((other) => other.name === "pin")) && (by === undefined || (spec.name !== "size" && (by === "hug" || spec.name !== "pin"))));
     const children = holds ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
     const rows = kind === "pixels" ? [pick(["key a red ,b mix( c1,c2,50% )", "key   a none,b #abc"]), ...shuffle(['row "#. a"', 'row   "b"', 'row ("#"+"..#")']).slice(0, int(1, 3))] : [];
-    const hasBody = specs.length + children + em.length + rows.length > 0;
+    const comes = chance(0.4) ? comings(kind, specs) : [];
+    const hasBody = specs.length + children + em.length + rows.length + comes.length > 0;
     const beside = by === undefined || by === "hug" ? undefined : `beside${++names}`;
     const header = by === undefined ? args[kind]() : [by, ...(beside === undefined ? [] : [beside]), ...Array.from({ length: int(by === "hug" ? 1 : 0, by === "under" ? 1 : 2) }, size)];
     emit(indent, words(kind, ...header, ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
@@ -1182,6 +1225,7 @@ function generate(seed: number): string {
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
     for (const row of rows) emit(inner, row + tail());
+    for (const line of comes) emit(inner + (line.startsWith("  ") ? 2 : 0), line.trimStart() + tail());
     if (em.length > 0) {
       emit(inner, pick(["em:", "em :"]) + tail());
       for (const spec of em) emit(inner + 2, property(spec) + tail());
@@ -1212,6 +1256,8 @@ function generate(seed: number): string {
   emit(0, `def quiet${pick([" ( o=50% )", "(o = 0.5)"])}:${tail()}`);
   emit(first, words("opacity", "o") + tail());
   if (chance(0.5)) emit(0, words("lens", pick(["35", "50", "85"])) + tail());
+  const expected = (): string => words("expect", ...pick([["text", "readable"], ["palette", "<=", "5"], ["fonts<=2"], ["contrast", ">=", pick(["4.5", "(3*1.5)"])], ["margin", ">=", pick([".04", "4%", "(2%*2)"])], ["still<=", pick(["1s", "0.5b", "(1s+4f)"])]]));
+  if (chance(0.5)) emit(0, expected() + tail());
   const paper = PROPERTIES.find((p) => p.name === "fill")!;
   if (chance(0.5)) emit(0, property({ ...paper, name: "bg" }).replace(/ at \S+$/, "") + tail());
   for (let n = int(1, 3), i = 1; i <= n; i++) {
@@ -1222,6 +1268,7 @@ function generate(seed: number): string {
     const inner = int(1, 4);
     if (chance(0.4)) emit(inner, words("note", '"remember this"') + tail());
     if (chance(0.3)) emit(inner, words("bg", colour()) + tail());
+    if (chance(0.3)) emit(inner, expected() + tail());
     if (chance(0.4)) {
       const entries = (): string => ["c1", "c2"].slice(int(0, 1)).map((name) => words(name, chance(0.7) ? colour() : pick(["mix(c1,white,20%)", "alpha( c2, .5)", "(red)"]))).join(pick([",", ", ", " , "]));
       const over = chance(0.5) ? shuffle([words("over", pick(["3f", "0.1s", "(1f+2f)"])), ...(chance(0.5) ? [words("ease", pick(["linear", "spring(.4)", "bezier(.2, 0,1 ,1.5)"]))] : [])]) : [];

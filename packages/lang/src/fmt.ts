@@ -14,10 +14,14 @@
  *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
  *     `use NAME(VALUE, NAME=VALUE) at T for D`,
  *     `repeat N as NAME stagger D from WORD at T until T`,
+ *     `each letter stagger D from WORD at T`,
+ *     `in NAME WHAT D by letter stagger D from WORD ease NAME at T`,
+ *     `type D cursor WORD at T`, `decode D stagger D from WORD at T`,
  *     `-> VALUES smooth ease NAME over DUR every D times N at T`,
  *     `wiggle NAME AMOUNT every D seed N at T`,
  *     `palette ease NAME over D every D times N at T`;
- *   - a number in plain digits (`0.5`, never `.5`, `+5`, `1.50` or `5e-7`), and
+ *   - a number in plain digits (`0.5`, never `.5`, `+5`, `1.50` or `5e-7`; what
+ *     `count` counts to keeps its zeros, since it is shown with as many), and
  *     a time moved by a duration with no spaces (`end-6f`);
  *   - a bare number that stands for a percent, a length, an angle, a gain or a rate is
  *     given its unit (`scale 1.05` is `scale 105%`, `pos 5 6` is `pos 5px 6px`).
@@ -48,6 +52,7 @@ import {
   type TimeExpr, type Timed, type Unit, type Value,
 } from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
+import { TAKES } from "./syntax/parse/moves.js";
 import { parse } from "./syntax/parser.js";
 
 /**
@@ -192,11 +197,18 @@ function settleUnits(file: File): void {
         case "bg":
           tuplesOf(s.chain).forEach((tuple) => tuple.forEach(settlePaint));
           break;
+        case "move":
+          // What stands behind a name is an angle at the most: how long it takes is a time, which has a unit.
+          if (TAKES.get(s.name.name) === "angle") settle(s.args[0], "angle");
+          break;
         case "let":
           settlePaint(s.value);
           break;
         case "music":
           settle(s.gain, "gain");
+          break;
+        case "expect":
+          if (s.what === "margin") settle(s.bound?.value, "percent");
           break;
         case "scene":
           // The compiler reads an origin as it reads a position.
@@ -218,6 +230,7 @@ function settleUnits(file: File): void {
           stack.push({ body: s.body, place: null });
           break;
         case "em":
+        case "units":
           // What is written there means what it means under the text.
           stack.push({ body: s.body, place: "text" });
           break;
@@ -230,9 +243,16 @@ function settleUnits(file: File): void {
 
 // ---- printing ----
 
+/** A number with the zeros at its end that it was written with. */
+function withZeros(text: string, digits: number | undefined): string {
+  if (digits === undefined) return text;
+  const [whole, fraction = ""] = text.split(".");
+  return `${whole}.${fraction.padEnd(digits, "0")}`;
+}
+
 /** A number; one with parts in several units, which only a calculation comes to, in brackets. */
 function num(v: NumValue): string {
-  const first = plainNumber(v.value) + v.unit;
+  const first = withZeros(plainNumber(v.value), v.digits) + v.unit;
   return v.more === undefined ? first : `(${first}${v.more.map((p) => ` ${p.value < 0 ? "-" : "+"} ${plainNumber(Math.abs(p.value))}${p.unit}`).join("")})`;
 }
 const mpos = (v: MposValue): string => `@${plainNumber(v.bar)}:${plainNumber(v.beat)}${v.sixteenth === undefined ? "" : `.${plainNumber(v.sixteenth)}`}`;
@@ -321,8 +341,8 @@ const when = (s: Timed): string => timeClause("at", s.at) + clause("for", s.dura
 const staggered = (s: Stagger | undefined): string => (s === undefined ? "" : clause(s.total ? "spread" : "stagger", s.by) + (s.from === undefined ? "" : ` from ${value(s.from)}`));
 
 /** `ease NAME over DUR`, as far as they are there. */
-const moving = (m: Moving): string =>
-  (m.ease === undefined ? "" : ` ease ${m.ease}${m.easeArgs === undefined ? "" : `(${m.easeArgs.map(inBrackets).join(", ")})`}`) + clause("over", m.over);
+const eased = (m: Moving): string => (m.ease === undefined ? "" : ` ease ${m.ease}${m.easeArgs === undefined ? "" : `(${m.easeArgs.map(inBrackets).join(", ")})`}`);
+const moving = (m: Moving): string => eased(m) + clause("over", m.over);
 const colours = (entries: readonly PaletteEntry[]): string => entries.map((e) => `${e.name} ${value(e.color)}`).join(", ");
 function chain({ start, steps, smooth, every, loop, times, at }: Chain): string {
   let out = tuple(start);
@@ -363,6 +383,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `seed ${value(s.value)}`;
     case "lens":
       return `lens ${value(s.value)}`;
+    case "expect":
+      return s.bound === undefined ? "expect text readable" : `expect ${s.what} ${s.bound.op} ${value(s.bound.value)}`;
     case "bg":
       return `bg ${chain(s.chain)}`;
     case "scene": {
@@ -387,10 +409,18 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     }
     case "em":
       return "em";
+    case "units":
+      return `each ${s.by}${staggered(s.stagger)}${timeClause("at", s.at)}`;
     case "prop":
       return `${s.name} ${chain(s.chain)}${clause("every", s.every)}`;
     case "moveProp":
       return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
+    case "move":
+      return `${s.way} ${[s.name, ...s.args].map(value).join(" ")}${s.by === undefined ? "" : ` by ${s.by}`}${staggered(s.stagger)}${eased(s)}${timeClause("at", s.at)}`;
+    case "type":
+      return `type${s.each === undefined ? "" : ` ${value(s.each)}`}${clause("over", s.over)}${s.cursor === undefined ? "" : ` cursor ${value(s.cursor)}`}${timeClause("at", s.at)}`;
+    case "decode":
+      return `decode${s.duration === undefined ? "" : ` ${value(s.duration)}`}${staggered(s.stagger)}${timeClause("at", s.at)}`;
     case "include":
       return `include ${quoteString(s.path.value)}`;
     case "def": {
@@ -410,9 +440,17 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
   }
 }
 
+/** A value as it is written. */
+export const valueWords = (v: Value): string => value(v);
+
 /** What a line came to once it was worked out, for whoever shows a statement of an expanded tree. `place` is what a property is in. */
 export function written(s: Stmt, place: PropertyPlace): string {
   if (s.kind === "blank" || s.kind === "comment") return "";
+  if (s.kind === "move" && TAKES.get(s.name.name) === "angle") {
+    const args = s.args.map((v) => ({ ...v }));
+    settle(args[0], "angle");
+    return head({ ...s, args });
+  }
   if (s.kind !== "prop" && s.kind !== "moveProp" && s.kind !== "bg") return head(s);
   const slots = s.kind === "bg" ? [] : slotsOf(s.name, place);
   // Units are given to copies: the tree is the compiler's.
@@ -466,7 +504,7 @@ function print(file: File): string[] {
 // ---- the check ----
 
 /** Where things were written is the one part of a tree that formatting is meant to change. */
-const POSITIONS: ReadonlySet<string> = new Set(["span", "idSpan", "nameSpan", "nameSpans", "asSpan", "easeSpan"]);
+const POSITIONS: ReadonlySet<string> = new Set(["span", "idSpan", "nameSpan", "nameSpans", "asSpan", "easeSpan", "bySpan"]);
 
 /** True when two pieces of a tree say the same thing. Positions are not compared, and the body of a block is left to `sameTree`. */
 function same(a: unknown, b: unknown): boolean {

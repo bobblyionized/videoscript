@@ -1,5 +1,5 @@
 import { bend, brushOutline, shapeOutline, trimPolylines, type CellRun, type DrawLayer, type Polyline, type RGBA, type ShapeSpec, type Stroke } from "@videoscript/lang";
-import type { Outlines } from "./letters.js";
+import { lettersLines, type Outlines } from "./letters.js";
 
 /**
  * The lines that a layer is drawn along: the outline of its shape or of its
@@ -21,16 +21,16 @@ const EACH: ReadonlySet<ShapeSpec["kind"]> = new Set<ShapeSpec["kind"]>(["glyphs
 /** Whether a layer is drawn along lines that are not the plain outline of what it shows. */
 export const isRedrawn = ({ trim, wobble, stroke }: DrawLayer): boolean => trim !== null || wobble !== null || (stroke?.taper ?? null) !== null;
 
-/** The lines of a layer, in pixels from the corner of its box, no farther than `tolerance` from the true ones. */
-export function linesOf({ trim, wobble }: DrawLayer, shape: ShapeSpec, tolerance: number, glyphs: Outlines = {}): Polyline[] {
-  let lines = shapeOutline(shape, tolerance, glyphs);
+/** The lines of a layer, in pixels from the corner of its box: no farther from the true ones than `flatness` texels, at `scale` of them to the pixel. */
+export function linesOf({ trim, wobble }: DrawLayer, shape: ShapeSpec, scale: number, flatness: number, glyphs: Outlines = {}): Polyline[] {
+  let lines = shape.kind === "glyphs" ? lettersLines(shape, glyphs, scale, flatness) : shapeOutline(shape, flatness / scale);
   if (trim !== null) {
     const [start, end] = trim;
     lines = EACH.has(shape.kind) ? lines.flatMap((line) => trimPolylines([line], start, end)) : trimPolylines(lines, start, end);
   }
   if (wobble === null) return lines;
   const at = "at" in shape ? shape.at : undefined;
-  return bend(lines, wobble.amount, wobble.size, wobble.seed, tolerance, at && [at.x, at.y]);
+  return bend(lines, wobble.amount, wobble.size, wobble.seed, flatness / scale, at && [at.x, at.y]);
 }
 
 /**

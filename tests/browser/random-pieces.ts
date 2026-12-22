@@ -27,13 +27,41 @@ export const DRAWING = `<svg viewBox="0 0 60 40"><path fill="#e8432d" fill-rule=
 const indented = (lines: readonly string[]): string[] => lines.map((line) => `  ${line}`);
 
 /**
+ * How something comes and goes, and for a text how its letters do: nothing at all for most. `d` is a dice of its own, so that
+ * the rest of a piece is what it would be without. All of it is on its way for about `length` frames from the start on, and the
+ * same number up to the end. `never` has the ways that would make two things of what a test holds for one: a `flip` leaves
+ * the plane, by letter also that of the text it is in, and what `scatter` and `decode` do is another thing for every element.
+ */
+function comings({ pick, int, some }: Dice, kind: string, length: number, never: readonly string[] = []): string[] {
+  const isText = kind === "text";
+  const outlined = !["group", "flat", "panel"].includes(kind);
+  const unit = pick(["letter", "letter", "word", "line"]);
+  const move = (way: string, by: string): string => {
+    const name = pick(["fade", "rise", "left", "pop", "focus", "flip", "scatter", "cover", "cover", "uncover", "wipe", "wipe", "wipe", ...(outlined ? ["draw", "draw"] : [])].filter((way) => !never.includes(way)));
+    const args = name === "cover" || name === "uncover" ? ` ${pick(COLORS)}` : name === "wipe" ? ` ${int(0, 359)}deg` : "";
+    return `${way} ${name}${args} ${int(Math.ceil(length / 2), length)}f${never.includes(`${name} by`) ? "" : by}`;
+  };
+  const by = (): string => (isText && some(0.6) ? ` by ${unit}${some(0.6) ? ` stagger ${int(1, 2)}f` : ""}` : "");
+  const lines: string[] = [];
+  if (some(0.3)) lines.push(move("in", by()));
+  if (some(0.2)) lines.push(move("out", by()));
+  if (isText && unit === "letter" && some(0.2)) {
+    const said = pick([`type ${int(1, 3)}f cursor ${pick(["bar", "block"])}`, `decode ${int(4, 10)}f stagger 1f`]);
+    if (!never.some((way) => said.startsWith(way))) lines.push(said);
+  }
+  return lines;
+}
+
+/**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
- * four deep, rows and rings of things, with shapes and texts in them, lines that are bent and tapered, pictures in rows, drawings, what goes round some of them, masks, blend modes, shadows, glows,
- * blurs and a camera that may have some of it out of focus. A few of the scripts
- * do not compile: a mask can turn out to lie in another picture than what it cuts.
+ * four deep, rows and rings of things, with shapes and texts in them, lines that are bent and tapered, pictures in rows,
+ * drawings, what goes round some of them, what comes and goes, masks, blend modes, shadows, glows, blurs and a camera that
+ * may have some of it out of focus. A few of the scripts do not compile: a mask can turn out to lie in another picture than
+ * what it cuts.
  */
 export function randomPiece(seed: number, width: number, height: number): string {
   const { pick, int, some } = dice(seed);
+  const coming = dice(seed + 70_000);
   /** A value that stays, or a chain to another one. */
   const chain = (value: () => string): string => (some(0.45) ? `${value()} -> ${value()}${some(0.4) ? ` over ${int(3, 20)}f` : ""}` : value());
   const percent = (a: number, b: number) => (): string => `${int(a, b)}%`;
@@ -88,6 +116,7 @@ export function randomPiece(seed: number, width: number, height: number): string
       }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
+      own.push(...comings(coming, kind, 12));
       if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
       else if (kind === "group" || kind === "row" || kind === "ring") own.push(...things(depth + 1, known));
       lines.push(`${head}:  #${name}`, ...indented(own));
@@ -100,9 +129,10 @@ export function randomPiece(seed: number, width: number, height: number): string
   return [`project "random" ${width}x${height} @30`, 'svg drawing = "drawing.svg"', `bg ${pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
 }
 
-/** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. */
+/** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. The frame to look at is the third: some of them are still on their way in, or on their way out already. */
 export function randomPlane(seed: number): { plain: string; flat: string } {
   const { pick, int, some } = dice(seed);
+  const coming = dice(seed + 70_000);
   const camera: string[] = [];
   if (some(0.5)) camera.push(`look ${int(60, 180)}px ${int(30, 100)}px`);
   if (some(0.4)) camera.push(`zoom ${int(60, 400)}%`);
@@ -119,6 +149,7 @@ export function randomPlane(seed: number): { plain: string; flat: string } {
     if (some(0.4)) own.push(`rotate ${int(-90, 90)}deg`);
     if (some(0.3)) own.push(`scale ${int(40, 250)}%`);
     if (some(0.3)) own.push(`opacity ${int(20, 100)}%`);
+    own.push(...comings(coming, text ? "text" : "rect", 4, ["flip"]));
     return [`${text ? `text "${pick(["Ab", "HELLO"])}"` : `${pick(["rect", "ellipse"])} ${int(10, 120)} ${int(10, 80)}`}:`, ...indented(own)];
   }).flat();
   const script = (more: string[]): string => ['project "plane" 240x136 @30', "bg #26282c", "scene a for 5f:", ...indented([...camera, "group:", ...indented([...group, ...more, ...inside])]), ""].join("\n");
@@ -128,6 +159,7 @@ export function randomPlane(seed: number): { plain: string; flat: string } {
 /** Things that stand and lie about in the space of one group, seen by a camera that may move: once as they are, and once as a picture of the group, which a blur makes of it even when it is one of nothing. */
 export function randomGroup(seed: number): { plain: string; picture: string } {
   const { pick, int, some } = dice(seed);
+  const coming = dice(seed + 70_000);
   const chain = (value: () => string): string => (some(0.4) ? `${value()} -> ${value()}` : value());
   const camera: string[] = [];
   if (some(0.4)) camera.push(`look ${chain(() => `${int(60, 180)}px ${int(30, 100)}px`)}`);
@@ -143,6 +175,7 @@ export function randomGroup(seed: number): { plain: string; picture: string } {
     const own = [`pos ${int(-50, 50)}px ${int(-40, 40)}px ${-90 * i}px`, ...(text ? [`size ${int(20, 60)}px`, `color ${pick(COLORS)}`] : [`fill ${pick(COLORS)}`, `stroke ${pick(COLORS)} ${int(1, 9)}px`])];
     if (some(0.6)) own.push(`tilt ${chain(() => `${int(-35, 35)}deg ${int(-35, 35)}deg`)}`);
     if (some(0.4)) own.push(`rotate ${chain(() => `${int(-90, 90)}deg`)}`);
+    own.push(...comings(coming, text ? "text" : "rect", 10));
     return [`${text ? `text "${pick(["Ab", "HELLO"])}"` : `${pick(["rect", "ellipse"])} ${int(20, 110)} ${int(20, 80)}`}:`, ...indented(own)];
   }).flat();
   const script = (more: string[]): string => ['project "group" 240x136 @30', "bg #26282c", "scene a for 12f:", ...indented([...camera, "group:", ...indented([...group, ...more, ...inside])]), ""].join("\n");
@@ -152,6 +185,7 @@ export function randomGroup(seed: number): { plain: string; picture: string } {
 /** Something that adds its light to a black frame: once by itself, and once as two halves, what a mask shows of it and what it hides. The frame to look at is the seventh, in which most of them move. */
 export function randomMask(seed: number): { whole: string; halves: string } {
   const { pick, int, some } = dice(seed);
+  const coming = dice(seed + 70_000);
   const thing = (mask: boolean): { head: string; own: string[] } => {
     const kind = pick(["rect", "ellipse", "text", "panel", "flat", "group"]);
     const deep = some(0.3);
@@ -168,6 +202,7 @@ export function randomMask(seed: number): { whole: string; halves: string } {
     // A group that is masked is pressed flat for it, so it is flat without a mask as well.
     else if (kind === "flat" || kind === "group") own.push(...(kind === "flat" || !mask ? ["flat on"] : []), "rect 90 60:", "  fill #7060a0", `  pos -20px 0px ${int(-30, 30)}px`, "ellipse 60 90:", "  fill alpha(#a08030, 60%)", "  pos 20px 0px");
     else own.push("fill #a06040");
+    own.push(...comings(coming, kind, 10, ["flip by", "scatter", "decode"]));
     return { head: kind === "text" ? 'text "HELLO"' : kind === "flat" || kind === "group" ? "group" : `${kind} ${int(40, 180)} ${int(30, 110)}`, own };
   };
   const camera: string[] = [];

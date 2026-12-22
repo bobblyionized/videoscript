@@ -10,7 +10,7 @@
 import { partsOf, sumText } from "../expand/sums.js";
 import { holdsOthers, isLayout, type PropStmt, type Span, type Value } from "../syntax/ast.js";
 import { ELEMENTS } from "../syntax/parse/elements.js";
-import { mixColor } from "../timeline/color.js";
+import { colourKey, mixColor } from "../timeline/color.js";
 import type { Color, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
@@ -162,7 +162,7 @@ export class Values extends Declarations {
   protected colorOf(v: Value, at: Span, what: string): Color | undefined {
     if (v.kind === "color") {
       const color = hexColor(v.hex);
-      if (color !== undefined) return color;
+      if (color !== undefined) return this.inPlace(color, v.span);
     } else if (v.kind === "mix") {
       const parts: Color[] = [];
       for (const c of v.of) {
@@ -174,6 +174,7 @@ export class Values extends Declarations {
       if (b === undefined) return Array.isArray(a) ? [a[0], a[1], a[2], a[3] * v.alpha] : { ...a, alpha: a.alpha * v.alpha };
       if (!Array.isArray(a) || !Array.isArray(b)) return { mix: [a, b], t: v.t, alpha: v.alpha };
       const mixed = mixColor(a, b, v.t);
+      if (v.t > 0 && v.t < 1) this.facts.colours.mixed.set(colourKey(mixed), [a, b]);
       return [mixed[0], mixed[1], mixed[2], mixed[3] * v.alpha];
     } else if (v.kind === "ident") {
       const rec = this.palette.get(v.name);
@@ -184,13 +185,20 @@ export class Values extends Declarations {
         return this.changing.has(v.name) ? { name: v.name, alpha: 1 } : copyColor(color);
       }
       const named = namedColor(v.name);
-      if (named !== undefined) return named;
+      if (named !== undefined) return this.inPlace(named, v.span);
       if (v.name === "none") this.report("E204", at, `${what} takes a colour, and "none" is not one`);
       else this.unknownName("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
       return undefined;
     }
     this.report("E204", at, `${what} takes a colour, not ${describeValue(v)}`);
     return undefined;
+  }
+
+  /** Remembers where a colour is first written that is no name of the palette. */
+  private inPlace(color: RGBA, at: Span): RGBA {
+    const { written } = this.facts.colours;
+    if (!written.has(colourKey(color))) written.set(colourKey(color), at);
+    return color;
   }
 
   /** The colour of a palette entry, worked out the first time it is asked for, so that entries can name each other in any order. */
@@ -251,7 +259,8 @@ export class Values extends Declarations {
       // Where something can be drawn, the word may as well be meant for that.
       else {
         const drawn = place === "scene" || holdsOthers(place) ? ELEMENTS.keys() : [];
-        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
+        const comes = place === "scene" ? [] : place === "text" ? ["in", "out", "type", "decode"] : ["in", "out"];
+        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...comes, ...PROPERTY_NAMES, ...drawn]);
       }
       return undefined;
     }

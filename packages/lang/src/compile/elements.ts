@@ -8,19 +8,22 @@
  */
 import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue } from "../syntax/ast.js";
 import type { Layer } from "../timeline/ir.js";
-import { around, isPanel, pictureKind } from "../timeline/picture.js";
+import { around, isPanel, masksOf, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
 import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { isEffect } from "./effects.js";
+import { WAYS, isWay, type Body, type Passes, type Ways } from "./entrances.js";
+import { lineOf } from "./findings.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import { pointName, type PinPoint } from "./layouts.js";
 import type { Added, Motion } from "./motion.js";
 import { PAINTED, type LineLook, type Painted } from "./paints.js";
+import { pressTexts } from "./pieces.js";
 import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
-import { changesIn } from "./texts.js";
+import { changesIn } from "./lettering.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
 import { describeValue } from "./values.js";
@@ -47,7 +50,9 @@ export class Elements extends Drawings {
   private readonly counter: Counter = { backdrops: 0 };
   /** Top-level backdrops come first in the timeline, so that a scene's own backdrop is always drawn over them. */
   protected readonly globalBackdrops: Layer[] = [];
-  protected readonly layers: Layer[] = [];
+  protected layers: Layer[] = [];
+  /** What lies over an element while it comes or goes as a whole. */
+  private laid: ReadonlyMap<Layer, readonly Layer[]> = new Map();
 
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
@@ -106,9 +111,15 @@ export class Elements extends Drawings {
     else this.add(layer);
     this.statement(id, stmt, block.start, block.end);
     const lines: LineLook = text === null ? {} : text.line;
-    const point = this.properties(stmt, layer, block, text, lines);
+    const ways: Ways = { lines: new Map() };
+    const point = this.properties(stmt, layer, block, text, lines, ways);
     if (point !== null && Object.hasOwn(this.statements, id)) this.statements[id]!.pin = pointName(point);
-    if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
+    if (text !== null) {
+      const { pieces, overs } = this.letters(stmt, text, layer, block, ways);
+      pieces.forEach((piece) => this.add(piece));
+      // What lies over the letters for a while is no part of the text: nothing makes room for it.
+      this.layers.push(...overs);
+    } else this.comesByItself(layer, block, ways);
     if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
     if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines)) this.add(piece);
     if (!holdsOthers(stmt.element)) return;
@@ -127,6 +138,54 @@ export class Elements extends Drawings {
     layer.parent = home.id;
     this.layers.push(home, layer);
     this.besides.push({ stmt, layer, home });
+  }
+
+  /** Has an element that is no text come and go as it is written. */
+  private comesByItself(layer: Layer, block: Block, ways: Ways): void {
+    const whole: Passes = {};
+    for (const way of WAYS) if (ways[way] !== undefined) whole[way] = this.passOf(ways[way], block);
+    if (whole.in === undefined && whole.out === undefined) return;
+    this.turns([], { id: layer.id, each: {}, whole, marks: [], by: "letter", count: 0, marked: 0 }, block);
+    this.goes(layer, block, whole);
+  }
+
+  /** The layers that something is drawn in which is no text: the parts of a drawing, the colours of a picture in rows, or itself. */
+  private leavesOf(layer: Layer): readonly Layer[] {
+    const pieces = this.tree.childrenOf(layer).filter((child) => child.of === layer.id);
+    return pieces.length > 0 ? pieces : [layer];
+  }
+
+  /**
+   * What comes and goes as a whole, now that it is known how large everything is and where it stands. What lies over an
+   * element meanwhile is drawn right after it and all that is in it.
+   */
+  protected readEntrances(): void {
+    const after = new Map<Layer, Layer[]>();
+    for (const { layer, block, passes } of this.going) {
+      const layout = this.tree.texts.get(layer.id);
+      const far = Math.min(this.width, this.height) / 3;
+      const box = this.tree.measure(layer);
+      // A group with nothing in it.
+      if (box === null) continue;
+      const body: Body = layout !== undefined ? this.bodyOfText(layer, layout, far) : { layer, leaves: this.leavesOf(layer), box, type: null, index: 0, count: 1, far };
+      const overs = this.comeAndGo(body, passes, block);
+      if (overs.length > 0) after.set(layer, overs);
+    }
+    if (after.size === 0) return;
+    this.laid = after;
+    const { byId } = this.tree;
+    const isIn = (what: Layer, group: Layer): boolean => around(what, byId, (g) => g === group) !== null;
+    /** What is being gone through of those that have something over them, each in the one before it. */
+    const open: Layer[] = [];
+    const all: Layer[] = [];
+    const close = (): void => void all.push(...after.get(open.pop()!)!);
+    for (const layer of this.layers) {
+      while (open.length > 0 && !isIn(layer, open.at(-1)!)) close();
+      all.push(layer);
+      if (after.has(layer)) open.push(layer);
+    }
+    while (open.length > 0) close();
+    this.layers = all;
   }
 
   /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
@@ -171,7 +230,7 @@ export class Elements extends Drawings {
       this.findings.back(stmt.span, stmt.copy);
       if (home(layer) !== home(mask)) {
         layer.mask = null;
-        this.report("E209", at, `"${name}" is not in the same picture as this element: a panel, a flat group and a group that has a mask or is one are pictures of their own, and a mask has to be in the same one as what it covers`);
+        this.report("E209", at, `"${name}" is not in the same picture as this element: a panel, a flat group, a group that has a mask or is one, and a group with an effect, a blur or a "wipe" are pictures of their own, and a mask has to be in the same one as what it covers`);
         continue;
       }
       let next: Layer | undefined = mask;
@@ -180,6 +239,21 @@ export class Elements extends Drawings {
       layer.mask = null;
       this.report("E209", at, `"${name}" and this element are masks of each other: one of them has to be drawn by itself`);
     }
+    this.maskWithThem();
+    pressTexts(this.layers, masksOf(this.layers));
+  }
+
+  /** What lies over an element is covered by the same mask; and what lies over a mask is no part of it, and not drawn either. */
+  private maskWithThem(): void {
+    const masks = masksOf(this.layers);
+    const gone = new Set<Layer>();
+    for (const [layer, overs] of this.laid) {
+      for (const over of overs) {
+        if (masks.has(layer.id)) gone.add(over);
+        else if (layer.mask !== null) over.mask = { ...layer.mask };
+      }
+    }
+    if (gone.size > 0) this.layers = this.layers.filter((layer) => !gone.has(layer));
   }
 
   /** When an element starts and ends: its parent's bounds, unless `at` and `for` or `until` say otherwise. `line` is what `<` and `>` count from. */
@@ -356,8 +430,11 @@ export class Elements extends Drawings {
     return null;
   }
 
-  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, what is said of its lines in `line`, the rest become tracks. Gives back the point that it is pinned by, or null. */
-  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null, line: LineLook): PinPoint | null {
+  /**
+   * The properties written under an element: the fixed ones go on the layer, or on the text that will be one, what is said of its lines in `line`, and how it comes and goes in `ways`; the rest become tracks. Gives back the
+   * point that it is pinned by, or null.
+   */
+  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null, line: LineLook, ways: Ways): PinPoint | null {
     const motions: Motion[] = [];
     const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
@@ -379,10 +456,12 @@ export class Elements extends Drawings {
         const more = this.moveProp(s, stmt.element, block, `${layer.id} ${additions++}`);
         if (more !== undefined) added.push(more);
       }
+      if (isWay(s)) this.comes(s, stmt.element, block, ways);
       // Only a style can bring it to something else than a text.
-      if (s.kind === "em" && text === null) {
+      if ((s.kind === "em" || s.kind === "units") && text === null) {
         this.findings.at(s.span, s.copy);
-        this.report("E212", s.span, `"em" says how the marked words of a text look, and this is a ${stmt.element}`);
+        const what = s.kind === "em" ? '"em" says how the marked words of a text look' : `"each ${s.by}" says what each ${s.by} of a text does`;
+        this.report("E212", s.span, `${what}, and this is a ${stmt.element}`);
       }
       if (s.kind !== "prop") continue;
       this.findings.at(s.span, s.copy);
@@ -509,6 +588,14 @@ export class Elements extends Drawings {
       }
     }
 
+    const trim = stmt.body.find((s) => s.kind === "prop" && s.name === "trim");
+    for (const way of WAYS) {
+      const entry = ways[way];
+      if (trim === undefined || entry?.name !== "draw") continue;
+      this.findings.at(entry.stmt.span, entry.stmt.copy);
+      this.report("E305", entry.stmt.span, `"${way} draw" says how much of the outline is drawn, and so does "trim" on ${lineOf(trim.span, entry.stmt.span)}: keep one of them`);
+      ways[way] = undefined;
+    }
     // A group is held by its box, which is not known yet; anything else by its own point.
     if (pinned !== null && (layer.shape !== null || !holdsOthers(stmt.element))) [layer.anchorX, layer.anchorY] = [(pinned[0] + 1) / 2, (pinned[1] + 1) / 2];
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned), added);

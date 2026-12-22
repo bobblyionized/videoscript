@@ -1,4 +1,4 @@
-import { canonicalJson, flattenPath, pathBounds, type Paint, type RGBA, type ShapeSpec } from "@videoscript/lang";
+import { canonicalJson, pathBounds, shapeOutline, type Paint, type Polyline, type RGBA, type ShapeSpec } from "@videoscript/lang";
 
 /**
  * Letters: what a text is drawn with.
@@ -20,6 +20,15 @@ export type Outlines = Readonly<Record<string, string>>;
 
 /** Units of an outline to the font size. */
 const UNITS = 1000;
+
+/**
+ * The parts of a texel that a letter can begin at, and every point of what is filled of it can be on. The browser rounds an
+ * edge to a quarter of a texel, and one that is a little off may be rounded the other way, all along a stem: so they are much
+ * finer than anybody could see. They are parts that a computer's numbers have none of their own rounding for, however far from
+ * the corner of the texture: the same letter comes out the same wherever it stands.
+ */
+export const GRID = 1024;
+const onGrid = (v: number): number => Math.round(v * GRID) / GRID;
 
 /** How many outlines are kept as paths. Past it they are all let go: a piece has some hundreds. */
 const MOST_PATHS = 4096;
@@ -60,7 +69,22 @@ export function overhang(letters: Letters, outlines: Outlines): number {
   return reach;
 }
 
-const paths = new Map<string, Path2D>();
+interface Traced {
+  lines: Polyline[];
+  path: Path2D;
+}
+const traced = new Map<string, Traced>();
+/** Outlines by the exact size they have in texels. */
+const sized = new Map<string, Path2D>();
+
+function pathAlong(lines: readonly Polyline[]): Path2D {
+  const path = new Path2D();
+  for (const { points, closed } of lines) {
+    points.forEach(([x, y], i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)));
+    if (closed) path.closePath();
+  }
+  return path;
+}
 
 /**
  * The outline of a letter as a path of straight lines, in its own units, fine
@@ -68,18 +92,28 @@ const paths = new Map<string, Path2D>();
  * `drawShape` in "raster.ts".) One is kept for each outline and each doubling
  * of the size.
  */
-function pathOf(key: string, outlines: Outlines, texels: number, flatness: number): Path2D {
+function outlineOf(key: string, outlines: Outlines, texels: number, flatness: number): Traced {
   const level = Math.max(0, Math.ceil(Math.log2(texels)));
   const name = `${key}@${level}`;
-  let path = paths.get(name);
+  let own = traced.get(name);
+  if (!own) {
+    const lines = shapeOutline({ kind: "glyphs", size: UNITS, w: 0, h: 0, glyphs: [{ g: key, x: 0, y: 0 }] }, (flatness * UNITS) / 2 ** level, outlines);
+    own = { lines, path: pathAlong(lines) };
+    if (traced.size >= MOST_PATHS) traced.clear();
+    traced.set(name, own);
+  }
+  return own;
+}
+
+/** The same with every point on the grid of the texels, from the letter's place on the baseline. */
+function pathInTexels(key: string, outlines: Outlines, texels: number, flatness: number): Path2D {
+  const name = `${key}@${texels}`;
+  let path = sized.get(name);
   if (!path) {
-    path = new Path2D();
-    for (const { points, closed } of flattenPath(outlines[key] ?? "", (flatness * UNITS) / 2 ** level)) {
-      points.forEach(([x, y], i) => (i === 0 ? path!.moveTo(x, y) : path!.lineTo(x, y)));
-      if (closed) path.closePath();
-    }
-    if (paths.size >= MOST_PATHS) paths.clear();
-    paths.set(name, path);
+    const k = texels / UNITS;
+    path = pathAlong(outlineOf(key, outlines, texels, flatness).lines.map(({ points, closed }) => ({ points: points.map(([x, y]): [number, number] => [onGrid(x * k), onGrid(y * k)]), closed })));
+    if (sized.size >= MOST_PATHS) sized.clear();
+    sized.set(name, path);
   }
   return path;
 }
@@ -94,7 +128,29 @@ function pathOf(key: string, outlines: Outlines, texels: number, flatness: numbe
 export function lettersPath(letters: Letters, outlines: Outlines, scale: number, flatness: number): Path2D {
   const all = new Path2D();
   const k = letters.size / UNITS;
-  for (const { g, x, y } of letters.glyphs) all.addPath(pathOf(g, outlines, letters.size * scale, flatness), { a: k, b: 0, c: 0, d: k, e: x, f: y });
+  for (const { g, x, y } of letters.glyphs) all.addPath(outlineOf(g, outlines, letters.size * scale, flatness).path, { a: k, b: 0, c: 0, d: k, e: x, f: y });
+  return all;
+}
+
+/** The same as the lines it is made of, for what does something to them: every line of a letter by itself, the holes after what they are in. */
+export function lettersLines(letters: Letters, outlines: Outlines, scale: number, flatness: number): Polyline[] {
+  const k = letters.size / UNITS;
+  return letters.glyphs.flatMap(({ g, x, y }) =>
+    outlineOf(g, outlines, letters.size * scale, flatness).lines.map(({ points, closed }) => ({ points: points.map(([px, py]): [number, number] => [x + px * k, y + py * k]), closed })));
+}
+
+/** Lines in layer pixels from the corner of the layer's box as they are filled: in texels, with that corner at `corner`, and every point on the grid. */
+export const inTexels = (lines: readonly Polyline[], scale: number, [left, top]: readonly [number, number]): Polyline[] =>
+  lines.map(({ points, closed }) => ({ points: points.map(([x, y]): [number, number] => [left + onGrid(x * scale), top + onGrid(y * scale)]), closed }));
+
+/**
+ * The letters as one path to be filled, in texels: what `lettersPath` gives, at `scale` texels to the pixel with the corner of
+ * the layer's box at `corner`, and every point on the grid.
+ */
+export function lettersInTexels(letters: Letters, outlines: Outlines, scale: number, flatness: number, [left, top]: readonly [number, number]): Path2D {
+  const all = new Path2D();
+  const texels = letters.size * scale;
+  for (const { g, x, y } of letters.glyphs) all.addPath(pathInTexels(g, outlines, texels, flatness), { a: 1, b: 0, c: 0, d: 1, e: left + onGrid(x * scale), f: top + onGrid(y * scale) });
   return all;
 }
 

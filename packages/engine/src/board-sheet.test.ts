@@ -191,7 +191,7 @@ describe("placeNames", () => {
 /** A panel of a 1080 x 1920 piece. */
 const panel = (over: Partial<Panel> = {}): Panel => ({
   scene: "s", index: 0, frame: 0, time: "0.00s", label: "pose", caption: { title: "s", time: "", intent: null, notes: [], texts: [] },
-  camera: [], arrows: [], turns: [], also: { names: [], more: 0 }, ...over,
+  camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 }, ...over,
 });
 /** What is drawn of a panel's motion on a picture 320 px wide. */
 const motion = (over: Partial<Panel>) => motionOf(panel(over), { width: 1080, height: 1920 }, 320, 569, mono);

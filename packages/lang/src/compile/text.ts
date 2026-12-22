@@ -32,6 +32,8 @@ export interface TextInput {
   wrap: number | null;
   /** The text is set in the size at which its longest line is this wide. Then its own size only decides where it wraps. */
   fit: number | null;
+  /** How many words stand on each line, when that is settled already. `wrap` breaks nothing then. */
+  rows?: readonly number[];
 }
 
 export interface PlacedGlyph {
@@ -200,6 +202,19 @@ class Setter {
     return out;
   }
 
+  /** The lines with so many words on each, from the first letter of a line to its last. */
+  rows(counts: readonly number[]): Range[] {
+    const words = [...this.text.matchAll(WORD)];
+    let next = 0;
+    let end = 0;
+    return counts.map((count): Range => {
+      const [first, last] = [words[next], words[next + count - 1]];
+      next += count;
+      if (count === 0 || first === undefined || last === undefined) return [end, end];
+      return [first.index, (end = last.index + last[0].length)];
+    });
+  }
+
   /** A written line broken so that none of its parts is wider than `most`, or only one word is on it. The spaces at a break go. */
   wrapped(range: Range, size: number, most: number): Range[] {
     const words = [...this.text.slice(...range).matchAll(WORD)].map((m): Range => [range[0] + m.index, range[0] + m.index + m[0].length]);
@@ -269,8 +284,8 @@ const r = (value: number): number => Math.round(value * 1000) / 1000 + 0;
 
 export function layoutText(input: TextInput, fonts: FontBook): TextLayout {
   const setter = new Setter(input, fonts);
-  const { wrap, fit, style, align, leading } = input;
-  const ranges = setter.written().flatMap((range) => (wrap !== null && wrap > 0 ? setter.wrapped(range, style.size, wrap) : [range]));
+  const { wrap, fit, style, align, leading, rows } = input;
+  const ranges = rows !== undefined ? setter.rows(rows) : setter.written().flatMap((range) => (wrap !== null && wrap > 0 ? setter.wrapped(range, style.size, wrap) : [range]));
   const size = fit !== null && fit > 0 ? fitted(setter, ranges, fit, style.size) : style.size;
 
   const set = ranges.map((range) => setter.line(range, size));

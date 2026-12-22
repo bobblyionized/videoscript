@@ -1,27 +1,36 @@
 /**
  * The statements: which one a line is, whether it may stand where it does, and
- * the reading of all but those in elements.ts, parts.ts and layouts.ts.
+ * the reading of all but those in elements.ts, parts.ts, layouts.ts and moves.ts.
  *
- * Built on layouts.ts, as one of the classes that make up the parser
+ * Built on moves.ts, as one of the classes that make up the parser
  * (parser.ts lists them). The way in is `statement`, which reads one line.
  */
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
 import {
-  isLayout, type BgStmt, type CellsStmt, type ImageDeclStmt, type KeyStmt, type SvgDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt, type PaletteEntry, type PaletteLineStmt, type PaletteStmt,
-  type PalettesStmt, type ProjectStmt, type SceneStmt, type SeedStmt, type Stmt, type TempoStmt,
+  EXPECTATIONS, isLayout, type BgStmt, type CellsStmt, type Expectation, type ExpectStmt, type ImageDeclStmt, type KeyStmt, type SvgDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt,
+  type PaletteEntry, type PaletteLineStmt, type PaletteStmt, type PalettesStmt, type ProjectStmt, type SceneStmt, type SeedStmt, type Stmt, type TempoStmt,
 } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
 import { ELEMENTS, PROPERTIES } from "./elements.js";
-import { Layouts } from "./layouts.js";
+import { Moves } from "./moves.js";
 
-/** Every word that can start a line, in the order suggestions are tried. */
+/** Every word that can start a line at the top level or open a block, in the order suggestions are tried. How something comes and goes is said on lines that do neither. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway", "key",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "expect", "use", "repeat", "each", "def", "include", "wiggle", "sway", "key",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
+
+/** For each expectation with a bound, which way round it is, what the bound is, and one to begin with. */
+const BOUNDS: Readonly<Record<Exclude<Expectation, "text">, { op: "<=" | ">="; what: string; say: string }>> = {
+  palette: { op: "<=", what: "how many colours there may be", say: "5" },
+  fonts: { op: "<=", what: "how many fonts there may be", say: "2" },
+  contrast: { op: ">=", what: "how much a text has to stand out, from 1 to 21", say: "4.5" },
+  margin: { op: ">=", what: "how far a text has to stay from the edge, as a share of the frame's shorter side", say: "4%" },
+  still: { op: "<=", what: "for how long nothing may move", say: "1s" },
+};
 
 /** The words with which a row of palettes says how it goes. Such a line ends with a colon; a colour may have one of these names. */
 const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times", "at"]);
@@ -29,12 +38,12 @@ const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times",
 const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
 
 /**
- * Where a line sits; `def` is a group that may turn out to be a style, `palettes` is a row of them, and `pixels` a picture in rows. `lost` is a block whose header could not be trusted: anything is accepted
+ * Where a line sits; `def` is a group that may turn out to be a style, `units` is what each letter of a text does, `palettes` is a row of them, and `pixels` a picture in rows. `lost` is a block whose header could not be trusted: anything is accepted
  * there, so one mistake is not reported again on every line under it.
  */
-export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "pixels" | "lost";
+export type Context = "top" | "scene" | "group" | "def" | "text" | "units" | "leaf" | "use" | "palettes" | "pixels" | "lost";
 
-export class Statements extends Layouts {
+export class Statements extends Moves {
   protected statement(context: Context): Stmt {
     const t = this.tok;
     if (t.kind === "blank") {
@@ -67,8 +76,23 @@ export class Statements extends Layouts {
       case "wiggle":
       case "sway": return this.moveProp(t, t.name);
       case "wobble": return this.wobble(t);
+      case "in":
+      case "out":
+        this.only(t, context !== "top" && context !== "scene", `under what comes or goes, as in: rect 40 20: and, under it, ${t.name} rise 10f`);
+        return this.move(t, t.name);
+      case "type":
+      case "decode":
+        this.only(t, context !== "top" && context !== "scene" && context !== "units", "directly under a text");
+        return t.name === "type" ? this.type(t) : this.decode(t);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
-      case "each": this.holdsElements(t, context); return this.each(t);
+      case "each":
+        if (this.takesApart(context === "text")) {
+          if (context === "units") this.fail(t.span, "a text has units of one kind, and this line is already for one of them: write only one of the two");
+          if (context !== "text" && context !== "def" && !lost) this.fail(t.span, 'without a list, "each" is only allowed directly under a text, and says what each letter, word or line of it does; a loop goes on with "in", as in: each word in "one", "two":');
+          return this.units(t);
+        }
+        this.holdsElements(t, context);
+        return this.each(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
@@ -79,6 +103,7 @@ export class Statements extends Layouts {
       case "key":
         if (context !== "pixels" && !lost) this.fail(t.span, '"key" says what the letters in the rows of a "pixels" stand for, and goes under one', "E212");
         return this.key(t);
+      case "expect": this.only(t, inSceneOrTop, "at the top level, for the piece, or directly inside a scene, for that scene"); return this.expect(t);
       case "em": this.only(t, context === "text" || context === "def" || lost, "directly under a text"); return this.em(t);
       case "image":
         // `image NAME = "PATH"` declares a file; `image NAME` draws one.
@@ -108,7 +133,7 @@ export class Statements extends Layouts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text" || context === "pixels") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
+    if (context === "leaf" || context === "text" || context === "units" || context === "pixels") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 
@@ -308,6 +333,26 @@ export class Statements extends Layouts {
   private seed(first: Token): SeedStmt {
     this.pos++;
     return this.finish({ kind: "seed", value: this.scalar("a whole number"), span: first.span }, first);
+  }
+
+  private expect(first: Token): ExpectStmt {
+    this.pos++;
+    const t = this.tok;
+    if (t.kind !== "ident") return this.expected("what is expected of the piece, as in: expect text readable");
+    const what = EXPECTATIONS.find((name) => name === t.name);
+    if (what === undefined) return this.fail(t.span, `"${t.name}" is nothing that can be expected: it is text, palette, fonts, contrast, margin or still`, "E201", correction(t.span, suggest(t.name, EXPECTATIONS)));
+    this.pos++;
+    const next = this.tok;
+    if (what === "text") {
+      if (next.kind === "ident" && next.name !== "readable") this.fail(next.span, `a text can be expected to be readable, and not "${next.name}": write "expect text readable"`, "E110", correction(next.span, suggest(next.name, ["readable"])));
+      if (next.kind !== "ident") this.expected('"readable" after "expect text"');
+      this.pos++;
+      return this.finish({ kind: "expect", what, span: first.span }, first);
+    }
+    const { op, what: bound, say } = BOUNDS[what];
+    if (!isPunct(next, op)) this.fail(next.span, `after "expect ${what}" stands "${op}" and ${bound}, as in: expect ${what} ${op} ${say}`);
+    this.pos++;
+    return this.finish({ kind: "expect", what, bound: { op, value: this.scalar(bound) }, span: first.span }, first);
   }
 
   private bg(first: Token): BgStmt {

@@ -17,7 +17,11 @@
  *   motion.ts     the steps of a property to keys, and keys to tracks
  *   paints.ts     what something is painted with, still or changing
  *   effect-lines.ts  what is done to its picture, still or changing
- *   texts.ts      texts and their marked words to the layers their letters are in
+ *   entries.ts    the lines that say how something comes and goes
+ *   each.ts       what the letters, words or lines of a text do by themselves
+ *   entrances.ts  when each of them comes and goes, and what that does to its layer
+ *   lettering.ts  what is written of a text and of its marked words
+ *   texts.ts      texts to the layers their letters are in
  *   layouts.ts    rows, stacks, grids and rings, what hugs its content, and `pin`
  *   drawings.ts   how lines are drawn
  *   elements.ts   elements to layers
@@ -35,6 +39,7 @@
  * Everything here is pure: no clock, no randomness, no file access. The files a
  * script names are described by the caller in `CompileInput.sources`.
  */
+import { checkExpectations } from "../check/expect.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { expand, type Expanded } from "../expand/expand.js";
 import { plainPath } from "../expand/include.js";
@@ -136,6 +141,8 @@ class Compiler extends Piece {
     this.readPalettes();
     this.walk(body);
     this.readBesides();
+    this.readEntrances();
+    this.handOn();
     this.readMasks();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);
@@ -167,6 +174,11 @@ class Compiler extends Piece {
       scenes: this.scenes.map((s) => s.info),
       statements: this.statements,
     };
+  }
+
+  /** Compares the finished piece with what the script expects of it. */
+  check(timeline: Timeline): void {
+    checkExpectations(timeline, this.expected, this.facts, this.findings.report, (line, copy) => this.findings.back(line, copy));
   }
 }
 
@@ -228,7 +240,10 @@ export function compileExpanded(expanded: Expanded, input: Omit<CompileInput, "t
   let diagnostics = expanded.diagnostics;
   if (!stopped) {
     const findings = new Findings(input.file);
-    timeline = new Compiler(input, findings, ast).run();
+    const compiler = new Compiler(input, findings, ast);
+    timeline = compiler.run();
+    const isError = ({ severity }: Diagnostic): boolean => severity === "error";
+    if (!diagnostics.some(isError) && !findings.list().some(isError)) compiler.check(timeline);
     diagnostics = [...diagnostics, ...findings.list(ast.copies)];
   }
   // Those of the main file first, then those of each file it includes.

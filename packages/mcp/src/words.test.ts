@@ -97,13 +97,13 @@ test("linesMoved says which line numbers are not what they were", () => {
 
 test("boardInWords tells what is on the panels, scene by scene", () => {
   const panel = (index: number, scene: string, over: Partial<Panel> = {}): Panel => ({
-    scene, index, frame: index * 10, time: `${index}.00s`, label: "pose", camera: [], arrows: [], turns: [], also: { names: [], more: 0 },
+    scene, index, frame: index * 10, time: `${index}.00s`, label: "pose", camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 },
     caption: { title: scene, time: "0.00s – 2.00s", intent: null, notes: [], texts: [] }, ...over,
   });
   const caption = { title: "one", time: "0.00s – 2.00s", intent: "a sun rises", notes: ["it swells"], texts: ["Halo", "One"] };
   const panels = [
     panel(0, "one", { label: "start", caption, camera: ["pushes in"], arrows: [{ name: "#sun", from: [0, 0], to: [9, 9] }, { name: null, from: [0, 0], to: [9, 9] }], turns: [{ name: "#dial", at: [0, 0], degrees: 90, reach: 9 }], also: { names: ["#glow"], more: 2 } }),
-    panel(1, "one", { caption }), panel(2, "two"),
+    panel(1, "one", { caption }), panel(2, "two"), panel(3, "two", { changes: ["title: in rise by letter, type", "Halo: out fade"] }),
   ];
   expect(boardInWords(panels, false)).toEqual([
     "one, 0.00s to 2.00s: a sun rises",
@@ -112,6 +112,7 @@ test("boardInWords tells what is on the panels, scene by scene", () => {
     "  2 pose 10f: nothing moves",
     "two, 0.00s to 2.00s",
     "  3 pose 20f: nothing moves",
+    "  4 pose 30f: title: in rise by letter, type; Halo: out fade",
   ]);
   expect(boardInWords(panels, true)).toContain("  note: it swells");
 });

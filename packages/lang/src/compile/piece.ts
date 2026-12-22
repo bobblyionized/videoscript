@@ -9,7 +9,8 @@
  * what `walk` has found for the camera and the finish. Between the first two,
  * `readPalettes` in palettes.ts says which colours change.
  */
-import type { FlashStmt, MovePropStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
+import type { Expected } from "../check/expect.js";
+import type { Expectation, ExpectStmt, FlashStmt, MovePropStmt, PropStmt, Scalar, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
@@ -55,6 +56,7 @@ export class Piece extends Palettes {
   /** What is added to them there. */
   private readonly pieceAdded: Added[] = [];
   private readonly flashes: Flash[] = [];
+  protected readonly expected: Expected[] = [];
   /** Whether the piece animates its camera's `look`. */
   private pieceLooksAround = false;
 
@@ -189,6 +191,9 @@ export class Piece extends Palettes {
         case "flash":
           this.flash(s, piece);
           break;
+        case "expect":
+          this.expectation(s, null);
+          break;
         case "blank":
         case "comment":
           break;
@@ -227,11 +232,41 @@ export class Piece extends Palettes {
         case "flash":
           this.flash(s, block);
           break;
+        case "expect":
+          this.expectation(s, info);
+          break;
         default:
           break;
       }
     }
     this.changing = outside;
+  }
+
+  /** What the piece or a scene of it is expected to be. It is looked at when all else is done, and only in a piece without an error. */
+  private expectation(stmt: ExpectStmt, scene: SceneInfo | null): void {
+    const { what, bound, id } = stmt;
+    if (id !== undefined) this.statement(id, stmt, scene?.start ?? 0, scene?.end ?? this.end);
+    this.findings.at(stmt.span, stmt.copy);
+    const first = this.expected.find((e) => e.stmt.what === what && e.scene === scene);
+    if (first !== undefined) {
+      this.report("E206", stmt.span, `"expect ${what}" is already said on ${lineOf(first.stmt.span, stmt.span)}: one of the two is enough`);
+      return;
+    }
+    const most = bound === undefined ? 0 : this.boundOf(what, bound.value);
+    if (most !== undefined) this.expected.push({ stmt, bound: most, scene });
+  }
+
+  private boundOf(what: Expectation, value: Scalar): number | undefined {
+    const name = `"expect ${what}"`;
+    const n = what === "still" ? this.duration(value, name) : this.number(value, what === "margin" ? "percent" : "number", name);
+    if (n === undefined) return undefined;
+    const problem = what === "contrast" ? ((n < 1 || n > 21) && "a contrast is from 1, no difference at all, to 21, black on white: 4.5 is the least for what is to be read, and 3 for large type")
+      : what === "margin" ? ((n <= 0 || n >= 0.5) && "a margin is more than 0% and less than 50%, which would leave no room between two edges")
+      : what === "still" ? (n <= 0 && "the longest time in which nothing moves is more than zero")
+      : (n < 1 || !Number.isInteger(n)) && `${name} takes a whole number of ${what === "palette" ? "colours" : "fonts"}, 1 or more`;
+    if (problem === false) return n;
+    this.report("E209", value.span, problem);
+    return undefined;
   }
 
   // ---- camera and finish ----

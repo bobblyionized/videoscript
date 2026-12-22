@@ -6,11 +6,15 @@
  * so that nothing waits for them; letters that the font joins into one shape
  * are one.
  */
+import type { UnitKind } from "../syntax/ast.js";
+import type { Layer, Track } from "../timeline/ir.js";
 import { pathBounds, type Box } from "../timeline/path.js";
+import { pictureKind } from "../timeline/picture.js";
+import { isOver } from "../timeline/placement.js";
 import type { TextLayout } from "./text.js";
 
-export const UNIT_KINDS = ["letter", "word", "line"] as const;
-export type UnitKind = (typeof UNIT_KINDS)[number];
+export type { UnitKind };
+export const UNIT_KINDS: readonly UnitKind[] = ["letter", "word", "line"];
 
 export interface Unit {
   index: number;
@@ -43,6 +47,22 @@ function inkOf(key: string, d: string): Box {
   return ink;
 }
 
+/** Where the ink is of the letters `from` to `to` of a layout, that one not included; a box of nothing when they have none. */
+export function inkIn({ letters, sizes }: TextLayout, from: number, to: number): Box {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = from; i < to; i++) {
+    const { run, glyphs } = letters[i]!;
+    const k = sizes[run]! / 1000;
+    for (const { key, d, x, y } of glyphs) {
+      if (d === "") continue;
+      const ink = inkOf(key, d);
+      if (ink.w === 0 && ink.h === 0) continue;
+      [x0, y0, x1, y1] = [Math.min(x0, x + ink.x * k), Math.min(y0, y + ink.y * k), Math.max(x1, x + (ink.x + ink.w) * k), Math.max(y1, y + (ink.y + ink.h) * k)];
+    }
+  }
+  return x0 > x1 ? { x: 0, y: 0, w: 0, h: 0 } : { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) };
+}
+
 const PUNCTUATION = /^\p{P}+$/u;
 
 /**
@@ -52,7 +72,7 @@ const PUNCTUATION = /^\p{P}+$/u;
  * Boxes count from the top left of the layout.
  */
 export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boolean[] = []): Unit[] {
-  const { letters, lines, sizes, height, text } = layout;
+  const { letters, lines, height, text } = layout;
   const groups = new Map<number, { from: number; to: number }>();
   letters.forEach((letter, i) => {
     // What has no ink is part of a unit only when it stands between two letters of it.
@@ -69,24 +89,30 @@ export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boole
     const line = lines[first.line]!;
     const [left, right] = [Math.min(...own.map((l) => l.x)), Math.max(...own.map((l) => l.x + l.width))];
 
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const { run, glyphs } of own) {
-      const k = sizes[run]! / 1000;
-      for (const { key, d, x, y } of glyphs) {
-        const ink = inkOf(key, d);
-        if (ink.w === 0 && ink.h === 0) continue;
-        [x0, y0, x1, y1] = [Math.min(x0, x + ink.x * k), Math.min(y0, y + ink.y * k), Math.max(x1, x + (ink.x + ink.w) * k), Math.max(y1, y + (ink.y + ink.h) * k)];
-      }
-    }
-
     // A comma after the second star is still the end of the marked word.
     const said = own.filter((l) => !l.blank && !PUNCTUATION.test(l.text));
     const judged = said.length > 0 ? said : own;
     return {
       index, words: text.slice(first.at, last.at + last.text.length), from, to,
       box: { x: r(left), y: r(line.top), w: r(right - left), h: r(height / lines.length) },
-      ink: { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) },
+      ink: inkIn(layout, from, to),
       marked: judged.every((l) => marked[l.run] === true),
     };
   });
+}
+
+/** What takes a layer out of the plane that it lies in. */
+const OUT_OF_PLANE = ["posZ", "dz", "tiltX", "tiltY", "dTiltX", "dTiltY"] as const;
+const isAnything = (track: Track | undefined): boolean => track !== undefined && ((track.moves?.length ?? 0) > 0 || (track.curve?.v ?? track.keys.map(({ v }) => v)).some((v) => v !== 0));
+
+/**
+ * Makes sheets of the texts in pieces that are drawn as one picture. A shadow, a
+ * blur and the like lie in the plane of a text that is one layer, and tilt with
+ * it, and so they do when it is in pieces. A letter that leaves the plane needs
+ * its depth, and then the picture is made as the text is seen.
+ */
+export function pressTexts(layers: readonly Layer[], masks: ReadonlySet<string>): void {
+  // What lies over a piece goes where that goes, and what lies over the text as a whole is not in its picture.
+  const deep = new Set(layers.flatMap(({ id, of, tracks }) => (of !== null && !isOver({ id, of }) && OUT_OF_PLANE.some((name) => isAnything(tracks[name])) ? [of] : [])));
+  for (const layer of layers) if (layer.words !== null && !deep.has(layer.id) && pictureKind(layer, masks) === "seen") layer.flat = true;
 }

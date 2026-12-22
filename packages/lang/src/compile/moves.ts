@@ -48,6 +48,8 @@ export interface MoveInput {
   random: Random;
   /** Where the edge of a `wipe` goes, in degrees. */
   angle: number;
+  /** Others of the text come after it, or have gone before it: only the last word of a line has a cursor behind it. */
+  passing: boolean;
 }
 
 /** Something that is laid over the unit while it comes or goes. */
@@ -56,6 +58,8 @@ export interface Over {
   kind: "block" | "outline";
   /** In the pixels of `MoveInput.box`. */
   box: Box;
+  /** Of a block over what is no text: how far it reaches past that on every side. */
+  past: number;
   tracks: Tracks;
   start: number;
   end: number;
@@ -86,7 +90,7 @@ export interface MoveSpec {
 
 /** Of a move, for the fade that comes with it: the first of an `in` and the last of an `out`. */
 const FADE = 0.6;
-/** Of a `draw`, for the fill: the last of an `in` and the first of an `out`. */
+/** Of a `draw`, for the fill: the last of an `in` and the first of an `out`. The line under it is there from end to end when half of the fill is: a fill that comes over the gaps of a line looks spilled. */
 const FILL = 0.4;
 /** Seconds: how long the cursor stands that an `uncover` ends with, and how long an outline takes to go when its fill has come. */
 const CURSOR_STANDS = 0.2;
@@ -142,13 +146,19 @@ function side(m: MoveInput): Record<string, number> {
   return { dx: m.far * Math.cos(angle), dy: m.far * Math.sin(angle) };
 }
 
+/** How far a block reaches past what is no text, in pixels as they are seen: an edge is soft for a half of one to each side, and where two such edges meet, a thin line of what is covered would be seen round the block. */
+const PAST = 1.5;
+const pastOf = ({ type, scale }: MoveInput): number => (type === null ? PAST / Math.min(1, Math.max(0.05, Math.min(Math.abs(scale.x), Math.abs(scale.y)))) : 0);
+
 /**
  * The box of a block: a little wider than the letters, and from above the
  * capitals to below the baseline, so that words in one line have blocks of one
  * height, or as far as anything is drawn. For what is no text it is its box.
  */
-function blockBox({ box, type }: MoveInput): Box {
-  if (type === null) return { ...box };
+function blockBox(m: MoveInput): Box {
+  const { box, type } = m;
+  const past = pastOf(m);
+  if (type === null) return { x: box.x - past, y: box.y - past, w: box.w + 2 * past, h: box.h + 2 * past };
   const { size, capitals, baseline, ink } = type;
   const x = Math.min(box.x - 0.06 * size, ink.x);
   const y = Math.min(capitals - 0.14 * size, ink.y);
@@ -163,16 +173,18 @@ function cover(m: MoveInput): MoveOutput {
   const tracks: Tracks = m.way === "in"
     ? { wipeIn: run(m.from, 0, middle, 1, m.ease), wipeOut: run(middle, 0, m.to, 1, m.ease) }
     : { wipeOut: run(m.from, 1, middle, 0, m.ease), wipeIn: run(middle, 1, m.to, 0, m.ease) };
-  return { tracks: hiding(m, middle), over: [{ kind: "block", box: blockBox(m), tracks, start: m.from, end: m.to }] };
+  return { tracks: hiding(m, middle), over: [{ kind: "block", box: blockBox(m), past: pastOf(m), tracks, start: m.from, end: m.to }] };
 }
 
-/** The block is there at once, and one side of it runs to the other, where it stays a moment as thin as a cursor. */
+/** The block is there at once, and one side of it runs to the other, where it stays a moment as thin as a cursor: behind the last letter, and not on it. */
 function uncover(m: MoveInput): MoveOutput {
   const box = blockBox(m);
-  const thin = box.w > 0 ? Math.min(0.5, (0.08 * (m.type?.size ?? box.h)) / box.w) : 0;
-  const stands = CURSOR_STANDS * m.fps;
+  const cursor = m.passing ? 0 : 0.08 * (m.type?.size ?? m.box.h);
+  if (m.type !== null) box.w = tidy(box.w + cursor);
+  const thin = box.w > 0 ? Math.min(0.5, cursor / box.w) : 0;
+  const stands = m.passing ? 0 : CURSOR_STANDS * m.fps;
   const [start, end] = m.way === "in" ? [m.from, Math.min(m.life.end, m.to + stands)] : [Math.max(m.life.start, m.from - stands), m.to];
-  return { tracks: hiding(m), over: [{ kind: "block", box, tracks: { wipeOut: m.way === "in" ? run(m.from, 0, m.to, 1 - thin, m.ease) : run(m.from, 1 - thin, m.to, 0, m.ease) }, start, end }] };
+  return { tracks: hiding(m), over: [{ kind: "block", box, past: pastOf(m), tracks: { wipeOut: m.way === "in" ? run(m.from, 0, m.to, 1 - thin, m.ease) : run(m.from, 1 - thin, m.to, 0, m.ease) }, start, end }] };
 }
 
 /** An edge runs over the unit. */
@@ -180,19 +192,20 @@ const wipe = (m: MoveInput): MoveOutput => ({ tracks: { [m.way === "in" ? "wipeI
 
 /** The unit's outline draws itself, or is eaten from its start. What has a fill has an outline over it for that, which goes when the fill has come. */
 function draw(m: MoveInput): MoveOutput {
-  const trim: Tracks = { [m.way === "in" ? "trimEnd" : "trimStart"]: run(m.from, 0, m.to, 1, m.ease) };
-  if (!m.filled) return { tracks: trim, over: [] };
+  const line = (from: number, to: number): Tracks => ({ [m.way === "in" ? "trimEnd" : "trimStart"]: run(from, 0, to, 1, m.ease) });
+  if (!m.filled) return { tracks: line(m.from, m.to), over: [] };
   const fill = FILL * (m.to - m.from);
+  const trim = m.way === "in" ? line(m.from, m.to - fill / 2) : line(m.from + fill / 2, m.to);
   const goes = OUTLINE_GOES * m.fps;
   const soft = EASINGS.soft!;
   return m.way === "in"
     ? {
         tracks: { dOpacity: run(m.to - fill, 0, m.to, 1, soft) },
-        over: [{ kind: "outline", box: { ...m.box }, tracks: { ...trim, opacity: run(m.to, 1, m.to + goes, 0, soft) }, start: m.from, end: Math.min(m.life.end, m.to + goes) }],
+        over: [{ kind: "outline", box: { ...m.box }, past: 0, tracks: { ...trim, opacity: run(m.to, 1, m.to + goes, 0, soft) }, start: m.from, end: Math.min(m.life.end, m.to + goes) }],
       }
     : {
         tracks: { dOpacity: run(m.from, 1, m.from + fill, 0, soft) },
-        over: [{ kind: "outline", box: { ...m.box }, tracks: { ...trim, opacity: run(m.from - goes, 0, m.from, 1, soft) }, start: Math.max(m.life.start, m.from - goes), end: m.to }],
+        over: [{ kind: "outline", box: { ...m.box }, past: 0, tracks: { ...trim, opacity: run(m.from - goes, 0, m.from, 1, soft) }, start: Math.max(m.life.start, m.from - goes), end: m.to }],
       };
 }
 

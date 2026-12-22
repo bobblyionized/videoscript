@@ -53,6 +53,9 @@ describe("changedFrames", () => {
     const more = (tl: Timeline): Timeline => ({ ...tl, glyphs: { ...tl.glyphs, "Inter:700:9:0123abcd": "M0 0H9V9Z" } });
     expect(changedFrames(say("two"), more(say("two")))).toEqual([]);
     expect(changedFrames(say("two"), more(say("three")))).toEqual([{ from: 10, to: 20 }]);
+    // Other letters that take up just as much room, and the same ones in another order.
+    expect(changedFrames(say("two"), say("twe"))).toEqual([{ from: 10, to: 20 }]);
+    expect(changedFrames(say("two"), say("wto"))).toEqual([{ from: 10, to: 20 }]);
   });
 
   it("takes what cannot be told apart for the same", () => {

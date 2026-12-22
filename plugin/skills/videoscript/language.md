@@ -50,6 +50,7 @@ scene pour for 3s intent "the cup arrives":
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
 | `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
+| `expect …` | What the piece, or in a scene that scene, has to keep to (see [Expectations](#expectations)). |
 
 Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
 
@@ -284,7 +285,7 @@ svg logo 480 at 1b:
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
-**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
+**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`, and `pos`, `scale`, `rotate`, `tilt`, `opacity` and `blur`, which add to where the words stand; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
 
 ```vs-scene
 text "Brewed *slowly*,\nby hand.":
@@ -294,7 +295,80 @@ text "Brewed *slowly*,\nby hand.":
     color sun
 ```
 
+**Letters, words and lines that move by themselves.** `each letter:`, `each word:` or `each line:` under a text says what each of them does. A text has one such block. For how they come and go there are [ready-made moves](#coming-and-going) too.
+
+```vs-scene
+text "FIELD TOYS":
+  size 200px
+  each letter stagger 2f:
+    pos rand(-90px, 90px) 120px -> 0px 0px ease arrive over 10f
+    opacity 0% -> 100% over 5f
+    color mix(sun, sea, $t)
+```
+
+- It takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `color` and `blur`, with `wiggle` and `sway` of them. A `pos` is from where the letter stands in the text, and it turns and grows about its own middle. All else is about the whole text and stands under the text.
+- `$i`, `$n`, `$t` and `$d` count the letters here, whatever loops are around; a space is none. To use the number of a loop as well, name the loop: `repeat 3 as row:`. `rand` draws anew for each letter.
+- `stagger` and `spread` are those of a loop. A letter is not there before its turn, and its times count from then. For a wave through a text that stands there, leave `stagger` out and put the delay on the line: `pos 0px 0px -> 0px -30px over 8f at (1s + $i * 2f) -> 0px 0px over 8f`.
+- The place the text takes, its lines and its paint stay those of the whole text. With `#title` on the text, `title.2` is its second letter.
+- Words marked for `em:` do what `each` says too, and where `em:` says something about the same property, that counts instead.
+
+**A text that is typed, looked for or counted.** The text takes the place of its last words from the start, so nothing around it moves.
+
+| Line | What it does |
+|---|---|
+| `type [D] [cursor bar\|block\|none] [at T]` | A letter every D (`2f` when left out), and a space takes as long. `type over 1s` takes that for all of them. The cursor stands behind the last letter, and blinks when it is done |
+| `decode [D] [stagger D] [at T]` | Each letter shows others of its kind until it is found: the first after D (`24f`), each of the others `2f` later or as `stagger` says |
+| `count A -> B [ease NAME] [over D]` | The number that stands in place of `{}` in the text, or of `{,}` with commas between its thousands. It has as many decimals as B is written with |
+
+```vs-scene
+text "{,} cups a day":
+  size 90px
+  count 0 -> 12500 over 48f
+text "Slowly":
+  pos 50% 60%
+  type 3f cursor block at 0.5s
+  out fade 6f
+```
+
 **What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
+
+## Coming and going
+
+`in NAME [WHAT] [D] [by letter|word|line] [stagger D] [ease NAME] [at T]` under an element says how it comes, and `out …` how it goes. An element has one of each. They work on every element, a group too, and add to what the element does itself: its place, its size and its opacity stay as they are written.
+
+| Name | How it comes | Without `D` |
+|---|---|---|
+| `fade` | out of nothing | `6f` |
+| `rise`, `drop` | from 40% of its height below, or above, with a fade | `10f` |
+| `left`, `right` | the same from that side; `out left` leaves to it | `10f` |
+| `pop` | from nothing, 10% past its size and back | `10f` |
+| `grow` | from nothing to its size | `12f` |
+| `focus` | out of a blur, with a fade | `10f` |
+| `flip` | turning about its upright middle, like a card | `10f` |
+| `scatter` | every letter from a side of its own, a third of the text's width away | `8f` |
+| `cover COLOR` | under a block that grows over it from the left and leaves to the right | `10f` |
+| `uncover COLOR` | out of a block that lies on it and narrows to a cursor at its right end | `8f` |
+| `wipe [ANGLE]` | behind an edge that runs over it, to the right or at the angle | `8f` |
+| `draw` | its outline draws itself, then its fill comes. Not for what holds other things, nor for `pixels` or an image | `12f` |
+
+```vs-scene
+text "Loop the *line*":  #title
+  size 120px
+  in scatter 8f by letter stagger 1f
+  out rise by letter stagger 1f from end
+  em:
+    in cover sun 12f at 20f
+rect 600 8:
+  pos 50% 60%
+  in wipe 10f at 0.5s
+  out wipe 180deg
+```
+
+- The times without `D` are for 60 frames a second, and take as long at any other rate. An `in` begins with the element and an `out` ends with it, unless there is an `at`. Before its `in` and after its `out` an element is not seen.
+- `by` takes a text apart, and `stagger` is that of a loop: `by letter stagger 2f from center`. A text has units of one kind, so `by`, `each`, `type` and `decode` have to agree. A line under `em:`, or under `each`, stands in for that of the text; one under `em:` without a `stagger` comes when it is the turn of its word.
+- An `out` is the `in` backwards, but `rise`, `drop`, `flip` and `wipe` go on in their direction, and the easing is mirrored, so that what lands softly leaves softly too.
+- When both have no room in the element they are made shorter alike (`W409`).
+- For the line after it, `>` is the end of a move, unless it goes letter by letter or word by word (`E308`).
 
 ## Parts and copies
 
@@ -370,7 +444,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `dash` | `ON OFF` in px; shapes and text | none | no |
 | `taper` | `START END` percent of the line's length, over which its stroke grows from nothing and goes back to it: `taper 10% 35%` is the stroke of a brush. A closed outline has no ends to taper; shapes and text | `0% 0%` | no |
 | `wobble` | `AMOUNT [SIZE] [every D]`: the outline bent by up to `AMOUNT` px, in bends about `SIZE` px long, `120px` when left out. With an `every` it is drawn again that often, as by hand: `wobble 4px 90px every 6f`; shapes and text | none | no |
-| `trim` | `START END` percent of the outline, or of each line of a `burst`; shapes | `0% 100%` | yes |
+| `trim` | `START END` percent of the outline, or of each line of a `burst`; shapes, and a text with a stroke, of which it leaves the outline of every letter and no fill | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect, panel and ring | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
@@ -384,6 +458,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `leading` | percent of the size: how far apart the lines are | `120%` | no |
 | `wrap` | the width that lines are broken to, between words and as evenly as they go. `\n` still starts a line | no breaking | no |
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
+| `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
 A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
@@ -456,6 +531,21 @@ In a scene or at the top level. All of them move.
 Three are given numbers, with the bracket right after the name. `spring(DAMPING)`: from 0.05, which swings for long, to 1, which does not go past; 0.36 goes 30% past, 0.5 goes 16%. `bezier(X1, Y1, X2, Y2)`: the curve of CSS. `steps(N)`: N jumps, the last one at the end.
 
 A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
+
+## Expectations
+
+What you want to be true of the finished piece. `vs check` measures it and warns where it is not so, with the line, the time and the number. Nothing is drawn differently.
+
+| Line | Asks | Warns |
+|---|---|---|
+| `expect text readable` | that a text stays 0.25 s for each word, and at least 0.6 s, from its last letter in to its first one out | `W501` |
+| `expect palette <= 5` | for no more colours than that. Shadows do not count, and a `mix` or `alpha` of a colour is that colour | `W502` |
+| `expect fonts <= 2` | for no more families than that | `W503` |
+| `expect contrast >= 4.5` | that a text at rest stands out from what is behind it, from 1 to 21. Over an image nothing is said | `W504` |
+| `expect margin >= 4%` | that a text at rest keeps this share of the frame's shorter side to every edge | `W505` |
+| `expect still <= 1s` | that there is no longer time in which nothing moves | `W506` |
+
+At the top level they are about the whole piece, in a scene about that scene. There `text`, `contrast`, `margin` and `still` take the place of the piece's own; colours and fonts are counted for both. Each is written once in a place, and its number can be worked out like any other.
 
 ## Limits
 

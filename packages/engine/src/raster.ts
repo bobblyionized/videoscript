@@ -3,7 +3,7 @@ import {
   type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type Stroke,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
-import { lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
+import { GRID, inTexels, lettersInTexels, lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
 import { brushed, isRedrawn, linesOf, tucked } from "./outlines.js";
 
 /**
@@ -85,6 +85,10 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
  */
 export function contentKey(layer: DrawLayer): string {
   const { shape, fill } = layer;
+  if (layer.kind === "text" && shape?.kind === "glyphs" && fill?.kind === "solid" && layer.stroke === null && layer.trim === null && layer.wobble === null && fill.color.every(Number.isFinite)) {
+    // The same, only quicker: a text can have hundreds of letters that move, and each is asked for on every frame.
+    return `letters ${fill.color.map((c) => Math.round(c * 1e6)).join(" ")} ${lettersKey(shape)}`;
+  }
   return canonicalJson({
     kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape && { ...shape, at: null }, fill, stroke: layer.stroke, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
@@ -164,8 +168,8 @@ export function contentBox(layer: DrawLayer): { width: number; height: number } 
     }
     case "text": {
       const letters = layer.shape;
-      if (letters?.kind !== "glyphs" || letters.glyphs.length === 0 || !(positive(letters.size) > 0)) return null;
-      return inks(layer.fill) || strokeWidth(layer) > 0 ? { width, height } : null;
+      if (letters?.kind !== "glyphs" || letters.glyphs.length === 0 || !(positive(letters.size) > 0) || trimmedAway(layer.trim)) return null;
+      return (inks(layer.fill) && layer.trim === null) || strokeWidth(layer) > 0 ? { width, height } : null;
     }
     case "image":
       return hasArea && layer.source !== null ? { width, height } : null;
@@ -211,9 +215,6 @@ export function spill(layer: DrawLayer, glyphs: Outlines = {}): number {
 function texels(length: number): number {
   return length > 0 && Number.isFinite(length) ? Math.max(1, Math.ceil(length - SNAP)) : 1;
 }
-
-/** The parts of a texel that a box can begin at. */
-const GRID = 64;
 
 /**
  * How far into its first texel a layer's box begins, across and down: 0 up to
@@ -383,7 +384,7 @@ function traced(lines: Polyline[]): Path2D {
 function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: number, pad: number): void {
   const [dx, dy] = gridShift(layer, scale);
   ctx.setTransform(scale, 0, 0, scale, pad + dx, pad + dy);
-  const lines = linesOf(layer, shape, FLATNESS / scale);
+  const lines = linesOf(layer, shape, scale, FLATNESS);
   if (shape.kind === "cells") return drawCells(ctx, layer, [lines, ...tucked(shape, 1 / scale)], 1 / scale);
   ctx.beginPath();
   tracePolylines(ctx, lines);
@@ -427,24 +428,24 @@ function drawCells(ctx: Context, { fill, width, height }: DrawLayer, areas: read
  * stroke is centred on the outline of the letters, so that its outer half shows
  * round them and its inner half lies under the fill. Letters that are bent or
  * trimmed, or that have a taper, are drawn along lines of their own, as a shape
- * is; the outlines of all others are kept from one text to the next.
+ * is; the outlines of all others are kept from one text to the next. What has a
+ * `trim` is lines and no more: a letter that is half drawn has nothing inside.
  */
 function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
-  const lines = isRedrawn(layer) ? linesOf(layer, letters, FLATNESS / scale, glyphs) : null;
-  const path = lines ? traced(lines) : lettersPath(letters, glyphs, scale, FLATNESS);
   const [dx, dy] = gridShift(layer, scale);
-  const place = new DOMMatrix([scale, 0, 0, scale, pad + dx, pad + dy]);
+  const [left, top] = [pad + dx, pad + dy];
   const box = paintedBox(layer);
   const width = strokeWidth(layer);
-  const { stroke } = layer;
+  const { fill, stroke } = layer;
+  const lines = isRedrawn(layer) ? linesOf(layer, letters, scale, FLATNESS, glyphs) : null;
   if (stroke && width > 0) {
     const { color } = stroke;
     const areas = lines && brushed(lines, stroke, width, FLATNESS / scale);
-    const brush = areas && traced(areas);
-    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, place, (on, style) => {
-      if (brush) {
+    const path = lines ? traced(areas ?? lines) : lettersPath(letters, glyphs, scale, FLATNESS);
+    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, new DOMMatrix([scale, 0, 0, scale, left, top]), (on, style) => {
+      if (areas) {
         on.fillStyle = style ?? css(color);
-        on.fill(brush);
+        on.fill(path);
         return;
       }
       takeStroke(on, stroke, width);
@@ -452,10 +453,12 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
       on.stroke(path);
     });
   }
-  const { fill } = layer;
-  if (inks(fill)) {
-    layInk(ctx, fill, box, letters.size * scale, place, (on, style) => {
-      if (style === null) return fillPath(on, fill, box, path);
+  if (inks(fill) && layer.trim === null) {
+    // In texels: the browser would round the sum of a place and the margin, and with another margin a stem would be another one.
+    const path = lines && layer.wobble ? traced(inTexels(lines, scale, [left, top])) : lettersInTexels(letters, glyphs, scale, FLATNESS, [left, top]);
+    const over = { x: left + box.x * scale, y: top + box.y * scale, w: box.w * scale, h: box.h * scale };
+    layInk(ctx, fill, over, letters.size * scale, new DOMMatrix(), (on, style) => {
+      if (style === null) return fillPath(on, fill, over, path);
       on.fillStyle = style;
       on.fill(path);
     });
@@ -619,7 +622,9 @@ export function rasterizeLayer(
   const s = positive(scale) || 1;
   const { width, height, pad } = rasterSize(layer, s, glyphs);
   const canvas = new OffscreenCanvas(width, height);
-  const ctx = context(canvas);
+  // Letters are drawn by the processor whatever their size: a graphics card rounds the edges of a large letter in another way
+  // than those of a whole text, and a letter by itself would be another one than in its word. For a small one it is quicker, too.
+  const ctx = context(canvas, layer.kind === "text");
 
   const { shape, source } = layer;
   if (layer.kind === "backdrop") drawBackdrop(ctx, layer, s, width, height);

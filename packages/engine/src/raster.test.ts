@@ -16,7 +16,7 @@ function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
   const m = identity();
   return {
     id: "a", kind: "shape", opacity: 1, blend: "normal",
-    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null, wobble: null,
+    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null, wobble: null, edges: null,
     paintBox: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
     ...over,
   };
@@ -206,6 +206,8 @@ describe("contentBox of images and text", () => {
     expect(contentBox(text())).toEqual({ width: 120, height: 120 });
     // All stroke: hollow letters.
     expect(contentBox(text({}, { fill: null, stroke: strokeOf(BLACK, 2) }))).toEqual({ width: 120, height: 120 });
+    // And letters whose outline is on its way.
+    expect(contentBox(text({}, { stroke: strokeOf(BLACK, 2), trim: [0, 0.5] }))).toEqual({ width: 120, height: 120 });
   });
 
   test("a text with nothing to show has no box", () => {
@@ -218,6 +220,9 @@ describe("contentBox of images and text", () => {
       "a box that is not a number": text({ w: Number.NaN }),
       "no colour and no stroke": text({}, { fill: clear }),
       "no colour and a stroke with no width": text({}, { fill: clear, stroke: strokeOf(BLACK, 0) }),
+      // What is trimmed is lines and is not filled.
+      "a trim, and no stroke": text({}, { trim: [0, 0.5] }),
+      "a trim that leaves nothing": text({}, { stroke: strokeOf(BLACK, 2), trim: [0.5, 0.5] }),
     };
     for (const [name, layer] of Object.entries(none)) expect(contentBox(layer), name).toBeNull();
   });
@@ -286,7 +291,7 @@ describe("contentBox of images and text", () => {
     // A letter that leans out of a text on the left begins before it.
     expect(gridShift(text({ at: { x: -0.25, y: -1.5 } }), 1)).toEqual([0.75, 0.5]);
     // So near the next texel that it is the next: never a whole one.
-    expect(gridShift(text({ at: { x: 7.999, y: 8.001 } }), 1)).toEqual([0, 0]);
+    expect(gridShift(text({ at: { x: 7.9999, y: 8.0001 } }), 1)).toEqual([0, 0]);
     // 120 px that begin a quarter of a texel in reach into the 121st.
     expect(rasterSize(piece, 1, OUTLINES)).toEqual({ width: 123, height: 122, pad: 1 });
     // It is not part of the content: the cache adds it, at the scale that it draws at.

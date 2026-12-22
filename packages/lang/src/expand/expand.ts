@@ -21,19 +21,20 @@
  */
 import { Findings } from "../compile/findings.js";
 import { Numbers, fullId } from "../compile/ids.js";
+import { UNIT_PROPERTIES } from "../compile/properties.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
 import {
-  holdsOthers, type BlockStmt, type Chain, type ChainStep, type Copy, type DefStmt, type EachStmt, type ElementStmt, type EmStmt, type ExprNode, type File, type LayoutOptions, type MoveStep, type Moving, type NumValue,
-  type PaletteEntry, type PaletteStmt, type PalettesStmt, type RepeatStmt, type Scalar, type SizedBy, type Span, type Stagger, type Stmt, type StrValue, type TimeExpr, type Timed, type TopStmt, type UseStmt, type Value,
+  holdsOthers, type BlockStmt, type Copy, type DefStmt, type EachStmt, type ElementStmt, type EmStmt, type ExprNode, type File, type LayoutOptions, type NumValue, type PaletteEntry, type PaletteStmt, type PalettesStmt,
+  type RepeatStmt, type Scalar, type SizedBy, type Span, type Stagger, type Stmt, type StrValue, type TimeExpr, type Timed, type TopStmt, type UnitsStmt, type UseStmt, type Value, type VarValue,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
 import { MAX_DEPTH } from "../syntax/parser.js";
-import { EASINGS } from "../timeline/easing.js";
 import { asFree, countOf, delaysOf, namesFree, turnsOf, turnsThrough, type Turn } from "./copies.js";
-import { evaluate, evaluateGiven, evaluateTime, standing } from "./evaluate.js";
+import { evaluate, evaluateGiven, evaluateTime } from "./evaluate.js";
 import { flatten } from "./include.js";
 import { fileScope, lost, namesIn } from "./lets.js";
+import { easeArgs, mapped, workedChain, workedLine, type Working } from "./lines.js";
 import { Defs, bind } from "./parts.js";
 import { Random } from "./random.js";
 import { Scope } from "./scope.js";
@@ -48,18 +49,6 @@ const MAX_WORK = 1_200_000;
 /** How much of that one line of one copy is, and how many characters of a text are one. */
 const LINE = 5;
 const CHARACTERS = 16;
-
-/** `items` with each one replaced; the same array when that has changed none. */
-function mapped<T>(items: T[], f: (item: T) => T): T[] {
-  let out: T[] | null = null;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    const now = f(item);
-    if (out === null && now !== item) out = items.slice(0, i);
-    out?.push(now);
-  }
-  return out ?? items;
-}
 
 /** Adds every word that stands as a value in a part of a tree. */
 function wordsIn(part: unknown, into: Set<string>): void {
@@ -83,6 +72,8 @@ interface Place {
   parts: readonly string[];
   /** Whether something can be drawn in it. */
   holds: boolean;
+  /** Whether what it says is for each letter, word or line of a text, or each of its marked words: how many there are is not known here. */
+  each?: true;
 }
 
 /** The place of one statement, which its values are worked out for. */
@@ -95,7 +86,39 @@ interface At {
 class Stop {}
 
 /** Which lines of one block are about the same thing, so that one can win over another. Null for a line that nothing else replaces. */
-const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : s.kind === "moveProp" ? `${s.move} ${s.name}` : null);
+function subject(s: Stmt): string | null {
+  switch (s.kind) {
+    case "prop":
+      return s.name;
+    case "moveProp":
+      return `${s.move} ${s.name}`;
+    case "move":
+      return s.way;
+    case "units":
+      return s.kind;
+    case "type":
+    case "decode":
+      // Two ways for a text to come letter by letter: the one that is written with the text wins.
+      return "type";
+    default:
+      return null;
+  }
+}
+
+/** What a letter, a word or a line is given, which no style can be told where it is used: it is worked out once for all of them. */
+const OF_A_UNIT: ReadonlySet<string> = new Set(["i", "n", "t", "d"]);
+/** The first of those in what is given to a style. */
+function ofAUnit(node: ExprNode): VarValue | undefined {
+  if ("op" in node) {
+    if (node.op !== "call") return ofAUnit(node.a) ?? (node.op === "neg" ? undefined : ofAUnit(node.b));
+    for (const a of node.args) {
+      const found = ofAUnit(a);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  return node.kind === "expr" ? ofAUnit(node.node) : node.kind === "var" && OF_A_UNIT.has(node.name) ? node : undefined;
+}
 
 /** A point in time that is so much later, or the start of a block moved by that. */
 function delayed(time: TimeExpr | undefined, later: NumValue): TimeExpr | undefined {
@@ -266,9 +289,15 @@ class Expansion {
           const word = subject(s) ?? s.kind;
           const n = nth(word);
           const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
+          if (place.each && (s.kind === "move" || ((s.kind === "prop" || s.kind === "moveProp") && UNIT_PROPERTIES.includes(s.name)))) {
+            wordsIn(s, this.taken);
+            out.push(this.stamped({ ...s, scope: new Scope(place.scope, {}, path) }, false, place));
+            changed = true;
+            break;
+          }
           const made = this.plain(s, { scope: place.scope, random: new Random(this.seed, path) }, { ...place, path });
           // What came to something in a block says so itself.
-          const own = this.stamped(made, made !== s && s.kind !== "scene" && s.kind !== "em", place);
+          const own = this.stamped(made, made !== s && s.kind !== "scene" && s.kind !== "em" && !(s.kind === "units" && sameHead(s, made as UnitsStmt)), place);
           if (own !== s) changed = true;
           out.push(own);
         }
@@ -397,6 +426,13 @@ class Expansion {
 
   private style(s: UseStmt, def: DefStmt, place: Place, path: string): Stmt[] {
     // Its lines are the element's own, IDs and all, so the place of the copy stays what it is.
+    if (place.each) {
+      const own = s.args.map((a) => ofAUnit(a.value)).find((v) => v !== undefined);
+      if (own !== undefined) {
+        this.report("E201", own.span, `what a style is given is the same for all of them, so there is no "$${own.name}" here: write it in the lines of "${def.name}"`);
+        return [];
+      }
+    }
     const scope = this.inside(s, def, place, place.scope.path);
     if (scope === null) return [];
     this.open.push({ span: s.span, loop: false });
@@ -558,18 +594,12 @@ class Expansion {
   /** A statement with its values worked out: the same object when it had none that had to be. */
   private plain(s: Exclude<Stmt, { kind: "element" | "blank" | "comment" | "note" | "def" | "use" | "repeat" | "each" | "include" }>, at: At, place: Place): Stmt {
     switch (s.kind) {
-      case "prop": {
-        const chain = this.chain(s.chain, at);
-        const every = this.optional(s.every, at);
-        return chain === s.chain && every === s.every ? s : { ...s, chain, ...(every && { every }) };
-      }
-      case "moveProp": {
-        const amounts = mapped(s.amounts, (v) => this.value(v, at));
-        const every = this.value(s.every, at) as Scalar;
-        const seed = this.optional(s.seed, at);
-        const start = this.time(s.at, at);
-        return amounts === s.amounts && every === s.every && seed === s.seed && start === s.at ? s : { ...s, amounts, every, ...(seed && { seed }), ...(start && { at: start }) };
-      }
+      case "prop":
+      case "moveProp":
+      case "move":
+      case "type":
+      case "decode":
+        return workedLine(s, this.working(at));
       case "scene": {
         const duration = this.optional(s.duration, at);
         const origin = s.origin && (mapped(s.origin, (v) => this.value(v, at) as Scalar) as typeof s.origin);
@@ -578,8 +608,15 @@ class Expansion {
         return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
       }
       case "em": {
-        const body = this.block(s.body, { ...place, holds: false }) as BlockStmt[];
+        const body = this.block(s.body, { ...place, holds: false, each: true }) as BlockStmt[];
         return body === s.body ? s : { ...s, body };
+      }
+      case "units": {
+        const by = this.optional(s.stagger?.by, at);
+        const from = s.stagger?.from && (this.value(s.stagger.from, at) as typeof s.stagger.from);
+        const start = this.time(s.at, at);
+        const body = this.block(s.body, { ...place, holds: false, each: true }) as BlockStmt[];
+        return { ...s, ...(s.stagger && (by !== s.stagger.by || from !== s.stagger.from) && { stagger: { ...s.stagger, by: by!, ...(from && { from }) } }), ...(start && { at: start }), body };
       }
       case "palette": {
         const entries = this.entries(s.entries, at);
@@ -609,7 +646,7 @@ class Expansion {
         return { ...s, value: this.scope.get(s.name)! };
       }
       case "bg": {
-        const chain = this.chain(s.chain, at);
+        const chain = workedChain(s.chain, this.working(at));
         return chain === s.chain ? s : { ...s, chain };
       }
       case "flash": {
@@ -626,6 +663,11 @@ class Expansion {
       case "seed": {
         const value = this.value(s.value, at) as Scalar;
         return value === s.value ? s : { ...s, value };
+      }
+      case "expect": {
+        if (s.bound === undefined) return s;
+        const value = this.value(s.bound.value, at) as Scalar;
+        return value === s.bound.value ? s : { ...s, bound: { ...s.bound, value } };
       }
       case "tempo": {
         const bpm = this.value(s.bpm, at) as Scalar;
@@ -654,14 +696,10 @@ class Expansion {
   /** When and how a palette comes in a scene; null when nothing of that had to be worked out. */
   private arrival(s: PaletteStmt | PalettesStmt, at: At): Pick<PaletteStmt, "over" | "easeArgs" | "at"> | null {
     const over = this.optional(s.over, at);
-    const easeArgs = this.easeArgs(s, at);
+    const args = easeArgs(s, this.working(at));
     const start = this.time(s.at, at);
-    if (over === s.over && easeArgs === s.easeArgs && start === s.at) return null;
-    return { ...(over && { over }), ...(easeArgs && { easeArgs }), ...(start && { at: start }) };
-  }
-
-  private easeArgs({ easeArgs }: Moving, at: At): Scalar[] | undefined {
-    return easeArgs && mapped(easeArgs, (v) => this.value(v, at) as Scalar);
+    if (over === s.over && args === s.easeArgs && start === s.at) return null;
+    return { ...(over && { over }), ...(args && { easeArgs: args }), ...(start && { at: start }) };
   }
 
   // ---- values ----
@@ -695,36 +733,13 @@ class Expansion {
     return t && (evaluateTime(t, at.scope, at.random, this.report) ?? { base: lost(t.base.span), offsets: [], span: t.span });
   }
 
-  private chain(c: Chain, at: At): Chain {
-    const start = mapped(c.start, (v) => this.value(v, at));
-    const steps = mapped(c.steps, (step) => this.step(step, at));
-    const every = this.optional(c.every, at);
-    const times = this.optional(c.times, at);
-    const when = this.time(c.at, at);
-    if (start === c.start && steps === c.steps && every === c.every && times === c.times && when === c.at) return c;
-    return { ...c, start, steps, ...(every && { every }), ...(times && { times }), ...(when && { at: when }) };
-  }
-
-  private step(step: ChainStep, at: At): ChainStep {
-    if ("hold" in step) {
-      const hold = this.value(step.hold, at) as Scalar;
-      return hold === step.hold ? step : { ...step, hold };
-    }
-    const values = mapped(step.values, (v) => this.value(v, at));
-    const over = this.optional(step.over, at);
-    const easeArgs = this.easeArgs(step, at);
-    const ease = this.easing(step, at);
-    if (values === step.values && over === step.over && easeArgs === step.easeArgs && ease === undefined) return step;
-    return { ...step, values, ...(over && { over }), ...(easeArgs && { easeArgs }), ...ease };
-  }
-
-  /** What a loop or a part gives for the name of a step's easing, when that is not one of the language's own. */
-  private easing({ ease, easeArgs, easeSpan, span }: MoveStep, at: At): Pick<MoveStep, "ease" | "easeSpan"> | undefined {
-    if (ease === undefined || easeArgs !== undefined || Object.hasOwn(EASINGS, ease)) return undefined;
-    const given = at.scope.given(ease);
-    return given?.kind === "ident" ? { ease: given.name, easeSpan: standing(given.span, easeSpan ?? span) } : undefined;
+  private working(at: At): Working {
+    return { value: (v) => this.value(v, at), time: (t) => this.time(t, at)!, given: (name) => at.scope.given(name) };
   }
 }
+
+/** Whether the line itself had nothing to work out, whatever is under it. */
+const sameHead = (a: UnitsStmt, b: UnitsStmt): boolean => a.stagger === b.stagger && a.at === b.at;
 
 /** A file with everything worked out, and what was found wrong on the way. */
 export interface Expanded {

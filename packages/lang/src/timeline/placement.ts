@@ -144,6 +144,9 @@ export const hasShares = ({ tracks: { posXShare, posYShare, wShare, hShare, pinX
 /** Whether a layer's ID is the one its author gave it. One that the compiler made has a slash in it (`logo/2`), or a colon for a piece of an element (`title:1`), and an author's can have neither. */
 export const isGiven = (id: string): boolean => !/[/:]/.test(id);
 
+/** Whether a layer only lies over another one for a while: the block or the outline of a move, or the cursor of a text that is typed. It is `of` what it lies over, and no piece of that. */
+export const isOver = ({ id, of }: Pick<Layer, "id" | "of">): boolean => of !== null && /\/(in|out|cursor)$/.test(id);
+
 /** What is looked up in a timeline again and again. Whoever asks for many frames makes it once. */
 export interface LayerIndex {
   byId: Map<string, Layer>;

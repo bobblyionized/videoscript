@@ -4,11 +4,13 @@
  * It is what a thing does itself that counts, not what the camera makes of it:
  * both ends of an arrow are seen by the camera of the panel. And things are
  * taken together as far as they go together: a group whose parts all go the
- * same way is one thing, by the group's name.
+ * same way is one thing, by the group's name. A text is one thing in any case:
+ * when its letters fly in from all sides, no arrow could say so.
  */
 import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
 import { identity, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
 import { isPanel } from "../timeline/picture.js";
+import { isOver } from "../timeline/placement.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { boxOf, inFrame, seenAt, type Stage } from "./stage.js";
 
@@ -19,7 +21,7 @@ export interface Moves {
   arrows: { name: string | null; from: Point; to: Point }[];
   /** What turns, about its middle, in degrees: positive is clockwise. It reaches so many pixels from there to its corners. A thing that travels as well has its name on its arrow. */
   turns: { name: string | null; at: Point; degrees: number; reach: number }[];
-  /** What moves as well and has no arrow: the names the author gave, and how many more there are. */
+  /** What moves as well and has no arrow: the names the author gave, or the words of a text whose letters go every way, and how many more there are. */
   also: { names: string[]; more: number };
 }
 
@@ -29,6 +31,8 @@ const MIN_TURN = 45;
 /** Two ways are nearly the same when they differ by less than this part of them, or by less than half of what counts as a way at all. Of a turn it is less: a hand that lags a quarter behind the dial it is on turns on it. */
 const NEARLY = 0.25;
 const NEARLY_TURNED = 0.1;
+/** The letters of a text go together when what they do in all is so much of what each of them does. */
+const TOGETHER = 0.85;
 /** A panel with more arrows than this cannot be read. */
 const MOST = 6;
 /** Two things as near to each other as this part of the diagonal, at both ends, share an arrow. */
@@ -84,18 +88,12 @@ function lineOf(tl: Timeline, { id }: Layer): string {
   return info === undefined ? id : `${info.file}:${info.line}`;
 }
 
-/** What a thing is called on the board: by its given name, its words, its file or the drawing it shows; a group without a name by the only thing in it that has one. */
-function nameOf(tl: Timeline, part: Part): string | null {
-  const { layer } = part;
+/** What a layer is called on the board: by its given name, its words, its file or the drawing it shows. */
+export function nameOfLayer(tl: Timeline, layer: Layer): string | null {
   const given = givenName(layer);
   if (given !== null) return given;
   const drawing = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.drawing : undefined;
   if (drawing !== undefined) return drawing.name;
-  // A text in pieces is a group with all of its words.
-  if (part.kids.length > 0 && layer.words === null) {
-    const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
-    return names.size === 1 ? [...names][0]! : null;
-  }
   if (layer.words !== null) {
     const words = [...layer.words.trim().replace(/\s+/g, " ")];
     if (words.length === 0) return null;
@@ -105,11 +103,23 @@ function nameOf(tl: Timeline, part: Part): string | null {
   return null;
 }
 
+/** The same for a thing with parts: a group without a name is called by the only thing in it that has one. A text in pieces is a group with all of its words. */
+function nameOf(tl: Timeline, { layer, kids }: Part): string | null {
+  const own = nameOfLayer(tl, layer);
+  if (own !== null || kids.length === 0 || layer.words !== null) return own;
+  const names = new Set(kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
+  return names.size === 1 ? [...names][0]! : null;
+}
+
+/** Whether a part is a text whose letters, words or lines do something by themselves. The pieces it is only cut into have a colon in their IDs. */
+const isApart = ({ layer, kids }: Part): boolean => layer.kind === "group" && layer.words !== null && kids.some((kid) => kid.layer.of === layer.id && !kid.layer.id.includes(":", layer.id.length));
+
 /** The parts of a scene that are seen between two frames, from the top. A group in which nothing is seen is left out, and so is one that is in itself. */
 function partsBetween(stage: Stage, from: number, to: number): Part[] {
   const inside = new Map<string | null, Layer[]>();
   for (const layer of stage.tl.layers) {
-    if (layer.kind === "backdrop" || stage.isMask(layer)) continue;
+    // What lies over a thing for a moment does not travel by itself.
+    if (layer.kind === "backdrop" || isOver(layer) || stage.isMask(layer)) continue;
     const parent = stage.parentOf(layer)?.id ?? null;
     const kids = inside.get(parent);
     if (kids === undefined) inside.set(parent, [layer]);
@@ -145,6 +155,8 @@ interface Move {
   /** The name is one that the author gave. */
   given: boolean;
   way: number[];
+  /** It is a text whose letters, words or lines go each their own way: `way` is that of the one that goes farthest. */
+  apart?: true;
 }
 
 /** One way of moving: travelling, in two numbers, or turning, in one. */
@@ -154,6 +166,8 @@ interface Kind {
   /** What counts as moving. */
   least: number;
   nearly: number;
+  /** Whether the letters of a text that all do the same do it as one thing. Each turns about its own middle, and that does not turn the text. */
+  asOne: boolean;
   /** Whether a layer shows it when `part` moves. */
   shows(leaf: Part, part: Part): boolean;
 }
@@ -203,8 +217,17 @@ function movesIn(tl: Timeline, kind: Kind, part: Part, taken: Set<Part> = new Se
   });
   const mean = inside.reduce(plus).map((n) => n / inside.length);
   const way = plus(all, mean);
-  if (inside.every((one) => alike(one, mean, way))) {
+  if (inside.every((one) => alike(one, mean, way)) && (kind.asOne || !isApart(part))) {
     return size(way) >= kind.least ? [{ part, leaves, name: nameOf(tl, part), given: givenName(part.layer) !== null, way }] : [];
+  }
+  if (isApart(part)) {
+    const ways = inside.map((one) => plus(all, one));
+    const far = ways.reduce((a, b) => (size(b) > size(a) ? b : a));
+    if (size(far) < kind.least) return [];
+    const move: Move = { part, leaves, name: nameOf(tl, part), given: givenName(part.layer) !== null, way: far };
+    // Those that came first have less of their way left. They go together all the same when they all go in one direction.
+    const together = size(way) >= TOGETHER * (ways.reduce((sum, one) => sum + size(one), 0) / ways.length);
+    return [kind.asOne && together ? move : { ...move, apart: true }];
   }
   const still = all.map(() => 0);
   const along = size(all) >= kind.least ? leaves.filter((_, i) => alike(inside[i]!, still, all)) : [];
@@ -305,6 +328,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const travel: Kind = {
     least: MIN_TRAVEL * diagonal,
     nearly: NEARLY,
+    asOne: true,
     shows: () => true,
     own: (part, first, last) => {
       if (part.sheet) return [0, 0];
@@ -339,6 +363,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const turn: Kind = {
     least: MIN_TURN,
     nearly: NEARLY_TURNED,
+    asOne: false,
     own: ({ layer, sheet }, first, last) => {
       if (sheet) return [0];
       const by = evalTrack(layer.tracks.rotate, last, 0) - evalTrack(layer.tracks.rotate, first, 0);
@@ -414,15 +439,25 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     same.weight = Math.max(same.weight, weight);
   };
 
+  /** The texts whose letters go every way. */
+  const apart = new Set<string>();
   const parts = partsBetween(stage, from, to);
   const lost = new Set(parts.flatMap((part) => part.leaves).filter((leaf) => !inAll(travel, leaf).every(Number.isFinite)));
   for (const move of parts.flatMap((part) => movesIn(tl, travel, part, lost))) {
+    if (move.apart) {
+      if (isSeen(move) && move.name !== null) apart.add(move.name);
+      continue;
+    }
     const place = placeOf(move);
     const end: Point | null = place && [place.at[0] + move.way[0]!, place.at[1] + move.way[1]!];
     if (place === null || end === null || ![...place.at, ...end].every(Number.isFinite)) continue;
     mark(move, place, end, 0, size(move.way), crosses(tl, place.at, end));
   }
   for (const move of parts.flatMap((part) => movesIn(tl, turn, part))) {
+    if (move.apart) {
+      if (isSeen(move) && move.name !== null) apart.add(move.name);
+      continue;
+    }
     const place = placeOf(move);
     if (place === null) continue;
     // Seen from behind, or in a group that is mirrored, it turns the other way.
@@ -450,13 +485,13 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     if (names === "") return m.label;
     return kept.find((k) => namesOf(k) === names) === m ? names : null;
   };
-  const said = new Set(kept.flatMap((m) => m.names.slice(0, 2)));
+  const said = new Set(kept.flatMap((m) => [...m.names.slice(0, 2), ...(m.label === null ? [] : [m.label])]));
   const drawn = new Set(kept.map((m) => m.part));
   return {
     arrows: kept.flatMap((m) => (m.to === null ? [] : [{ name: labelOf(m), from: rounded(m.from), to: rounded(m.to) }])),
     turns: kept.flatMap((m) => (m.to !== null ? [] : [{ name: kept.some((k) => k.to !== null && k.part === m.part) ? null : labelOf(m), at: rounded(m.from), degrees: Math.round(m.degrees) + 0, reach: hundredth(m.reach) }])),
     also: {
-      names: [...new Set([...kept.flatMap((m) => m.names.slice(2)), ...others.flatMap((m) => m.names)])].filter((name) => !said.has(name)),
+      names: [...new Set([...kept.flatMap((m) => m.names.slice(2)), ...others.flatMap((m) => m.names), ...apart])].filter((name) => !said.has(name)),
       more: new Set(others.filter((m) => m.names.length === 0 && !drawn.has(m.part)).map((m) => m.part)).size,
     },
   };

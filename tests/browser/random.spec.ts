@@ -78,6 +78,36 @@ test("a frame is the same whatever was drawn before it", async ({ page }) => {
   expect(pieces).toBeGreaterThan(18 * TIMES);
 });
 
+test("a frame is the same when what it is drawn on has been read by its coarser levels before", async ({ page }) => {
+  // What was left of piece 36 when all was taken out that made no difference. It took a second round to show.
+  const recipes = recipesOf(`project "random" 240x136 @30
+scene a for 30f:
+  group:
+    tilt 32deg -66deg
+    flat on
+    panel 182 62:
+      scale 46% -> 134%
+      text "slow down":
+        size 43px
+        color #f2c230
+        glow 29px 67% -> 23px 105%
+  panel 164 79:
+    fill #2d7be8
+    stroke #000000 6px
+    in flip 9f
+    group:
+      rotate 103deg -> -108deg
+      text "Ab":
+        color #e8432d
+`, [4, 5, 6])!;
+  const rounds = await page.evaluate(async (all) => {
+    const last: string[] = [];
+    for (let i = 0; i < 4; i++) for (const recipe of all) last[i] = (await window.vsRender(recipe)).rgba;
+    return last.map((rgba) => rgba === last[0]);
+  }, recipes);
+  expect(rounds).toEqual([true, true, true, true]);
+});
+
 test("a group looks the same when it is drawn as a picture first", async ({ page }) => {
   const wrong: string[] = [];
   for (const seed of seeds(80)) {
@@ -93,7 +123,7 @@ test("things in one plane look the same when their group is pressed flat", async
   const wrong: string[] = [];
   for (const seed of seeds(80)) {
     const { plain, flat } = randomPlane(seed);
-    const [a, b] = [await drawn(page, recipesOf(plain, [0])![0]!), await drawn(page, recipesOf(flat, [0])![0]!)];
+    const [a, b] = [await drawn(page, recipesOf(plain, [2])![0]!), await drawn(page, recipesOf(flat, [2])![0]!)];
     const { most, mean } = apart(a, b);
     // An edge that lay on the pixels lies between them on the sheet.
     if (most > 24 || mean > 0.8) wrong.push(`${seed}: ${most.toFixed(1)} at most, ${mean.toFixed(2)} on average\n${flat}`);

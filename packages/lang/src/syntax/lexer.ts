@@ -94,6 +94,12 @@ export function quoteString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 }
 
+/** A string in quotes, cut short when it is long, for a message or a line of an answer. */
+export function quoted(text: string): string {
+  const MOST = 40;
+  return quoteString(text.length > MOST ? `${text.slice(0, MOST - 3)}...` : text);
+}
+
 /** A place in one line, from one index to another, in a file that another includes or in the main one. */
 const place = (line: number, from: number, to: number, file: string | undefined): Span =>
   (file === undefined ? { line, col: from + 1, endLine: line, endCol: to + 1 } : { line, col: from + 1, endLine: line, endCol: to + 1, file });

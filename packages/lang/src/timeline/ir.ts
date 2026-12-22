@@ -241,8 +241,12 @@ export interface Layer {
   /** Only what another layer covers of it is drawn, or only what that one leaves free. That layer itself is not drawn. */
   mask: { layer: string; invert: boolean } | null;
   effects: Effect[];
-  /** The ways, in degrees from the right, that two straight edges go over it: it is seen behind the first and as far as the second. */
-  wipe: { in: number; out: number } | null;
+  /**
+   * Two straight edges that go over it, each in a direction in degrees from the right: it is seen behind the first and from
+   * the second on. How far they are across it is on the tracks `wipeIn` and `wipeOut`. `box` is what they go across, from
+   * the layer's own point; null for its own box, as large as that is at the time.
+   */
+  wipe: { in: number; out: number; box: Box | null } | null;
   /**
    * What it shows from which frame on, in place of `shape` and `words`, when that changes: a number that counts, a letter that
    * is still being looked for. `x` and `y` lead from the layer's own point to the middle of the box of what is shown.
@@ -312,6 +316,8 @@ export interface StatementInfo {
   end: number;
   /** What the line came to, for one that had something to work out: a line in a loop comes to something else in every copy. */
   became?: string;
+  /** For an element, how it comes and goes. */
+  moves?: MoveInfo[];
   /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. `d` is how much later than the loop it starts, as it is written, when the loop has a stagger. */
   copy?: { part?: string; i?: number; n?: number; t?: number; d?: string };
   /** For a layout: how many children have a slot in it, and how large they make it. */
@@ -324,6 +330,22 @@ export interface StatementInfo {
   beside?: { word: "around" | "under"; of: string };
   /** For a drawing: its name, how large it is, and how many parts it has. */
   drawing?: { name: string; w: number; h: number; parts: number };
+}
+
+/** A ready-made way in which an element comes, goes or changes. */
+export interface MoveInfo {
+  /** The line as it is written, without its times: `in rise by letter`. */
+  line: string;
+  /** When it is on, for all of its letters, words or lines. Frames, [start, end). */
+  start: number;
+  end: number;
+  /** Whether the element comes by it or goes. */
+  way: "in" | "out";
+  /** What that comes to: for the element, or for the first of its units, whose ID is `of`. */
+  does: string;
+  of?: string;
+  /** What the others do. */
+  others?: string;
 }
 
 /** One of the things the camera is focused on, and how much it counts among them at a time. */

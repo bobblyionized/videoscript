@@ -19,15 +19,22 @@ const APART = 6;
 /** Numbers that are nearer to each other than this, or than this share of them, are the same to anyone who looks. */
 const NEAR = 1e-5;
 
-/** Whether two recipes draw the same, `but` for what these keys hold. An ID is what a thing is called, not how it looks; and the outlines are of all the letters of the piece, while a letter that is drawn has the hash of its own in its key. */
-export function looksSame(a: unknown, b: unknown, but?: ReadonlySet<string>): boolean {
+/**
+ * What a recipe has and nobody sees: an ID is what a thing is called, not how it looks; and the table of outlines is of all
+ * the letters of the piece, while each that is drawn has the hash of its own in its key. (The `glyphs` of a shape are those
+ * that it draws, as a list.)
+ */
+const isUnseen = (key: string, value: unknown): boolean => key === "id" || (key === "glyphs" && !Array.isArray(value));
+
+/** Whether two recipes, or parts of them, draw the same, `but` for what these keys hold. Numbers may be as far apart as `near`. */
+export function looksSame(a: unknown, b: unknown, but?: ReadonlySet<string>, near = NEAR): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= NEAR * Math.max(1, Math.abs(a));
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= near * Math.max(1, Math.abs(a));
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => key === "id" || key === "glyphs" || but?.has(key) || (Object.hasOwn(b, key) && looksSame(a[key as keyof typeof a], b[key as keyof typeof b], but)));
+  return keys.every((key) => but?.has(key) || isUnseen(key, a[key as keyof typeof a]) || (Object.hasOwn(b, key) && looksSame(a[key as keyof typeof a], b[key as keyof typeof b], but, near)));
 }
 
 // ---------------------------------------------------------------------------

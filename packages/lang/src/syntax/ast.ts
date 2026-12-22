@@ -15,23 +15,27 @@
  *   - `note` and `palettes` appear only directly in a scene's body, and
  *     `paletteLine` only in that of a `palettes`, where nothing else can but
  *     `blank` and `comment`.
- *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
+ *   - `palette`, `bg`, `flash` and `expect` appear only in `File.body` or directly in a
  *     scene's body, and a `palette` says when and how only in a scene.
  *   - an element has other elements in its body only when it is a `group`, a
  *     `panel` or a layout (`holdsOthers`); so has a `def`, a `repeat` and an
  *     `each`, and they count as elements here.
- *   - `em` appears only directly in the body of a text, or of a `def` that is
- *     used in one, and `cells` and `key` only directly in that of a `pixels`.
+ *   - `em` and `units` appear only directly in the body of a text, or of a
+ *     `def` that is used in one, and `cells` and `key` only directly in that of
+ *     a `pixels`.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
- *     `use` and of an `em` nothing else can.
+ *     `use`, of an `em` and of a `units` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
  * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
  * form. The expansion (expand/expand.ts) puts what they come to in their place,
  * and so it does with `def`, `use`, `repeat`, `each` and `include`: the compiler
- * never meets one of them.
+ * never meets one of them. Only what is written for each letter, word or line of
+ * a text is left as it is, with the names it can use (`StmtBase.scope`): how many
+ * of those there are is known when the text has been laid out.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
+import type { Scope } from "../expand/scope.js";
 
 /**
  * A source range on one line. Lines and columns are 1-based; the end column is
@@ -61,6 +65,8 @@ export interface NumValue {
    * where the value is used, and added. No parser writes it, only `evaluate`.
    */
   more?: { value: number; unit: Unit }[];
+  /** How many decimals are written, when the last of them are zeros, which the number does not show: `2.50`. Only what `count` counts to has it. */
+  digits?: number;
   span: Span;
 }
 
@@ -286,6 +292,8 @@ export interface StmtBase {
   copy?: string;
   /** Set by the expansion on a statement that had something to work out: what is in it now is not what is on its line. */
   worked?: true;
+  /** Set by the expansion on a statement that is for each letter, word or line of a text by itself: the names that its values can use, once it is known which one it is worked out for. */
+  scope?: Scope;
 }
 
 /** `project "NAME" [WxH] [@FPS]`. The size and the rate are optional here so that the compiler can report their absence (E211). */
@@ -390,6 +398,21 @@ export interface LensStmt extends StmtBase {
 export interface SeedStmt extends StmtBase {
   kind: "seed";
   value: Scalar;
+}
+
+/** What can be expected of a piece. */
+export const EXPECTATIONS = ["text", "palette", "fonts", "contrast", "margin", "still"] as const;
+export type Expectation = (typeof EXPECTATIONS)[number];
+
+/**
+ * `expect text readable`, `expect palette <= N`: what the author wants to be
+ * told of when it is not so. At the top level it is for the piece, and in a scene for that
+ * scene. All but `text` have a bound.
+ */
+export interface ExpectStmt extends StmtBase {
+  kind: "expect";
+  what: Expectation;
+  bound?: { op: "<=" | ">="; value: Scalar };
 }
 
 /** `bg PAINT`, which can change over time as a property does. Every value in the chain is one paint. */
@@ -539,6 +562,58 @@ export interface EmStmt extends StmtBase {
   body: BlockStmt[];
 }
 
+/** What a text can be taken apart into. */
+export type UnitKind = "letter" | "word" | "line";
+
+/** `each letter [stagger …] [at T]:` under a text, or `each word`, or `each line`: what each of them does by itself. */
+export interface UnitsStmt extends StmtBase {
+  kind: "units";
+  by: UnitKind;
+  stagger?: Stagger;
+  at?: TimeExpr;
+  body: BlockStmt[];
+}
+
+/**
+ * `in NAME [WHAT] [D] [by letter|word|line] [stagger …] [ease EASE] [at T]`, and the same with `out`: one of the
+ * ready-made ways to come and to go.
+ */
+export interface MoveStmt extends StmtBase, Omit<Moving, "over"> {
+  kind: "move";
+  way: "in" | "out";
+  /** Which move. A name that a part is given can stand for it. */
+  name: IdentValue;
+  /** What stands behind the name: what the move takes, a colour or an angle, and how long it is. Which is which only the table of moves can say. */
+  args: Value[];
+  /** Of a text: what moves by itself. */
+  by?: UnitKind;
+  /** The span of `by letter`. */
+  bySpan?: Span;
+  stagger?: Stagger;
+  at?: TimeExpr;
+}
+
+/** `type [D | over D] [cursor bar|block|none] [at T]` under a text: its letters come one after the other. */
+export interface TypeStmt extends StmtBase {
+  kind: "type";
+  /** How long each letter takes. */
+  each?: Scalar;
+  /** How long all of them take, in place of `each`. */
+  over?: Scalar;
+  /** One of `CURSORS`. */
+  cursor?: IdentValue;
+  at?: TimeExpr;
+}
+
+/** `decode [D] [stagger …] [at T]` under a text: every letter is looked for among others until it is found. */
+export interface DecodeStmt extends StmtBase {
+  kind: "decode";
+  /** How long it takes until the first letter is found. */
+  duration?: Scalar;
+  stagger?: Stagger;
+  at?: TimeExpr;
+}
+
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
@@ -622,10 +697,11 @@ export interface CommentStmt extends StmtBase {
 export type TopStmt =
   | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | SvgDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
-  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | ExpectStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | CellsStmt | KeyStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UnitsStmt | CellsStmt | KeyStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt
+  | MoveStmt | TypeStmt | DecodeStmt | FlashStmt | ExpectStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

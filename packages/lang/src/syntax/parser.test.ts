@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ALL_CODES, formatDiagnostic } from "../diagnostics.js";
 import type {
-  BgStmt, CommentStmt, ElementStmt, EmStmt, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaintValue,
+  BgStmt, CommentStmt, ElementStmt, EmStmt, ExpectStmt, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaintValue,
   PaletteStmt, ProjectStmt, PropStmt, SceneStmt, Stmt, TempoStmt,
 } from "./ast.js";
 import { parse } from "./parser.js";
@@ -187,6 +187,30 @@ describe("top-level statements", () => {
   });
   test("lens", () => {
     expect(top<LensStmt>("lens 50\n")).toMatchObject({ kind: "lens", value: { kind: "num", value: 50, unit: "" } });
+  });
+  test("expect says what the piece is to be, with a bound for all but a text", () => {
+    expect(top<ExpectStmt>("expect text readable\n")).toMatchObject({ kind: "expect", what: "text" });
+    expect(top<ExpectStmt>("expect text readable\n").bound).toBeUndefined();
+    expect(top<ExpectStmt>("expect palette <= 5  #few\n")).toMatchObject({ what: "palette", bound: { op: "<=", value: { value: 5, unit: "" } }, id: "few" });
+    expect(top<ExpectStmt>("expect contrast >= (3 * 1.5)\n")).toMatchObject({ what: "contrast", bound: { op: ">=", value: { kind: "expr" } } });
+    expect(top<ExpectStmt>("expect still <= 1b\n").bound).toMatchObject({ value: { value: 1, unit: "b" } });
+    const [scene] = clean("scene a for 1s:\n  expect margin >= 4%\n").body as SceneStmt[];
+    expect(scene!.body).toMatchObject([{ kind: "expect", what: "margin", bound: { value: { value: 4, unit: "%" } } }]);
+  });
+  test.each([
+    ["expect", 'E110 1:7 expected what is expected of the piece, as in: expect text readable, found the end of the line'],
+    ["expect colours <= 3", 'E201 1:8 "colours" is nothing that can be expected: it is text, palette, fonts, contrast, margin or still'],
+    ["expect palete <= 3", 'E201 1:8 "palete" is nothing that can be expected: it is text, palette, fonts, contrast, margin or still → did you mean "palette"? fix: 1:8-1:14="palette"'],
+    ["expect text", 'E110 1:12 expected "readable" after "expect text", found the end of the line'],
+    ["expect text readible", 'E110 1:13 a text can be expected to be readable, and not "readible": write "expect text readable" → did you mean "readable"? fix: 1:13-1:21="readable"'],
+    ["expect palette 5", 'E110 1:16 after "expect palette" stands "<=" and how many colours there may be, as in: expect palette <= 5'],
+    ["expect fonts >= 2", 'E110 1:14 after "expect fonts" stands "<=" and how many fonts there may be, as in: expect fonts <= 2'],
+    ["expect contrast <= 3", 'E110 1:17 after "expect contrast" stands ">=" and how much a text has to stand out, from 1 to 21, as in: expect contrast >= 4.5'],
+    ["expect margin", 'E110 1:14 after "expect margin" stands ">=" and how far a text has to stay from the edge, as a share of the frame\'s shorter side, as in: expect margin >= 4%'],
+    ["expect still <= 1s more", 'E110 1:20 unexpected "more"'],
+    ["rect 5 5:\n  expect text readable", 'E110 2:3 "expect" is only allowed at the top level, for the piece, or directly inside a scene, for that scene'],
+  ])("%s", (src, said) => {
+    expect(diags(`${src}\n`).map((d) => formatDiagnostic(d).replace("t.vs:", ""))).toEqual([said]);
   });
   test("bg takes a colour, a name, none or a gradient", () => {
     expect(top<BgStmt>("bg #fff\n").chain).toMatchObject({ steps: [], start: [{ kind: "color", hex: "fff" }] });

@@ -107,7 +107,7 @@ export function linesMoved(moved: readonly Shift[]): string | null {
 export function boardInWords(panels: readonly Panel[], all: boolean): string[] {
   const out: string[] = [];
   let scene: string | null = null;
-  for (const { caption, scene: name, index, frame, label, camera, arrows, turns, also } of panels) {
+  for (const { caption, scene: name, index, frame, label, camera, changes, arrows, turns, also } of panels) {
     if (name !== scene) {
       scene = name;
       out.push(`${caption.title}, ${caption.time.replace("–", "to")}${caption.intent === null ? "" : `: ${caption.intent}`}`);
@@ -119,7 +119,10 @@ export function boardInWords(panels: readonly Panel[], all: boolean): string[] {
     const more = [...arrows, ...turns].filter((move) => move.name === null).length + also.more + moving.length - shown.length;
     const things = shown.length === 0 ? (more === 0 ? "" : counted(more, "thing")) : more === 0 ? listed(shown) : `${shown.join(", ")} and ${more} more`;
     const moves = things === "" ? "" : `${things} ${shown.length + more === 1 ? "moves" : "move"}`;
-    out.push(`  ${index + 1} ${label} ${frame}f: ${[...camera, ...(moves === "" ? [] : [moves])].join("; ") || "nothing moves"}`);
+    const told = changes.slice(0, all ? undefined : MOST_NAMES);
+    const others = changes.length - told.length;
+    const comings = [...told, ...(others === 0 ? [] : [`${others} more ${others === 1 ? "comes or goes" : "come or go"}`])];
+    out.push(`  ${index + 1} ${label} ${frame}f: ${[...camera, ...(moves === "" ? [] : [moves]), ...comings].join("; ") || "nothing moves"}`);
   }
   return out;
 }

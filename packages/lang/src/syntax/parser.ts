@@ -15,6 +15,7 @@
  *   parse/elements.ts     elements, properties and flashes
  *   parse/parts.ts        parts, what uses them, loops and included files
  *   parse/layouts.ts      rows, stacks, grids and rings
+ *   parse/moves.ts        the ready-made ways to come and to go
  *   parse/statements.ts   which statement a line is, and all the others
  *   this file             lines and blocks: the tree, and what is dropped
  *
@@ -132,6 +133,7 @@ class Parser extends Statements {
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
     if (stmt.kind === "element") return { body: stmt.body, context: holdsOthers(stmt.element) ? "group" : stmt.element === "text" ? "text" : stmt.element === "pixels" ? "pixels" : "leaf" };
     if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
+    if (stmt.kind === "units") return { body: stmt.body, context: "units" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };
     if (stmt.kind === "palettes") return { body: stmt.body, context: "palettes" };
     if (isHeader(stmt)) return { body: stmt.body, context: stmt.kind === "def" ? "def" : "group" };

@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Quality } from "@videoscript/engine";
 import {
-  frameRecipe, type Effect, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type Timeline, type Track, type Tracks,
+  compile, frameRecipe, type Effect, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type Timeline, type Track, type Tracks,
 } from "@videoscript/lang";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
@@ -162,6 +162,25 @@ export function backdrop(color: RGBA, id = "bg", over: Partial<Layer> = {}): Lay
 
 /** The fonts that come with Videoscript, as the compiler has them. */
 export const fonts = bundledFonts(fileURLToPath(new URL("../../packages/engine/assets/fonts", import.meta.url)));
+
+/** The timeline of a scene of three seconds with these lines in it, 1080x1920 at 30 frames a second and black behind, compiled with the real fonts. */
+export function piece(...lines: string[]): Timeline {
+  const { timeline, diagnostics } = compile({
+    file: "t.vs", text: ['project "t" 1080x1920 @30', "", "scene one for 3s:", "  bg #000", ...lines.map((line) => `  ${line}`), ""].join("\n"), sources: {}, fonts,
+  });
+  if (!timeline) throw new Error(diagnostics.map((d) => `${d.code} ${d.line}: ${d.message}`).join("\n"));
+  return timeline;
+}
+
+/** All the light in a picture, which is its ink when what is behind it is black. */
+export const lightOf = ({ bytes }: Pick<Picture, "bytes">): number => coverage(bytes, 0) + coverage(bytes, 1) + coverage(bytes, 2);
+
+/** How far two pictures are from each other: the largest step of any channel, and the ink of `a` as a share of the ink of `b`. */
+export function apart(a: Pick<Picture, "bytes">, b: Pick<Picture, "bytes">): { most: number; ink: number } {
+  let most = 0;
+  for (let i = 0; i < a.bytes.length; i++) most = Math.max(most, Math.abs(a.bytes[i]! - b.bytes[i]!));
+  return { most, ink: lightOf(a) / lightOf(b) };
+}
 
 /** How a text of these tests looks: Inter at weight 700 and 100 px, white, centred, as the language's defaults are, with whatever a test changes. */
 export interface TextLook {

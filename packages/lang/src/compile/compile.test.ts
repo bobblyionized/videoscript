@@ -1570,11 +1570,11 @@ describe("diagnostics", () => {
         ["group", ["anchor 0% 0%", "radius 2", "clip off", "motionblur off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
         ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
         ["ellipse 1 1", ["radius 2"]],
-        ["poly 5 10", ["size 1 1", "radius 2"]],
+        ["poly 5 10", ["size 1 1", "radius 2", "count 5"]],
         ["star 5 10 4", ["size 1 1"]],
         ["line 0 0 1 1", ["size 1 1", "radius 1"]],
         ['path "M0 0 L1 1"', ["size 1 1"]],
-        ['text "x"', ["fill red", "clip on", "trim 0% 50%", "radius 2"]],
+        ['text "x"', ["fill red", "clip on", "radius 2"]],
       ];
       for (const [header, props] of wrong) for (const prop of props) expect(codes(scene(`${header}:`, `  ${prop}`)), `${header}: ${prop}`).toEqual(["E212"]);
       expect(codes(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    fill red\n    stroke red 1\n    radius 2\n    trim 0% 1%\n    color red\n`)).toEqual(["E212", "E212", "E212", "E212", "E212"]);
