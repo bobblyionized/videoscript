@@ -86,7 +86,7 @@ describe("the demo piece", () => {
     const text = await readFile(join(root, "examples", "m1-cards", "cards.vs"), "utf8");
     const { timeline } = (await Session.open(demo, tc)).state();
     expect(Object.keys(timeline!.palette).length).toBeLessThanOrEqual(5);
-    expect(new Set(timeline!.layers.flatMap((l) => (l.text ? [l.text.font] : []))).size).toBeLessThanOrEqual(2);
+    expect(new Set(Object.keys(timeline!.glyphs).map((key) => key.split(":")[0])).size).toBeLessThanOrEqual(2);
     expect(text).not.toMatch(/ease linear\b/);
     expect(text).not.toMatch(/^\s*image\b/m);
     for (const { name, intent, notes } of timeline!.scenes) {

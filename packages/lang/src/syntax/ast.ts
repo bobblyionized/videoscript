@@ -15,6 +15,8 @@
  *   - `note` appears only directly in a scene's body.
  *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
  *   - an element has other elements in its body only when it is a `group`.
+ *   - `em` appears only directly in a text's body, and has only `prop`, `blank`
+ *     and `comment` in its own.
  *   - `prop`, `blank` and `comment` can appear in any body.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
@@ -284,6 +286,12 @@ export interface PropStmt extends StmtBase {
   chain: Chain;
 }
 
+/** `em:` under a text: how the words between stars in it look. */
+export interface EmStmt extends StmtBase {
+  kind: "em";
+  body: BlockStmt[];
+}
+
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
@@ -309,9 +317,13 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | BgStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | BgStmt | ElementStmt | EmStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
+
+/** The statements that have others indented under them. */
+export type BlockHeader = SceneStmt | ElementStmt | EmStmt;
+export const isBlockHeader = (s: Stmt): s is BlockHeader => s.kind === "scene" || s.kind === "element" || s.kind === "em";
 
 export interface File {
   kind: "file";

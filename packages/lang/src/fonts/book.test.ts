@@ -3,7 +3,8 @@ import { brotliCompressSync, constants } from "node:zlib";
 import { create, type Font } from "fontkit";
 import { describe, expect, it } from "vitest";
 import { flattenPath } from "../timeline/path.js";
-import { openFonts } from "./index.js";
+import { FontProblem, joinBooks, openFontFile, openFonts } from "./index.js";
+import { outlineData, type FontCommand } from "./outline.js";
 import type { FontFace } from "./types.js";
 
 const file = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`../../../engine/assets/fonts/${name}`, import.meta.url)));
@@ -66,6 +67,29 @@ describe("the outline of a letter", () => {
     expect(contours(outlineOf(face("Inter", 700), "A"))).toBe(2); // the letter and its hole
     expect(contours(outlineOf(face("Inter", 700), "t"))).toBe(1);
     expect(contours(outlineOf(face("JetBrains Mono", 400), "A"))).toBe(2);
+  });
+
+  it("runs the way that the font runs, merged or not", () => {
+    // Letters are filled together. Where two of them meet that run opposite ways, there would be a hole.
+    const square = (x: number, y: number): FontCommand[] => [
+      { command: "moveTo", args: [x, y] }, { command: "lineTo", args: [x + 400, y] }, { command: "lineTo", args: [x + 400, y + 400] }, { command: "lineTo", args: [x, y + 400] }, { command: "closePath", args: [] },
+    ];
+    const back = (commands: FontCommand[]): FontCommand[] => {
+      const points = commands.filter((c) => c.args.length > 0).map((c) => c.args).reverse();
+      return [...points.map((args, i): FontCommand => ({ command: i === 0 ? "moveTo" : "lineTo", args })), { command: "closePath", args: [] }];
+    };
+    const area = (d: string): number => flattenPath(d, 1).reduce((sum, { points }) => sum + points.reduce((part, [x, y], i) => {
+      const [u, v] = points[(i + 1) % points.length]!;
+      return part + (x * v - u * y) / 2;
+    }, 0), 0);
+    const [one, other] = [square(0, 0), square(200, 200)];
+    for (const turned of [(c: FontCommand[]) => c, back]) {
+      const [own, merged] = [outlineData(turned(one), 1000), outlineData([...turned(one), ...turned(other)], 1000)];
+      expect(contours(merged)).toBe(1);
+      expect(Math.abs(area(own))).toBeCloseTo(160_000, 0);
+      expect(Math.abs(area(merged))).toBeCloseTo(280_000, 0);
+      expect(Math.sign(area(merged))).toBe(Math.sign(area(own)));
+    }
   });
 
   it("keeps the font's own curves where nothing overlaps", () => {
@@ -177,6 +201,65 @@ describe("a font", () => {
     expect(book.face("Comic Sans MS", 400, 100)).toBeNull();
     expect(book.face("constructor", 400, 100)).toBeNull();
   });
+
+  it("is known by what is in its files, and by their names and their order", () => {
+    expect(openFonts(FILES.map((f) => ({ ...f, bytes: f.bytes.slice() }))).key).toBe(book.key);
+    const [inter, anton] = FILES as [(typeof FILES)[0], (typeof FILES)[0]];
+    const one = openFonts([anton]).key;
+    expect(openFonts([{ ...anton, family: "Mine" }]).key).not.toBe(one);
+    expect(openFonts([{ ...anton, bytes: inter.bytes }]).key).not.toBe(one);
+    expect(openFonts([anton, inter]).key).not.toBe(openFonts([inter, anton]).key);
+    // One byte of the table that nothing is drawn from.
+    const touched = anton.bytes.slice();
+    touched[touched.length - 1]! ^= 1;
+    expect(openFonts([{ ...anton, bytes: touched }]).key).not.toBe(one);
+  });
+
+  it("can be put together with others, the first having a name that two have", () => {
+    const [inter, anton, serif] = FILES as [(typeof FILES)[0], (typeof FILES)[0], (typeof FILES)[0]];
+    const [a, b] = [openFonts([inter, anton]), openFonts([{ family: "Mine", bytes: serif.bytes }, { family: "Inter", bytes: anton.bytes }])];
+    const both = joinBooks([a, b]);
+    expect(both.families).toEqual(["Inter", "Anton", "Mine"]);
+    expect(both.face("Inter", 400, 100)).toBe(a.face("Inter", 400, 100));
+    expect(both.face("Mine", 400, 100)).toBe(b.face("Mine", 400, 100));
+    expect(both.face("Other", 400, 100)).toBeNull();
+    expect(joinBooks([a, b]).key).toBe(both.key);
+    expect(joinBooks([b, a]).key).not.toBe(both.key);
+    expect(joinBooks([]).face("Inter", 400, 100)).toBeNull();
+  });
+
+  it("tells whoever brought a file that cannot be used why, and never fails on one that is damaged", () => {
+    const [inter, anton, serif, mono] = FILES.map((f) => f.bytes) as [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+    const why = (bytes: Uint8Array): string => {
+      try {
+        openFontFile("mine.ttf", bytes);
+        return "fine";
+      } catch (err) {
+        expect(err).toBeInstanceOf(FontProblem);
+        return (err as FontProblem).reason;
+      }
+    };
+    for (const bytes of [inter, anton, serif, mono]) expect(why(bytes)).toBe("fine");
+    const none = "it is not a font that can be read here, which are TTF, OTF, WOFF and WOFF2";
+    expect(why(new Uint8Array(0))).toBe("the file is empty");
+    expect(why(new TextEncoder().encode("not a real font, but a file with a font's name"))).toBe(none);
+    expect(why(anton.slice(0, 40_000))).toBe("the file is cut short");
+    // Bytes of a table's own version, of a list's length, of an offset: anything can be wrong in any place.
+    let seed = 7;
+    const random = (): number => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+    const said = new Set<string>();
+    for (let k = 0; k < 120; k++) {
+      const bytes = [anton, serif, mono][k % 3]!.slice();
+      for (let hits = 1 + Math.floor(random() * 30); hits > 0; hits--) bytes[Math.floor(random() * (k % 2 === 0 ? bytes.length : 4000))] = Math.floor(random() * 256);
+      const reason = why(bytes);
+      said.add(reason);
+      if (reason !== "fine") continue;
+      const mine = openFontFile("mine.ttf", bytes).face("mine.ttf", 700, 100)!;
+      for (const char of "Halo fi \u00e93") mine.has(char);
+      expect(() => mine.shape("Halo One fi 3.14 \u00e9 \u0416").forEach((g) => mine.outline(g.glyph)), `file ${k}`).not.toThrow();
+    }
+    expect([...said].sort()).toEqual(["fine", none, "the file is cut short", "the file is damaged"].sort());
+  }, 60_000);
 
   it("can be a WOFF2 file", () => {
     const packed = openFonts([{ family: "Anton", bytes: woff2(FILES[1]!.bytes) }]).face("Anton", 400, 100)!;

@@ -8,7 +8,8 @@ import type { Layer, Timeline, Tracks } from "../timeline/ir.js";
 import { project, transformPoint } from "../timeline/mat.js";
 import { cameraPose, cameraTracks } from "../timeline/camera.js";
 import { frameRecipe } from "../timeline/recipe.js";
-import { layerOf, sceneOf } from "../testing.js";
+import { boxFonts } from "../fonts/boxes.js";
+import { inputOf, layerOf, sceneOf } from "../testing.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
 
@@ -18,7 +19,7 @@ const SOURCES: Record<string, SourceMeta | null> = {
   "bed.wav": { id: "bbbbbbbbbbbbbbbb", path: "bed.wav", kind: "audio", duration: 8, width: 0, height: 0 },
   "missing.png": null,
 };
-const input = (text: string, over: Partial<CompileInput> = {}): CompileInput => ({ file: "t.vs", text, sources: SOURCES, fonts: [...BUNDLED_FONTS], ...over });
+const input = (text: string, over: Partial<CompileInput> = {}): CompileInput => inputOf(text, { sources: SOURCES, ...over });
 const P30 = 'project "t" 1080x1920 @30';
 const P60 = 'project "t" 1080x1920 @60';
 const HOLD = { kind: "hold" };
@@ -51,6 +52,12 @@ const scene = (...lines: string[]): string => `${P30}\nscene s for 1s:\n${lines.
 /** The first layer of a clean compile of `scene(...)` with the properties given under one element. */
 function element(header: string, ...props: string[]): Layer {
   return clean(scene(`${header}${props.length > 0 ? ":" : ""}`, ...props.map((p) => `  ${p}`))).layers[0]!;
+}
+/** How the letters of a text look: the font and the weight are read off the outline of the first one. */
+function lettersOf(layer: Layer): { font: string; weight: number; size: number } {
+  if (layer.shape?.kind !== "glyphs") throw new Error(`${layer.id} has no letters`);
+  const [font, weight] = layer.shape.glyphs[0]!.g.split(":") as [string, string];
+  return { font, weight: Number(weight), size: layer.shape.size };
 }
 const keys = (layer: Layer, track: string) => layer.tracks[track]?.keys;
 /** Tracks that hold one value each, from frame `f`: `still({ zoom: 1.2 })`. */
@@ -187,8 +194,10 @@ scene two for 2b:
 
   test("text sizes resolve to pixels", () => {
     const layer = element('text "Hi"', 'font "Anton"', "size 10%");
-    expect(layer).toMatchObject({ kind: "text", shape: null, source: null, fill: null });
-    expect(layer.text).toEqual({ text: "Hi", font: "Anton", size: 192, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null });
+    expect(layer).toMatchObject({ kind: "text", words: "Hi", source: null, fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null });
+    // Two letters 0.6 of the size wide, and a line 1.2 of it high.
+    expect(layer.shape).toMatchObject({ kind: "glyphs", size: 192, w: 230.4, h: 230.4 });
+    expect(lettersOf(layer)).toEqual({ font: "Anton", weight: 700, size: 192 });
   });
 
   test("music becomes one audio clip", () => {
@@ -297,7 +306,7 @@ describe("top-level statements", () => {
   test("an image layer takes its size from the file", () => {
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic\n`);
     expect(tl.sources).toEqual({ aaaaaaaaaaaaaaaa: { id: "aaaaaaaaaaaaaaaa", kind: "image", path: "a.png", duration: 0, width: 1920, height: 1080 } });
-    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, text: null, fill: null, stroke: null, shadow: null });
+    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, words: null, fill: null, stroke: null, shadow: null });
     expect(tl.layers[0]!.tracks).toEqual({});
     expect(frameRecipe(tl, 0).layers[0]).toMatchObject({ kind: "image", width: 1920, height: 1080 });
   });
@@ -335,7 +344,8 @@ scene s for 2s:
     expect(rect).toMatchObject({ shape: { kind: "rect", w: 200, h: 100, radius: 0 }, start: 10, end: 20, fill: { kind: "solid", color: [1, 0, 0, 1] }, blend: "add" });
     expect(keys(rect, "posX")).toEqual([{ f: 10, v: 540 }]);
     expect(keys(rect, "posY")).toEqual([{ f: 10, v: -90 }]);
-    expect(text.text).toMatchObject({ text: "Halo", font: "Anton" });
+    expect(text.words).toBe("Halo");
+    expect(lettersOf(text).font).toBe("Anton");
     expect(keys(text, "opacity")).toEqual([{ f: 10, v: 0 }, { f: 20, v: 1, ease: EASINGS.pro }]);
   });
 
@@ -443,7 +453,7 @@ describe("elements", () => {
       { kind: "star", points: 5, r: 100, inner: 40 },
       { kind: "line", x1: 0, y1: 0, x2: 300, y2: -40 },
       { kind: "path", d: "M0 0 L100 0 L100 50 Z" },
-      null, null, null,
+      expect.objectContaining({ kind: "glyphs", size: 153.6, w: 460.8, h: 184.32 }), null, null,
     ]);
     expect(tl.layers.map((l) => l.id)).toEqual(["s/1", "s/2", "s/3", "s/4", "s/5", "s/6", "s/7", "s/8", "s/9"]);
   });
@@ -462,8 +472,8 @@ describe("elements", () => {
   test("the defaults of a shape", () => {
     expect(element("rect 200 100")).toEqual({
       id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
-      shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, slot: null,
+      shape: { kind: "rect", w: 200, h: 100, radius: 0 }, source: null,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null, shadow: null, tracks: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     });
@@ -471,8 +481,12 @@ describe("elements", () => {
 
   test("the defaults of a text", () => {
     expect(element('text "Halo One"')).toEqual(layerOf("s/1", {
-      kind: "text", scene: "s", end: 30, shape: null, fill: null, words: "Halo One",
-      text: { text: "Halo One", font: "Inter", size: 153.6, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null },
+      kind: "text", scene: "s", end: 30, words: "Halo One", fill: { kind: "solid", color: [1, 1, 1, 1] },
+      shape: {
+        kind: "glyphs", size: 153.6, w: 737.28, h: 184.32,
+        // The baseline: the font reaches 0.8 up and 0.2 down, in the middle of a line 1.2 high. The space draws nothing.
+        glyphs: [..."Halo One"].map((char, i) => ({ g: `Inter:700:${char.codePointAt(0)}:00000000`, x: expect.closeTo(i * 92.16, 3) as number, y: 138.24 })).filter((_, i) => i !== 4),
+      },
     }));
   });
 
@@ -603,10 +617,9 @@ describe("element properties", () => {
     expect(element("rect 1 1", "dash 12 6").stroke).toBeNull(); // nothing to dash
   });
 
-  test("a stroke on a text belongs to the text", () => {
-    const layer = element('text "x"', "stroke black 6px");
-    expect(layer.text!.stroke).toEqual({ color: [0, 0, 0, 1], width: 6 });
-    expect(layer.stroke).toBeNull();
+  test("a stroke on a text is the layer's, as a shape's is, and has no dashes", () => {
+    expect(element('text "x"', "stroke black 6px").stroke).toEqual({ color: [0, 0, 0, 1], width: 6, dash: null });
+    expect(element('text "x"', "stroke none").stroke).toBeNull();
   });
 
   test("trim, size and radius write tracks even when still", () => {
@@ -634,23 +647,27 @@ describe("element properties", () => {
 
   test("text properties", () => {
     const layer = element('text "Hi"', 'font "JetBrains Mono"', "size 96px", "weight 400", "color #ff0000", "align left", "tracking 2px");
-    expect(layer.text).toEqual({ text: "Hi", font: "JetBrains Mono", size: 96, weight: 400, color: [1, 0, 0, 1], align: "left", tracking: 2, stroke: null });
+    expect(lettersOf(layer)).toEqual({ font: "JetBrains Mono", weight: 400, size: 96 });
+    // Two letters of 57.6 px, with 2 px between them.
+    expect(layer).toMatchObject({ words: "Hi", shape: { w: 117.2 }, fill: { kind: "solid", color: [1, 0, 0, 1] }, stroke: null });
     expect(layer.tracks).toEqual({});
-    expect(element('text "Hi"', "size 96").text!.size).toBe(96);
-    expect(element('text "Hi"', "size 3.4%").text!.size).toBe(65.28);
-    expect(element('text "Hi"', "align right", "tracking -1").text).toMatchObject({ align: "right", tracking: -1 });
-    expect(element('text "Hi"', "align center").text!.align).toBe("center");
+    expect(lettersOf(element('text "Hi"', "size 96")).size).toBe(96);
+    expect(lettersOf(element('text "Hi"', "size 3.4%")).size).toBe(65.28);
+    expect(element('text "Hi"', "size 100", "tracking -1").shape).toMatchObject({ w: 119 });
+    // Where the short line of two begins, which is what "align" is about.
+    const starts = (align: string): number => (element('text "H\\nHiya"', "size 100", `align ${align}`).shape as { glyphs: { x: number }[] }).glyphs[0]!.x;
+    expect(["left", "center", "right"].map(starts)).toEqual([0, 90, 180]);
   });
 
   test("a text keeps its line breaks and quotes", () => {
-    expect(element('text "one\\ntwo \\"three\\""').text!.text).toBe('one\ntwo "three"');
+    expect(element('text "one\\ntwo \\"three\\""').words).toBe('one\ntwo "three"');
   });
 
   test("every bundled font is accepted, and so is any font the caller offers", () => {
-    for (const font of BUNDLED_FONTS) expect(element('text "x"', `font "${font}"`).text!.font).toBe(font);
-    const r = compile(input(scene('text "x":', '  font "Nope Sans"'), { fonts: ["Nope Sans"] }));
+    for (const font of BUNDLED_FONTS) expect(lettersOf(element('text "x"', `font "${font}"`)).font).toBe(font);
+    const r = compile(input(scene('text "x":', '  font "Nope Sans"'), { fonts: boxFonts(["Inter", "Nope Sans"]) }));
     expect(r.diagnostics).toEqual([]);
-    expect(r.timeline!.layers[0]!.text!.font).toBe("Nope Sans");
+    expect(lettersOf(r.timeline!.layers[0]!).font).toBe("Nope Sans");
   });
 
   test("a group moves, scales, turns and fades its children", () => {
@@ -1177,7 +1194,7 @@ describe("diagnostics", () => {
       for (const prop of ["pos 1 2 3 4", "scale 1 2 3", "opacity 1 1", "tilt 1 2 3", "radius 1 2", "fill red blue", "stroke red 1 2", "shadow red 1 0 0 0", "blend add add", "anchor 0 0 0"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E110"]);
       }
-      for (const prop of ['font "Inter" "Anton"', "size 1 2", "weight 1 2", "color red blue", "align left right", "tracking 1 2"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E110"]);
+      for (const prop of ['font "Inter" "Anton"', "size 1 2", "weight 1 2", "color red blue", "align left right", "tracking 1 2", "leading 1 2", "wrap 1 2", "fit 1 2", "figures normal tabular"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E110"]);
       for (const prop of ["zoom 1 2", "roll 1 2", "look 1 2 3 4", "exposure 1 2", "grain 1% 2%"]) expect(codes(scene(prop)), prop).toEqual(["E110"]);
     });
     test("a step with more or fewer parts than the start", () => {
@@ -1258,7 +1275,7 @@ describe("diagnostics", () => {
         "stroke red 2%", "dash 2% 2%", "shadow red 4% 0 0", "fill 12"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E204"]);
       }
-      for (const prop of ["size 10deg", "weight 400px", "tracking 2%", "color 5", 'font 12']) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E204"]);
+      for (const prop of ["size 10deg", "weight 400px", "tracking 2%", "color 5", 'font 12', "leading 100px", "wrap 10deg", "fit 1s", "figures 5"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E204"]);
       for (const prop of ["zoom 10px", "look 10deg 0", "orbit 10px 0", "roll 10%", "exposure 10%", "contrast 10px", "temperature 10%", "rgbsplit 10%"]) {
         expect(codes(scene(prop)), prop).toEqual(["E204"]);
       }
@@ -1410,15 +1427,37 @@ describe("diagnostics", () => {
   });
 
   describe("E208 unknown font", () => {
-    test("a font given as a file says that files cannot be used yet, and offers none in its place", () => {
+    test("a font file that is not there, or is not one that can be used: which, and why, with none offered in its place", () => {
       for (const path of ["Mine.ttf", "fonts/Anton.otf", "C:\\fonts\\Inter.WOFF2", "inter.woff", "all.ttc"]) {
-        const d = diag(scene('text "x":', `  font ${quoteString(path)}`), "E208");
-        expect(d.message, path).toBe(`${quoteString(path)} is a font file, and font files cannot be used yet: the fonts are ${BUNDLED_FONTS.join(", ")}`);
-        expect(d, path).not.toHaveProperty("suggestion");
-        expect(d, path).not.toHaveProperty("fix");
+        const src = scene('text "x":', `  font ${quoteString(path)}`);
+        const said = (sources: CompileInput["sources"]): Diagnostic => {
+          const { diagnostics } = compile(input(src, { sources }));
+          expect(diagnostics.map((d) => d.code), path).toEqual(["E208"]);
+          return diagnostics[0]!;
+        };
+        const missing = said({ [path]: null });
+        expect(missing.message, path).toBe(`the font file ${quoteString(path)} was not found: its path is written from the folder of the script`);
+        // Nobody looked for it.
+        expect(said({}).message, path).toBe(missing.message);
+        const broken = said({ [path]: { problem: "it is a picture" } });
+        expect(broken.message, path).toBe(`the font file ${quoteString(path)} cannot be used: it is a picture`);
+        for (const d of [missing, broken]) {
+          expect(d, path).toMatchObject({ line: 4, col: 10 });
+          expect(d, path).not.toHaveProperty("suggestion");
+          expect(d, path).not.toHaveProperty("fix");
+        }
       }
-      // Whatever the caller offers.
-      expect(compile(input(scene('text "x":', '  font "Mine.ttf"'), { fonts: ["Mine.ttf"] })).diagnostics.map((d) => d.code)).toEqual(["E208"]);
+    });
+    test("a font file that was opened is a font like the others, for a text and for its marked words", () => {
+      const fonts = boxFonts([...BUNDLED_FONTS, "assets/Mine.ttf"]);
+      const r = compile(input(scene('text "one *two*":', '  font "assets/Mine.ttf"', "  em:", '    font "Anton"'), { fonts }));
+      expect(r.diagnostics.map(formatDiagnostic)).toEqual([]);
+      expect(r.timeline!.layers.slice(1).map((l) => lettersOf(l).font)).toEqual(["assets/Mine.ttf", "Anton"]);
+      const marked = compile(input(scene('text "one *two*":', "  em:", '    font "assets/Mine.ttf"'), { fonts }));
+      expect(marked.timeline!.layers.slice(1).map((l) => lettersOf(l).font)).toEqual(["Inter", "assets/Mine.ttf"]);
+      // It is not among the names to choose from when another is misspelt.
+      const d = compile(input(scene('text "x":', '  font "Nope"'), { fonts })).diagnostics[0]!;
+      expect(d.message).toBe(`unknown font "Nope": the fonts are ${BUNDLED_FONTS.join(", ")}, or the path of a file, as "assets/NAME.ttf"`);
     });
     test("with the nearest font, quoted, as a fix", () => {
       const d = diag(scene('text "x":', '  font "Intre"'), "E208");
@@ -1427,7 +1466,7 @@ describe("diagnostics", () => {
       expect(diag(scene('text "x":', '  font "Nope Sans"'), "E208").suggestion).toBeUndefined();
     });
     test("only the fonts the caller offers are known", () => {
-      const r = compile(input(scene('text "x":', '  font "Anton"'), { fonts: ["Inter"] }));
+      const r = compile(input(scene('text "x":', '  font "Anton"'), { fonts: boxFonts(["Inter"]) }));
       expect(r.diagnostics.map((d) => d.code)).toEqual(["E208"]);
     });
   });
@@ -1527,7 +1566,7 @@ describe("diagnostics", () => {
       expect(diag(scene("ellipse 1 1:", "  radius 4"), "E212")).toMatchObject({ line: 4, col: 5, endCol: 11 });
       const wrong: [string, string[]][] = [
         ["group", ["anchor 0% 0%", "blend add", "blur off", "fill red", "stroke red 1", "shadow red 1 0 0", "size 1 1", "font \"Inter\""]],
-        ["rect 1 1", ["font \"Inter\"", "weight 400", "color red", "align left", "tracking 1"]],
+        ["rect 1 1", ["font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
         ["ellipse 1 1", ["radius 2"]],
         ["poly 5 10", ["size 1 1", "radius 2"]],
         ["star 5 10 4", ["size 1 1"]],
@@ -1545,7 +1584,7 @@ describe("diagnostics", () => {
     });
     test("element properties do not belong in a scene or at the top level", () => {
       for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "blur off", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
-        "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1"]) {
+        "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);
       }
@@ -1554,7 +1593,7 @@ describe("diagnostics", () => {
       for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "blur on at 10f", "stroke red 1 -> blue 2", "dash 1 1 -> 2 2", "shadow red 1 0 0 -> red 9 0 0"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
-      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "color red -> blue", "align left -> right", "tracking 0 -> 4 over 5f"]) {
+      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "color red -> blue", "align left -> right", "tracking 0 -> 4 over 5f", "leading 1 -> 2", "wrap 1 -> 2", "fit 1 at 5f", "figures normal -> tabular"]) {
         expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E212"]);
       }
     });
@@ -1999,7 +2038,8 @@ describe("the example of the language reference", () => {
     });
     expect(face).toMatchObject({ shape: { kind: "rect", w: 760, h: 940, radius: 72 }, fill: { kind: "solid", color: WHITE }, shadow: { color: [0, 0, 0, 0.2], blur: 60, x: 0, y: 24 }, tracks: {} });
     expect(badge).toMatchObject({ source: "2222222222222222", tracks: { posX: { keys: [{ f: 120, v: 0 }] }, posY: { keys: [{ f: 120, v: -90 }] } } });
-    expect(title.text).toEqual({ text: "Halo One", font: "Inter", size: 65.28, weight: 700, color: ink, align: "center", tracking: 0, stroke: null });
+    expect(title).toMatchObject({ words: "Halo One", shape: { kind: "glyphs", size: 65.28, w: 313.344, h: 78.336 }, fill: { kind: "solid", color: ink }, stroke: null });
+    expect(lettersOf(title)).toEqual({ font: "Inter", weight: 700, size: 65.28 });
     expect(title.tracks).toEqual({
       posX: { keys: [{ f: 132, v: 0 }] }, posY: { keys: [{ f: 132, v: 300 }] },
       opacity: { keys: [{ f: 132, v: 0 }, { f: 142, v: 1, ease: EASINGS.pro }] },
@@ -2053,10 +2093,10 @@ describe("determinism", () => {
     const b = compile(input(EXAMPLE, { sources: EXAMPLE_SOURCES }));
     expect(JSON.stringify(a)).toBe(JSON.stringify(b));
     expect(Object.keys(a.timeline!)).toEqual([
-      "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "camera", "finish", "audio", "marks", "scenes", "statements",
+      "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "glyphs", "camera", "finish", "audio", "marks", "scenes", "statements",
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
-      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "slot",
+      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "source", "fill", "paintBox", "stroke", "shadow", "tracks", "slot",
       "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
     ]);
     expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "effects", "transition"]);
@@ -2078,10 +2118,10 @@ describe("determinism", () => {
 
   test("the input is not changed", () => {
     const sources = JSON.parse(JSON.stringify(EXAMPLE_SOURCES)) as typeof EXAMPLE_SOURCES;
-    const fonts = [...BUNDLED_FONTS];
-    compile({ file: "t.vs", text: EXAMPLE, sources, fonts });
+    const families = [...BUNDLED_FONTS];
+    compile({ file: "t.vs", text: EXAMPLE, sources, fonts: boxFonts(families) });
     expect(sources).toEqual(EXAMPLE_SOURCES);
-    expect(fonts).toEqual([...BUNDLED_FONTS]);
+    expect(families).toEqual([...BUNDLED_FONTS]);
   });
 });
 

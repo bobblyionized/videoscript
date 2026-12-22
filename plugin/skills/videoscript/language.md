@@ -86,13 +86,23 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside. Without a `pos` it lies where its points say, counted from the frame's top left or, in a group, from the group |
 | `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
-| `text "…"` | the longest line by 1.2 times the size a line |
+| `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |
 
 Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
+
+**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`; the rest is about the whole text. The words stand on one line and move as one. Without an `em:` a star is a star.
+
+```vs-scene
+text "Brewed *slowly*,\nby hand.":
+  size 7%
+  em:
+    font "Instrument Serif"
+    color sun
+```
 
 **What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
 
@@ -115,11 +125,15 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 | `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
-| `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
+| `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | colour; text | `white` | no |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
+| `leading` | percent of the size: how far apart the lines are | `120%` | no |
+| `wrap` | the width that lines are broken to, between words and as evenly as they go. `\n` still starts a line | no breaking | no |
+| `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
+| `figures` | `normal`, or `tabular`: all figures equally wide, so that numbers stand in columns | `normal` | no |
 
 A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
 

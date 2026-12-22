@@ -38,6 +38,7 @@ export function boxFonts(families: readonly string[] = BUNDLED_FONTS): FontBook 
   const faces = new Map<string, FontFace>();
   return {
     families,
+    key: `boxes ${JSON.stringify(families)}`,
     face(family, weight) {
       if (!families.includes(family)) return null;
       const key = `${family} ${weight}`;

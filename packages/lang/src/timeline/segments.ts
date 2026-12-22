@@ -33,16 +33,18 @@ export function segmentRanges(tl: Timeline): { index: number; start: number; end
 }
 
 /**
- * A recipe without the IDs of its layers. An ID is what a layer is called, and
- * not how it looks: naming an element, renaming a scene or writing one more
- * element above the others changes IDs all through a piece, and must not have
- * it all rendered again.
+ * A recipe without the IDs of its layers and without the table of outlines. An
+ * ID is what a layer is called, and not how it looks: naming an element,
+ * renaming a scene or writing one more element above the others changes IDs all
+ * through a piece, and must not have it all rendered again. The outlines are of
+ * all the letters of the piece; a letter that is drawn names its own, by a key
+ * with a hash of it.
  *
  * This holds because the engine draws nothing from an ID. Whatever it is to
  * draw from (a seed for a layer's own noise, say) has to be in the recipe
  * under another name, or a change of it would leave an old picture in the cache.
  */
-const picture = (recipe: FrameRecipe): object => ({ ...recipe, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined })) });
+const picture = (recipe: FrameRecipe): object => ({ ...recipe, glyphs: undefined, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined })) });
 
 /**
  * Everything that decides how a segment looks, as canonical text: the export

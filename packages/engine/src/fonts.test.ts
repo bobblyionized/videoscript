@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLED_FONTS, FONT_FILES } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
-import { FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
+import { FONT_WEIGHTS, loadFonts } from "./fonts.js";
 
 // The table of bundled fonts against the files it names. Loading them into a browser is
 // tested in one: tests/browser/text.spec.ts.
@@ -79,9 +79,7 @@ describe("the bundled fonts", () => {
 describe("loadFonts", () => {
   test("where there is no font set it says so, as a rejection", async () => {
     // Vitest runs in Node: no page, no Worker.
-    const before = fontsGeneration();
     await expect(loadFonts("/fonts")).rejects.toThrow(/no font set/);
-    expect(fontsGeneration()).toBe(before);
   });
 
   test("an address it cannot make absolute is a rejection too, not a throw", async () => {

@@ -1,8 +1,11 @@
+/** Fonts from the disk. It is read when a script has a text (`fontTools`): what opens fonts takes longer to load than all the rest of the language. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openFonts } from "../fonts/book.js";
 import type { FontBook } from "../fonts/types.js";
 import { BUNDLED_FONTS, FONT_FILES } from "../timeline/fonts.js";
+
+export { FontProblem, joinBooks, openFontFile } from "../fonts/book.js";
 
 const books = new Map<string, FontBook>();
 

@@ -2,7 +2,7 @@ import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { createTarget, deleteTarget, makeLevels, resizeTarget, type Target } from "./gl/targets.js";
-import { MAX_BLUR_TAPS, filterReads, invert3, shiftHomography, tapBounds, tapHomographies } from "./math.js";
+import { MAX_BLUR_TAPS, filterReads, invert3, tapBounds, tapHomographies } from "./math.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { CALM_LAYER_FRAG, LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -59,15 +59,8 @@ export interface LayerTexture {
   scale: number;
   /** The transparent margin, in texels, on every side of the layer's box. */
   pad: number;
-  /**
-   * The layer's box in layer pixels, when whoever made the texture knows it
-   * exactly. Without it the box is what the texture holds inside its margin,
-   * `(size - 2 x pad) / scale`, which is the box rounded up to whole texels.
-   * That is close enough to cover a layer and not to anchor one: a text is
-   * placed by its box, and must not shift by a part of a texel whenever it is
-   * rasterized at another scale. So a text's texture carries its measured box.
-   */
-  box?: { width: number; height: number };
+  /** How much farther in than its margin the box begins, across and down, in parts of a texel: 0 up to 1. Not at all when it is left out. */
+  shift?: readonly [x: number, y: number];
   /**
    * Whether the coarser levels of the texture have been made. The renderer
    * makes them, and notes it here, the first time a layer is squeezed so far
@@ -78,14 +71,6 @@ export interface LayerTexture {
   levels?: boolean;
   /** Whether it is a picture from a file: the storyboard draws those without their grain. */
   picture?: boolean;
-}
-
-/** The box of the layer a texture was made for, in layer pixels: the one it carries, else the one its size implies. */
-export function textureBox(texture: LayerTexture): { width: number; height: number } {
-  return texture.box ?? {
-    width: (texture.width - 2 * texture.pad) / texture.scale,
-    height: (texture.height - 2 * texture.pad) / texture.scale,
-  };
 }
 
 /** Finds the texture for a layer of the recipe being drawn. `null`: the layer is skipped. */
@@ -235,16 +220,6 @@ interface Size {
   height: number;
 }
 
-/**
- * The homography of a layer whose model does not hold its anchor (a text),
- * with the anchor applied: the layer's box, as its texture gives it, shifted
- * so that the anchor point lies where the model puts the box's corner.
- */
-export function anchored(homography: number[], layer: DrawLayer, texture: LayerTexture): number[] {
-  const box = textureBox(texture);
-  return shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height);
-}
-
 /** One draw of pass 1. */
 interface PlacedLayer {
   texture: LayerTexture;
@@ -333,10 +308,6 @@ export class Renderer {
    * A layer that is degenerate at any time of the shutter, passes behind the
    * camera during it, or changes size out of all proportion is skipped
    * (`tapHomographies` has the rules).
-   *
-   * A text layer is placed by its anchor here: its matrices put the top left
-   * corner of its box on its position, and the box, which the texture knows,
-   * is then shifted by (-ax x width, -ay x height), the same for every tap.
    */
   render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
     this.assertAlive();
@@ -438,8 +409,7 @@ export class Renderer {
       if (!homographies) continue;
       const texture = textures(layer);
       if (!texture) continue;
-      // The anchor of a text is a shift within its own plane: the same shift at every tap.
-      const cover = this.cover(layer.kind === "text" ? homographies.map((h) => anchored(h, layer, texture)) : homographies, texture, size);
+      const cover = this.cover(homographies, texture, size);
       if (!cover) continue;
       const calm = quality.look === "sketch" && texture.picture === true ? CALM * sketchReach(size.width) : 0;
       if (calm > 0) this.level(texture);
@@ -454,7 +424,7 @@ export class Renderer {
    * all; `null` when nothing of it shows, or when one of them has no inverse.
    *
    * The layer's box is taken from the texture, not from the recipe: the
-   * texture is what is drawn, and for text only the rasterizer knows the box.
+   * texture is what is drawn.
    */
   private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "taps" | "reads" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
@@ -518,9 +488,10 @@ export class Renderer {
       gl.uniform1i(uniform(program, "uTaps"), taps);
       gl.uniform1i(uniform(program, "uReads"), reads);
       gl.uniform1f(uniform(program, "uCalm"), calm);
+      const [dx, dy] = texture.shift ?? [0, 0];
       gl.uniform4f(
         uniform(program, "uTexel"),
-        texture.scale / texture.width, texture.scale / texture.height, texture.pad / texture.width, texture.pad / texture.height,
+        texture.scale / texture.width, texture.scale / texture.height, (texture.pad + dx) / texture.width, (texture.pad + dy) / texture.height,
       );
       gl.uniform4f(uniform(program, "uRect"), rect[0], rect[1], rect[2], rect[3]);
       gl.uniform1f(uniform(program, "uOpacity"), opacity);

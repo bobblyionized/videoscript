@@ -199,11 +199,12 @@ export interface Row {
 /** Whether a row's layer is there at a frame. */
 export const alive = (row: Row, frame: number): boolean => frame >= row.start && frame < row.end;
 
-/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. */
+/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. A text in several pieces is one row, as it is one text. */
 export function layerRows(tl: Timeline): Row[] {
-  const ids = new Set(tl.layers.map((layer) => layer.id));
+  const layers = tl.layers.filter((layer) => layer.of === null);
+  const ids = new Set(layers.map((layer) => layer.id));
   const inside = new Map<string | null, Layer[]>();
-  for (const layer of tl.layers) {
+  for (const layer of layers) {
     const parent = layer.parent !== null && ids.has(layer.parent) && layer.parent !== layer.id ? layer.parent : null;
     const list = inside.get(parent);
     if (list) list.push(layer);
@@ -216,12 +217,12 @@ export function layerRows(tl: Timeline): Row[] {
     placed.add(layer);
     const start = Math.max(from, layer.start);
     const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: tl.statements[layer.id]?.line ?? null });
+    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: tl.statements[layer.id]?.line ?? null });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
   // Groups that are inside each other cannot come out of the compiler. If they did, they would still be shown.
-  for (const layer of tl.layers) place(layer, 0, 0, tl.duration);
+  for (const layer of layers) place(layer, 0, 0, tl.duration);
   return rows;
 }
 

@@ -1019,7 +1019,7 @@ test("names that hold HTML are shown as text and never parsed", async ({ page })
     const [scene] = tl.scenes;
     Object.assign(scene!, { name: MARKUP, intent: MARKUP, notes: [MARKUP] });
     for (const layer of tl.layers) if (layer.scene === "one") Object.assign(layer, { id: NAMED, scene: MARKUP });
-    tl.layers.find((layer) => layer.kind === "text")!.text!.text = MARKUP;
+    tl.layers.find((layer) => layer.kind === "text")!.words = MARKUP;
     state.file = `${MARKUP}.vs`;
     state.diagnostics = [{ code: "E201", severity: "error", file: MARKUP, line: 1, col: 1, endLine: 1, endCol: 1, message: MARKUP, suggestion: MARKUP }];
     tl.marks = { [MARKUP]: 40 };

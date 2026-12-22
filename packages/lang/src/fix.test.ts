@@ -4,12 +4,12 @@ import type { Diagnostic } from "./diagnostics.js";
 import { applyFixes } from "./fix.js";
 import * as lang from "./index.js";
 import { parse } from "./syntax/parser.js";
-import { BUNDLED_FONTS } from "./timeline/fonts.js";
+import { inputOf } from "./testing.js";
 
 const SOURCES: Record<string, SourceMeta | null> = {
   "a.png": { id: "aaaaaaaaaaaaaaaa", path: "a.png", kind: "image", duration: 0, width: 1920, height: 1080 },
 };
-const input = (text: string): CompileInput => ({ file: "t.vs", text, sources: SOURCES, fonts: [...BUNDLED_FONTS] });
+const input = (text: string): CompileInput => inputOf(text, { sources: SOURCES });
 const errors = (text: string): string[] => compile(input(text)).diagnostics.filter((d) => d.severity === "error").map((d) => d.code);
 
 /** A diagnostic that carries a fix: replace columns `col` to `endCol` of `line` (or up to `endLine`) with `text`. */

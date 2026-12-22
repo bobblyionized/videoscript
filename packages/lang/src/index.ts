@@ -21,6 +21,7 @@ export { canonicalJson } from "./timeline/canonical.js";
 export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
 export type * from "./syntax/ast.js";
+export type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./fonts/types.js";
 export { parse } from "./syntax/parser.js";
 export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta, type SourceProblem } from "./compile/compile.js";
 export { nearest } from "./compile/names.js";

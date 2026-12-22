@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { compile } from "../compile/compile.js";
 import { sha256 } from "../node/hash.js";
-import { layerOf, timelineOf } from "../testing.js";
+import { inputOf, layerOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline } from "./ir.js";
 import { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings } from "./segments.js";
@@ -38,7 +38,7 @@ describe("segments", () => {
 
   describe("what a layer is called is no part of the picture", () => {
     const keysOf = (...lines: string[]): string[] => {
-      const { timeline } = compile({ file: "t.vs", text: ['project "t" 200x200 @30', ...lines, ""].join("\n"), sources: {}, fonts: ["Inter"] });
+      const { timeline } = compile(inputOf(['project "t" 200x200 @30', ...lines, ""].join("\n")));
       return segmentRanges(timeline!).map((s) => segmentKey(timeline!, s.start, s.end, settings));
     };
     const piece = (name: string, id: string, ...more: string[]): string[] =>

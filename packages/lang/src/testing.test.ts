@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { boxFonts } from "./fonts/boxes.js";
 import { codesOf, compileOk } from "./testing.js";
 
 const P = 'project "t" 100x100 @10\n';
@@ -33,7 +34,7 @@ describe("compileOk", () => {
     const text = `${P}image pic = "a.png"\nscene a for 1s:\n  image pic\n  text "x":\n    font "Mine"\n`;
     const picture = { id: "a1", path: "a.png", kind: "image", duration: 0, width: 30, height: 40 } as const;
     expect(codesOf(text)).toEqual(["W405 2:13", "E208 6:10"]);
-    expect(compileOk(text, { sources: { "a.png": picture }, fonts: ["Mine"] }).sources).toEqual({ a1: picture });
+    expect(compileOk(text, { sources: { "a.png": picture }, fonts: boxFonts(["Mine"]) }).sources).toEqual({ a1: picture });
     expect(() => compileOk(text, { file: "other.vs" })).toThrow("E208 other.vs:6:10 ");
   });
 });

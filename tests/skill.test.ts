@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
+import { bundledFonts } from "../packages/lang/src/node/fonts.js";
 import { main } from "@videoscript/media";
 import { describe, expect, test } from "vitest";
 
@@ -37,8 +38,10 @@ function sources(code: string): Record<string, SourceMeta> {
   return known;
 }
 
+const fonts = bundledFonts(fileURLToPath(new URL("../packages/engine/assets/fonts", import.meta.url)));
+
 /** The problems of a whole file, as they are printed. */
-const problems = (code: string): string[] => compile({ file: "example.vs", text: code, sources: sources(code), fonts: [...BUNDLED_FONTS] }).diagnostics.map(formatDiagnostic);
+const problems = (code: string): string[] => compile({ file: "example.vs", text: code, sources: sources(code), fonts }).diagnostics.map(formatDiagnostic);
 
 /** A file around something that is only part of one. The names the examples use are there; that they may go unused is not a fault of theirs. */
 const HEAD = `project "example" 1080x1920 @60

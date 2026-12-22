@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { copyFile, link, lstat, mkdir, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, posix, relative, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { ALL_CODES, BUNDLED_FONTS, format, type Diagnostic, type Timeline } from "@videoscript/lang";
@@ -31,6 +31,8 @@ const written = vi.mocked(writeThrough);
 const probedNames = (): string[] => probed.mock.calls.map(([, path]) => basename(path));
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
+/** The fonts that come with Videoscript, for a test that wants a real font file. */
+const bundled = join(root, "packages", "engine", "assets", "fonts");
 
 let tc: Toolchain;
 let dataDir: string;
@@ -526,18 +528,26 @@ describe("check", () => {
     expect(r.lines[0]).toMatch(/^W405 assets\.vs:4:14 /);
   });
 
-  test("a font file the script names is refused, there or not: the engine would draw another font in its place", async () => {
-    await mkdir(p("fonts"));
+  test("a font file the script names is used, and one that cannot be is refused with the reason, and without a path of this machine", async () => {
+    await mkdir(p("fonts", "A folder.ttf"), { recursive: true });
+    await copyFile(join(bundled, "Anton-Regular.ttf"), p("fonts", "Mine ünï.ttf"));
     await writeFile(p("fonts", "Custom Face.ttf"), "not a real font, but a file with a font's name");
+    await writeFile(p("fonts", "Cut.ttf"), (await readFile(join(bundled, "Anton-Regular.ttf"))).subarray(0, 50_000));
     const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
-    for (const [font, said] of [["fonts/Custom Face.ttf", "is a font file, and font files cannot be used yet"], ["fonts/Missing.ttf", "is a font file, and font files cannot be used yet"],
-      ["Nope Sans", "unknown font"], ["media/still.png", "unknown font"]] as const) {
+    for (const font of ["fonts/Mine ünï.ttf", "./fonts/../fonts/Mine ünï.ttf", p("fonts", "Mine ünï.ttf").replaceAll("\\", "/")]) {
+      expect(await run(["check", await script("font.vs", use(font))]), font).toMatchObject({ code: 0, lines: [] });
+    }
+    const names = `the fonts are ${BUNDLED_FONTS.join(", ")}`;
+    for (const [font, said] of [["fonts/Custom Face.ttf", "cannot be used: it is not a font that can be read here"], ["fonts/Cut.ttf", "cannot be used: the file is cut short"],
+      ["fonts/A folder.ttf", "cannot be used: it is a folder"], ["fonts/Missing.ttf", "was not found"], ["nowhere/Missing.ttf", "was not found"],
+      ["Nope Sans", names], ["media/still.png", names]] as const) {
       const r = await run(["check", await script("font.vs", use(font))]);
       expect(r.code, font).toBe(1);
       expect(r.lines, font).toHaveLength(1);
       expect(r.lines[0], font).toMatch(/^E208 font\.vs:4:10 /);
       expect(r.lines[0], font).toContain(said);
-      expect(r.lines[0], font).toContain(`the fonts are ${BUNDLED_FONTS.join(", ")}`);
+      expect(r.lines[0], font).toContain(`"${font}"`);
+      expect(r.lines[0], font).not.toContain(dir);
     }
   });
 
@@ -1290,17 +1300,42 @@ describe("Session", () => {
     expect(hashes(slower)).not.toEqual(hashes(newer));
   });
 
-  test("the fonts are the bundled families, and a font file that is there is not one more", async () => {
-    await mkdir(p("fonts"));
-    await writeFile(p("fonts", "Custom.otf"), "stand-in");
-    const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
-    const session = await Session.open(await script("font.vs", use("fonts/Custom.otf")), tc);
-    expect(session.state().diagnostics.map((d) => d.code)).toEqual(["E208"]);
+  test("a font file is a file of the project like any other: put there, replaced, broken and taken away", async () => {
+    const text = `${P30}scene plain for 2s:\n  rect 10 10\nscene s for 2s:\n  text "Halo":\n    font "fonts/Custom.otf"\nscene other for 2s:\n  text "Halo"\n`;
+    const session = await Session.open(await script("font.vs", text), tc);
+    const lettersIn = (id: string): string[] => {
+      const { shape } = session.state().timeline!.layers.find((l) => l.id === id)!;
+      if (shape?.kind !== "glyphs") throw new Error("no letters");
+      return shape.glyphs.map((g) => session.state().timeline!.glyphs[g.g]!);
+    };
+    expect(session.state().diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/"fonts\/Custom.otf" was not found/)]);
     expect(session.state().timeline).toBeNull();
 
-    await writeFile(session.entry, use("Instrument Serif"));
+    await mkdir(p("fonts"));
+    await copyFile(join(bundled, "Anton-Regular.ttf"), p("fonts", "Custom.otf"));
     expect((await session.refresh()).diagnostics).toEqual([]);
-    expect(session.state().timeline!.layers[0]!.text!.font).toBe("Instrument Serif");
+    const [narrow, usual] = [lettersIn("s/1"), lettersIn("other/1")];
+    expect(narrow).not.toEqual(usual);
+
+    // Another font by the same name: only what it is in is drawn again.
+    await copyFile(join(bundled, "InstrumentSerif-Regular.ttf"), p("fonts", "Custom.otf"));
+    const next = await session.refresh();
+    expect(next.dirty).toEqual([1]);
+    expect(lettersIn("s/1")).not.toEqual(narrow);
+    expect(lettersIn("other/1")).toEqual(usual);
+    // Nothing has changed, and nothing is dirty; the state is the one there was.
+    const { timeline } = session.state();
+    expect((await session.refresh()).dirty).toEqual([]);
+    expect(session.state().timeline).toBe(timeline);
+
+    await writeFile(p("fonts", "Custom.otf"), "a font no longer");
+    expect((await session.refresh()).diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/cannot be used: it is not a font/)]);
+    await rm(p("fonts", "Custom.otf"));
+    expect((await session.refresh()).diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/was not found/)]);
+    // What it showed last still stands.
+    expect(session.state().timeline).toBe(timeline);
+    // No path of this machine is in what is shown, saved and sent.
+    expect(JSON.stringify(session.state())).not.toContain(dir.split(sep).at(-1));
   });
 });
 
