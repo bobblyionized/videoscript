@@ -90,7 +90,7 @@ export function contentKey(layer: DrawLayer): string {
   return canonicalJson({
     kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape, fill, stroke: layer.stroke, shadow: layer.shadow, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
-    // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once.
+    // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once, when it falls on the pixels alike (`gridShift`).
     over: fill && fill.kind !== "solid" ? layer.paintBox : null,
   });
 }
