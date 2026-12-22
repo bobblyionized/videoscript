@@ -195,6 +195,17 @@ describe("panels", () => {
     expect(p.some((x) => x.cameraMove)).toBe(false);
   });
 
+  test("what the pencil drawing leaves out of the finish is no reason for a panel: it would be drawn twice", () => {
+    for (const name of ["flash", "flashR", "vignette", "grain", "rgbsplit"]) {
+      const finish = { flash: key(0.5), [name]: ramp(0, 1, 0, 59) };
+      expect(boardPanels(solo([rect("still")], { finish })).map((p) => p.label), name).toEqual(["pose"]);
+    }
+    // The four that it does apply.
+    for (const [name, from, to] of [["exposure", 0, -3], ["contrast", 1, 0.2], ["saturation", 1, 0], ["temperature", 0, 1]] as const) {
+      expect(boardPanels(solo([rect("still")], { finish: { [name]: ramp(from, to, 0, 59) } })).map((p) => p.label), name).toEqual(["start", "pose", "end"]);
+    }
+  });
+
   test("the frame number and the grain seed do not make a still scene look like a moving one", () => {
     const p = boardPanels(solo([rect("still")], { finish: { grain: key(0.5), vignette: key(0.3) } }));
     expect(frames(p)).toEqual([["s", "pose", 36]]);

@@ -51,15 +51,19 @@ function writable(value: unknown): unknown {
 }
 
 /**
- * What a panel of this recipe looks like, as text to compare. The frame number
- * and the grain's seed differ on every frame without showing. The two ends of
- * the shutter are left out too: a panel is drawn without motion blur, so a move
- * that ends exactly on the pose frame must not give a second, identical panel.
+ * What a panel of this recipe looks like, as text to compare. It holds what the
+ * pencil drawing shows and nothing else, or a scene would get a second panel
+ * that is the same picture:
+ *   - The frame number differs on every frame and is not drawn.
+ *   - Of the finish the drawing has the grade only: the flash, the vignette,
+ *     the grain and the split hide a layout and are left out of it (see the
+ *     engine's finish pass, which decides this).
+ *   - There is no motion blur, so the two ends of the shutter do not count.
  */
 function look(recipe: FrameRecipe): string {
-  const { frame: _frame, camera, layers, finish: { seed: _seed, ...finish }, ...rest } = recipe;
+  const { frame: _frame, camera, layers, finish: { exposure, contrast, saturation, temperature }, ...rest } = recipe;
   return canonicalJson(writable({
-    ...rest, finish, camera: camera.viewProj,
+    ...rest, finish: { exposure, contrast, saturation, temperature }, camera: camera.viewProj,
     layers: layers.map(({ open: _open, close: _close, ...layer }) => layer),
   }));
 }
