@@ -6,8 +6,8 @@
  * decides which code and which words that deserves.
  *
  * Time is counted in frames throughout, and a frame count may be fractional:
- * `250ms` at 30 fps is 7.5 frames. Only the bounds of scenes and elements are
- * rounded to whole frames, and the compiler does that.
+ * `250ms` at 30 fps is 7.5 frames. Only what appears, goes or jumps is rounded
+ * to a whole frame, and the compiler does that.
  */
 import type { Unit } from "../syntax/ast.js";
 import type { RGBA } from "../timeline/ir.js";

@@ -5,6 +5,7 @@ import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
 import { frameRecipe } from "../timeline/recipe.js";
+import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
 
 /** The files a project in these tests can point at. `missing.png` was looked for and not found. */
@@ -384,13 +385,13 @@ describe("scenes", () => {
   });
 
   test("what is written as long as its scene fits it, whatever the rounding", () => {
-    // At 140 BPM and 30 fps the fourth beat runs from 38.57 to 51.43, which is frames 39 to 51, and "1b" is 12.86 frames:
-    // measured from frame 39 it ends at 51.86. That is rounding, not something that runs past its scene.
+    // At 140 BPM and 30 fps the fourth beat runs from 38.57 to 51.43, which is frames 39 to 51. What moves keeps the exact
+    // times; what appears, goes or jumps is on the frames.
     const tl = clean(`${P30}\ntempo 140\nscene a for 1b\nscene b for 1b\nscene c for 1b\nscene d for 1b:\n  rect 1 1 for 1b\n  rect 1 1 at @1:4:\n    opacity 0% -> 100% over 6f at @1:4\n  zoom 100% -> 120% over 1b\n  flash white 2f at @1:4\n`);
     expect(tl.scenes[3]).toMatchObject({ start: 39, end: 51 });
     expect(tl.layers.map((l) => [l.start, l.end])).toEqual([[39, 51], [39, 51]]);
-    expect(keys(tl.layers[1]!, "opacity")).toEqual([{ f: 39, v: 0 }, { f: 45, v: 1, ease: EASINGS.pro }]);
-    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 39, v: 1, ease: HOLD }, { f: 51, v: 1.2, ease: EASINGS.pro }, { f: 51, v: 1, ease: HOLD }]);
+    expect(keys(tl.layers[1]!, "opacity")).toEqual([{ f: 38.571429, v: 0 }, { f: 44.571429, v: 1, ease: EASINGS.pro }]);
+    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 38.571429, v: 1, ease: HOLD }, { f: 51, v: 1.2, ease: EASINGS.pro }, { f: 51, v: 1, ease: HOLD }]);
     expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 39, 41]);
     for (const track of [tl.camera.tracks.zoom!, tl.finish.flash!]) {
       for (let i = 1; i < track.keys.length; i++) expect(track.keys[i]!.f).toBeGreaterThanOrEqual(track.keys[i - 1]!.f);
@@ -902,6 +903,150 @@ describe("time expressions", () => {
     const tl = clean(`${P30}\nrect 1 1 at 1s for 1s:\n  opacity 0% -> 100% over 10f at two.start\nscene one for 1s\nscene two for 1s\n`);
     expect([tl.layers[0]!.start, tl.layers[0]!.end]).toEqual([30, 60]);
     expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([30, 40]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Beats that fall between frames
+// ---------------------------------------------------------------------------
+
+describe("beats that fall between frames", () => {
+  /** At 128 BPM and 30 fps a beat is 14.0625 frames, so no beat of the first four bars but the first falls on a frame. */
+  const at128 = (...lines: string[]): string => `${P30}\ntempo 128\nmark hit at @1:2\nscene s for 4bar:\n${lines.map((l) => `  ${l}\n`).join("")}`;
+  const value = (tl: Timeline, track: string, f: number): number => evalTrack(tl.layers.at(-1)!.tracks[track], f, Number.NaN);
+  const TEMPOS = Array.from({ length: 121 }, (_, i) => 60 + i);
+  const RATES = [24, 30, 60];
+
+  test("a flash covers the whole frame an element at the same time starts on", () => {
+    for (const fps of RATES) {
+      for (const bpm of [90, 110, 128, 140, 174]) {
+        for (const pos of ["1:1", "1:2", "1:3", "1:4", "2:1", "2:2", "2:3", "2:4"]) {
+          const tl = clean(`project "t" 1080x1920 @${fps}\ntempo ${bpm}\nscene s for 4bar:\n  rect 1 1 at @${pos}\n  flash white 4f at @${pos}\n`);
+          const start = tl.layers[0]!.start;
+          const name = `${bpm} BPM, ${fps} fps, @${pos}`;
+          expect(frameRecipe(tl, start).finish.flash, name).toBe(1);
+          if (start > 0) expect(frameRecipe(tl, start - 1).finish.flash, name).toBe(0);
+          expect(frameRecipe(tl, start + 4).finish.flash, name).toBe(0);
+        }
+      }
+    }
+  });
+
+  test("a flash keeps its length, and its colour is there from its first frame", () => {
+    const tl = clean(at128("flash #ff0000 2f at hit", "flash #0000ff 2f at @1:3"));
+    expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 14, 16, 28, 30]); // the beats are at 14.0625 and 28.125
+    expect(frameRecipe(tl, 14).finish.flashColor).toEqual([1, 0, 0]);
+    expect(frameRecipe(tl, 28).finish.flashColor).toEqual([0, 0, 1]);
+  });
+
+  test("flashes that meet on a beat do not overlap", () => {
+    const tl = clean(at128("flash white 1b at @1:4", "flash red 1b at @2:1")); // 42.1875 and 56.25
+    expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 42, 56, 56, 70.0625]);
+    expect(frameRecipe(tl, 55).finish.flash).toBeLessThan(0.01);
+    expect(frameRecipe(tl, 56).finish.flash).toBe(1);
+  });
+
+  test("a still value written with `at` takes effect on the frame an element at the same time starts on", () => {
+    const tl = clean(at128("saturation 0% at hit", "rect 1 1 at hit", "rect 1 1:", "  opacity 0% at hit"));
+    expect(tl.layers[0]!.start).toBe(14);
+    expect([value(tl, "opacity", 13), value(tl, "opacity", 14)]).toEqual([1, 0]);
+    expect([frameRecipe(tl, 13).finish.saturation, frameRecipe(tl, 14).finish.saturation]).toEqual([1, 0]);
+    // The tenth beat is at 126.5625: that rounds up, for both.
+    const late = clean(at128("rect 1 1 at @3:2", "rect 1 1:", "  opacity 0% at @3:2"));
+    expect(late.layers[0]!.start).toBe(127);
+    expect([value(late, "opacity", 126), value(late, "opacity", 127)]).toEqual([1, 0]);
+    // One that rounds to the start of its block is there from the first frame.
+    const early = clean(scene("rect 1 1:", "  opacity 0% at 0.3f", "saturation 0% at 0.3f"));
+    expect(frameRecipe(early, 0).layers[0]!.opacity).toBe(0);
+    expect(frameRecipe(early, 0).finish.saturation).toBe(0);
+  });
+
+  test("a move that starts with a jump jumps on that frame too, and keeps its own time", () => {
+    const down = clean(at128("rect 1 1:", "  opacity 100%", "  opacity 0% -> 100% over 10f at hit"));
+    expect(keys(down.layers[0]!, "opacity")).toEqual([
+      { f: 0, v: 1 }, { f: 14, v: 0, ease: HOLD }, { f: 14.0625, v: 0, ease: HOLD }, { f: 24.0625, v: 1, ease: EASINGS.pro },
+    ]);
+    // Up to the next frame: nothing is drawn between 126.5625 and 127, so the move's own start is the jump.
+    const up = clean(at128("rect 1 1:", "  opacity 100%", "  opacity 0% -> 100% over 10f at @3:2"));
+    expect(keys(up.layers[0]!, "opacity")).toEqual([{ f: 0, v: 1 }, { f: 126.5625, v: 0, ease: HOLD }, { f: 136.5625, v: 1, ease: EASINGS.pro }]);
+    expect(value(up, "opacity", 126)).toBe(1);
+    expect(value(up, "opacity", 127)).toBeLessThan(0.05);
+    // Without a jump there is nothing to round.
+    const none = clean(at128("rect 1 1:", "  opacity 0%", "  opacity 0% -> 100% over 10f at hit"));
+    expect(keys(none.layers[0]!, "opacity")).toEqual([{ f: 0, v: 0 }, { f: 14.0625, v: 0, ease: HOLD }, { f: 24.0625, v: 1, ease: EASINGS.pro }]);
+  });
+
+  test("a move that runs into a jump ends on the jump's frame", () => {
+    const tl = clean(at128("rect 1 1:", "  opacity 0% -> 100% over 1b", "  opacity 50% at hit"));
+    expect(keys(tl.layers[0]!, "opacity")).toEqual([{ f: 0, v: 0 }, { f: 14, v: 1, ease: EASINGS.pro }, { f: 14, v: 0.5, ease: HOLD }]);
+    expect(value(tl, "opacity", 13)).toBeGreaterThan(0.9);
+    expect(value(tl, "opacity", 14)).toBe(0.5);
+  });
+
+  test("moves that meet on a beat are one move: no overlap, no gap, no jump", () => {
+    // The second starts 5 beats into the piece, and the first ends 2 beats after a scene that starts on the fourth.
+    const tl = clean(`${P30}\ntempo 140\nscene a for 3b\nscene b for 4b:\n  rect 1 1:\n    opacity 0% -> 100% over 2b\n    opacity 100% -> 0% over 1b at @2:2\n`);
+    expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([38.571429, 64.285714, 77.142857]);
+  });
+
+  test("what lasts as long as its scene is there on every frame of it, and on no other", () => {
+    for (const fps of RATES) {
+      for (const bpm of TEMPOS) {
+        for (const length of ["2b", "1bar", "1.5b"]) {
+          const body = Array.from({ length: 8 }, (_, i) => `scene s${i} for ${length}:\n  rect 1 1 for ${length}\n  group for ${length}:\n    rect 1 1 for ${length}\n`).join("");
+          const tl = clean(`project "t" 1080x1920 @${fps}\ntempo ${bpm}\n${body}`);
+          for (const layer of tl.layers) {
+            const scene = tl.scenes.find((s) => s.name === layer.scene)!;
+            expect([layer.start, layer.end], `${bpm} BPM, ${fps} fps, ${length}, ${layer.id}`).toEqual([scene.start, scene.end]);
+          }
+        }
+      }
+    }
+  });
+
+  test("a beat is one frame, however it is reached", () => {
+    for (const fps of RATES) {
+      for (const bpm of TEMPOS) {
+        const tl = clean(`project "t" 1080x1920 @${fps}
+tempo ${bpm}
+mark five at @2:2
+scene a for 3b
+scene b for 1b
+scene c for 3bar:
+  rect 1 1 at 1b
+  rect 1 1 at @2:2
+  rect 1 1 at five
+  rect 1 1 at a.end+2b
+  rect 1 1 at end-11b
+  rect 1 1 for 1b
+  group at 1b:
+    group at 1b:
+      rect 1 1 at 1b
+      rect 1 1 at five+2b
+      rect 1 1 at @2:4
+      rect 1 1 at end-9b
+`);
+        const name = `${bpm} BPM, ${fps} fps`;
+        const starts = tl.layers.filter((l) => l.kind === "shape").map((l) => l.start);
+        expect(new Set([...starts.slice(0, 5), tl.layers[5]!.end]).size, name).toBe(1);
+        expect(new Set(starts.slice(6)).size, name).toBe(1);
+      }
+    }
+    // Three marks a third of a beat apart end a millionth of a frame short of 10, so that 2.5 more is just under a half.
+    const thirds = clean(`${P30}\ntempo 180\nlet third = 0.333333333b\nmark a at third\nmark b at a+third\nmark c at b+third\nscene s for 2b:\n  rect 1 1 at c+2.5f\n  rect 1 1 at 12.5f\n`);
+    expect(thirds.marks.c).toBe(9.999999);
+    expect(thirds.layers.map((l) => l.start)).toEqual([13, 13]);
+  });
+
+  test("`end` and a scene's edges are the beats they are on, not the frames these are rounded to", () => {
+    // Scene two runs from 56.25 to 112.5.
+    const tl = clean(`${P30}\ntempo 128\nmark cut at two.start\nmark out at two.end\nscene one for 1bar\nscene two for 1bar:\n  rect 1 1:\n    opacity 0% -> 100% over 1b\n    rotate 0 -> 90 over 1b at end-1b\n    scale 1 -> 2 over 1b at scene.end-1b\n    tilt 0 0 -> 9 9\n`);
+    expect(tl.marks).toEqual({ cut: 56.25, out: 112.5 });
+    expect(tl.scenes[1]).toMatchObject({ start: 56, end: 113 });
+    expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([56.25, 70.3125]);
+    expect(keys(tl.layers[0]!, "rotate")!.map((k) => k.f)).toEqual([98.4375, 112.5]);
+    expect(keys(tl.layers[0]!, "scaleX")!.map((k) => k.f)).toEqual([98.4375, 112.5]);
+    expect(keys(tl.layers[0]!, "tiltX")!.map((k) => k.f)).toEqual([56.25, 112.5]);
   });
 });
 

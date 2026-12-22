@@ -71,6 +71,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 - A bare time counts from the start of the block it is written in. For an element's `at`, that is its scene or its group; for a property, it is the element itself.
 - Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
 - An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
+- A beat may fall between two frames. What appears, goes or jumps then (an element, a scene, a flash, a still value with `at`) does so on the nearest frame, the same one for all of them; what moves keeps the exact time.
 
 ## Elements
 
