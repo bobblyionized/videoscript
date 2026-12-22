@@ -597,7 +597,7 @@ Design, section 9.
 
 - The board draws no panel inside a transition, and prints the transition's name under the first panel of the scene it leads to. A `fixed` layer is seen with the camera at rest there. While two scenes overlap, the layers of the second are seen by its own camera. The editor's scene bar shows the overlap.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("goes to where a thing is, and along with it", () => {
@@ -633,10 +633,10 @@ it("leaves a frame around the picture alone", () => expect(frameRecipe(compileOk
 
   In `transitions.spec.ts`, for each transition over 16 frames between a red and a blue scene with one word each: its first frame is nearer to the old picture than to the new, its last the other way round, no frame is empty, a second run gives the same bytes; `wipe` at `p` 0.5 is blue left of an edge under 2 px wide and red right of it; `glow lime` at 0.6 is all lime; `scramble` has one pattern for four frames at 60 fps and as many rows as `rows` at `q` 0.5; `blocks` hides both pictures at 0.5; and the `over` layer has the same pixels in all sixteen.
 
-- [ ] **Step 2:** Run. Expected: fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run everything: build, Vitest, all browser specs. Lay sixteen frames of `scramble` beside the description of R1 in `timings.md`, and `glow` beside that of R2's four letters. Expected: PASS; a frame of a transition takes at most twice the longer of its two scenes.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run everything: build, Vitest, all browser specs. Lay sixteen frames of `scramble` beside the description of R1 in `timings.md`, and `glow` beside that of R2's four letters. Expected: PASS; a frame of a transition takes at most twice the longer of its two scenes.
+- [x] **Step 5:** Commit.
 
 **As built: `fixed`, `zindex` and places by name.** What later tasks use, and where it is other than planned:
 
@@ -650,6 +650,19 @@ it("leaves a frame around the picture alone", () => expect(frameRecipe(compileOk
 - `StatementInfo.goes` tells of the ways of whatever goes by names, as `Trip { start, end, at, to? }` with stops `{ of?, by? }`, and `vs explain` says them in words: "on the way from #card.3 to #card.6 +0px -20px until frame 66". The camera has them under the IDs `/look` and `SCENE/look`.
 - `pos card + 5px - 5px`, `pos #card`, `pos center` and `pin top-left` are told what was meant, each with a fix.
 - Measured: a minute at 60 fps with a turning ring of ten cards and twenty balls that hop between them has 146,000 keys, 3.9 MB of timeline. It compiles in 0.6 s, and a frame of it is worked out in 0.8 ms. With one ball it is 0.05 s. Checked against what a place by name means, worked out another way, on every frame of 847 pieces put together by chance.
+
+**As built: from scene to scene.** What later tasks use, and where it is other than planned:
+
+- `compile/transitions.ts` has the table of what each takes, how long it is, how it is eased and how long its steps are. `compile/crossings.ts` reads the clause, sees that there is room (`E310`) and fills `SceneInfo.transition { kind, length, ease, values, colors, … }`.
+- `scenesAt(tl, frame)` gives the scenes that are on, the older one first. `sceneAt` gives the one that a frame belongs to: the older one until the middle of a transition, then the next. What is outside the scenes and goes to something by its name goes by that one, and what is in a scene by its own.
+- A frame of two scenes has `picture` (the old one), `next.picture`, `transition`, `over` and `apart`. What stands outside the scenes is in both pictures, each time with that scene's camera and colours, unless it is above everything in both and looks the same in both. Then it is in `over` and takes no part. That is settled once for a whole transition (`timeline/shared.ts`): by the frame, a thing could be over it now and in it a frame later, and that is seen.
+- What the two finishes have in common is done once, at the end, and only what differs to each picture by itself (`apart`, `timeline/finish.ts`). A flash and the grain always come once, for they are on the film.
+- The light of a `glow` is drawn into the old scene, between its backdrops and its things, and a second one follows that swallows both (`BEHIND` in the engine's `transitions.ts`). With one light over everything, as planned, the middle of the letter went first; in R2 the letter stays whole until the frame is gone.
+- A bar of `blocks` or `scramble` of which less than 3% of the width would be seen is left out, and so is such a gap beside one. The last row of a `scramble` slides home and does not jump there.
+- A scene of which nothing is seen on a frame is not drawn (`shows`), which is one of the two on every frame of a `glow` or of `blocks`.
+- The board has no panel from inside a transition. Before the first panel of the next scene stands an arrow, and its name and length are the first thing under that. Sheets print it over each frame, the editor's scene bar shows the overlap, and `vs explain` tells of both pictures.
+- **Not reached:** at most twice the time of the longer scene. In an export `blur` takes 2.2 and `zoom` 2.3 times as long as one of two nearly empty scenes, under 14 ms at the slowest. Between full scenes, and everywhere in the preview, it holds (`docs/perf.md`).
+- Checked with 948 pairs of random pieces full of names, once with a cut and once with a transition: on all 32,966 frames each picture was the one that its scene has by itself.
 
 ### Task 18: `expect`
 

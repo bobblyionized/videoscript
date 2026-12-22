@@ -95,12 +95,14 @@ test("wipes with an edge that is one pixel soft, whatever its angle", async ({ p
   }
 });
 
-test("hides everything behind the glow at its height", async ({ page }) => {
-  const [before, full, after] = await through(page, "glow", 1000, { colors: [hex("#00ff00")], only: [300, 599, 800] }) as [Pixels, Pixels, Pixels];
+test("swallows everything under a glow, and hides it at its height", async ({ page }) => {
+  const [early, going, full, after] = await through(page, "glow", 1000, { colors: [hex("#00ff00")], only: [150, 420, 599, 800] }, FLATS) as [Pixels, Pixels, Pixels, Pixels];
+  // At first there is only the light that comes up behind the things of a scene. That one is drawn with them: see scenes.spec.ts.
+  expect(count(early, red)).toBe(W * H);
   expect(count(full, (r, g, b) => r === 0 && g === 255 && b === 0)).toBe(W * H);
-  // It grows from the middle, and leaves in one piece.
-  expect(at(before, 135, 240)).toEqual([0, 255, 0, 255]);
-  expect(at(before, 2, 2)[1]!).toBeLessThan(40);
+  // It comes from the middle, and leaves in one piece.
+  expect(at(going, 135, 240)[1]!).toBeGreaterThan(150);
+  expect(at(going, 2, 2)[1]!).toBeLessThan(40);
   expect(Math.abs(at(after, 2, 2)[2]! - at(after, 135, 470)[2]!)).toBeLessThanOrEqual(1);
 });
 

@@ -92,6 +92,24 @@ test("a glow has covered everything at 0.6 of its time, and blocks at half of it
   expect([last, first].some((p) => bars.every((bar, i) => count(p, (c, _x, y) => y >= (i * H) / 4 && y < ((i + 1) * H) / 4 && color(bar[0]!, bar[1]!, bar[2]!)(c)) === (W * H) / 4))).toBe(true);
 });
 
+test("a glow comes up behind what stands in the old scene, and swallows that a little later", async ({ page }) => {
+  // It begins on frame 40, and has covered everything on the thirteenth.
+  const tl = two({ transition: "glow lime 20f", old: ["rect 60 60:", "  fill #202020", "  pos 135 330"] });
+  const frames = await shots(page, tl, [39, 43, 44, 48, 52]);
+  const [before, behind, larger, going, covered] = frames as [Shot, Shot, Shot, Shot, Shot];
+  const things = (x: number, y: number): boolean => x > 107 && x < 163 && y > 302 && y < 358;
+  // The ground beside the square, and the square.
+  const [beside, on] = [95, 135].map((x) => frames.map((p) => at(p, x, 330)[1]!)) as [number[], number[]];
+  expect(most(behind, before, things)).toBe(0);
+  expect(most(larger, before, things)).toBeLessThan(12);
+  expect([beside[0]!, beside[1]! > 40, beside[2]! > beside[1]!], `${beside}`).toEqual([0, true, true]);
+  expect(on[3]!, `${on}`).toBeGreaterThan(60);
+  expect(on[3]!, `${on}`).toBeLessThan(beside[3]!);
+  expect(count(going, lime)).toBeLessThan(0.7 * W * H);
+  // By then a hundredth of the new scene has come out of it.
+  expect(count(covered, ([r, g, b]) => r < 5 && g > 250 && b < 5)).toBe(W * H);
+});
+
 test("a scramble holds each of its pictures for four frames of sixty", async ({ page }) => {
   const frames = await shots(page, two({ transition: "scramble 32f" }), Array.from({ length: 32 }, (_, i) => 28 + i));
   for (let step = 0; step < 8; step++) {

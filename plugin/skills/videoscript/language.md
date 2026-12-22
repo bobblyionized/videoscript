@@ -419,7 +419,7 @@ rect 600 8:
 | `blur [R]` | the old one goes out of focus, by `40px` or `R`, and the new one comes into it | `16f` | `linear` |
 | `wipe [ANGLE]` | a sharp edge runs over the frame, to the right or at the angle: `90deg` is down | `12f` | `pro` |
 | `zoom` | a rush forward: the old one flies past, and the new one comes up behind it | `16f` | `pro` |
-| `glow COLOR` | a soft light grows from the middle until it has covered all, and clears | `6f` | `linear` |
+| `glow COLOR` | a soft light comes up on the `bg` of the old one, behind all that stands there, swallows that too, and clears | `6f` | `linear` |
 | `scramble` | the frame is cut into rows that jump to the side, with more and more of the new one among them, and comes to rest. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8 colours for the bars that fly through it | `32f` | `linear` |
 | `blocks COLOR, …` | bars, one for each of up to 8 colours, close over the old one and open on the new | `14f` | `linear` |
 

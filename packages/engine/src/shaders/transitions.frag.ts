@@ -50,8 +50,8 @@ void main() {
 `;
 
 /**
- * A light that grows from the middle and swallows the frame, out of which the
- * new picture comes. It is mixed as light is, so it reaches far into the dark.
+ * A light that grows from the middle until it has covered a picture, and out of
+ * which the new one comes. It is mixed as light is, so it reaches far into the dark.
  * `uReach` is how far it has come and `uSoft` how wide its edge is, in pixels.
  */
 export const GLOW_THROUGH_FRAG = `${BOTH}
@@ -64,7 +64,8 @@ uniform float uShare;
 void main() {
   if (uShare > 0.0) { outColor = dithered(vec4(mix(uColor, readNew(here()).rgb, uShare), 1.0), here()); return; }
   float light = smoothstep(0.0, 1.0, (uReach - distance(here(), 0.5 * uSize)) / uSoft);
-  outColor = light >= 1.0 ? vec4(uColor, 1.0) : dithered(vec4(toCoded(mix(toLight(readOld(here()).rgb), toLight(uColor), light)), 1.0), here());
+  vec3 old = readOld(here()).rgb;
+  outColor = light <= 0.0 ? vec4(old, 1.0) : light >= 1.0 ? vec4(uColor, 1.0) : dithered(vec4(toCoded(mix(toLight(old), toLight(uColor), light)), 1.0), here());
 }
 `;
 

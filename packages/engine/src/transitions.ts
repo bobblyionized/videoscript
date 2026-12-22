@@ -84,18 +84,42 @@ function scrambled(q: number, rows: number, torn: boolean, left: number): Record
 /** How far one picture has gone over into the other, where they do that only for a part of the time. */
 const blurred = (eased: number): number => smooth(0.3, 0.7, eased);
 const zoomed = (eased: number): number => smooth(0.35, 0.65, eased);
-/** At this point a glow has covered everything, and it goes. */
+/** The light of a glow comes up behind what stands in the old scene. From the first of these on it goes over that too, and at the second it has covered everything, and goes. */
+const SWALLOWS = 0.2;
 const COVERED = 0.6;
+/** The soft edge of the light behind, and of the one that swallows the frame, for the way from the middle to a corner. */
+const [EDGE_BEHIND, EDGE] = [0.5, 1];
+
+/** A light in the colour of a glow on a picture, so far on its way to the corners; and when it has covered that one, the share of the next picture that has come out of it. */
+function shine(passes: Passes, { colors: [color = [1, 1, 1, 1]] }: TransitionDraw, [picture, next]: readonly [Stage, Stage], onto: Lent, way: number, edge: number, share: number): void {
+  const corner = Math.hypot(onto.width, onto.height) / 2;
+  // When it has come all the way its edge is past the corner.
+  passes.draw("glow through", GLOW_THROUGH_FRAG, onto, { Old: picture, New: next }, { uColor: color.slice(0, 3), uReach: corner * (1 + edge) * clamp(way), uSoft: corner * edge, uShare: share });
+}
+
+/**
+ * What a transition does to the old scene between its ground, which is handed in
+ * by itself, and all that stands in front of it.
+ */
+export const BEHIND: { readonly [kind in TransitionKind]?: (passes: Passes, draw: TransitionDraw, ground: Stage, onto: Lent) => void } = {
+  glow: (passes, draw, ground, onto) => shine(passes, draw, [ground, ground], onto, draw.eased / COVERED, EDGE_BEHIND, 0),
+};
 
 /** Which of its steps a transition is in, counted from 0. */
 const stepOf = ({ eased, steps }: TransitionDraw): number => clamp(Math.floor(eased * steps), 0, steps - 1);
+
+/** A bar as narrow as this, in widths of the frame, or a gap beside one, looks like a mistake. */
+const SLIVER = 0.03;
 
 /** Where a bar begins and ends at a step: it comes in from the right, covers the whole width in the middle, and leaves to the left. */
 export function barAt(step: number, steps: number, bar: number): [from: number, to: number] {
   const full = Math.ceil(steps / 2) - 1;
   /** Each comes at a time of its own, so that they never make one straight edge. */
   const late = 0.35 * ((0.61803399 * bar) % 1);
-  const way = (t: number): number => { const u = clamp((t - late) / (1 - 0.35)); return u * u * (3 - 2 * u); };
+  const way = (t: number): number => {
+    const u = clamp((t - late) / (1 - 0.35)), gone = u * u * (3 - 2 * u);
+    return gone < SLIVER ? 0 : gone > 1 - SLIVER ? 1 : gone;
+  };
   return step <= full ? [1 - way((step + 1) / (full + 1)), 1] : [0, 1 - way((step - full) / (steps - full))];
 }
 
@@ -150,14 +174,8 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
     passes.draw("fade", FADE_FRAG, onto, { Old: a ?? b!, New: b ?? a! }, { uShare: share });
     for (const one of [a, b]) if (one) passes.giveBack(one);
   },
-  glow: (passes, { eased, colors: [color = [1, 1, 1, 1]] }, { old, next, onto }) => {
-    const corner = Math.hypot(onto.width, onto.height) / 2;
-    // Its soft edge is half as wide as the way to the corner. When it has covered everything all of that is behind it.
-    const soft = corner / 2;
-    passes.draw("glow through", GLOW_THROUGH_FRAG, onto, { Old: old, New: next }, {
-      uColor: color.slice(0, 3), uReach: (corner + soft) * clamp(eased / COVERED), uSoft: soft, uShare: smooth(COVERED, 1, eased),
-    });
-  },
+  // Slowly at first: what stands in the light is whole for as long as that comes up behind it.
+  glow: (passes, draw, { old, next, onto }) => shine(passes, draw, [old, next], onto, clamp((draw.eased - SWALLOWS) / (COVERED - SWALLOWS)) ** 2, EDGE, smooth(COVERED, 1, draw.eased)),
   scramble: (passes, draw, { old, next, onto }) => {
     const { values: [rows = 8], colors, seed, eased, steps } = draw;
     const step = stepOf(draw);

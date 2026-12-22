@@ -191,7 +191,12 @@ export class Renderer {
     // everything the draws depend on is set after it, here.
     const { painter } = this;
     painter.begin(recipe.glyphs, textures, quality.blurTaps);
-    const laid = (picture: Picture): Laid => ({ picture, placed: painter.place(frameView(picture, size, quality), picture.layers) });
+    const laid = (picture: Picture): Laid => {
+      const { layers } = picture;
+      const view = frameView(picture, size, quality);
+      const first = layers.findIndex(({ kind }) => kind !== "backdrop"), backdrops = first < 0 ? layers.length : first;
+      return { picture, ground: painter.place(view, layers.slice(0, backdrops)), placed: painter.place(view, layers.slice(backdrops)) };
+    };
     const { transition } = recipe;
     // Of two scenes only what is seen of them is drawn.
     const seen = transition === null ? { old: true, next: false } : shows(transition);

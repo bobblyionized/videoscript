@@ -7,11 +7,12 @@ import { drawFinishOver, drawOwnFinish } from "./finish.js";
 import type { Lent } from "./passes.js";
 import type { Painter, Placed } from "./picture.js";
 import type { Quality } from "./renderer.js";
-import { TRANSITIONS } from "./transitions.js";
+import { BEHIND, TRANSITIONS } from "./transitions.js";
 
-/** A picture of the frame, with all that is drawn on it placed. */
+/** A picture of the frame, with all that is drawn on it placed: its ground, and what stands in front of that. */
 export interface Laid {
   picture: Picture;
+  ground: Placed[];
   placed: Placed[];
 }
 
@@ -26,11 +27,17 @@ export interface Shared {
   apart: FrameRecipe["apart"];
 }
 
-/** Draws all layers of a picture, on black, and does to it what is done to all of it. */
-export function drawPicture(gl: WebGL2RenderingContext, painter: Painter, onto: Lent, { picture, placed }: Laid, pxScale: number): void {
-  gl.bindFramebuffer(gl.FRAMEBUFFER, onto.target.framebuffer);
+/** Draws all layers of a picture, on black, and does to it what is done to all of it. `behind` draws its ground once more, with something on that. */
+export function drawPicture(gl: WebGL2RenderingContext, painter: Painter, onto: Lent, { picture, ground, placed }: Laid, pxScale: number, behind: ((ground: Lent, onto: Lent) => void) | null = null): void {
+  const first = behind === null ? onto : painter.passes.frame(onto);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, first.target.framebuffer);
   gl.clearColor(0, 0, 0, 1);
   gl.clear(gl.COLOR_BUFFER_BIT);
+  painter.draw(ground, first.target.framebuffer, first, true);
+  if (behind !== null) {
+    behind(first, onto);
+    painter.passes.giveBack(first);
+  }
   painter.draw(placed, onto.target.framebuffer, onto, true);
   painter.treatFrame(onto.target, onto, pxScale, picture);
 }
@@ -38,10 +45,12 @@ export function drawPicture(gl: WebGL2RenderingContext, painter: Painter, onto: 
 /** Draws the frame, all but the finish that both have. */
 export function drawShared(gl: WebGL2RenderingContext, painter: Painter, onto: Lent, { old, next, over, transition, apart }: Shared, quality: Quality, pxScale: number): void {
   const { passes } = painter;
+  const inOld = BEHIND[transition.kind];
+  const behind = inOld === undefined ? null : (ground: Lent, onto: Lent): void => inOld(passes, transition, ground, onto);
   const sceneOf = (laid: Laid | null, own: FinishDraw | undefined): Lent | null => {
     if (laid === null) return null;
     const drawn = passes.frame(onto);
-    drawPicture(gl, painter, drawn, laid, pxScale);
+    drawPicture(gl, painter, drawn, laid, pxScale, laid === old ? behind : null);
     if (own === undefined) return drawn;
     const finished = passes.frame(onto);
     drawOwnFinish(passes, drawn, finished, own, quality, pxScale);

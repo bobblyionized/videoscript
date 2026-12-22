@@ -9,7 +9,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress:** Part 2 of Milestone 2. Text, layouts, lines, effects, patterns, the checks and Claude's tools are joined and in `main`, and so are `fixed on` and `zindex` of Task 17. What is left of Task 17 is built in two halves at the same time: places by name (`pos card.3`, `look title.1 -> title.2`) and the transitions between scenes.
+**In progress:** Part 2 of Milestone 2. The whole language of the milestone is there and in `main`: text, layouts, lines, effects, patterns, the checks, Claude's tools, and since Task 17 places by name (`pos card.3`, `look title.1 -> title.2`) and seven transitions between scenes. Next is Task 20: the four studies are finished as examples, judged against the references with fresh eyes, and the guide is written again around them.
 
 ## Where things are
 
@@ -27,7 +27,7 @@ This file is the single place that says where the build is. Claude reads it at t
 |---|---|---|
 | 0 | Scaffold and research | done 2026-12-20 |
 | 1 | Language core, graphics engine core, storyboard, editor v0, export | done 2026-12-21 |
-| 2 | Motion toolkit | in progress: Part 1 done 2026-12-22, 9 of 13 tasks of Part 2 done |
+| 2 | Motion toolkit | in progress: Part 1 done 2026-12-22, 10 of 13 tasks of Part 2 done |
 | 3 | Sound environment | designed; starts after Milestone 2 |
 | 4 | Media and ML | not started |
 | 5 | Oversight | not started |
@@ -50,7 +50,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [x] 14 Patterns
 - [x] 15 Echo and reflection
 - [x] 16 Lines
-- [ ] 17 Space and scenes: `fixed on` and `zindex` done; places by name and transitions in progress
+- [x] 17 Space and scenes: `fixed on`, `zindex`, places by name, transitions
 - [x] 18 `expect`
 - [x] 19 Ranges, drafts, single frames, and the MCP server
 - [ ] 20 The four studies, finished, and the skill that teaches from them
@@ -85,6 +85,8 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-22: Task 17 is done in two halves, since they touch different files: places by name, and transitions.
 - 2026-12-22: `pos card.3` goes along with the card, wherever that goes and whatever it is in; `look` does so too, but not while the thing comes and goes, or the picture would jump with everything that pops in.
 - 2026-12-22: `title.2` is the second word of a text wherever a place is named, also when its letters move by themselves. Only `vs explain` calls the letters so. A text can then be given a move of its letters without a change to what goes to its words.
+- 2026-12-22: In a transition both scenes go on moving, each with its own camera, colours and finish. What stands above both and looks the same in both takes no part in it, like the frame around a picture. Whether something does is settled once for a whole transition, not frame by frame.
+- 2026-12-22: The light of a `glow` comes up behind what stands in the old scene before it swallows that, because it does in R2. The plan had one light over everything, and it ate a hole into the letter.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## Known limits

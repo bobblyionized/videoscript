@@ -183,7 +183,7 @@ Measured 2026-12-22 on the same laptop, at 1080x1920: the median of all frames o
 | `blur` | 4.1 and 7.8 ms | 11.8 ms | 3.4 and 3.4 ms | 7.3 ms |
 | `wipe` | 3.8 and 7.7 ms | 10.8 ms | 3.3 and 3.3 ms | 5.4 ms |
 | `zoom` | 3.9 and 7.4 ms | 10.9 ms | 3.4 and 3.3 ms | 7.8 ms |
-| `glow` | 4.3 and 7.3 ms | 7.6 ms | 3.5 and 3.5 ms | 4.2 ms |
+| `glow` | 3.8 and 6.8 ms | 7.0 ms | 3.0 and 3.2 ms | 4.4 ms |
 | `scramble` | 4.0 and 6.4 ms | 7.9 ms | 3.2 and 3.3 ms | 5.0 ms |
 | `blocks` | 3.9 and 7.8 ms | 6.8 ms | 3.4 and 3.4 ms | 4.0 ms |
 
