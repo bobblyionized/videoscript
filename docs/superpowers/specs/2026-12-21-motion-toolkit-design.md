@@ -236,7 +236,17 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 - **A place by name.** Where `pos` and `look` take numbers they also take the name of an element, or of a word: `look title.1 -> title.2`, `pos card.1 -> card.3 ease pro over 16f`. It is where the middle of that element is when the step gets there. `+X Y` offsets it.
 - **`fixed on`**: the layer ignores the camera, for a frame or a watermark.
 - **`zindex N`**: drawn after everything with a lower number, whatever its depth. The default is 0.
-- **`transition NAME [D] …`** in a scene's header: the scene starts `D` before the last one ends, and both are drawn. `fade`, `blur [R]`, `wipe [ANGLE]`, `zoom`, `glow COLOR` (a light in that colour grows from the middle and swallows the frame), `scramble [D] [rows N] [bars C1, C2, …]` (both pictures cut into uneven rows that slide, with bars of colour among them, drawn again every 67 ms, the rows fewer towards the end), `blocks [D] C1, C2, …` (only the bars, which hide the change).
+- **`transition NAME [D] …`** in a scene's header: the scene starts `D` before the last one ends, and both are drawn. As with `in`, what a name needs stands before the duration, and what it can have as well comes after with a word of its own: `transition glow sun 6f`, `transition scramble 32f rows 8 bars sun, ink`.
+
+  | Name | What it does | Default |
+  |---|---|---|
+  | `fade` | one over the other | 12f |
+  | `blur [R]` | the old scene goes out of focus, the new one comes into it | 40px, 16f |
+  | `wipe [ANGLE]` | an edge uncovers the new scene | 0deg, 12f, `pro` |
+  | `zoom` | through the old scene into the new one | 16f, `pro` |
+  | `glow COLOR` | a light in that colour grows from the middle and swallows the frame | 6f |
+  | `scramble` | both pictures cut into uneven rows that slide, drawn again every 67 ms, the rows fewer towards the end; `rows N` says how many, `bars C1, C2, …` puts bars of colour among them | 32f, 8 rows |
+  | `blocks C1, C2, …` | only the bars, in steps, which hide the change | 14f |
 - Each scene has its own camera, finish and palette, so two scenes on screen keep theirs.
 
 ## 10. Checks in the script
