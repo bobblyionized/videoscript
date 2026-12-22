@@ -9,10 +9,11 @@
  * What somebody gets has a size that depends on what they ask for, and on
  * nothing else. A larger one that happens to lie there would do as well, but
  * where a picture is read between its texels, or from a coarser level near its
- * end, the last bits depend on how large the texture is. So a frame would come
- * out a little differently after others than by itself.
+ * end, the last bits depend on how large the texture is, and on whether it is
+ * read by its levels at all. So a frame would come out a little differently
+ * after others than by itself.
  */
-import { createTarget, deleteTarget, type Target } from "./gl/targets.js";
+import { createTarget, deleteTarget, forgetLevels, type Target } from "./gl/targets.js";
 
 /** So many frames a target lies there before it is freed. */
 const KEEP_FRAMES = 60;
@@ -42,6 +43,7 @@ export class TargetPool {
     // The one that was given back last: the others can go the sooner.
     const at = this.idle.map(({ target }) => target.width === w && target.height === h && target.fine === fine).lastIndexOf(true);
     const target = at >= 0 ? this.idle.splice(at, 1)[0]!.target : createTarget(this.gl, w, h, fine);
+    if (at >= 0) forgetLevels(this.gl, target.texture);
     this.lent.add(target);
     this.largest = Math.max(this.largest, target.width, target.height);
     return target;

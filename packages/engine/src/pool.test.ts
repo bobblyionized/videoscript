@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { makeLevels } from "./gl/targets.js";
 import { TargetPool, roomFor } from "./pool.js";
 
 /** As much of a context as making and freeing targets takes. It counts the textures that are alive. */
 function context() {
   let made = 0;
   const alive = new Set<number>();
+  /** How each texture is read where it is made smaller. */
+  const filters = new Map<unknown, unknown>();
+  let bound: unknown = null;
   const gl = {
     createTexture: () => {
       alive.add(++made);
@@ -15,9 +19,14 @@ function context() {
     checkFramebufferStatus: () => 1,
     FRAMEBUFFER_COMPLETE: 1,
     isContextLost: () => false,
+    bindTexture: (_: unknown, texture: unknown) => (bound = texture),
+    texParameteri: (_: unknown, name: unknown, value: unknown) => name === "TEXTURE_MIN_FILTER" && filters.set(bound, value),
+    TEXTURE_MIN_FILTER: "TEXTURE_MIN_FILTER",
+    LINEAR: "LINEAR",
+    LINEAR_MIPMAP_LINEAR: "LINEAR_MIPMAP_LINEAR",
   };
   const all = new Proxy(gl, { get: (target, name) => (name in target ? target[name as keyof typeof target] : () => undefined) });
-  return { gl: all as unknown as WebGL2RenderingContext, alive, made: () => made };
+  return { gl: all as unknown as WebGL2RenderingContext, alive, filters, made: () => made };
 }
 
 let fake: ReturnType<typeof context>;
@@ -52,6 +61,18 @@ describe("a pool of targets", () => {
     // The one of 1024 by 1024 has room for it, and is not what a pool with nothing in it would have lent.
     expect(pool.borrow(300, 300)).toMatchObject({ width: 320, height: 320 });
     expect(all.map(({ width, height }) => [width, height])).toEqual(alone);
+  });
+
+  test("lends one that is read as a new one is, also when its coarser levels have been read before", () => {
+    const { gl, filters } = fake;
+    const a = pool.borrow(100, 100);
+    makeLevels(gl, a.texture);
+    expect(filters.get(a.texture)).toBe("LINEAR_MIPMAP_LINEAR");
+    pool.giveBack(a);
+    const b = pool.borrow(100, 100);
+    expect(b).toBe(a);
+    expect(filters.get(b.texture)).toBe("LINEAR");
+    expect(filters.get(pool.borrow(100, 100).texture)).toBe("LINEAR");
   });
 
   test("lends no target of bytes for one of half floats", () => {

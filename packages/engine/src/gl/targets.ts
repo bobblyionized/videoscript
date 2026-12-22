@@ -61,6 +61,18 @@ export function makeLevels(gl: WebGL2RenderingContext, texture: WebGLTexture): v
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 }
 
+/**
+ * Has a texture read as a new one is, whatever `makeLevels` has set. A graphics
+ * card may round what it reads between two levels otherwise than within one,
+ * also where all of it comes from the first.
+ *
+ * Leaves the texture bound to the active unit.
+ */
+export function forgetLevels(gl: WebGL2RenderingContext, texture: WebGLTexture): void {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+}
+
 /** Frees a texture made by `createTexture`. */
 export function deleteTexture(gl: WebGL2RenderingContext, texture: WebGLTexture): void {
   gl.deleteTexture(texture);
