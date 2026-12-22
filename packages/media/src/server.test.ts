@@ -902,6 +902,44 @@ describe("sources", () => {
     expect(sound.body.equals(audio.bytes)).toBe(true);
   });
 
+  test("a source is never a page: only pictures and sound have a type, and whatever it is, it runs nothing", async () => {
+    // A sound file that is a web page as well: the page is in a chunk of its own, which every reader of WAV skips.
+    const page = Buffer.from("<!doctype html><script>fetch('/api/state')</script><!-- ");
+    const chunk = Buffer.alloc(8);
+    chunk.write("note", 0, "latin1");
+    chunk.writeUInt32LE(page.length + (page.length % 2), 4);
+    const song = Buffer.concat([audio.bytes.subarray(0, 12), chunk, page, Buffer.alloc(page.length % 2), audio.bytes.subarray(12)]);
+    song.writeUInt32LE(song.length - 8, 4);
+
+    const port = server.port;
+    const type = async (name: string): Promise<string | undefined> => {
+      await writeFile(join(server.dir, name), song);
+      await writeFile(server.entry, server.text.replace("media/click_120bpm.wav", name));
+      await server.session.refresh();
+      const source = Object.values(server.session.state().timeline!.sources).find((s) => s.path === name);
+      expect(source, `${name} is the piece's music`).toBeDefined();
+      const got = await ask(port, `/media/source/${source!.id}`);
+      expect(got.status, name).toBe(200);
+      expect(got.body.equals(song), name).toBe(true);
+      expect(got.headers["content-security-policy"], name).toBe("default-src 'none'; sandbox");
+      expect(got.headers["x-content-type-options"], name).toBe("nosniff");
+      return got.headers["content-type"];
+    };
+    try {
+      for (const name of ["song.html", "song.svg", "song.js", "song.xhtml", "song.txt", "song.mp4", "song"]) expect(await type(name), name).toBe("application/octet-stream");
+      expect(await type("song.WAV")).toBe("audio/wav");
+    } finally {
+      await writeFile(server.entry, server.text);
+      await server.session.refresh();
+    }
+    // What is refused says the same: there is no answer under this address that a browser would run.
+    for (const id of ["0000000000000000", "nonsense"]) {
+      const refused = await ask(port, `/media/source/${id}`);
+      expect(refused.status).toBe(404);
+      expect(refused.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
+    }
+  });
+
   test("HEAD gives the headers of a source and none of its bytes", async () => {
     const head = await ask(server.port, `/media/source/${image.id}`, { method: "HEAD" });
     expect(head.status).toBe(200);
@@ -1116,6 +1154,20 @@ describe("other websites", () => {
     }
   });
 
+  test("a link on another site opens the editor, and never the project's data or its files", async () => {
+    for (const site of ["cross-site", "same-site"]) {
+      const followed = { "Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
+      for (const path of ["/", "/index.html", "/index.html?auto=1", "/assets/app.js"]) expect((await ask(server.port, path, { headers: followed })).status, `${site} ${path}`).toBe(200);
+      for (const path of ["/api/state", "/api/nope", "/api", `/media/source/${id}`, "/media/source/0000000000000000", "/media", "/%6dedia/source/" + id, "/fonts/Inter-Variable.ttf"]) {
+        const got = await ask(server.port, path, { headers: followed });
+        expect(got.status, `${site} ${path}`).toBe(403);
+        expect(got.text, `${site} ${path}`).toBe("forbidden\n");
+      }
+    }
+    // A program, or a browser too old to say where a request comes from, is judged by its Host and Origin alone.
+    for (const path of everyRoute) expect((await ask(server.port, path)).status, path).toBe(200);
+  });
+
   test("a request a browser marks as coming from another site is refused, unless it is the user opening the page", async () => {
     const meta = (site: string, mode?: string, dest?: string): Record<string, string> => ({
       "Sec-Fetch-Site": site,
@@ -1132,11 +1184,12 @@ describe("other websites", () => {
       // Framed by another site.
       expect((await ask(server.port, path, { headers: meta("cross-site", "navigate", "iframe") })).status, path).toBe(403);
       expect((await ask(server.port, path, { headers: meta("wibble") })).status, path).toBe(403);
-      // The page's own requests, an address typed or opened from a terminal, and a link followed from elsewhere.
+      // The page's own requests, and an address typed or opened from a terminal.
       expect((await ask(server.port, path, { headers: meta("same-origin", "cors", "empty") })).status, path).toBe(200);
       expect((await ask(server.port, path, { headers: meta("none", "navigate", "document") })).status, path).toBe(200);
-      expect((await ask(server.port, path, { headers: meta("cross-site", "navigate", "document") })).status, path).toBe(200);
     }
+    // A link followed from elsewhere.
+    expect((await ask(server.port, "/", { headers: meta("cross-site", "navigate", "document") })).status).toBe(200);
     // Following a link is a GET: nothing else comes in that way.
     const posted = await ask(server.port, "/api/state", { method: "POST", headers: meta("cross-site", "navigate", "document") });
     expect(posted.status).toBe(403);
