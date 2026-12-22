@@ -15,7 +15,7 @@
  */
 import { pathBounds, readPath, type PathSeg } from "../timeline/path.js";
 import { readColor, writeColor } from "./svg/colors.js";
-import { fit, HERE, numbersIn, outlines, place, readLength, readTransform, readViewBox, scaleOf, within, writePath, type Matrix } from "./svg/geometry.js";
+import { fit, HERE, isStraight, numbersIn, outlines, place, readLength, readTransform, readViewBox, scaleOf, within, writePath, type Matrix } from "./svg/geometry.js";
 import { PLAIN, Styles, type Style } from "./svg/style.js";
 import { MAX_DEPTH, readXml, type XmlElement } from "./svg/xml.js";
 
@@ -240,16 +240,18 @@ class Reader {
 
     const scale = style["vector-effect"] === "non-scaling-stroke" ? 1 : scaleOf(matrix);
     const strokeWidth = scale * (readLength(style["stroke-width"], Math.hypot(around.view.w, around.view.h) / Math.SQRT2) ?? 1);
-    // A line has no inside.
-    const fill = name === "line" ? null : this.paint(style.fill, style["fill-opacity"], style);
+    const paints = this.paint(style.fill, style["fill-opacity"], style);
     const stroke = strokeWidth > 0 ? this.paint(style.stroke, style["stroke-opacity"], style) : null;
-    if (fill === null && stroke === null) return;
+    if (paints === null && stroke === null) return;
 
     const segs = place(readPath(this.outline(name, element, around)).segs, matrix);
     if (!segs.some((s) => s.kind === "L" || s.kind === "C")) return;
     if (!segs.every((s) => Object.values(s).every((v) => typeof v === "string" || Math.abs(v) <= FARTHEST))) return;
     this.points += segs.length;
     if (this.points > MAX_POINTS) throw new TooMuch(`its outlines have more than ${MAX_POINTS} points`);
+    // A line has no inside, and is to have none when it is bent.
+    const fill = paints === null || isStraight(segs) ? null : paints;
+    if (fill === null && stroke === null) return;
     if (this.parts.length === MAX_PARTS) throw new TooMuch(`it has more than ${MAX_PARTS} parts`);
     this.parts.push({
       segs,

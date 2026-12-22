@@ -51,6 +51,13 @@ describe("readSvg", () => {
 
     it("draws a path up to where it cannot be read", () => expect(boxes('<path d="M0 0H10V10H0Z M50 L"/>')).toEqual([[0, 0, 10, 10]]));
 
+    it("knows that what lies on one line has no inside, whatever it is filled with: bent by a wobble it would have one", () => {
+      const line = (d: string): (string | null)[] => paints(`<path d="${d}" stroke="red"/>`)[0]!;
+      for (const d of ["M50 50L90 90", "M50 50L90 90Z", "M0 5h10h-20", "M50 50L90 90M0 0V9", "M0 0C1 1 2 2 9 9", "M0.1 0.1L0.3 0.3L0.7 0.7"]) expect(line(d), d).toEqual([null, "#ff0000"]);
+      for (const d of ["M50 50L90 90L90 91", "M50 50L90 90M0 0H9V9", "M0 0C1 2 2 2 9 9", "M0 0H1000V0.1"]) expect(line(d), d).toEqual(["#000000", "#ff0000"]);
+      expect(boxes(`<path d="M50 50L90 90"/>${S}/>`)).toEqual([[0, 0, 10, 10]]);
+    });
+
     it("knows holes by either rule", () => {
       expect(only(`${S}/>`).rule).toBe("nonzero");
       expect(only(`<g fill-rule="evenodd">${S}/></g>`).rule).toBe("evenodd");

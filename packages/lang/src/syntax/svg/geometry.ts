@@ -15,6 +15,24 @@ export const within = (outer: Matrix, inner: Matrix): Matrix => {
 /** How much larger things are drawn. When it is not the same in every direction, the mean of them. */
 export const scaleOf = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
+/** What a point may lie beside a line, as a part of how long that is, and be on it. */
+const BESIDE = 1e-6;
+
+/** Whether every part of an outline runs along one straight line. Nothing is inside of it then. */
+export function isStraight(segs: readonly PathSeg[]): boolean {
+  const lines: [x: number, y: number][][] = [];
+  for (const seg of segs) {
+    if (seg.kind === "M") lines.push([[seg.x, seg.y]]);
+    else if (seg.kind === "L") lines.at(-1)?.push([seg.x, seg.y]);
+    else if (seg.kind === "C") lines.at(-1)?.push([seg.x1, seg.y1], [seg.x2, seg.y2], [seg.x, seg.y]);
+  }
+  return lines.every((points) => {
+    const [x, y] = points[0]!;
+    const [far, length] = points.reduce<readonly [readonly [number, number], number]>(([best, most], p) => (Math.hypot(p[0] - x, p[1] - y) > most ? [p, Math.hypot(p[0] - x, p[1] - y)] : [best, most]), [points[0]!, 0]);
+    return points.every((p) => Math.abs((p[0] - x) * (far[1] - y) - (p[1] - y) * (far[0] - x)) <= BESIDE * length * length);
+  });
+}
+
 const NUMBERS = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 /** The numbers in a list, however they are kept apart: `10,20`, `10 20`, `10-20`. */
 export const numbersIn = (text: string): number[] => (text.match(NUMBERS) ?? []).map(Number);
