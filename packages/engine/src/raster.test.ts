@@ -1,4 +1,5 @@
-import { identity, translation, type DrawLayer, type EffectDraw, type RGBA } from "@videoscript/lang";
+import { identity, translation, type DrawLayer, type EffectDraw, type RGBA, type Stroke } from "@videoscript/lang";
+import { strokeOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import { madeUp, thinness, type Letters } from "./letters.js";
 import { MAX_TEXTURE_SIDE, contentBox, contentKey, gridShift, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
@@ -110,7 +111,7 @@ describe("contentKey", () => {
       "fill alpha": { fill: { kind: "solid", color: [1, 1, 1, 0.5] } },
       "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { x: 0.5, y: 0.5, r: 0.5 } } },
       "no fill": { fill: null },
-      stroke: { stroke: { color: BLACK, width: 4, dash: null } },
+      stroke: { stroke: strokeOf(BLACK, 4) },
       trim: { trim: [0, 0.5] },
       letters: { shape: { kind: "glyphs", size: 40, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 60 }] } },
       source: { source: "badge" },
@@ -127,17 +128,19 @@ describe("contentKey", () => {
   });
 
   test("a dash, a stroke width and a gradient angle are all part of it", () => {
-    const stroked = (width: number, dash: number[] | null) => contentKey(layerOf({ stroke: { color: BLACK, width, dash } }));
+    const stroked = (width: number, dash: number[] | null) => contentKey(layerOf({ stroke: strokeOf(BLACK, width, { dash }) }));
     expect(stroked(4, null)).not.toBe(stroked(5, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, [20, 10]));
+    const drawn = (over: Partial<Stroke<RGBA>>) => contentKey(layerOf({ stroke: strokeOf(BLACK, 4, over) }));
+    expect(new Set([drawn({}), drawn({ cap: "round" }), drawn({ cap: "square" }), drawn({ join: "round" }), drawn({ taper: [0.2, 0] })]).size).toBe(5);
     const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { angle } } }));
     expect(linear(0)).not.toBe(linear(90));
   });
 
   test("the same content written twice has the same key", () => {
-    const one = layerOf({ stroke: { color: BLACK, width: 4, dash: [6, 2] }, trim: [0.1, 0.9] });
-    const two = layerOf({ trim: [0.1, 0.9], stroke: { dash: [6, 2], width: 4, color: [0, 0, 0, 1] } });
+    const one = layerOf({ stroke: strokeOf(BLACK, 4, { dash: [6, 2] }), trim: [0.1, 0.9] });
+    const two = layerOf({ trim: [0.1, 0.9], stroke: { taper: null, join: "miter", cap: "butt", dash: [6, 2], width: 4, color: [0, 0, 0, 1] } });
     expect(contentKey(two)).toBe(contentKey(one));
     // Differences below a millionth are not differences.
     expect(contentKey(layerOf({ width: 100.0000001 }))).toBe(contentKey(layerOf()));
@@ -151,7 +154,7 @@ describe("contentBox", () => {
   });
 
   test("a stroked line has a box with no height, and is still drawn", () => {
-    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: { color: WHITE, width: 10, dash: null } });
+    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: strokeOf(WHITE, 10) });
     expect(contentBox(line)).toEqual({ width: 160, height: 0 });
     // Without its stroke there is nothing to see.
     expect(contentBox({ ...line, stroke: null })).toBeNull();
@@ -167,9 +170,9 @@ describe("contentBox", () => {
       "no shape": { shape: null },
       "no fill and no stroke": { fill: null },
       "a fill with no alpha": { fill: { kind: "solid", color: [1, 1, 1, 0] } },
-      "a stroke with no width": { fill: null, stroke: { color: WHITE, width: 0, dash: null } },
-      "a stroke with no alpha": { fill: null, stroke: { color: [1, 1, 1, 0], width: 4, dash: null } },
-      "a stroke whose width is not a number": { fill: null, stroke: { color: WHITE, width: Number.NaN, dash: null } },
+      "a stroke with no width": { fill: null, stroke: strokeOf(WHITE, 0) },
+      "a stroke with no alpha": { fill: null, stroke: strokeOf([1, 1, 1, 0], 4) },
+      "a stroke whose width is not a number": { fill: null, stroke: strokeOf(WHITE, Number.NaN) },
       "an empty trim": { trim: [0.4, 0.4] },
       "a backdrop with no fill": { kind: "backdrop", shape: null, fill: null },
     };
@@ -200,7 +203,7 @@ describe("contentBox of images and text", () => {
   test("a text is drawn in the box that the compiler gives it", () => {
     expect(contentBox(text())).toEqual({ width: 120, height: 120 });
     // All stroke: hollow letters.
-    expect(contentBox(text({}, { fill: null, stroke: { color: BLACK, width: 2, dash: null } }))).toEqual({ width: 120, height: 120 });
+    expect(contentBox(text({}, { fill: null, stroke: strokeOf(BLACK, 2) }))).toEqual({ width: 120, height: 120 });
   });
 
   test("a text with nothing to show has no box", () => {
@@ -212,7 +215,7 @@ describe("contentBox of images and text", () => {
       "a size that is not a number": text({ size: Number.NaN }),
       "a box that is not a number": text({ w: Number.NaN }),
       "no colour and no stroke": text({}, { fill: clear }),
-      "no colour and a stroke with no width": text({}, { fill: clear, stroke: { color: BLACK, width: 0, dash: null } }),
+      "no colour and a stroke with no width": text({}, { fill: clear, stroke: strokeOf(BLACK, 0) }),
     };
     for (const [name, layer] of Object.entries(none)) expect(contentBox(layer), name).toBeNull();
   });
@@ -225,7 +228,9 @@ describe("contentBox of images and text", () => {
     expect(spill(text({ glyphs: [{ g: "h", x: 90, y: 95 }] }), OUTLINES)).toBeCloseTo(30, 9);
     expect(spill(text({ glyphs: [{ g: "h", x: 0, y: 40 }] }), OUTLINES)).toBeCloseTo(30, 9);
     // Joins are round, however sharp a letter: half the stroke is all that it adds.
-    expect(spill(text({}, { stroke: { color: BLACK, width: 10, dash: null } }), OUTLINES)).toBe(5);
+    expect(spill(text({}, { stroke: strokeOf(BLACK, 10, { cap: "round", join: "round" }) }), OUTLINES)).toBe(5);
+    // Letters have corners as sharp as any drawing's.
+    expect(spill(text({}, { stroke: strokeOf(BLACK, 10) }), OUTLINES)).toBe(20);
     // A letter that is not in the table draws nothing, and takes no room.
     expect(spill(text({ glyphs: [{ g: "nowhere", x: 900, y: 900 }] }), OUTLINES)).toBe(0);
     const hook = text({ glyphs: [{ g: "j", x: 0, y: 95 }] });
@@ -236,7 +241,7 @@ describe("contentBox of images and text", () => {
   test("an image never spills, and its texture is its box and a margin", () => {
     expect(spill(image())).toBe(0);
     // A stroke means nothing on an image.
-    expect(spill(image({ stroke: { color: BLACK, width: 10, dash: null } }))).toBe(0);
+    expect(spill(image({ stroke: strokeOf(BLACK, 10) }))).toBe(0);
     expect(rasterSize(image(), 1)).toEqual({ width: 642, height: 482, pad: 1 });
     expect(rasterSize(image(), 0.5)).toEqual({ width: 322, height: 242, pad: 1 });
     // Shown one to one, an 8000x6000 image is rasterized at half size: 4000x3000 and a margin.
@@ -252,7 +257,7 @@ describe("contentBox of images and text", () => {
     const other: DrawLayer[] = [
       text({ glyphs: letters().glyphs.slice(0, 1) }), text({ size: 101 }), text({ w: 121 }), text({ glyphs: [{ g: "h", x: 0, y: 95 }, { g: "h", x: 61, y: 95 }] }),
       text({ glyphs: [{ g: "h", x: 0, y: 95 }, { g: "j", x: 60, y: 95 }] }), text({}, { fill: { kind: "solid", color: [1, 1, 1, 0.5] } }),
-      text({}, { stroke: { color: BLACK, width: 2, dash: null } }),
+      text({}, { stroke: strokeOf(BLACK, 2) }),
     ];
     expect(new Set([base, ...other.map(contentKey)]).size).toBe(other.length + 1);
     // Where the text is anchored is placement, not content.
@@ -332,7 +337,7 @@ describe("letters that would look thin", () => {
 });
 
 describe("spill", () => {
-  const stroke = (width: number, color: RGBA = BLACK) => ({ color, width, dash: null });
+  const stroke = (width: number, color: RGBA = BLACK) => strokeOf(color, width);
 
   test("a plain fill stays inside its box", () => {
     expect(spill(layerOf())).toBe(0);
@@ -348,6 +353,14 @@ describe("spill", () => {
     expect(spill(layerOf({ ...star(), stroke: stroke(10) }))).toBe(20);
     expect(spill(layerOf({ shape: { kind: "poly", sides: 3, r: 50 }, stroke: stroke(10) }))).toBe(20);
     expect(spill(layerOf({ shape: { kind: "path", d: "M 0 0 L 100 0 L 50 100 Z" }, stroke: stroke(10) }))).toBe(20);
+  });
+
+  test("the ends and the joins of a line have the room they take", () => {
+    const line = (over: Partial<Stroke<RGBA>>) => spill(layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 40 }, width: 160, height: 40, stroke: strokeOf(BLACK, 10, over) }));
+    // The corner of a square end is as far from the end of the line as half the diagonal of a square as wide as it.
+    expect([line({}), line({ cap: "round" }), line({ cap: "square" })]).toEqual([5, 5, 5 * Math.SQRT2]);
+    const pointed = (over: Partial<Stroke<RGBA>>) => spill(layerOf({ ...star(), stroke: strokeOf(BLACK, 10, over) }));
+    expect([pointed({}), pointed({ cap: "square" }), pointed({ join: "round" }), pointed({ join: "round", cap: "square" })]).toEqual([20, 20, 5, 5 * Math.SQRT2]);
   });
 
   test("a stroke that cannot be seen takes no room", () => {
@@ -382,7 +395,7 @@ describe("rasterSize", () => {
   });
 
   test("the margin holds the spill at the texture's scale", () => {
-    const stroked = layerOf({ stroke: { color: BLACK, width: 10, dash: null } });
+    const stroked = layerOf({ stroke: strokeOf(BLACK, 10) });
     expect(rasterSize(stroked, 1)).toEqual({ width: 112, height: 112, pad: 6 });
     expect(rasterSize(stroked, 2)).toEqual({ width: 222, height: 222, pad: 11 });
     expect(rasterSize(stroked, 0.5)).toEqual({ width: 58, height: 58, pad: 4 });
@@ -398,7 +411,7 @@ describe("rasterSize", () => {
   });
 
   test("a texture is never empty", () => {
-    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: { color: WHITE, width: 10, dash: null } });
+    const line = layerOf({ shape: { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 }, width: 160, height: 0, stroke: strokeOf(WHITE, 10) });
     expect(rasterSize(line, 1)).toEqual({ width: 172, height: 13, pad: 6 });
     expect(rasterSize(layerOf(), 1 / 1024)).toEqual({ width: 3, height: 3, pad: 1 });
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -429,7 +442,7 @@ describe("rasterScale", () => {
     const big = layerOf({ width: 1000, height: 1000 });
     expect(rasterScale(big, 8)).toBe(4);
     // With a 150 px margin each side the texture would be 5200 texels at 4.
-    const stroked = { ...big, stroke: { color: BLACK, width: 300, dash: null } };
+    const stroked = { ...big, stroke: strokeOf(BLACK, 300) };
     expect(rasterScale(stroked, 8)).toBeCloseTo(2 * Math.SQRT2, 9);
   });
 
@@ -438,9 +451,9 @@ describe("rasterScale", () => {
       layerOf({ width: 4096, height: 4096 }),
       layerOf({ width: 4095.5, height: 10 }),
       layerOf({ width: 4000, height: 4000 }),
-      layerOf({ width: 2048, height: 2047, stroke: { color: BLACK, width: 3, dash: null } }),
-      layerOf({ width: 1e6, height: 3, stroke: { color: BLACK, width: 120, dash: null } }),
-      layerOf({ ...star(), width: 100, height: 100, stroke: { color: BLACK, width: 500, dash: null } }),
+      layerOf({ width: 2048, height: 2047, stroke: strokeOf(BLACK, 3) }),
+      layerOf({ width: 1e6, height: 3, stroke: strokeOf(BLACK, 120) }),
+      layerOf({ ...star(), width: 100, height: 100, stroke: strokeOf(BLACK, 500) }),
       layerOf({ kind: "backdrop", shape: null, width: 8000, height: 6000 }),
       layerOf({ width: 0.001, height: 0.001 }),
     ];

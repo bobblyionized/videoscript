@@ -9,13 +9,13 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress:** closing Part 1 of Milestone 2 (the list at the end of its plan). All three streams are in `main`.
+**In progress:** Part 2 of Milestone 2. Its shared ground is in `main`; next are three streams side by side: text (Tasks 10, 11), layout and lines (12, 16), and effects (13, 14, 15).
 
 ## Where things are
 
 - **Spec:** `docs/superpowers/specs/2026-12-20-videoscript-design.md` (version 2, motion graphics first). Its part on Milestone 2 is replaced by `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md`.
 - **Baseline references:** `docs/research/references/README.md`, with their timings frame by frame in `timings.md` beside it
-- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2, `docs/superpowers/plans/2026-12-22-m2-part2-toolkit.md`, whose interfaces are checked against the code once Part 1 is merged.
+- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2, `docs/superpowers/plans/2026-12-22-m2-part2-toolkit.md`, whose interfaces were checked against the code when Part 1 was closed.
 - **What Milestone 2 is measured by:** the four studies in `docs/superpowers/plans/m2-studies/`
 - **Sound (Milestone 3):** `docs/superpowers/specs/2026-12-22-sound-design.md`. Its plan is written when Milestone 2 is merged.
 - **Numbers:** `docs/perf.md`
@@ -27,7 +27,7 @@ This file is the single place that says where the build is. Claude reads it at t
 |---|---|---|
 | 0 | Scaffold and research | done 2026-12-20 |
 | 1 | Language core, graphics engine core, storyboard, editor v0, export | done 2026-12-21 |
-| 2 | Motion toolkit | in progress: Part 1 is built and being closed, then Part 2 |
+| 2 | Motion toolkit | in progress: Part 1 done 2026-12-22, Part 2 begun |
 | 3 | Sound environment | designed; starts after Milestone 2 |
 | 4 | Media and ML | not started |
 | 5 | Oversight | not started |
@@ -38,19 +38,24 @@ This file is the single place that says where the build is. Claude reads it at t
 
 **Milestone 1.** All 20 tasks are done.
 
-**Milestone 2, Part 1**
+**Milestone 2, Part 1.** All nine tasks are done, and how each was built is written under it in the plan.
 
-- [x] 1 Split the parser and the compiler
-- [x] 2 Timeline 3 and what the recipe reads from it
-- [x] 3 Calculations
-- [x] 4 Parts and copies
-- [x] 5 Time
-- [x] 6 Colour that changes
-- [x] 7 Text from outlines
-- [x] 8 One picture: panel, flat, mask
-- [x] 9 Blur, focus, shadow, glow
+**Milestone 2, Part 2**
 
-After Task 2 three streams run side by side: 3 to 6, 7, and 8 to 9. Part 2 has the tasks 10 to 22; the plan's table lists them.
+- [x] Shared ground: new fields of the timeline, line ends and joins, what an element measures, the codes of all messages
+- [ ] 10 Letters, words and lines
+- [ ] 11 Ready-made moves, typing, decoding, counting
+- [ ] 12 Layouts, `pin`, `around` and `under`
+- [ ] 13 Treatments and displacements
+- [ ] 14 Patterns
+- [ ] 15 Echo and reflection
+- [ ] 16 Lines
+- [ ] 17 Space and scenes
+- [ ] 18 `expect`
+- [ ] 19 Ranges, drafts, single frames, and the MCP server
+- [ ] 20 The four studies, finished, and the skill that teaches from them
+- [ ] 21 The two demos
+- [ ] 22 Speed, review, close
 
 ## How each session works
 
@@ -67,9 +72,16 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 
 - 2026-12-21: Milestone 2 is measured by four studies, one for each family of references, written in its language before it exists. They are finished in its Task 20 and become the examples the skill teaches from.
 - 2026-12-21: Milestone 2 is planned in two parts, because the second depends on interfaces that only exist when the first is built.
-- 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5). The same was done for Part 2 while the three streams ran: layouts, the units of a text, the ready-made moves, patterns, bent and thin-ended lines, drawings, edits, and which frames a change touches. What uses them comes with their tasks.
+- 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5). The same was done for Part 2 while the three streams ran: layouts, the units of a text, the ready-made moves, patterns, bent and thin-ended lines, drawings, edits, which frames a change touches, the print and glitch effects, and the transitions between scenes. What uses them comes with their tasks.
 - 2026-12-21: A scene has a camera and a finish of its own, over those of the piece. So a scene may set what the piece animates, and only two animations in one block can still overlap (`E305`). The plan's Task 2 lists what else was settled.
+- 2026-12-22: Motion blur takes as many samples as the way a layer goes needs, one for every 1.25 px up to 64, in place of 12 for everything. Fast things have no steps in them any more, slow ones cost almost nothing, and the dearest frame of Milestone 1 takes little more than half as long (`docs/perf.md`).
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
+
+## Known limits
+
+- A flat group that is shown several times its size and tilted by 50 degrees or more has a softer edge than a layer by itself: 0.4 of 255 levels on average, 33 in the worst pixel found.
+- Groups inside groups inside groups, each shown several times its size, take a great deal of graphics memory. They are drawn smaller when it runs short.
+- A save has every frame of a piece worked out and hashed again, whatever changed in it: 0.84 s for 60 seconds with 16 layers a scene. Task 19 changes that.
 
 ## For the owner to check when convenient
 

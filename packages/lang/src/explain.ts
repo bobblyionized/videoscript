@@ -117,6 +117,14 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
         'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
       ],
       [
+        "E216", "nothing to count in this text",
+        'A text has a "count" line, and nothing in its string says where the number goes. That place is a pair of braces: text "{}%" with count 0 -> 100 runs from 0% to 100%, and "{,}" puts commas between the thousands. The number keeps the decimals that the last value of the count is written with. Put the braces into the text, or take the "count" line out.',
+      ],
+      [
+        "E217", "a drawing that cannot be read",
+        'The file that an svg line names is there, and it is not a drawing: it is empty, it is not XML, a tag in it is never closed, or the first one is not <svg>. The message says what is wrong and on which line of that file. What is left of such a file would be a guess at the drawing, so it is an error and not a picture with holes in it. Open the file in a browser or in the program it came from, and export it again as plain SVG. For a file that is not there at all the code is W405.',
+      ],
+      [
         "E301", "scene needs a duration",
         'A scene header has no "for". Scenes play one after another and the piece ends when the last one does, so each has to say how long it lasts, as in "scene logo for 2s:". The duration can be in seconds, milliseconds, frames, beats or bars.',
       ],
@@ -149,6 +157,14 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
         'A time counts from "<" or ">", and there is nothing it could count from. "<" is the start of the statement before and ">" its end: for an element, the element before it in the same scene or group; for an animation, the one before it in the same element, which is any line that changes over time or has an "at"; for a flash or a palette in a scene, the one before it. A loop counts as one statement, from its first copy to its last. The code is given to the first of its kind in a block, to a mark or another line that has no such neighbour, and to a ">" after something that has no end of its own and lasts as long as its block: give that one a "for", an "over" or a "times", or count from its start with "<".',
       ],
       [
+        "E309", "a place that cannot be reached by name",
+        'Where "pos" and "look" take numbers they also take the name of an element or of a word, and what is named here has no place that could be worked out. Either it belongs to another scene, and each scene has a space of its own: an element is reached from within its scene, or from everywhere when it stands at the top level. Or the names go round in a ring, one element standing where another does and that one where the first does, so that none of them has a place to begin with. Name something in the same scene, or write one of the places in numbers. An element that is not there yet, or not any more, is no mistake: it counts where it begins, or where it ended.',
+      ],
+      [
+        "E310", "no room for a transition",
+        'A transition shows the end of one scene and the start of the next at the same time, so both have to be there for as long as it takes. The code is given when the scene is the first and there is none before it, when the transition is longer than one of its two scenes, and when it would begin while the one before it is still going on. Give the transition less time or the scenes more, or take it out. A first scene that comes out of a colour is written as an animation, not as a transition.',
+      ],
+      [
         "W401", "unused let, image, palette colour or part",
         'A let, an image, a palette colour or a part is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. The code is also given to an "em" under a text in which no word is marked: a word is marked by a star right before and right after it, as in "one *word*". What an included file defines is not reported, since other pieces may use it. It is a warning: the file still compiles and renders. Use the name or delete its definition.',
       ],
@@ -171,6 +187,38 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "W408", "motion blur has a switch of its own",
         '"blur on" and "blur off" were the switch for motion blur. "blur" is a soft focus now and takes pixels, as in "blur 12px", and the switch is "motionblur on" or "motionblur off". It is a warning: the old line still means what it did. "vs fmt" and "vs check --fix" write it the new way.',
+      ],
+      [
+        "W409", "an entrance and an exit that had to be shortened",
+        'An element has an "in" and an "out", and with their staggers they take longer than the element is there. Both were made shorter in the same proportion, so that it still comes in whole and leaves whole, only faster than it is written. What is lost is the time in between, in which it stands and can be looked at. Give the element more time with "for", or "in" and "out" less, or a smaller stagger: in a text of many letters that is most of it.',
+      ],
+      [
+        "W410", "parts of a drawing that are left out",
+        'A drawing is drawn as shapes, and something in its file is not one: a mask, a filter, a pattern, a text or a picture inside the drawing. Such parts are left out, and all the others are drawn where they belong. The message names what is missing. Look at a frame of it beside the file, and if something is gone that matters, turn it into paths in the program that the drawing was made with, or use a PNG of the drawing as an image.',
+      ],
+      [
+        "W501", "a text that is gone before it can be read",
+        '"expect text readable" asks that every text stays for as long as it takes to read it: a quarter of a second for each word, and 0.6 s at least. The time counts from when the last of its letters or words has arrived until the first of them leaves, so a long stagger is taken off it. The message names the text, the time it can be read for and the time it needs. Keep it on screen for longer, let it come in faster, or say it in fewer words.',
+      ],
+      [
+        "W502", "more colours than expected",
+        '"expect palette <= N" counts the colours that are seen: the names of the palette, and every colour that is written in place. Two that can hardly be told apart count as one, and one that is made with "mix" or "alpha" counts as what it is made from. The message lists what was counted. A piece holds together by its few colours, and the one too many is mostly a grey or a tint that was typed by eye: take one from the palette instead, or raise the number when the colour is meant.',
+      ],
+      [
+        "W503", "more fonts than expected",
+        '"expect fonts <= N" counts the families of the texts that are seen; the weights and sizes of one family count once. The message lists them. Two are enough for nearly every piece, one for what is large and one for what is read. Set the odd text in one of the others, or raise the number when the font is meant.',
+      ],
+      [
+        "W504", "a text too close in colour to what is behind it",
+        '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them.',
+      ],
+      [
+        "W505", "a text too close to the edge",
+        '"expect margin >= P" asks that every text keeps its distance from the edges of the frame, as a share of the frame\'s shorter side. It is measured from the ink of the letters, where the text has come to rest. A text that is larger than the frame is meant to be cut and does not count. Phones and the apps on them lay buttons and captions over the edges of a video, so 4% is little, and an upright one needs more at the bottom. Move the text in, or make it smaller.',
+      ],
+      [
+        "W506", "a longer standstill than expected",
+        '"expect still <= T" looks for the longest time in which nothing in the picture changes but its grain, and that is longer than T. The message says from when until when. A picture that stands still looks like a video that has stopped, also where there is something to read. Keep something moving slowly: a camera that creeps in, a "sway", a slow turn. Or let the next thing begin earlier.',
       ],
     ] as const
   ).map(([code, title, body]): [string, string] => [code, `${code} ${title}. ${body}`]),
@@ -446,7 +494,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
   if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
   for (const e of draw.effects) out.push(effect(layer, e, painted));
-  if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur], frame));
+  if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur, t.dBlur], frame));
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);

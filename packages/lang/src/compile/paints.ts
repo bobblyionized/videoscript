@@ -33,8 +33,13 @@ export function tracksOfPaint({ tracks, colors }: Painting, paint: "fill" | "str
   return { tracks: own(tracks), colors: own(colors) };
 }
 
+/** What a stroke is until something is said of it, besides its colour and its width. */
+const LINE = { dash: null, cap: "butt", join: "miter", taper: null } as const;
+/** The same for the letters of a text: their mitres would stick out like thorns. */
+export const LETTER_LINE = { cap: "round", join: "round" } as const;
+
 /** What a painted property comes to: null for `none`. */
-type Look = { fill: Paint | null } | { stroke: Omit<Stroke, "dash"> | null };
+type Look = { fill: Paint | null } | { stroke: Pick<Stroke, "color" | "width"> | null };
 
 /** A look taken apart: what kind it is, and the point that each of its tracks has. */
 interface Parts {
@@ -296,7 +301,7 @@ export class Paints extends Motions {
 
   /** Puts a look on a layer. */
   protected lay(layer: Painting, look: Look): void {
-    if ("stroke" in look) layer.stroke = look.stroke && { ...look.stroke, dash: null };
+    if ("stroke" in look) layer.stroke = look.stroke && { ...look.stroke, ...LINE };
     else layer.fill = look.fill;
   }
 }

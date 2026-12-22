@@ -21,6 +21,6 @@ export function lookOf(layer: Layer, now: number, meaning: Meaning): Look {
   };
   return {
     fill: fill && paint(fill),
-    stroke: stroke && { color: color("stroke", stroke.color), width: number("strokeWidth", stroke.width), dash: stroke.dash },
+    stroke: stroke && { ...stroke, color: color("stroke", stroke.color), width: number("strokeWidth", stroke.width) },
   };
 }

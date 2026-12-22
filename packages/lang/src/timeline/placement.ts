@@ -105,15 +105,13 @@ export function restPosition(layer: Layer, width: number, height: number): [numb
 }
 
 /**
- * What a layer says itself of its place, turn and size at time `at`, as seen from frame `from`, with the offsets that
- * others have added: from its own coordinates, before its anchor is taken off, to those of its slot, its parent or its
- * scene, whichever is nearest around it. `panel` is the box that the shares in its place are of.
+ * What a layer says itself of its place, turn and size, with the offsets that others have added: from its own
+ * coordinates, before its anchor is taken off, to those of its slot, its parent or its scene, whichever is nearest
+ * around it. `rest` is where it is without a `pos`, `value` what one of its tracks comes to at the time in question, and
+ * `panel` the box that the shares in its place are of.
  */
-export function placement(tl: Timeline, layer: Layer, at: number, from: number, panel: Share = NO_PANEL): Mat4 {
+export function placement(layer: Layer, rest: readonly [x: number, y: number], value: (track: Track | undefined, fallback: number) => number, panel: Share = NO_PANEL): Mat4 {
   const t = layer.tracks;
-  const rest = restPosition(layer, tl.width, tl.height);
-  // Most layers have few of these.
-  const value = (track: Track | undefined, fallback: number): number => (track === undefined ? fallback : evalTrackFrom(track, at, from, fallback));
   const x = value(t.posX, rest[0]) + value(t.dx, 0) + (t.posXShare === undefined ? 0 : value(t.posXShare, 0) * panel.width);
   const y = value(t.posY, rest[1]) + value(t.dy, 0) + (t.posYShare === undefined ? 0 : value(t.posYShare, 0) * panel.height);
   let m = translation(x, y, value(t.posZ, 0) + value(t.dz, 0));
@@ -230,7 +228,12 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     const whole = depth < MAX_PARENT_DEPTH ? nearestAround(layer, byId, isPanel) : null;
     return whole === null ? NO_PANEL : box(whole, t, depth + 1);
   };
-  const own = (layer: Layer, t: number): Mat4 => placement(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t));
+  const own = (layer: Layer, t: number): Mat4 => {
+    const [at, from] = [clock(layer, t), clock(layer, frame)];
+    // Most layers have few of these tracks.
+    const value = (track: Track | undefined, fallback: number): number => (track === undefined ? fallback : evalTrackFrom(track, at, from, fallback));
+    return placement(layer, restPosition(layer, tl.width, tl.height), value, panel(layer, t));
+  };
 
   /** Where in its parent a slot is, and how far the layer in it is turned. */
   const spotOf = (slot: Slot, parent: Layer | undefined, t: number): { point: Vec3; turned: number } => {

@@ -45,6 +45,8 @@ export const ALL_CODES: string[] = [
   "E213", // path on the network
   "E214", // a calculation without a result
   "E215", // two paints that cannot turn into each other
+  "E216", // `count` in a text without `{}`
+  "E217", // a drawing that cannot be read
   "E301", // scene needs a duration
   "E302", // element extends past its scene
   "E303", // zero or negative duration
@@ -53,12 +55,22 @@ export const ALL_CODES: string[] = [
   "E306", // a part that uses itself
   "E307", // a file that cannot be included
   "E308", // nothing before this
+  "E309", // a place that cannot be reached by name
+  "E310", // no room for a transition
   "W401", // unused let, image, part or palette colour
   "W404", // no scenes
   "W405", // file not found
   "W406", // character not in the font
   "W407", // right-to-left text
   "W408", // `blur on` or `blur off`
+  "W409", // an entrance and an exit that had to be shortened
+  "W410", // parts of a drawing that are left out
+  "W501", // a text that is gone before it can be read
+  "W502", // more colours than expected
+  "W503", // more fonts than expected
+  "W504", // a text too close in colour to what is behind it
+  "W505", // a text too close to the edge
+  "W506", // a longer standstill than expected
 ];
 
 /** The severity a code stands for: its first letter says it, so no stage can label a code differently from another. */

@@ -7,7 +7,7 @@
  * an element without an ID its name.
  */
 import type { BgStmt, ElementStmt, IdentValue, PropStmt, Scalar, Span, StrValue } from "../syntax/ast.js";
-import type { Layer, Track } from "../timeline/ir.js";
+import type { Layer } from "../timeline/ir.js";
 import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
 import type { EffectLines } from "./effect-lines.js";
@@ -15,7 +15,7 @@ import { isEffect } from "./effects.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import type { Added, Motion } from "./motion.js";
-import { PAINTED, type Painted } from "./paints.js";
+import { LETTER_LINE, PAINTED, type Painted } from "./paints.js";
 import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { Texts, changesIn } from "./texts.js";
@@ -25,14 +25,6 @@ import { describeValue } from "./values.js";
 
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
-
-/** How large a panel gets, for what has one number for as long as it is there: an outer panel's size, where a share of that is in it, counts the same way. */
-function largest({ shape, tracks }: Layer, outer: Block["panel"]): { w: number; h: number } {
-  const most = (track: Track | undefined, atRest: number): number =>
-    track === undefined ? atRest : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
-  const { w, h } = shape !== null && "w" in shape ? shape : { w: 0, h: 0 };
-  return { w: most(tracks.w, w) + most(tracks.wShare, 0) * (outer?.w ?? 0), h: most(tracks.h, h) + most(tracks.hShare, 0) * (outer?.h ?? 0) };
-}
 
 export class Elements extends Texts {
   private readonly unnamed = new Numbers();
@@ -47,7 +39,7 @@ export class Elements extends Texts {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
       shape: null, source: null, fill: null, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
-      clip: false, flat: false, mask: null, effects: [],
+      clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     };
   }
 
@@ -72,6 +64,12 @@ export class Elements extends Texts {
     // `bg none` paints nothing, so it is no layer.
     if (layer.fill === null) return;
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
+    this.tree.add(layer);
+  }
+
+  private add(layer: Layer): void {
+    this.layers.push(layer);
+    this.tree.add(layer);
   }
 
   protected element(stmt: ElementStmt, parent: Block, parentId: string | null): void {
@@ -86,12 +84,12 @@ export class Elements extends Texts {
     noted(parent, "element", { t0: block.t0, t1: block.t1, line, sound: block.sound, open: stmt.duration === undefined && stmt.until === undefined ? 'a "for"' : undefined, before: undefined });
     const layer = this.newLayer(id, block, parentId);
     const text = this.header(stmt, layer);
-    this.layers.push(layer);
+    this.add(layer);
     this.statement(id, stmt, block.start, block.end);
     this.properties(stmt, layer, block, text);
-    if (text !== null) this.layers.push(...this.letters(stmt, text, layer, block));
+    if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
     if (stmt.element !== "group" && stmt.element !== "panel") return;
-    const within: Block = { ...block, holder: stmt.element, panel: stmt.element === "panel" ? largest(layer, parent.panel) : parent.panel };
+    const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
     for (const child of stmt.body) {
       if (child.kind === "element") this.element(child, within, id);
     }
@@ -99,21 +97,16 @@ export class Elements extends Texts {
 
   /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
   private readonly masks: { layer: Layer; stmt: PropStmt; name: IdentValue; invert: boolean }[] = [];
-  /** All layers by their IDs, made when every element is there. */
-  private everyLayer: ReadonlyMap<string, Layer> | undefined;
-  private get byId(): ReadonlyMap<string, Layer> {
-    return (this.everyLayer ??= new Map([...this.globalBackdrops, ...this.layers].map((layer) => [layer.id, layer])));
-  }
 
   /** The element that a statement names, as `mask` does, or the background; `undefined` when there is none. */
   protected elementNamed(name: IdentValue, by: PropStmt): Layer | undefined {
     const id = this.find(name, by);
-    return id === null ? undefined : this.byId.get(id);
+    return id === null ? undefined : this.tree.byId.get(id);
   }
 
   /** Puts the masks on their layers, those that can be drawn. */
   protected readMasks(): void {
-    const { byId } = this;
+    const { byId } = this.tree;
     const asked = this.masks.flatMap(({ layer, stmt, name: named, invert }) => {
       this.findings.at(stmt.span, stmt.copy);
       const { name, span: at } = named;
@@ -429,7 +422,7 @@ export class Elements extends Texts {
 
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
-    if (layer.stroke !== null) layer.stroke.dash = dash;
+    if (layer.stroke !== null) Object.assign(layer.stroke, { dash }, text !== null && LETTER_LINE);
     layer.effects = this.effects(effects, block);
   }
 

@@ -103,7 +103,8 @@ export type ShapeSpec =
   | { kind: "poly"; sides: number; r: number }
   | { kind: "star"; points: number; r: number; inner: number }
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "path"; d: string }
+  /** `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline goes round it. */
+  | { kind: "path"; d: string; evenodd?: true }
   /**
    * Letters: the text of a layer, or the piece of it that the layer is. `size` is the font size in output pixels, `w` and `h`
    * the box, and each glyph is an outline of `Timeline.glyphs`, by its key, with the place of its origin in the box: on
@@ -116,6 +117,12 @@ export interface Stroke<C = Color> {
   color: C;
   width: number;
   dash: number[] | null;
+  /** How a line ends, and each of its dashes. */
+  cap: "butt" | "round" | "square";
+  /** How it goes round a corner. One that is very sharp has no mitre. */
+  join: "miter" | "round";
+  /** The shares of its length over which it grows from nothing at its start and goes back to nothing at its end, as a brush leaves it. */
+  taper: [start: number, end: number] | null;
 }
 
 export interface Source {
@@ -164,7 +171,8 @@ export interface Effect {
  * Track names on a layer:
  *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity blur
  *   inside a panel also: posXShare posYShare wShare hShare, shares of the panel's box, added to posX posY w h
- *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
+ *   added to those: dx dy dz dRotate dTiltX dTiltY dBlur, and multiplied with them: dScale dOpacity
+ *   with a `wipe`: wipeIn wipeOut, how far across the layer's box each of its edges has come, 0 to 1
  *   a panel, which is a group with a shape, also: w h radius
  *   shapes also: w h radius trimStart trimEnd
  *   a ring, which is a group: radius turn
@@ -217,6 +225,17 @@ export interface Layer {
   /** Only what another layer covers of it is drawn, or only what that one leaves free. That layer itself is not drawn. */
   mask: { layer: string; invert: boolean } | null;
   effects: Effect[];
+  /** The ways, in degrees from the right, that two straight edges go over it: it is seen behind the first and as far as the second. */
+  wipe: { in: number; out: number } | null;
+  /**
+   * What it shows from which frame on, in place of `shape` and `words`, when that changes: a number that counts, a letter that
+   * is still being looked for. `x` and `y` lead from the layer's own point to the middle of the box of what is shown.
+   */
+  film: { f: number; shape: ShapeSpec; words: string; x: number; y: number }[] | null;
+  /** So many copies of it as it was `every` frames ago, twice as long ago and so on, are drawn behind it, evenly fainter: the last has lost the share `fade` of its opacity. */
+  echo: { count: number; every: number; fade: number } | null;
+  /** Its outline bends as one drawn by hand: up to `amount` pixels to a side, in bends about `size` pixels long, and anew after so many frames; 0 for never. */
+  wobble: { amount: number; size: number; every: number; seed: number } | null;
 }
 
 export interface AudioClip {

@@ -38,13 +38,13 @@
 | scenes | 17 Space and scenes | when 12 and 13 are merged |
 | all | 20 The studies and the skill · 21 The demos · 22 Speed, review, close | last, in this order |
 
-Three streams at a time: the laptop has memory for no more. Two streams never edit the same function. `timeline/ir.ts` gets all its new fields in the first step below, so no stream has to change it.
+Three streams at a time: the laptop has memory for no more. Two streams never edit the same function. `timeline/ir.ts` got all its new fields in the first step below, so a stream adds only new kinds to it.
 
 New files, by what they hold:
 
 | File | Holds |
 |---|---|
-| `lang/src/compile/measure.ts` | the box of an element that has settled |
+| `lang/src/compile/measure.ts` | the box of an element that has settled (stands already) |
 | `lang/src/compile/pieces.ts` | the units of a text (stands already), and a text as one layer for each |
 | `lang/src/compile/moves.ts` | the table of `in` and `out`, and what each writes (stands already) |
 | `lang/src/compile/typing.ts` | when `type`, `decode` and `count` show what (stands already) |
@@ -59,50 +59,24 @@ New files, by what they hold:
 
 ### Before the streams: shared ground
 
-Done by the lead on `main`, once Part 1 is merged.
+Done by the lead on `main`, once Part 1 is merged. This section says how it was built.
 
-**Files:** Modify `timeline/ir.ts`, `testing.ts`, `tests/browser/helpers.ts`, `diagnostics.ts`, `compile/{glyphs,elements}.ts`. Create `compile/measure.ts` with a test beside it.
+**Files:** `timeline/{ir,tracks,placement,soft,picture,look}.ts`, `compile/{measure,elements,texts,paints,glyphs}.ts`, `diagnostics.ts`, `explain.ts`, `testing.ts`, `packages/engine/src/raster.ts`, `tests/browser/helpers.ts`, each with its tests.
 
 **Interfaces:**
-- `Layer` gains `film`, `echo` and `wipe: { in: number; out: number } | null` (the directions of two edges, in degrees), all `null` (`paintBox` came with Task 7); `Stroke` gains `cap: "butt"`, `join: "miter"`, `taper: null`, `wobble: null` (a text's stroke has `round` for both, as Task 7 draws it); the `path` of `ShapeSpec` gains an optional `evenodd: true` (drawings say by which rule they are filled), which `raster.ts` and `outline.ts` honour; the types are those of the design's section 12. Offset tracks gain `dBlur` (added to the track `blur`), `wipeIn`, `wipeOut`. (`Effect.from` came with Task 9, where a shadow became an effect.)
-- `measure(layers: ReadonlyMap<string, Layer>, id: string, texts?: ReadonlyMap<string, TextLayout>): Box | null`: the box of an element from its own origin, without its own scale and turn. A size is its largest; children count where they stand longest; `null` when there is nothing in it.
-- `Elements.texts: Map<string, TextLayout>`: how every text was laid out, by the ID of its element. A text in pieces is a group and has no box of its own to measure, and only the layout knows the baselines and the words.
-- `compile/pieces.ts` and its test stand already, with what Tasks 10 and 12 both ask for: `type UnitKind = "letter" | "word" | "line"` (Task 16 adds `"path"`), `interface Unit { index: number; words: string; from: number; to: number; box: Box; ink: Box; marked: boolean }` and `unitsOf(layout: TextLayout, by: UnitKind, marked?: readonly boolean[]): Unit[]`. `from`, `to` count the layout's letters, the second not included; `box` is the advance width by the line's height, `ink` what is drawn, both from the layout's top left; `marked` when all its letters stand in `*…*` (by the runs, as `SetText.marked` has them; a comma after the second star makes no difference). A space is no unit, and nor is a line without a letter.
-- What is done to the picture of a text is done to all of it at once: Task 7 gave a text's shadow and blend to each of its pieces, since groups could not be pictures yet. From here on the group keeps its effects, its blur and its blend, and the pieces have none, so that no letter throws a shadow on the one before it and nothing see-through is laid down twice. `cutText` and what comes after it in `compile/elements.ts` change; motion blur stays with the pieces.
-- `restValue(track: Track | undefined, from: number, to: number, fallback: number): number`: the value a track stands at longest, or its last when it never stands.
-- `testing.ts` gains what the tests below share. `scene(body: string): string` puts `body`, indented by two, into `scene a for 1s:` of `project "t" 100x100 @10`, so its first line is line 3 of the script; `HEAD` is that project line. `layer(tl, id): Layer`, `byId(tl): ReadonlyMap<string, Layer>`; `positionOf(tl, id, frame)`, `middleOf`, `boxOf`, `opacityOf` read `layersAt` and answer in the piece's coordinates. Any other name in a test block (`placesOf`, `cornerOf`, `shownAt` …) is a helper of that test file and answers what its name says.
+- **New fields.** `Layer` has `wipe: { in; out } | null` (the directions of two edges, in degrees), `film: { f; shape; words; x; y }[] | null`, `echo: { count; every; fade } | null` and `wobble: { amount; size; every; seed } | null`. The wobble is the layer's and not its stroke's, since it bends the outline that the fill and the stroke share. `Stroke` has `cap: "butt" | "round" | "square"`, `join: "miter" | "round"` and `taper: [start, end] | null`. The compiler gives `butt` and `miter` to shapes (`LINE` in `compile/paints.ts`) and `round` for both to texts (`LETTER_LINE`). A `path` may be `evenodd: true`. The tracks `wipeIn` and `wipeOut` run from 0 to 1 across the layer's box, `dBlur` is added to `blur`.
+- **What works already:** `cap`, `join`, `evenodd` and `dBlur`, from the timeline to the pixels. The rest is `null` and nobody reads it yet: `wipe` and `film` are Task 11's, `echo` Task 15's, `taper` and `wobble` Task 16's.
+- **`compile/measure.ts`: `class LayerTree`**, which `Elements` and `Texts` have as `this.tree`. `byId`; `texts: Map<string, TextLayout>`, how every text is laid out, by the ID of its element; `add(layer)`; `childrenOf(group)`; `sizeOf(layer): { w; h } | null`, the box an element has of its own where it is largest; `measure(layer): Box | null`, the box of an element from the point it is placed by, without its own scale and turn. What is in a group counts where it stands longest, turned and scaled as it is there, in its slot, and on a ring that turns all the way round. It is `null` for a group with nothing in it and for a background. A new layer goes in by `add` of `Elements`, which lists it and puts it into the tree.
+- **`timeline/tracks.ts`: `restValue(track, from, to, fallback)`**: the value a track stands at longest between two frames, the later one of two that it stands at as long, or its last when it never stands. What it wiggles by does not count.
+- `timeline/placement.ts`: `placement(layer, rest, value, panel?)` takes a function that reads a track, so the same lines place a layer at a time and at rest.
+- **`compile/pieces.ts`** stands already, with what Tasks 10 and 12 both ask for: `type UnitKind = "letter" | "word" | "line"` (Task 16 adds `"path"`), `interface Unit { index: number; words: string; from: number; to: number; box: Box; ink: Box; marked: boolean }` and `unitsOf(layout: TextLayout, by: UnitKind, marked?: readonly boolean[]): Unit[]`. `from`, `to` count the layout's letters, the second not included; `box` is the advance width by the line's height, `ink` what is drawn, both from the layout's top left; `marked` when all its letters stand in `*…*` (by the runs, as `SetText.marked` has them; a comma after the second star makes no difference). A space is no unit, and nor is a line without a letter.
+- What is done to the picture of a text is done to all of it at once: the group of a text in pieces has its effects, its blur and its blend, and the pieces have none. Motion blur stays with the pieces.
+- **`timeline/ir.ts` has every field already.** A stream adds only new kinds to it: effects (13), patterns (14), the shapes `burst` and `cells` (16).
+- **`diagnostics.ts` and `explain.ts` have every code already,** each with its paragraph. The task that reports a code reads its paragraph again and corrects what turned out otherwise.
+- **`testing.ts`** has what the tests below share. `scene(body: string): string` puts `body`, indented by two, into `scene a for 1s:` of `project "t" 100x100 @10`, so its first line is line 3 of the script; `HEAD` is that project line. `layer(tl, id): Layer`; `treeOf(tl): LayerTree`; `positionOf(tl, id, frame): [x, y, z]`, `boxOf(tl, id, frame): Box`, `middleOf(tl, id, frame): [x, y]` and `opacityOf(tl, id, frame)` read `layersAt` and answer in the piece's coordinates, to a thousandth; `strokeOf(color, width, over?)`. Any other name in a test block (`placesOf`, `cornerOf`, `shownAt` …) is a helper of that test file and answers what its name says; where one of those takes a script, it puts it into `scene` and compiles it.
+- `tests/browser/helpers.ts` has the new fields in `rect()`, and hands on `strokeOf`.
 
-- [ ] **Step 1: Write the failing test**
-
-```ts
-it("measures what an element takes up when it has settled", () => {
-  const tl = compileOk(scene(`group:  #g
-    rect 10 10:  #a
-      pos -40px 0px -> 20px 0px over 2f
-    rect 20 4:  #b
-      pos 0px 10px
-      scale 200%
-  rect 10 20:  #c
-    size 10px 20px -> 30px 40px over 2f -> 0px 0px over 2f
-  group:  #none`));
-  expect(measure(byId(tl), "b")).toEqual({ x: -10, y: -2, w: 20, h: 4 });
-  expect(measure(byId(tl), "g")).toEqual({ x: -20, y: -5, w: 45, h: 19 });
-  expect(measure(byId(tl), "c")).toEqual({ x: -15, y: -20, w: 30, h: 40 });
-  expect(measure(byId(tl), "none")).toBeNull();
-});
-it("casts one shadow for a text in several layers", () => {
-  const tl = compileOk(scene('text "ab *cd*":  #t\n    shadow black 12px 6px 6px\n    blend screen\n    em:\n      color red'));
-  expect([layer(tl, "t").effects.map((e) => e.kind), layer(tl, "t").blend]).toEqual([["shadow"], "screen"]);
-  expect(tl.layers.filter((l) => l.of === "t").map((l) => [l.effects, l.blend])).toEqual([[[], "normal"], [[], "normal"]]);
-});
-```
-
-  In `text.spec.ts`: the shadow of `"ab *cd*"` with `em: color red` differs by at most 2 levels, outside the letters, from that of the same text in one colour.
-
-- [ ] **Step 2:** Run it. Expected: `measure` is not defined.
-- [ ] **Step 3:** Implement, and add the fields with their neutral values to `newLayer`, `layerOf` and the browser helpers.
-- [ ] **Step 4:** Run build, typecheck, Vitest and all browser specs. Expected: PASS, no golden changed, and the recipes of `examples/m1-cards` unchanged.
-- [ ] **Step 5:** Commit and push. The streams start from here.
+- [x] Tests, implementation, build, typecheck, Vitest and all browser specs; no golden changed, and the recipes of `examples/m1-cards` are the same but for the new fields of a stroke.
 
 ---
 
@@ -168,7 +142,7 @@ Design, section 4, "Ready-made moves".
 **Files:**
 - Exist already, each with its test (built ahead of the streams): `compile/moves.ts` (the table, and what each move writes for one unit), `compile/typing.ts` (when each letter is typed and where the cursor is then, what a letter shows until it is found, what a text says while its number counts)
 - Create: `syntax/parse/moves.ts`, `compile/entrances.test.ts`
-- Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
+- Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
 
 **Interfaces:**
 - `MoveStmt { kind: "move"; way: "in" | "out"; name: Ident; args: Value[]; duration?; by?: UnitKind; stagger?; ease?; at? }`; `TypeStmt { kind: "type"; each?: Scalar; over?: Scalar; cursor?: "bar" | "block" | "none"; at? }`; `DecodeStmt { kind: "decode"; duration?; stagger?; at? }`; `count` is a property of texts with one bare number and the track `count`, so it has chains, `ease` and `at` like every other.
@@ -280,7 +254,7 @@ Design, section 5.
 - `compile/layout.ts`, pure: `interface Cell { w: number; h: number; base: number | null }` (`base`: from the top to the first baseline), `interface Laid { slots: { x: number; y: number }[]; w: number; h: number }`, `rowSlots(cells, gap, align)`, `stackSlots(cells, gap, align)`, `gridSlots(cells, cols, gapX, gapY, cell | null)`, `ringAngles(n, start | null, arc)`. Slots are the middles of the cells from the middle of the whole.
 - A child's slot puts the middle of its measured box there, whatever its anchor. The size of a grid's cell is that of its largest child unless `cell` says otherwise; its last row begins at the left.
 - `pin`: `anchor` of the point, a share of a half on the axes it touches, and the distance as an offset with tracks of its own, so that `pos` still adds. A group is pinned by its measured box. Without a panel around, the share is of the frame.
-- The `base` of a text's cell is the baseline of its first line, from `Elements.texts`.
+- The `base` of a text's cell is the baseline of its first line, from `this.tree.texts`. The size of a cell is `this.tree.measure(child)`.
 - `hug`: the measured box of the children that are not pinned, moved so that its middle is the panel's, plus the margins. `size` next to `hug` is `E212`.
 - `compile/places.ts`: `find(name: string, from: Stmt): { layer: Layer; box: Box; ink: Box; line: { baseline: number } | null } | null`: an element, or word N of a text for `NAME.N` when no element has that id. `around` and `under` become a rect, an ellipse or a line inside a group that has the slot, the tracks, the parent and the life of what they belong to; the panel's changing size goes along. They are worked out after all elements, so the target may stand further down.
 
@@ -319,7 +293,7 @@ it("hugs what is in it", () => {
 it("goes round the letters and along with them", () => {
   const src = 'rect around t.2 10px 5px:  #r\n    fill red\n  text "ab cd":  #t\n    size 100px\n    pos 50px 50px -> 90px 50px ease linear over 10f';
   expect(boxOf(compileOk(scene(src)), "r", 0)).toMatchObject({ w: 130, h: 80 });               // two letters of 50 with 10 between them, 70 high
-  expect([0, 10].map((f) => middleOf(src, "r", f))).toEqual([[140, 45], [180, 45]]);
+  expect([0, 10].map((f) => middleOf(compileOk(scene(src)), "r", f))).toEqual([[140, 45], [180, 45]]);
   expect(orderOf(src)).toEqual(["r", "t"]);                                                     // written first, drawn first
 });
 it("runs a line under a word", () => expect(endsOf('text "ab cd":  #t\n    size 100px\n  line under t.1 4px:  #l\n    stroke red 2px', "l")).toEqual([[-95, 84], [15, 84]]));
@@ -336,11 +310,16 @@ it("knows no such word", () => expect(codesOf(scene('text "ab":  #title\n  rect 
 Design, section 7, "Effects".
 
 **Files:**
-- Create: `packages/engine/src/shaders/effects/` (one file for each pass, and `noise.glsl.ts` for what they share)
-- Modify: `compile/effects.ts` (the table), `compile/elements.ts` and `compile/piece.ts` (effects of a scene), `timeline/recipe.ts`, `packages/engine/src/effects.ts`, `fmt.ts`, `explain.ts`
+- Exist already, each with its test (built ahead of the streams): `packages/engine/src/treatments.ts` (`TREATMENTS`: a function for each effect), `packages/engine/src/shaders/effects/{tones,cells,moves}.frag.ts` (its programs), `shaders/noise.glsl.ts` and `dots.glsl.ts` (what they share with the patterns), `Passes.row` (a row of colours to look something up in), `tests/browser/treatments.spec.ts` with `pass-pictures.ts`, and the page they draw on, `packages/engine/harness/passes.ts`
+- Modify: `timeline/ir.ts` (`EffectKind`), `compile/effects.ts` (the table), `syntax/parse/elements.ts` (`LAST_COLORS`), `compile/effect-lines.ts`, `compile/piece.ts` (effects of a scene), `timeline/{soft,recipe}.ts`, `packages/engine/src/{effects,picture}.ts`, `fmt.ts`, `explain.ts`
 - Test: `compile/effects.test.ts`, `tests/browser/treatments.spec.ts`
 
 **Interfaces:**
+- What is left is the way from the script to `TREATMENTS`: the names, the values and what they may be, tracks, `every` and `at`, how far each reaches, effects of a scene, the storyboard.
+- As built, `TREATMENTS[kind](passes, { values, colors, seed }, { source, onto, scale, box })`. `scale` is the number of texels to a pixel, and `box` the layer's box in the texels of its texture: grids are laid from its middle, rows divide its height. For a group without a box it is the picture's own rectangle, whose middle is the group's own point. So `Run` in `effects.ts` is told the box as well.
+- The values are: `gradientmap` a place from 0 to 1 for each colour · `duotone` none · `threshold` its level, with the colours below and above · `posterize` the steps · `invert` its share · `tint` its share and one colour · `halftone` pitch and angle · `pixelate` the size · `scramble` rows and shift · `rgbsplit` X and Y · `zoomblur` its share · `displace` the farthest and the size of its cells · `grit` its share.
+- `EffectSpec.reach(values, extent: Sides)`: `extent` is how far what the effect is given goes from the middle of the layer to each side, and grows from effect to effect. Only `zoomblur` needs it: what is `d` from the middle is drawn out to `d / (1 - P)`.
+- An effect that moves or breaks up what is there in a pattern of its own (`halftone`, `threshold`, `posterize`, `pixelate`, `scramble`, `displace`, `grit`) is drawn once, at the frame, and the layer moves with it as a whole. If the motion inside a group were blurred first (`Picture.holdsMotion`), its dots would jump from moving with the group to standing still as soon as something in it began to move.
 - `EffectKind` gains the names below. What a pass gives, with `Y` the luma of the coded colour (0.2126, 0.7152, 0.0722), `p` the place in the layer's own pixels from the middle of its box, and alpha kept unless it says otherwise:
 
 | Effect | Off | The pass | Reach |
@@ -353,15 +332,15 @@ Design, section 7, "Effects".
 | `halftone PITCH [ANGLE]` | 0 | square cells turned by `ANGLE` (45deg), one on the middle; in each a black dot on white that covers as much of it as its mean is dark | 0 |
 | `pixelate SIZE` | 0 | the mean colour and alpha of each cell of `SIZE`, one on the middle | `SIZE` |
 | `scramble ROWS SHIFT` | 0 | `ROWS` rows of uneven height (each 0.4 to 1.6 of the mean), each moved sideways by up to `SHIFT`, drawn again `every` 2f | `SHIFT`, left and right |
-| `rgbsplit X [Y]` | 0 | red from `p - (X, Y)`, blue from `p + (X, Y)`; the largest of the three alphas | `X`, `Y` |
-| `zoomblur P` | 0 | the mean of 24 taps from `p` toward the middle over `P` of the way, at most 90% | `P / (1 - P)` of half the size |
+| `rgbsplit X [Y]` | 0 | red from `p - (X, Y)`, blue from `p + (X, Y)`, so red moves to the right as it does in the finish; the largest of the three alphas. Where a colour is missing beside something light there is darkness, and beside something dark there is light | `X`, `Y` |
+| `zoomblur P` | 0 | the mean of what lies from `p` toward the middle over `P` of the way, at most 90%, in two passes of 12 reads | `P / (1 - P)` of the way from the middle to where the picture ends |
 | `displace AMOUNT SIZE` | 0 | read from `p` plus noise of `AMOUNT` with cells of `SIZE`; `every` draws the noise again | `AMOUNT` |
 | `grit P` | 0 | alpha becomes 1 where it is above a fixed grain of 1.5 px and 0 elsewhere, by `P` | 0 |
 
 - The recipe leaves an effect out when it is off, and before its `from`. A number below its smallest use (`pixelate` and `halftone` under 1 px on the screen) is off as well. `EffectDraw.seed` is the hash of the effect's seed and the number of its step.
 - An effect in a scene acts on everything in it, before the finish; `rgbsplit` there stays the finish's.
 
-- [ ] **Step 1: Write the failing tests** (browser; `treated(effect, content)` draws a 200x200 element on transparent and reads its pixels)
+- [ ] **Step 1: Write the failing tests** (browser; `treated(effect, content)` draws a 200x200 element on transparent and reads its pixels). The passes themselves have these tests already; here the effects are written in a script and go the whole way.
 
 ```ts
 test("maps brightness to colours, mixed as the language mixes them", async () => {
@@ -370,7 +349,7 @@ test("maps brightness to colours, mixed as the language mixes them", async () =>
 });
 test("knows only the colours it is given", async () => {
   expect(await colours(treated("threshold 50% red blue", RAMP), { edge: 2 })).toEqual([RED, BLUE]);
-  expect(await colours(treated("posterize 2", RAMP))).toEqual([BLACK, WHITE]);
+  expect(await colours(treated("posterize 2", RAMP), { edge: 2 })).toEqual([BLACK, WHITE]);
   expect(await colours(treated("halftone 12px", GREY), { edge: 2 })).toEqual([BLACK, WHITE]);
 });
 test("prints as dark as it was", async () => {
@@ -383,8 +362,8 @@ test("moves whole rows, and draws them again every second frame", async () => {
   expect(runs(a!).length).toBe(6); expect(Math.max(...a!.map(Math.abs))).toBeLessThanOrEqual(40);
   expect(b).toEqual(a); expect(c).not.toEqual(a);
 });
-test("splits the channels without losing light", async () => { /* a white square: sums of each channel as before; left edge 10 px red only, right edge 10 px blue only */ });
-test("streaks from the middle outward", async () => { /* zoomblur 30% on a ring of radius 60 to 70: nothing inside 60, a tail that falls off to 70 / 0.7 = 100 */ });
+test("splits the channels without losing light", async () => { /* rgbsplit 10px on a white square: sums of each channel as before; from the left 10 px blue, 10 px cyan, white, 10 px yellow, 10 px red */ });
+test("streaks from the middle outward", async () => { /* zoomblur 30% on a ring of radius 60 to 70: nothing inside 60, a tail that falls off to 70 / 0.7 = 100, and it is not cut anywhere: also for something in a group that lies past the frame */ });
 test("bends no farther than it says", async () => { /* displace 8px 40px on a square: ink within 8 px of it, and not equal to it; every 6f: frames 0 and 5 equal, 6 not */ });
 test("turns a soft edge to grain and keeps its light", async () => { /* grit 100% on a radial fade: at least 95% of the alphas are 0 or 255, and their mean is within 2% of before; the same grain on the next frame */ });
 test.each(["pixelate 0px", "halftone 0.2px", "posterize 0", "invert 0%", "rgbsplit 0px", "zoomblur 0%", "displace 0px 10px", "grit 0%", "scramble 4 0px"])("%s changes nothing", async (e) => expect(await bytes(treated(e, PHOTO))).toEqual(await bytes(treated(null, PHOTO))));
@@ -395,7 +374,7 @@ test("one after the other, in the order they are written", async () => { /* half
 
 - [ ] **Step 2:** Run. Expected: `E202` for `gradientmap`.
 - [ ] **Step 3:** Implement. All noise comes from integer hashes, so that every GPU draws the same.
-- [ ] **Step 4:** Run the whole Vitest suite and all browser specs. Measure each pass on a full 1080x1920 picture; expected: none above 1.5 ms but `zoomblur` (3 ms). Draw a sheet of every effect on the pear of `scramble.vs`, on the word "Halo" and on a card, and look at it.
+- [ ] **Step 4:** Run the whole Vitest suite and all browser specs. Measure each pass on a full 1080x1920 picture; expected: none above 1.5 ms but `zoomblur` (3 ms). `vsTreat` of the harness page takes `times` for that. Draw a sheet of every effect on the pear of `scramble.vs`, on the word "Halo" and on a card, and look at it.
 - [ ] **Step 5:** Commit.
 
 ### Task 14: Patterns
@@ -531,25 +510,26 @@ it("writes a picture in rows", () => {
 Design, section 9.
 
 **Files:**
-- Create: `packages/engine/src/transitions.ts`, `packages/engine/src/shaders/transitions/`
-- Modify: `compile/places.ts`, `compile/piece.ts`, `compile/times.ts`, `compile/properties.ts` (`fixed`, `zindex`, places as values), `syntax/parse/{values,statements}.ts`, `timeline/{camera,recipe,order}.ts`, `packages/engine/src/renderer.ts` (`drawFrame`: two pictures, the pass, `over`, the finish), `board.ts`, `board/{moves,frames,stage}.ts`, `packages/editor/src`, `fmt.ts`, `explain.ts`
+- Exist already, with their test (built ahead of the streams): `packages/engine/src/transitions.ts` (`TRANSITIONS`: a function for each, from two finished pictures to the one between), `packages/engine/src/shaders/transitions.frag.ts`, `tests/browser/transitions.spec.ts`
+- Modify: `compile/places.ts`, `compile/piece.ts`, `compile/times.ts`, `compile/properties.ts` (`fixed`, `zindex`, places as values), `syntax/parse/{values,statements}.ts`, `timeline/{camera,recipe,order}.ts`, `packages/engine/src/renderer.ts` (`render`: two pictures one after the other, each with `Painter.place`, `drawSheets` and `draw` and its own finish; then the transition, `over`, and the finish where both have the same), `board.ts`, `board/{moves,frames,stage}.ts`, `packages/editor/src`, `fmt.ts`, `explain.ts`
 - Test: `compile/places.test.ts`, `compile/transitions.test.ts`, `tests/browser/transitions.spec.ts`
 
 **Interfaces:**
-- Consumes `find` (Task 12) and the `scramble` pass (Task 13).
+- Consumes `find` (Task 12).
+- As built, `TRANSITIONS[kind](passes, draw, { old, next, onto, scale })`; `scale` is the number of the picture's pixels to one of the piece. `TransitionDraw` has what they need and the recipe works out: `progress`, taken in the middle of the frame, `(frame - start + 0.5) / length`; `eased`, the same after its easing; `pace`, how much of its way it goes in a second; `steps`, for `scramble` one for every 67 ms and for `blocks` one for every two frames, at least 2, and 0 for the others; `values`: `blur` its radius, `wipe` its angle, `scramble` its rows; `colors`, at most eight.
 - `PlaceValue { kind: "place"; name: string; dx?: Scalar; dy?: Scalar; span }` where `pos` and `look` take numbers. Places are worked out after all layers are, in the order in which they need each other: `follow(tl: Timeline, layer: Layer | SceneInfo, keys: PlaceKey[]): Tracks`. When a target stands still the keys are plain ones; when it moves, the tracks hold one key a frame: the mix of both places by the step's easing on the way, the place itself while it holds. `look` takes the depth of the place as well.
 - `E309`: the name is one of another scene, or a ring of names that wait for each other. A target that is not there yet, or not any more, counts where it begins or ended.
 - `transition NAME …` in a scene's header fills `SceneInfo.transition`; the scene's `start` is the end of the one before minus the length, and everything after moves up. `E310`: there is no scene before it; it is longer than either scene; or it begins before the last one has ended.
 - `FrameRecipe.next`, `transition`, `over` as in the design. When both finishes are equal, the frame is finished once, after `over`.
-- What each does, with `p` the progress and `e` its easing:
+- What each does, with `p` the progress and `e` the same after its easing:
 
 | Transition | |
 |---|---|
 | `fade` | the new picture over the old with the opacity `e` (`soft`) |
-| `blur [R]` | the old blurred by `R * p`, the new by `R * (1 - p)`; the new one's opacity goes from 0 to 1 between `p` 0.3 and 0.7 |
+| `blur [R]` | the old gets softer until `p` 0.5 and the new sharper from there on, `R` at the most; the new one's opacity goes from 0 to 1 between `p` 0.3 and 0.7, where both are at their softest. Two pictures that can still be read would be a double exposure |
 | `wipe [ANGLE]` | the new one behind an edge that travels in the direction of `ANGLE`, one pixel soft |
-| `zoom` | the old grows to 300% and the new from 40% to 100%, about the middle, one fading into the other between `e` 0.35 and 0.65, each with a `zoomblur` by its speed |
-| `glow COLOR` | a disc of the colour with a soft edge grows from the middle and covers everything at `p` 0.6; then the new picture comes out of the colour |
+| `zoom` | the old grows to 300% (`3 ^ e`) and the new from 40% to 100% (`0.4 ^ (1 - e)`), about the middle, one fading into the other between `e` 0.35 and 0.65, each streaked by what a shutter of 1/24 s sees of its speed; the new one goes on past its edges as in a mirror while it is smaller than the frame |
+| `glow COLOR` | a disc of the colour with a soft edge, mixed as light is, grows from the middle and covers everything at `p` 0.6; then the new picture comes out of the colour |
 | `scramble` | in steps of 67 ms, `q` the share of the steps: 3 rows, then `rows` from `q` 0.25, 3 from 0.7, 2 from 0.85; rows shifted by up to 15%, 50%, 20%, 8% of the width; a row shows the new picture with a chance that goes from 0 at 0.25 to 1 at 0.7. Bars come in from the right over a third of the width, are anywhere in the middle part, and at the end only at the left edge. One frame at `q` 0.65 has 40 thin rows. The lowest row is the last to arrive |
 | `blocks C1, …` | bars from the right in steps of 2f until they cover everything at `p` 0.5, where the picture changes; then they leave to the left |
 

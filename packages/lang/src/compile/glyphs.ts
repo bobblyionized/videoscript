@@ -137,9 +137,10 @@ export const wholeShape = (layout: TextLayout): Glyphs => glyphsOf(layout.letter
 /**
  * A text as several layers, one for each of the `cuts`, in their order. `whole` is the text's own layer, a group from
  * here on: its place, its size and its opacity are those of all of them, and so is what is done to the picture they
- * make together, its effects, its blur and how it is laid over what is behind it. Each of them doing that for itself
- * would throw a shadow on the letters beside it. What it is painted with, and how that changes, is what each of them
- * has, but for what `em` says of the marked ones. Without anything said of a single one they look as the one layer would.
+ * make together, its effects, its blur, an edge that goes over it, its echo and how it is laid over what is behind it.
+ * Each of them doing that for itself would throw a shadow on the letters beside it. What it is painted with, and how
+ * that changes, is what each of them has, but for what `em` says of the marked ones. Without anything said of a single
+ * one they look as the one layer would.
  */
 export function cutText(whole: Layer, layout: TextLayout, cuts: readonly LetterRun[], em: Emphasis | null): Layer[] {
   return cuts.map((cut, i) => {
@@ -157,7 +158,7 @@ export function cutText(whole: Layer, layout: TextLayout, cuts: readonly LetterR
       fill: fill.fill, stroke: stroke.stroke,
       paintBox: fill === whole ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
       tracks: { ...inFill.tracks, ...inStroke.tracks }, colors: { ...inFill.colors, ...inStroke.colors },
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null,
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null, wipe: null, film: null, echo: null,
       slot: { x: tidy(bounds.x0 + shape.w / 2 - whole.anchorX * layout.width), y: tidy(bounds.y0 + shape.h / 2 - whole.anchorY * layout.height), z: 0, rotate: 0 },
     };
   });

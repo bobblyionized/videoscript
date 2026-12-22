@@ -15,6 +15,30 @@ export function evalTrack(track: Track | undefined, f: number, fallback: number)
   return finished(track, track.keys.length === 0 ? fallback : valueOf(track.keys, f), f);
 }
 
+/**
+ * Where a track is when it has settled: the value it stands at longest between the frames `from` and `to`, the later
+ * one of two that it stands at as long, or its last when it never stands. What is added to it, a wiggle, is left out.
+ */
+export function restValue(track: Track | undefined, from: number, to: number, fallback: number): number {
+  const { keys = [], curve } = track ?? {};
+  const last = keys[keys.length - 1];
+  if (last === undefined) return fallback;
+  const stands = new Map<number, number>();
+  const stand = (v: number, start: number, end: number): void => {
+    const time = Math.min(end, to) - Math.max(start, from);
+    if (time > 0) stands.set(v, (stands.get(v) ?? 0) + time);
+  };
+  stand(keys[0]!.v, -Infinity, keys[0]!.f);
+  for (let i = 1; i < keys.length; i++) {
+    const [a, b] = [keys[i - 1]!, keys[i]!];
+    if (a.v === b.v || b.ease?.kind === "hold") stand(a.v, a.f, b.f);
+  }
+  stand(last.v, last.f, Infinity);
+  let [rest, longest] = [last.v, 0];
+  for (const [v, time] of stands) if (time >= longest) [rest, longest] = [v, time];
+  return curve === undefined ? rest : along(curve.at, curve.v, rest);
+}
+
 /** What a track makes at frame `f` of the value its keys have there. */
 function finished(track: Track, value: number, f: number): number {
   const { keys, curve, moves } = track;

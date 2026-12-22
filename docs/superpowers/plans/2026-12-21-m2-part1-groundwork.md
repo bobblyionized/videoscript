@@ -696,14 +696,14 @@ test("blur and motion blur together show no steps", async () => { /* radius 30, 
 - `blur` and `dof` go from 0 to 200 px. A storyboard shows neither.
 - `motionblur on|off` replaces `blur on|off`, which still works and warns with `W408`.
 
-Measured at 1080x1920 in final quality: a full frame blurred by 12 to 150 px takes 5.2 to 5.6 ms. The Milestone 1 piece has a median of 8.7 ms against 8.5 before. A floor with five cards at different depths and `dof` takes 13.4 to 14.2 ms, 12.0 to 12.9 with a still camera: **over the 12 that was asked for.** Without `dof` the same floor takes 26.8 ms. That is the motion blur of layers that are squeezed, and is looked into when Part 1 is closed.
+Measured at 1080x1920 in final quality: a full frame blurred by 12 to 150 px takes 5.2 to 5.6 ms. The Milestone 1 piece has a median of 8.7 ms against 8.5 before. A floor with five cards at different depths and `dof` takes 13.4 to 14.2 ms, 12.0 to 12.9 with a still camera: **over the 12 that was asked for.** Without `dof` the same floor took 26.8 ms. That was the motion blur of layers that are squeezed, 12 samples each filtered by itself, however little they moved. Since then a layer takes as many samples as its way needs, and the floor takes 13.3 ms (`docs/perf.md`).
 
 ---
 
 ## Closing Part 1
 
-- [ ] The three streams are merged into `main` one at a time, the full suite after each: build, Vitest, every browser spec, the end-to-end test.
-- [ ] `examples/m1-cards` is rendered and compared with the Milestone 1 render by eye and by number.
-- [ ] `docs/perf.md` gets the new frame times. Anything more than 20% slower is looked into before Part 2 starts.
-- [ ] `ENGINE_VERSION` and `LANG_VERSION` go up. `docs/STATUS.md` lists the tasks, the decisions and what the streams found.
-- [ ] Part 2 (written) is read again beside the merged code, and its interfaces are corrected.
+- [x] The three streams are merged into `main` one at a time, the full suite after each: build, Vitest, every browser spec, the end-to-end test.
+- [x] `examples/m1-cards` is rendered and compared with the Milestone 1 render by eye and by number. The mean squared error is 0.68 on average over 600 frames and 3.4 on the worst (42.8 dB). By eye only the edges of letters differ, by a hairline: they are drawn from their outlines now.
+- [x] `docs/perf.md` gets the new frame times. Nothing is more than 20% slower, and what moves is up to 2.7 times as fast.
+- [x] `ENGINE_VERSION` (0.0.7) and `LANG_VERSION` (0.0.4) went up. `docs/STATUS.md` lists the tasks, the decisions and what the streams found.
+- [x] Part 2 (written) is read again beside the merged code, and its interfaces are corrected.

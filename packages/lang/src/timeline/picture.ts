@@ -80,7 +80,8 @@ export const isPanel = (layer: Layer): boolean => layer.kind === "group" && laye
 export function pictureKind(layer: Layer, masks: ReadonlySet<string>): "flat" | "seen" | null {
   if (layer.kind !== "group") return null;
   if (isPanel(layer) || layer.flat || layer.mask !== null) return "flat";
-  return layer.effects.length > 0 || layer.tracks.blur !== undefined || layer.blend !== "normal" || masks.has(layer.id) ? "seen" : null;
+  const { effects, blend, tracks } = layer;
+  return effects.length > 0 || tracks.blur !== undefined || tracks.dBlur !== undefined || blend !== "normal" || masks.has(layer.id) ? "seen" : null;
 }
 
 /** The most groups a layer is looked for in: a loop of parents ends. */

@@ -1,6 +1,6 @@
 import {
   canonicalJson, shapeOutline, trimPolylines,
-  type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec,
+  type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type Stroke,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
 import { lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
@@ -172,25 +172,34 @@ export function contentBox(layer: DrawLayer): { width: number; height: number } 
 }
 
 /** Shapes whose corners can be sharp enough for a mitre to reach well past the outline. */
-function hasSharpCorners(shape: ShapeSpec | null): boolean {
-  return shape !== null && (shape.kind === "poly" || shape.kind === "star" || shape.kind === "path");
+const SHARP: ReadonlySet<ShapeSpec["kind"]> = new Set<ShapeSpec["kind"]>(["poly", "star", "path", "glyphs"]);
+
+/**
+ * How far a layer's stroke can reach past the outline it is on, in layer
+ * pixels: half its width, or four times that where a sharp corner may be
+ * mitred, or as far as the corner of a square end that lies askew.
+ *
+ * A stroke that cannot be seen, or is not made of numbers, takes no room.
+ */
+function strokeReach({ shape, stroke }: DrawLayer, width: number): number {
+  if (stroke === null || width === 0) return 0;
+  if (stroke.join === "miter" && shape !== null && SHARP.has(shape.kind)) return (width / 2) * MITER_LIMIT;
+  return (width / 2) * (stroke.cap === "square" ? Math.SQRT2 : 1);
 }
 
 /**
- * How far past its box a layer's drawing can reach, in layer pixels: half the
- * stroke (four times that where a sharp corner may be mitred). The margin of
- * the texture is this, at the texture's scale.
+ * How far past its box a layer's drawing can reach, in layer pixels: as far as
+ * its stroke does. The margin of the texture is this, at the texture's scale.
  *
- * A text reaches as far as its letters hang out of its box and half its stroke,
- * whose joins are round; `glyphs` is the recipe's table of outlines. An image
- * stays inside its box, and so does the placeholder of a missing one.
- *
- * A stroke that cannot be seen, or is not made of numbers, takes no room. A backdrop is the frame and never spills.
+ * A text reaches as far as its letters hang out of its box, and its stroke past
+ * those; `glyphs` is the recipe's table of outlines. An image stays inside its
+ * box, and so does the placeholder of a missing one. A backdrop is the frame
+ * and never spills.
  */
 export function spill(layer: DrawLayer, glyphs: Outlines = {}): number {
-  if (layer.kind === "text") return (layer.shape?.kind === "glyphs" ? overhang(layer.shape, glyphs) : 0) + strokeWidth(layer) / 2;
-  if (layer.kind !== "shape") return 0;
-  return (strokeWidth(layer) / 2) * (hasSharpCorners(layer.shape) ? MITER_LIMIT : 1);
+  const reach = strokeReach(layer, strokeWidth(layer));
+  if (layer.kind === "text") return (layer.shape?.kind === "glyphs" ? overhang(layer.shape, glyphs) : 0) + reach;
+  return layer.kind === "shape" ? reach : 0;
 }
 
 /** A length in texels as a whole number of them, at least one. */
@@ -274,14 +283,15 @@ function addStops(gradient: CanvasGradient, stops: GradientStop<RGBA>[]): void {
  * last colours to reach the box's corners, as in CSS. A radial paint runs from
  * its middle outwards as far as `r`, a share of the box's width and of its
  * height, and holds its last colour beyond: with a middle and an `r` of a half
- * it is the ellipse that fits the box.
+ * it is the ellipse that fits the box. `rule` says what is inside an outline
+ * that crosses itself or lies within another.
  */
-function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: Path2D): void {
+function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: Path2D, rule: CanvasFillRule = "nonzero"): void {
   if (!inks(paint)) return;
   const fill = (style: string | CanvasGradient): void => {
     ctx.fillStyle = style;
-    if (path) ctx.fill(path);
-    else ctx.fill();
+    if (path) ctx.fill(path, rule);
+    else ctx.fill(rule);
   };
   if (paint.kind === "solid") return fill(css(paint.color));
   const value = (name: string, otherwise: number): number => {
@@ -322,6 +332,16 @@ function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: 
 /** What a layer's fill is laid over: the layer's box, unless it is a piece of something with a paint that runs over the whole of it. */
 const paintedBox = (layer: DrawLayer): Box => layer.paintBox ?? { x: 0, y: 0, w: layer.width, h: layer.height };
 
+/** How the lines are drawn that a stroke is made of, in all but their colour. A corner that is too sharp for its mitre is cut off. */
+function takeStroke(ctx: Context, { cap, join, dash }: Stroke<RGBA>, width: number): void {
+  ctx.lineWidth = width;
+  ctx.lineCap = cap;
+  ctx.lineJoin = join;
+  ctx.miterLimit = MITER_LIMIT;
+  // A dash with a negative length or one that is not a number is ignored by the canvas: the stroke is then solid.
+  ctx.setLineDash(dash ?? []);
+}
+
 function tracePolylines(ctx: Context, lines: Polyline[]): void {
   for (const line of lines) {
     line.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
@@ -353,16 +373,11 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   ctx.beginPath();
   tracePolylines(ctx, layer.trim ? trimPolylines(whole, layer.trim[0], layer.trim[1]) : whole);
 
-  if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, paintedBox(layer));
+  if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, paintedBox(layer), undefined, shape.kind === "path" && shape.evenodd ? "evenodd" : "nonzero");
   const width = strokeWidth(layer);
   if (layer.stroke && width > 0) {
-    ctx.lineWidth = width;
-    ctx.lineJoin = "miter";
-    ctx.miterLimit = MITER_LIMIT;
-    ctx.lineCap = "butt";
+    takeStroke(ctx, layer.stroke, width);
     ctx.strokeStyle = css(layer.stroke.color);
-    // A dash with a negative length or one that is not a number is ignored by the canvas: the stroke is then solid.
-    ctx.setLineDash(layer.stroke.dash ?? []);
     ctx.stroke();
   }
 }
@@ -370,7 +385,7 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
 /**
  * Draws a text: its stroke for all the letters, and the fill over it. The
  * stroke is centred on the outline of the letters, so that its outer half shows
- * round them and its inner half lies under the fill. Its joins are round.
+ * round them and its inner half lies under the fill.
  */
 function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
   const path = lettersPath(letters, glyphs, scale, FLATNESS);
@@ -378,13 +393,11 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
   const place = new DOMMatrix([scale, 0, 0, scale, pad + dx, pad + dy]);
   const box = paintedBox(layer);
   const width = strokeWidth(layer);
-  if (layer.stroke && width > 0) {
-    const { color, dash } = layer.stroke;
+  const { stroke } = layer;
+  if (stroke && width > 0) {
+    const { color } = stroke;
     layInk(ctx, { kind: "solid", color }, box, letters.size * scale, place, (on, style) => {
-      on.lineWidth = width;
-      on.lineJoin = "round";
-      on.lineCap = "round";
-      on.setLineDash(dash ?? []);
+      takeStroke(on, stroke, width);
       on.strokeStyle = style ?? css(color);
       on.stroke(path);
     });

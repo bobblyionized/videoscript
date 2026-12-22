@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Layer, RGBA, Timeline } from "@videoscript/lang";
-import { backdrop, camera, openHarness, rasterStats, renderPicture, rgb, shape, tlOf, type Picture } from "./helpers.js";
+import { backdrop, camera, openHarness, rasterStats, renderPicture, rgb, shape, strokeOf, tlOf, type Picture } from "./helpers.js";
 
 // Layers that are turned away from the camera. One axis of such a layer is squeezed on the screen
 // and the other is not, and its near part is shown larger than its far part, so one texture has to
@@ -61,7 +61,7 @@ for (const tilt of [30, 60, 75]) {
     // The outline of a square, two pixels wide, moved down by a tenth of a pixel at a time. The column
     // through its middle crosses its near side and its far side.
     for (let i = 0; i < 10; i++) {
-      const outline = shape("s", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: null, stroke: { color: WHITE, width: 2, dash: null } }, { tiltX: tilt, posY: 150 + i / 10 });
+      const outline = shape("s", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: null, stroke: strokeOf(WHITE, 2) }, { tiltX: tilt, posY: 150 + i / 10 });
       const tl = scene([outline]);
       const expected = light(await truth(page, tl), 150);
       const actual = light(await drawn(page, tl), 150);
@@ -123,7 +123,7 @@ test("a layer that faces the camera is drawn from one texel for each pixel", asy
 });
 
 test("a tilted layer under a moving camera is filtered at every tap", async ({ page }) => {
-  const outline = shape("s", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: null, stroke: { color: WHITE, width: 2, dash: null } }, { tiltX: 70 });
+  const outline = shape("s", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: null, stroke: strokeOf(WHITE, 2) }, { tiltX: 70 });
   const still = scene([outline]);
   // A pan of 6 px a frame: the shutter sees 3 of them.
   const moving = scene([outline], camera({ lookX: { keys: [{ f: -1, v: 156 }, { f: 1, v: 144 }] } }));

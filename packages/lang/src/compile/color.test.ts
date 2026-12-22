@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hasMotion } from "../board.js";
 import { explainAt } from "../explain.js";
-import { codesOf, compileOk, inputOf } from "../testing.js";
+import { codesOf, compileOk, inputOf, strokeOf } from "../testing.js";
 import { mixColor } from "../timeline/color.js";
 import { EASINGS, evalEase } from "../timeline/easing.js";
 import type { ColorTrack, Layer, Paint, RGBA, Timeline } from "../timeline/ir.js";
@@ -155,7 +155,7 @@ describe("a colour that moves", () => {
   });
   it("writes only what changes", () => {
     const stroke = rectWith("stroke white 1px -> white 9px over 5f", "dash 2 3");
-    expect(stroke).toMatchObject({ stroke: { color: WHITE, width: 1, dash: [2, 3] }, colors: {} });
+    expect(stroke).toMatchObject({ stroke: strokeOf(WHITE, 1, { dash: [2, 3] }), colors: {} });
     expect(Object.keys(stroke.tracks)).toEqual(["strokeWidth"]);
     // An effect has its own, under the number of the value and of the colour.
     const { tracks, colors, effects } = rectWith("shadow black 5px 0px 0px -> #00000000 5px 0px 12px over 5f");

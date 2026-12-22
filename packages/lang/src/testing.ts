@@ -3,10 +3,14 @@
  * For the tests of this repository: the package's index does not export them.
  */
 import { compile, type CompileInput } from "./compile/compile.js";
+import { LayerTree } from "./compile/measure.js";
 import { layoutText } from "./compile/text.js";
 import { formatDiagnostic } from "./diagnostics.js";
 import { boxFonts } from "./fonts/boxes.js";
-import type { Layer, SceneInfo, ShapeSpec, Timeline } from "./timeline/ir.js";
+import type { Color, Layer, SceneInfo, ShapeSpec, Stroke, Timeline } from "./timeline/ir.js";
+import { transformPoint, type Vec3 } from "./timeline/mat.js";
+import type { Box } from "./timeline/path.js";
+import { layersAt } from "./timeline/placement.js";
 
 const BOXES = boxFonts();
 
@@ -28,6 +32,61 @@ export function codesOf(text: string, over: Partial<CompileInput> = {}): string[
   return compile(inputOf(text, over)).diagnostics.map((d) => `${d.code} ${d.line}:${d.col}`);
 }
 
+/** The project line of most tests: 100 pixels each way, ten frames a second. */
+export const HEAD = 'project "t" 100x100 @10';
+
+/** A script of one scene, a second long, with these lines in it. The first of them is line 3, and each is two columns further in. */
+export const scene = (body: string): string => `${HEAD}\nscene a for 1s:\n${body.replace(/^(?=.)/gm, "  ")}\n`;
+
+/** One layer of a timeline, by its ID. */
+export function layer(tl: Timeline, id: string): Layer {
+  const found = tl.layers.find((l) => l.id === id);
+  if (found === undefined) throw new Error(`there is no layer "${id}", only ${tl.layers.map((l) => l.id).join(", ")}`);
+  return found;
+}
+
+/** The layers of a timeline, to be measured. */
+export function treeOf(tl: Timeline): LayerTree {
+  const tree = new LayerTree(tl.sources);
+  for (const l of tl.layers) tree.add(l);
+  return tree;
+}
+
+const tidy = (value: number): number => Math.round(value * 1000) / 1000 + 0;
+
+/** Where some points of a layer are at a frame, in the piece's own coordinates, to a thousandth of a pixel. */
+function pointsOf(tl: Timeline, id: string, frame: number, points: (box: { width: number; height: number }, l: Layer) => Vec3[]): Vec3[] {
+  const [at, l] = [layersAt(tl, frame), layer(tl, id)];
+  return points(at.box(l), l).map((p) => transformPoint(at.world(l, frame), p).map(tidy) as Vec3);
+}
+
+/** Where the point is at a frame that a layer is placed by. */
+export const positionOf = (tl: Timeline, id: string, frame: number): Vec3 => pointsOf(tl, id, frame, () => [[0, 0, 0]])[0]!;
+
+/** The box that a layer's own box is in at a frame, seen from straight ahead. */
+export function boxOf(tl: Timeline, id: string, frame: number): Box {
+  const corners = pointsOf(tl, id, frame, ({ width, height }, { anchorX, anchorY }) =>
+    [0, 1].flatMap((x) => [0, 1].map((y): Vec3 => [(x - anchorX) * width, (y - anchorY) * height, 0])));
+  const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, w: tidy(Math.max(...xs) - x), h: tidy(Math.max(...ys) - y) };
+}
+
+/** The middle of that box. */
+export function middleOf(tl: Timeline, id: string, frame: number): [x: number, y: number] {
+  const { x, y, w, h } = boxOf(tl, id, frame);
+  return [tidy(x + w / 2), tidy(y + h / 2)];
+}
+
+/** How much of a layer shows at a frame, with the groups around it: 0 when it is not there. */
+export function opacityOf(tl: Timeline, id: string, frame: number): number {
+  const [at, l] = [layersAt(tl, frame), layer(tl, id)];
+  return at.alive(l) ? at.opacity(l) : 0;
+}
+
+/** A stroke as the compiler makes that of a shape. */
+export const strokeOf = <C extends Color = Color>(color: C, width: number, over: Partial<Stroke<C>> = {}): Stroke<C> => ({ color, width, dash: null, cap: "butt", join: "miter", taper: null, ...over });
+
 /** A white 100 x 100 rect that is there for the first 90 frames, in the middle of the frame, with nothing set. `over` changes anything about it. */
 export function layerOf(id: string, over: Partial<Layer> = {}): Layer {
   return {
@@ -35,7 +94,7 @@ export function layerOf(id: string, over: Partial<Layer> = {}): Layer {
     shape: { kind: "rect", w: 100, h: 100, radius: 0 }, source: null,
     fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null,
     tracks: {}, colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
-    clip: false, flat: false, mask: null, effects: [],
+    clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     ...over,
   };
 }

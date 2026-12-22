@@ -12,13 +12,14 @@ import { format } from "../fmt.js";
 import { boxFonts } from "../fonts/boxes.js";
 import type { FontBook } from "../fonts/types.js";
 import { bundledFonts } from "../node/fonts.js";
-import { codesOf, compileOk } from "../testing.js";
+import { codesOf, compileOk, strokeOf } from "../testing.js";
 import { mixColor } from "../timeline/color.js";
 import type { Layer, Paint, ShapeSpec, Timeline } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { layersAt, shapeBox } from "../timeline/placement.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { compile } from "./compile.js";
+import { LETTER_LINE } from "./paints.js";
 
 const real = bundledFonts(fileURLToPath(new URL("../../../engine/assets/fonts", import.meta.url)));
 
@@ -95,7 +96,7 @@ describe("a text as a layer", () => {
   it("is one layer with its letters, its words and its paints", () => {
     const tl = compileOk(scene('text "a b":  #t\n    size 100px\n    color red\n    stroke white 4px'));
     expect(tl.layers).toHaveLength(1);
-    expect(tl.layers[0]).toMatchObject({ id: "t", kind: "text", of: null, words: "a b", fill: RED, stroke: { color: [1, 1, 1, 1], width: 4, dash: null }, slot: null });
+    expect(tl.layers[0]).toMatchObject({ id: "t", kind: "text", of: null, words: "a b", fill: RED, stroke: strokeOf([1, 1, 1, 1], 4, LETTER_LINE), slot: null });
     // Nothing is drawn for a space, so nothing is said of it. The baseline is where the capitals of the line are in its middle: 0.9 of the size down.
     expect(glyphsOf(tl.layers[0]!).glyphs).toEqual([{ g: "Inter:700:97:00000000", x: 0, y: 90 }, { g: "Inter:700:98:00000000", x: 120, y: 90 }]);
     expect(tl.layers[0]).not.toHaveProperty("text");

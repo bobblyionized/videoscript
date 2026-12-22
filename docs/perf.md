@@ -90,6 +90,40 @@ Three layers that each fill the frame and move take 6.8 ms. A floor seen by a mo
 
 **Reading a track** (nanoseconds): 10 to 13 for one that stands still, 17 to 24 for one that moves, 58 to 120 with 64 keys. The second figure is for the ends of a frame's shutter, which must not look across a cut.
 
+## The engine at the end of Part 1 of Milestone 2
+
+Measured 2026-12-22 on the same laptop with nothing else running, at 1080x1920 and in the quality of an export. Each time is the median of a frame. The third column is the same frame with one sample, so the difference is what motion blur costs.
+
+| One frame with | Milestone 1 | Now | Without motion blur |
+|---|---|---|---|
+| a layer over the whole frame | 3.4 ms | 3.3 ms | 3.4 ms |
+| the same, tilted by 45 degrees | 3.8 ms | 4.0 ms | 4.1 ms |
+| the same as a floor, 82 degrees | 4.4 ms | 4.6 ms | 4.7 ms |
+| a tilted card | 3.4 ms | 2.8 ms | 2.9 ms |
+| three tilted cards | 4.1 ms | 3.1 ms | 3.1 ms |
+| a layer over the whole frame, moving camera | 4.7 ms | 3.2 ms | 3.3 ms |
+| a tilted card, moving camera | 8.0 ms | 3.0 ms | 2.9 ms |
+| a floor, moving camera | 15.1 ms | 8.9 ms | 4.3 ms |
+| three layers over the whole frame that move | 6.8 ms | 4.3 ms | 4.4 ms |
+
+What is new since then:
+
+| One frame with | Median | One in ten is slower than |
+|---|---|---|
+| a panel with a shadow and two things in it, moving | 3.3 ms | 4.4 ms |
+| a blur of 12 px over the whole frame | 3.3 ms | 4.7 ms |
+| a blur over the whole frame that grows from 20 to 100 px | 6.2 ms | 9.9 ms |
+| three cards with a depth of field of 24 px, moving camera | 4.4 ms | 5.2 ms |
+| a flat see-through group, moving | 3.1 ms | 4.2 ms |
+
+**Motion blur takes as many samples as the way it covers needs.** Milestone 1 took 12 for everything that moved. Now a layer gets one for every 1.25 px that its fastest point goes while the shutter is open, up to 64, so what creeps costs almost nothing and what flies has no steps in it. On real pieces, before and after: the ten-second example 7.6 and 6.0 ms a frame, a floor of lines under a moving camera 24.4 and 13.3 ms. The distance from a blur of 192 exact pictures fell from 1.3 to 3.3 levels (of 255, root mean square) to 0.6 to 1.8 for everything fast. What moves slowly is off by slightly more than before, below what can be seen.
+
+**The benchmark of the browser and the GPU**, run again: everything is within 20% of the table at the top.
+
+**An export.** The ten-second example takes 14.5 s, as long as in Milestone 1, and looks the same but for hairlines at the edges of letters, which are drawn from their outlines now.
+
+**Compiling.** The ten-second example, 58 layers in five scenes, takes 1.9 ms, and what is drawn on one of its frames 0.08 ms. A frame on which 74 layers stand in space at once takes 0.5 ms: half of that is finding out which of them is in front of which. `vs check` of a file with one text takes 0.30 s, more than half of it for loading the font code, and 0.57 s with 60 texts.
+
 ## Measured ahead for Milestone 2
 
 **Soft focus**, a blur worked out while the layer is drawn, with samples on a disc from a smaller copy of the picture. For a whole frame, best and median time:

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { layerOf, timelineOf } from "../testing.js";
+import { layerOf, strokeOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline, Tracks } from "./ir.js";
 import { project, transformPoint } from "./mat.js";
@@ -80,7 +80,7 @@ describe("a panel's picture", () => {
   });
 
   test("the fill is under what is in it and the line over it", () => {
-    const stroke = { color: [0, 0, 0, 1] as [number, number, number, number], width: 6, dash: null };
+    const stroke = strokeOf([0, 0, 0, 1], 6);
     const fill = { kind: "solid" as const, color: [1, 0, 0, 1] as [number, number, number, number] };
     const cut = named(at([panel("p", { fill, stroke }), child("a", "p")]).picture, "p").picture!;
     expect(cut.layers.map((l) => [l.id, l.kind])).toEqual([["p", "backdrop"], ["a", "shape"]]);
@@ -166,7 +166,7 @@ describe("a panel's picture", () => {
     expect(at([panel("p")]).picture.layers).toEqual([]);
     expect(at([group("g", { flat: true })]).picture.layers).toEqual([]);
     expect(at([panel("p", { fill: { kind: "solid", color: [1, 1, 1, 1] } })]).picture.layers).toHaveLength(1);
-    expect(at([panel("p", { stroke: { color: [1, 1, 1, 1], width: 2, dash: null } })]).picture.layers).toHaveLength(1);
+    expect(at([panel("p", { stroke: strokeOf([1, 1, 1, 1], 2) })]).picture.layers).toHaveLength(1);
   });
 
   test("the numbers of a very large one, and of one in a scene far out, stay numbers", () => {
@@ -465,5 +465,24 @@ describe("the key of a segment", () => {
 
   test("has everything else", () => {
     expect(keyOf(piece(["a", "b", "c", "d"]))).not.toBe(keyOf(piece(["a", "b", "c", "d"], 6)));
+  });
+});
+
+describe("a blur that is added to an element's own", () => {
+  const blurAt = (tracks: Tracks, frame = 0): number => named(at([layerOf("a", { tracks })], frame).picture, "a").blur;
+
+  test("counts with it, and by itself", () => {
+    expect(blurAt({ blur: key(10), dBlur: key(5) })).toBe(15);
+    expect([0, 5, 10].map((frame) => blurAt({ dBlur: ramp(20, 0, 0, 10) }, frame))).toEqual([20, 10, 0]);
+  });
+
+  test("leaves it between nothing and the most there is", () => {
+    expect(blurAt({ blur: key(10), dBlur: key(-20) })).toBe(0);
+    expect(blurAt({ blur: key(150), dBlur: key(100) })).toBe(200);
+  });
+
+  test("makes one picture of a group", () => {
+    const { picture } = at([group("g", { tracks: { dBlur: ramp(20, 0, 0, 10) } }), child("a", "g"), child("b", "g")]);
+    expect(picture.layers.map((l) => [l.id, l.kind, l.blur])).toEqual([["g", "picture", 20]]);
   });
 });

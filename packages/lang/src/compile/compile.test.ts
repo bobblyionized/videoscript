@@ -9,9 +9,10 @@ import { project, transformPoint } from "../timeline/mat.js";
 import { cameraPose } from "../timeline/camera.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { boxFonts } from "../fonts/boxes.js";
-import { inputOf, layerOf, sceneOf } from "../testing.js";
+import { inputOf, layerOf, sceneOf, strokeOf } from "../testing.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
+import { LETTER_LINE } from "./paints.js";
 
 /** The files a project in these tests can point at. `missing.png` was looked for and not found. */
 const SOURCES: Record<string, SourceMeta | null> = {
@@ -473,7 +474,7 @@ describe("elements", () => {
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, source: null,
       fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
-      clip: false, flat: false, mask: null, effects: [],
+      clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     });
   });
 
@@ -608,15 +609,15 @@ describe("element properties", () => {
   });
 
   test("stroke and dash", () => {
-    expect(element("rect 1 1", "stroke black 4px").stroke).toEqual({ color: [0, 0, 0, 1], width: 4, dash: null });
-    expect(element("rect 1 1", "stroke #ff000080 2", "dash 12 6px").stroke).toEqual({ color: [1, 0, 0, 128 / 255], width: 2, dash: [12, 6] });
-    expect(element("rect 1 1", "dash 12 6", "stroke red 2").stroke).toEqual({ color: [1, 0, 0, 1], width: 2, dash: [12, 6] });
+    expect(element("rect 1 1", "stroke black 4px").stroke).toEqual(strokeOf([0, 0, 0, 1], 4));
+    expect(element("rect 1 1", "stroke #ff000080 2", "dash 12 6px").stroke).toEqual(strokeOf([1, 0, 0, 128 / 255], 2, { dash: [12, 6] }));
+    expect(element("rect 1 1", "dash 12 6", "stroke red 2").stroke).toEqual(strokeOf([1, 0, 0, 1], 2, { dash: [12, 6] }));
     expect(element("rect 1 1", "stroke none").stroke).toBeNull();
     expect(element("rect 1 1", "dash 12 6").stroke).toBeNull(); // nothing to dash
   });
 
   test("a stroke on a text is the layer's, as a shape's is, and has no dashes", () => {
-    expect(element('text "x"', "stroke black 6px").stroke).toEqual({ color: [0, 0, 0, 1], width: 6, dash: null });
+    expect(element('text "x"', "stroke black 6px").stroke).toEqual(strokeOf([0, 0, 0, 1], 6, LETTER_LINE));
     expect(element('text "x"', "stroke none").stroke).toBeNull();
   });
 
@@ -2099,7 +2100,7 @@ describe("determinism", () => {
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
       "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "source", "fill", "paintBox", "stroke", "tracks", "colors", "slot",
-      "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
+      "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects", "wipe", "film", "echo", "wobble",
     ]);
     expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "colors", "effects", "transition"]);
   });

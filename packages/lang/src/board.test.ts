@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { boardPanels, hasMotion, type Panel } from "./board.js";
 import { compile, type SourceMeta } from "./compile/compile.js";
 import { formatDiagnostic } from "./diagnostics.js";
-import { compileOk, inputOf, layerOf, lettersOf, sceneOf as scene, timelineOf } from "./testing.js";
+import { compileOk, inputOf, layerOf, lettersOf, sceneOf as scene, strokeOf, timelineOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
 import type { Layer, SceneInfo, Timeline, Tracks } from "./timeline/ir.js";
 import { project } from "./timeline/mat.js";
@@ -879,7 +879,7 @@ describe("turns", () => {
     const disc: Partial<Layer> = { shape: { kind: "ellipse", w: 300, h: 300 } };
     expect(turns(solo([rect("disc", { ...disc, tracks: spin })])).flat()).toEqual([]);
     expect(turns(solo([rect("egg", { shape: { kind: "ellipse", w: 300, h: 200 }, tracks: spin })])).flat()).toHaveLength(1);
-    const ring = { color: [0, 0, 0, 1] as [number, number, number, number], width: 8, dash: [4, 20] };
+    const ring = strokeOf([0, 0, 0, 1], 8, { dash: [4, 20] });
     expect(turns(solo([rect("ticks", { ...disc, stroke: ring, tracks: spin })])).flat()).toHaveLength(1);
     // The disc under a dial does not turn, and does not keep the rest from being a group that does.
     const wheel = solo([group("wheel"), rect("tyre", { ...disc, parent: "wheel" }), rect("a", { parent: "wheel", tracks: spin }), rect("b", { parent: "wheel", tracks: spin })]);

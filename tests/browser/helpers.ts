@@ -10,8 +10,12 @@ import {
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { setText, wholeShape, type Text } from "../../packages/lang/src/compile/glyphs.js";
+import { LETTER_LINE } from "../../packages/lang/src/compile/paints.js";
 import type { TextLayout } from "../../packages/lang/src/compile/text.js";
 import { bundledFonts } from "../../packages/lang/src/node/fonts.js";
+import { strokeOf } from "../../packages/lang/src/testing.js";
+
+export { strokeOf };
 
 export interface GpuInfo {
   vendor: string;
@@ -139,7 +143,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
     shape: { kind: "rect", w, h, radius: 0 }, source: null,
     fill: { kind: "solid", color }, paintBox: null, stroke: null,
     tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
-    clip: false, flat: false, mask: null, effects: [],
+    clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     ...over,
   };
 }
@@ -196,7 +200,7 @@ export function text(id: string, value: string, look: Partial<TextLook> = {}, tr
   const { size, color, stroke } = { ...PLAIN, ...look };
   // A size that is no size is the engine's to refuse: the letters are laid out at another.
   const letters = wholeShape(textLayout(value, size > 0 && Number.isFinite(size) ? look : { ...look, size: 100 }));
-  return { ...rect(id, 0, 0, color, tracks), kind: "text", words: value, shape: { ...letters, size }, stroke: stroke && { ...stroke, dash: null }, ...over };
+  return { ...rect(id, 0, 0, color, tracks), kind: "text", words: value, shape: { ...letters, size }, stroke: stroke && strokeOf(stroke.color, stroke.width, LETTER_LINE), ...over };
 }
 
 /** The outlines that the letters of some layers name. */

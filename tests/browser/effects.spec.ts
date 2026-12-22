@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, frameRecipe, shapeOutline, type Focus, type Layer, type RGBA, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, coverage, differing, glowOf, key, openHarness, px, rasterStats, rect, render, rgb, shadowOf, shape, text, tlOf, tracksOf,
+  backdrop, coverage, differing, glowOf, key, openHarness, px, rasterStats, rect, render, rgb, shadowOf, shape, strokeOf, text, tlOf, tracksOf,
 } from "./helpers.js";
 
 const BLACK = rgb(0, 0, 0);
@@ -433,7 +433,7 @@ test.describe("focus", () => {
 
   test("is the same upside down: there is no line in it where a layer that turns is squeezed another way", async () => {
     // A wide ring that spins and tips over. How it is squeezed is another matter at each pixel, and goes all the way round about one of them.
-    const ring = shape("r", { kind: "ellipse", w: 150, h: 110 }, { stroke: { color: WHITE, width: 14, dash: null }, fill: { kind: "solid", color: BLUE } }, {
+    const ring = shape("r", { kind: "ellipse", w: 150, h: 110 }, { stroke: strokeOf(WHITE, 14), fill: { kind: "solid", color: BLUE } }, {
       posX: ramp(90, 130), posY: 105, posZ: ramp(-60, -90), rotate: ramp(0, 720), tiltX: ramp(-60, 40), tiltY: ramp(-40, 30),
     });
     for (const [frame, dof] of [[6, 24], [12, 4], [18, 12], [24, 60]] as const) {

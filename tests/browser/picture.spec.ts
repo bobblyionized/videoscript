@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, frameRecipe, type Layer, type RGBA, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, camera, count, differing, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf, shape, source, sources, text, tlOf, tracksOf,
+  backdrop, camera, count, differing, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf, shape, source, sources, strokeOf, text, tlOf, tracksOf,
   type Picture,
 } from "./helpers.js";
 
@@ -131,7 +131,7 @@ test.describe("a panel", () => {
   });
 
   test("the line along its edge lies on top of what is in it, half inside and half outside", async () => {
-    const stroke = { color: WHITE, width: 10, dash: null };
+    const stroke = strokeOf(WHITE, 10);
     const bytes = await render(page, on([panel("p", 100, 100, {}, { ...solid(GREEN), stroke }, 20), rect("a", 400, 40, BLUE, {}, inside("p"))]), 0);
     expect(at(bytes, 100, 100)).toEqual(BLUE8);
     for (const x of [46, 50, 54]) expect(at(bytes, x, 100), `${x}`).toEqual([255, 255, 255]);
@@ -144,7 +144,7 @@ test.describe("a panel", () => {
   });
 
   test("that lets its children out draws its fill and its line as a rect does", async () => {
-    const stroke = { color: WHITE, width: 6, dash: null };
+    const stroke = strokeOf(WHITE, 6);
     const layers = (out: boolean): Layer[] => [
       out ? panel("p", 100, 80, {}, { ...solid(GREEN), stroke, clip: false }) : rect("p", 100, 80, GREEN, {}, { stroke }),
       rect("a", 30, 30, BLUE, out ? { posX: 70 } : { posX: 170 }, out ? inside("p") : {}),

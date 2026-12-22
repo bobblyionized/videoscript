@@ -16,8 +16,9 @@ import { Effects } from "./effect-lines.js";
 import { lineOf } from "./findings.js";
 import { cutText, missingFrom, readsFromTheRight, setText, wholeShape, type Emphasis, type Look, type Text } from "./glyphs.js";
 import { fullId } from "./ids.js";
+import { LayerTree } from "./measure.js";
 import { suggest } from "./names.js";
-import { PAINTED, isPaintTrack, type Painted } from "./paints.js";
+import { LETTER_LINE, PAINTED, isPaintTrack, type Painted } from "./paints.js";
 import { isFontFile } from "./paths.js";
 import { EM_PROPERTIES, FIGURES, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
@@ -43,6 +44,8 @@ export const changesIn = (body: readonly Stmt[], name: string): boolean =>
 export class Texts extends Effects {
   /** The outlines of the letters of all layers, by their keys. */
   protected readonly glyphs: Record<string, string> = {};
+  /** The layers so far, each by its ID and with what is in it, and how large they are. */
+  protected readonly tree = new LayerTree(this.sources);
   /** How many letters the texts have, and how many layers they have been cut into. */
   private amount = { letters: 0, pieces: 0 };
   /** Whether that is too much: it is said once, and no text is laid out any more. */
@@ -129,6 +132,7 @@ export class Texts extends Effects {
       }
     }
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(em.paint, painted.get(name) ?? [], block, whole);
+    if (em.paint.stroke !== null) Object.assign(em.paint.stroke, LETTER_LINE);
     return { em, stmt: first };
   }
 
@@ -149,6 +153,7 @@ export class Texts extends Effects {
     this.amount.letters += text.words.length;
     if (this.full || this.amount.letters > MAX_LETTERS) return this.tooMuch(stmt, "the texts of the piece have more than 200,000 letters: a loop writes its texts once for every copy");
     const { layout, words, marked, cuts } = setText(text, fonts);
+    this.tree.texts.set(layer.id, layout);
     this.undrawn(stmt, text);
     layer.words = words;
     if (marks !== null && !marked.includes(true)) this.report("W401", marks.stmt.span, 'no word of this text is marked, so "em" changes nothing: put stars around one, as in "one *word*"');
@@ -162,7 +167,7 @@ export class Texts extends Effects {
     const pieces = cutText(layer, layout, cuts, text.em);
     pieces.forEach((piece, i) => this.statement(piece.id, marks !== null && cuts[i]!.marked ? marks.stmt : stmt, block.start, block.end));
     // What it is painted with is on the pieces now, and what is done to the picture of the whole on the group.
-    Object.assign(layer, { kind: "group", fill: null, stroke: null, colors: {} });
+    Object.assign(layer, { kind: "group", fill: null, stroke: null, colors: {}, wobble: null });
     layer.tracks = Object.fromEntries(Object.entries(layer.tracks).filter(([name]) => !isPaintTrack(name)));
     return pieces;
   }

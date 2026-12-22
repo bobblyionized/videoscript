@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { EASINGS } from "./easing.js";
 import type { Key, Track } from "./ir.js";
-import { evalTrack, evalTrackFrom } from "./tracks.js";
+import { evalTrack, evalTrackFrom, restValue } from "./tracks.js";
 
 describe("evalTrack", () => {
   const t = {
@@ -119,6 +119,45 @@ describe("a track with a motion of its own", () => {
     // Pixels a frame. A line eased from beat to beat has none at any of them; this one has about half of what it has in between.
     const speeds = Array.from({ length: 10 }, (_, seed) => Array.from({ length: 30 }, (_, i) => Math.abs(evalTrack(wiggle(seed), 10 * i + 10.01, 0) - evalTrack(wiggle(seed), 10 * i + 9.99, 0)) / 0.02)).flat();
     expect(speeds.reduce((a, b) => a + b, 0) / speeds.length).toBeGreaterThan(0.2);
+  });
+});
+
+describe("where a track has settled", () => {
+  const settled = (keys: [f: number, v: number, hold?: true][], over: Partial<Track> = {}, from = 0, to = 90): number =>
+    restValue({ keys: keys.map(([f, v, hold]) => ({ f, v, ...(hold && { ease: { kind: "hold" as const } }) })), ...over }, from, to, 7);
+
+  test("is the value it stands at longest", () => {
+    expect(settled([[0, -40], [2, 20]])).toBe(20);
+    expect(settled([[60, 1], [70, 5]])).toBe(1);
+    expect(settled([[0, 1], [10, 5], [50, 5], [60, 9]])).toBe(5);
+  });
+
+  test("is the later of two that it stands at as long", () => expect(settled([[40, 1], [50, 5]])).toBe(5));
+
+  test("counts a value that it comes back to as one", () => expect(settled([[20, 1], [30, 5], [65, 5], [70, 1]])).toBe(1));
+
+  test("counts a step as standing until then", () => {
+    expect(settled([[0, 1], [50, 5, true]])).toBe(1);
+    expect(settled([[0, 1], [20, 5, true], [30, 9]])).toBe(9);
+  });
+
+  test("looks at the time between the two frames alone", () => {
+    const keys: [number, number][] = [[60, 1], [70, 5]];
+    expect(settled(keys, {}, 58, 90)).toBe(5);
+    expect(settled(keys, {}, 0, 65)).toBe(1);
+    expect(settled(keys, {}, 200, 300)).toBe(5);
+  });
+
+  test("is its last value when it never stands, and the fallback when there is none", () => {
+    expect(settled([[0, 1], [40, 5], [90, 9]])).toBe(9);
+    expect(settled([])).toBe(7);
+    expect(restValue(undefined, 0, 90, 7)).toBe(7);
+  });
+
+  test("is as far along its curve as it stands, and never by what it wiggles", () => {
+    const curve = { at: [0, 0.5, 1], v: [0, 100, 0] };
+    expect(settled([[0, 0], [10, 0.5], [80, 0.5], [90, 1]], { curve })).toBe(100);
+    expect(settled([[0, 3]], { moves: [{ kind: "wiggle", amount: 10, period: 10, from: 0, seed: 1 }] })).toBe(3);
   });
 });
 

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { frameRecipe, type ColorTrack, type DrawLayer, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shadowOf, shape, tlOf,
+  backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shadowOf, shape, strokeOf, text, tlOf,
 } from "./helpers.js";
 
 // What the rasterizer draws into a layer's texture, seen through the compositor.
@@ -32,7 +32,7 @@ const full = (r: number) => r === 255;
 /** Neither off nor fully on: a pixel an edge passes through. */
 const partial = (r: number) => r > 0 && r < 255;
 
-const stroke = (color: RGBA, width: number, dash: number[] | null = null): Stroke => ({ color, width, dash });
+const stroke = (color: RGBA, width: number, dash: number[] | null = null): Stroke => strokeOf(color, width, { dash });
 const linear = (angle: number, ...colors: RGBA[]): Paint => ({ kind: "linear", values: { angle }, stops: colors.map((color, i) => ({ at: i / (colors.length - 1), color })) });
 /** From the middle of the box to its sides, unless it is moved. */
 const HALF = { x: 0.5, y: 0.5, r: 0.5 };
@@ -421,6 +421,59 @@ test("dash", async ({ page }) => {
   expect(bounds(solid, SIZE, lit)).toEqual({ x0: 20, y0: 95, x1: 179, y1: 104 });
 });
 
+test("the ends of a line", async ({ page }) => {
+  const line = (over: Partial<Stroke>, spec: ShapeSpec = LINE_160) => render(page, scene([shape("l", spec, { stroke: strokeOf(WHITE, 20, over) })]), 0);
+  expect(bounds(await line({}), SIZE, lit)).toEqual({ x0: 20, y0: 90, x1: 179, y1: 109 });
+  // Square or round, it goes on for half its width.
+  const square = await line({ cap: "square" });
+  expect(bounds(square, SIZE, lit)).toEqual({ x0: 10, y0: 90, x1: 189, y1: 109 });
+  expect(count(square, full)).toBe(180 * 20);
+  const round = await line({ cap: "round" });
+  expect(bounds(round, SIZE, lit)).toEqual({ x0: 10, y0: 90, x1: 189, y1: 109 });
+  expect(at(round, 11, 91)).toEqual(OPAQUE_BLACK);
+  expectArea(round, 160 * 20 + Math.PI * 100, 1);
+  // Each dash has ends of its own, so dashes without a length are dots.
+  const dots = await line({ cap: "round", dash: [0, 50] });
+  expect([20, 70, 120, 170].map((x) => at(dots, x, 100)[0])).toEqual([255, 255, 255, 255]);
+  expectArea(dots, 4 * Math.PI * 100, 1);
+  // On its way down to the right a square end has its corners farther out. Nothing cuts them off.
+  expectArea(await line({ cap: "square" }, { kind: "line", x1: 70, y1: 70, x2: 130, y2: 130 }), (60 * Math.SQRT2 + 20) * 20, 1);
+});
+
+test("the joins of a line", async ({ page }) => {
+  // Its point is at (100, 50), and its sides are 16.7 degrees off the vertical there: a mitre is 3.48 times as long as the line is wide.
+  const bent = (over: Partial<Stroke>, d = "M 0 100 L 30 0 L 60 100") =>
+    render(page, scene([shape("p", { kind: "path", d }, { fill: null, stroke: strokeOf(WHITE, 20, over) })]), 0);
+  expect(bounds(await bent({}), SIZE, lit)!.y0).toBe(15);
+  expect(bounds(await bent({ join: "round" }), SIZE, lit)!.y0).toBe(40);
+  // One sharper than that has no mitre, or it would be there from nowhere.
+  expect(bounds(await bent({}, "M 0 100 L 20 0 L 40 100"), SIZE, lit)!.y0).toBeGreaterThan(40);
+});
+
+test("the line round letters ends and turns as a shape's does", async ({ page }) => {
+  const letter = (over: Partial<Stroke>) => render(page, scene([text("t", "L", { size: 120 }, {}, { fill: null, stroke: strokeOf(WHITE, 16, over) })]), 0);
+  const [round, pointed] = [await letter({ join: "round", cap: "round" }), await letter({ join: "miter" })];
+  // Six right angles, and at each the quarter of a disc makes way for a square: 82 pixels, but for what small light letters are made up for along their edges.
+  expect(Math.abs(coverage(pointed) - coverage(round) - 6 * 64 * (1 - Math.PI / 4))).toBeLessThan(10);
+  const { x0, y0, x1, y1 } = bounds(round, SIZE, lit)!;
+  expect(bounds(pointed, SIZE, lit)).toEqual({ x0, y0, x1, y1 });
+  expect(at(round, x0 + 1, y1 - 1)[0]).toBeLessThan(40);
+  expect(at(pointed, x0 + 1, y1 - 1)[0]).toBeGreaterThan(200);
+});
+
+test("a drawing is filled by its own rule", async ({ page }) => {
+  // A square inside another, both drawn the same way round: filled whole, or with a hole.
+  const d = "M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z";
+  const paints: Paint[] = [{ kind: "solid", color: WHITE }, linear(30, WHITE, WHITE), radial(WHITE, WHITE)];
+  for (const fill of paints) {
+    const drawn = (spec: ShapeSpec) => render(page, scene([shape("p", spec, { fill })]), 0);
+    const [whole, hollow] = [await drawn({ kind: "path", d }), await drawn({ kind: "path", d, evenodd: true })];
+    expect(count(whole, full), fill.kind).toBe(100 * 100);
+    expect(count(hollow, full), fill.kind).toBe(100 * 100 - 50 * 50);
+    expect(at(hollow, 100, 100), fill.kind).toEqual(OPAQUE_BLACK);
+  }
+});
+
 test("trim", async ({ page }) => {
   const line = (start: number, end: number) => scene([shape("l", LINE_160, { stroke: stroke(WHITE, 10) }, { trimStart: start, trimEnd: end })]);
 
@@ -799,7 +852,7 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
     "an infinite height": (l) => { l.height = Number.POSITIVE_INFINITY; },
     "a radius that is not a number": (l) => { l.shape = { kind: "rect", w: 100, h: 100, radius: Number.NaN }; },
     "a colour that is not a number": (l) => { l.fill = { kind: "solid", color: [Number.NaN, 0, 0, 1] }; },
-    "a stroke of infinite width": (l) => { l.stroke = { color: [1, 0, 0, 1], width: Number.POSITIVE_INFINITY, dash: null }; },
+    "a stroke of infinite width": (l) => { l.stroke = strokeOf([1, 0, 0, 1], Number.POSITIVE_INFINITY); },
     "a shadow whose blur is not a number": (l) => { l.effects[0]!.values = [Number.NaN, 2, 2]; },
     "a shadow whose colour is not one": (l) => { l.effects[0]!.colors = [[0, 0, 0, Number.NaN]]; },
     "a blur that is not a number": (l) => { l.blur = Number.NaN; },

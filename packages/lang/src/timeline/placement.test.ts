@@ -3,8 +3,9 @@ import { layerOf, sceneOf, timelineOf } from "../testing.js";
 import { mixColor } from "./color.js";
 import type { Layer, Mat4, RGBA, Slot, Timeline, Track, Tracks } from "./ir.js";
 import { transformPoint, type Vec3 } from "./mat.js";
-import { layersAt, placement } from "./placement.js";
+import { layersAt, placement, restPosition } from "./placement.js";
 import { frameRecipe, type DrawLayer } from "./recipe.js";
+import { evalTrack } from "./tracks.js";
 
 /** At one speed from `a` on frame `f0` to `b` on frame `f1`. */
 const ramp = (f0: number, a: number, f1: number, b: number): Track => ({ keys: [{ f: f0, v: a }, { f: f1, v: b }] });
@@ -17,7 +18,7 @@ const box = (over: Partial<Layer> = {}, values: Record<string, number | Track> =
 const group = (over: Partial<Layer> = {}, values: Record<string, number | Track> = {}): Layer => box({ id: "group", kind: "group", shape: null, fill: null, ...over }, values);
 const piece = (layers: Layer[], over: Partial<Timeline> = {}): Timeline => timelineOf(layers, { width: 100, height: 100, fps: 10, duration: 100, ...over });
 
-const place = (layer: Layer, frame: number): Mat4 => placement(piece([layer]), layer, frame, frame);
+const place = (layer: Layer, frame: number): Mat4 => placement(layer, restPosition(layer, 100, 100), (track, fallback) => evalTrack(track, frame, fallback));
 const drawn = (layers: Layer | Layer[], frame: number, over: Partial<Timeline> = {}): DrawLayer =>
   frameRecipe(piece([layers].flat(), over), frame).picture.layers.find((l) => l.id === "box")!;
 const near = (actual: readonly number[], expected: readonly number[], digits = 9): void => {
