@@ -17,11 +17,19 @@ export class Random {
   private readonly own: number;
   private drawn = 0;
 
-  constructor(seed: number, path: string) {
+  constructor(
+    private readonly seed: number,
+    path: string,
+  ) {
     this.own = Math.imul(seed, 0x9e3779b1) ^ hash(path);
   }
 
   next(): number {
     return chance(this.own, this.drawn++);
+  }
+
+  /** The one number that belongs to the piece's seed and `key`, wherever in the piece it is asked for. */
+  shared(key: number): number {
+    return new Random(this.seed, `=${key}`).next();
   }
 }

@@ -10,7 +10,7 @@
  */
 import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
 import type {
-  ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, PaletteEntry, ProjectStmt, Span, Stmt, TempoStmt, TopStmt,
+  ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, PaletteEntry, ProjectStmt, SeedStmt, Span, Stmt, TempoStmt, TopStmt,
 } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
@@ -114,6 +114,7 @@ export class Declarations {
   protected tempoStmt: TempoStmt | undefined;
   protected musicStmt: MusicStmt | undefined;
   protected lensStmt: LensStmt | undefined;
+  protected seedStmt: SeedStmt | undefined;
 
   /** The names of lets, palette colours and marks: they can stand in the same places, so they share one set of names. */
   private readonly names = new Map<string, { what: string; line: number }>();
@@ -205,13 +206,17 @@ export class Declarations {
           if (this.lensStmt === undefined) this.lensStmt = s;
           else again(s, "lens", this.lensStmt);
           break;
+        case "seed":
+          if (this.seedStmt === undefined) this.seedStmt = s;
+          else again(s, "seed", this.seedStmt);
+          break;
         case "palette":
           for (const entry of s.entries) {
-            if (this.claim(entry.name, entry.nameSpan, "a palette colour")) this.palette.set(entry.name, { entry, color: undefined, state: "new", used: false });
+            if (this.claim(entry.name, entry.nameSpan, "a palette colour")) this.palette.set(entry.name, { entry, color: undefined, state: "new", used: entry.used === true });
           }
           break;
         case "let":
-          if (this.claim(s.name, s.nameSpan, "a let")) this.lets.set(s.name, { stmt: s, used: false });
+          if (this.claim(s.name, s.nameSpan, "a let")) this.lets.set(s.name, { stmt: s, used: s.used === true });
           break;
         case "mark":
           if (this.claim(s.name, s.nameSpan, "a mark")) this.marks.set(s.name, { stmt: s, frame: undefined, state: "new" });

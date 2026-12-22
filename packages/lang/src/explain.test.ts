@@ -66,6 +66,7 @@ const TITLES: Record<string, string> = {
   E211: "project needs a size and a frame rate",
   E212: "property does not apply to this element",
   E213: "path on the network",
+  E214: "a calculation without a result",
   E301: "scene needs a duration",
   E302: "element extends past its scene",
   E303: "zero or negative duration",

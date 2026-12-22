@@ -1,7 +1,8 @@
 /**
  * The compiler: the text of a `.vs` file to a `Timeline`.
  *
- * The parser has already decided what was written; this decides what it means.
+ * The parser has already decided what was written, and the expansion
+ * (expand/expand.ts) has worked out its calculations; this decides what it means.
  * Names are resolved, units are converted to output pixels, ratios, degrees and
  * frames, defaults are filled in, and every property that can change over time
  * becomes keys on a track. The result is plain data that `recipe.ts` can
@@ -26,8 +27,9 @@
  * Everything here is pure: no clock, no randomness, no file access. The files a
  * script names are described by the caller in `CompileInput.sources`.
  */
-import type { Diagnostic } from "../diagnostics.js";
-import type { File, Value } from "../syntax/ast.js";
+import { diagnostic, type Diagnostic } from "../diagnostics.js";
+import { expand } from "../expand/expand.js";
+import type { ExprNode, File, Value } from "../syntax/ast.js";
 import { parse } from "../syntax/parser.js";
 import type { RGBA, Timeline } from "../timeline/ir.js";
 import { Piece } from "./piece.js";
@@ -64,10 +66,22 @@ export function collectRefs(ast: File): Refs {
   };
   for (const s of everyStatement(ast.body)) {
     if (s.kind === "music" || s.kind === "imageDecl") add(sources, s.path.value);
-    else if (s.kind === "prop" && s.name === "font") {
-      let v = s.chain.start[0];
-      for (let hops = 0; v !== undefined && v.kind === "ident" && hops <= lets.size; hops++) v = lets.get(v.name);
-      if (v !== undefined && v.kind === "str") add(fonts, v.value);
+    else if (s.kind === "prop" && s.name === "font" && s.chain.start[0] !== undefined) {
+      // Of a calculation, every text in it: which of them it comes to is not known here, and one font too many does no harm.
+      const seen = new Set<string>();
+      const look = (node: ExprNode): void => {
+        if ("op" in node) {
+          if (node.op === "call") node.args.forEach(look);
+          else if (node.op !== "neg") [node.a, node.b].forEach(look);
+        } else if (node.kind === "str") add(fonts, node.value);
+        else if (node.kind === "expr") look(node.node);
+        else if (node.kind === "ident" && !seen.has(node.name)) {
+          seen.add(node.name);
+          const v = lets.get(node.name);
+          if (v !== undefined) look(v);
+        }
+      };
+      look(s.chain.start[0]);
     }
   }
   return { sources, fonts };
@@ -88,6 +102,7 @@ class Compiler extends Piece {
     this.readProject();
     this.readTempo();
     this.readLens();
+    this.readSeed();
     for (const rec of this.palette.values()) this.paletteColor(rec);
     this.readScenes(body);
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
@@ -145,8 +160,10 @@ export function compile(input: CompileInput): CompileResult {
  */
 export function compileParsed(parsed: { ast: File; diagnostics: Diagnostic[] }, input: Omit<CompileInput, "text">): CompileResult {
   if (parsed.diagnostics.some((d) => d.severity === "error")) return { timeline: null, diagnostics: parsed.diagnostics };
-  const compiler = new Compiler(input, parsed.ast);
+  const found: Diagnostic[] = [];
+  const ast = expand(parsed.ast, (code, span, message, extra) => found.push(diagnostic(code, input.file, span, message, extra)));
+  const compiler = new Compiler(input, ast);
   const timeline = compiler.run();
-  const diagnostics = [...parsed.diagnostics, ...compiler.diagnostics].sort((a, b) => a.line - b.line || a.col - b.col);
+  const diagnostics = [...parsed.diagnostics, ...found, ...compiler.diagnostics].sort((a, b) => a.line - b.line || a.col - b.col);
   return { timeline: diagnostics.some((d) => d.severity === "error") ? null : timeline, diagnostics };
 }

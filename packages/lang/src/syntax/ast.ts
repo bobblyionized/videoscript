@@ -10,12 +10,16 @@
  *
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
- *   - `project`, `palette`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`
- *     and `scene` appear only in `File.body`.
+ *   - `project`, `palette`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`,
+ *     `seed` and `scene` appear only in `File.body`.
  *   - `note` appears only directly in a scene's body.
  *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
  *   - an element has other elements in its body only when it is a `group`.
  *   - `prop`, `blank` and `comment` can appear in any body.
+ * What it writes for a later stage: a value that has to be worked out (a
+ * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
+ * form. The expansion (expand/expand.ts) puts what they come to in their place,
+ * so the compiler never meets one.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
@@ -39,6 +43,11 @@ export interface NumValue {
   kind: "num";
   value: number;
   unit: Unit;
+  /**
+   * The other parts of a sum of several units, `50% - 40px`: each is converted
+   * where the value is used, and added. No parser writes it, only `evaluate`.
+   */
+  more?: { value: number; unit: Unit }[];
   span: Span;
 }
 
@@ -99,30 +108,84 @@ export interface MposValue {
 export interface PaintValue {
   kind: "paint";
   paint: "linear" | "radial";
-  stops: (ColorValue | IdentValue)[];
+  stops: ColorLike[];
   /** Degrees, for `linear` only; absent when no angle was written. Always a literal: a name in the last place is a stop. */
   angle?: number;
   span: Span;
 }
 
-export type Value = NumValue | ColorValue | StrValue | IdentValue | SizeValue | FpsValue | MposValue | PaintValue;
+/** A name a loop gives, `$i`, without its `$`. */
+export interface VarValue {
+  kind: "var";
+  name: string;
+  span: Span;
+}
+
+export type Operator = "+" | "-" | "*" | "/" | "<" | ">" | "<=" | ">=" | "==" | "!=";
+
+/** A part of a calculation. Brackets are not kept: the tree says what they said. */
+export type ExprNode =
+  | { op: Operator; a: ExprNode; b: ExprNode }
+  | { op: "neg"; a: ExprNode }
+  /** `span` is that of the name. */
+  | { op: "call"; name: string; args: ExprNode[]; span: Span }
+  | Value | VarValue;
+
+/** A value that has to be worked out: a calculation in brackets, a function, or a variable. */
+export interface ExprValue {
+  kind: "expr";
+  node: ExprNode;
+  span: Span;
+}
 
 /**
- * A number or a name that should resolve to one: sizes, counts, and every
- * duration (the `D` and `DUR` of the grammar). A point in time (the `T` and
- * `TIME` of the grammar) is a `TimeExpr`.
+ * What `mix()` and `alpha()` come to: a colour made of one other or two, which
+ * keeps their names, so that it can follow them when the palette changes. No
+ * parser writes it, only `evaluate`.
  */
-export type Scalar = NumValue | IdentValue;
+export interface MixValue {
+  kind: "mix";
+  of: SolidValue[];
+  /** How far it is from the first colour to the second, from 0 to 1; 0 when there is one. */
+  t: number;
+  /** What its own opacity is multiplied by. */
+  alpha: number;
+  span: Span;
+}
+
+/** What stands for a value that could not be worked out, once that has been reported. Nothing more is said about it. */
+export interface LostValue {
+  kind: "lost";
+  span: Span;
+}
+
+/** A solid colour, worked out. */
+export type SolidValue = ColorValue | IdentValue | MixValue;
+/** What can be written where a solid colour goes. `lost` is not written: it is what an expression that failed leaves. */
+export type ColorLike = SolidValue | ExprValue | LostValue;
+
+export type Value = NumValue | ColorValue | StrValue | IdentValue | SizeValue | FpsValue | MposValue | PaintValue | ExprValue | MixValue | LostValue;
 
 /**
- * A point in time: a base, optionally moved by a duration. The base is a time
- * (`12f`), a musical position (`@17:3`) or a name (`hit`, `end`, `scene.start`,
- * `logo.end`).
+ * A number, a name that should resolve to one, or a calculation: sizes, counts,
+ * and every duration (the `D` and `DUR` of the grammar). A point in time (the
+ * `T` and `TIME` of the grammar) is a `TimeExpr`.
+ */
+export type Scalar = NumValue | IdentValue | ExprValue | LostValue;
+
+/**
+ * A point in time: a base, moved by some durations. The base is a time
+ * (`12f`), a musical position (`@17:3`), a name (`hit`, `end`, `scene.start`,
+ * `logo.end`) or a calculation (`(hit + 1b - 2f)`).
  */
 export interface TimeExpr {
-  base: NumValue | IdentValue | MposValue;
-  /** `+DUR` or `-DUR`. The sign is kept apart, so `value` is the duration as a reader would say it. */
-  offset?: { sign: "+" | "-"; value: Scalar };
+  base: NumValue | IdentValue | MposValue | ExprValue | LostValue;
+  /**
+   * `+DUR` and `-DUR`. The sign is kept apart, so `value` is the duration as a
+   * reader would say it. The parser writes one at most, and a calculation may
+   * come to several.
+   */
+  offsets: { sign: "+" | "-"; value: Scalar }[];
   span: Span;
 }
 
@@ -170,7 +233,9 @@ export interface ProjectStmt extends StmtBase {
 export interface PaletteEntry {
   name: string;
   nameSpan: Span;
-  color: ColorValue | IdentValue;
+  color: ColorLike;
+  /** Set by the expansion when a calculation took the colour, which leaves no name to see that by. */
+  used?: true;
 }
 
 /** `palette NAME COLOR, …`. */
@@ -208,6 +273,8 @@ export interface LetStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   value: Value;
+  /** Set by the expansion when a calculation took the value, which leaves no name to see that by. */
+  used?: true;
 }
 
 /** `mark NAME at TIME`. */
@@ -224,10 +291,16 @@ export interface LensStmt extends StmtBase {
   value: Scalar;
 }
 
+/** `seed N`: what every random number of the piece comes from. */
+export interface SeedStmt extends StmtBase {
+  kind: "seed";
+  value: Scalar;
+}
+
 /** `bg PAINT`. */
 export interface BgStmt extends StmtBase {
   kind: "bg";
-  paint: ColorValue | IdentValue | PaintValue;
+  paint: ColorLike | PaintValue;
 }
 
 /**
@@ -258,8 +331,8 @@ export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line
  * the order of the grammar:
  *   group (none) · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
  *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
- * Numbers may be names (`Scalar`); the string of `path` and `text` may be a
- * name; the argument of `image` is always a name.
+ * Numbers may be names or calculations (`Scalar`), and so may the string of
+ * `path` and `text`; the argument of `image` is always a name.
  */
 export interface ElementStmt extends StmtBase {
   kind: "element";
@@ -287,7 +360,7 @@ export interface PropStmt extends StmtBase {
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
-  color: ColorValue | IdentValue;
+  color: ColorLike;
   duration: Scalar;
   at?: TimeExpr;
 }
@@ -305,7 +378,7 @@ export interface CommentStmt extends StmtBase {
 
 /** What can stand at the top level of a file. */
 export type TopStmt =
-  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt
+  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | BgStmt | SceneStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
@@ -316,4 +389,6 @@ export type Stmt = TopStmt | BlockStmt;
 export interface File {
   kind: "file";
   body: TopStmt[];
+  /** True when something in it has to be worked out (see `ExprValue`) before it can be compiled. A file that says nothing of the kind skips that stage. */
+  live?: true;
 }

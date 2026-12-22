@@ -10,6 +10,7 @@
  * and use nothing of those that come after:
  *
  *   parse/cursor.ts       the tokens, the diagnostics, the end of a statement
+ *   parse/expressions.ts  calculations, functions and variables
  *   parse/values.ts       values, paints and points in time
  *   parse/elements.ts     elements, properties and flashes
  *   parse/statements.ts   which statement a line is, and all the others
@@ -104,6 +105,7 @@ class Parser extends Statements {
     }
     if (emptyBlock !== null) this.report("E102", emptyBlock.span, 'nothing is indented under this ":"');
     this.diagnostics.sort((a, b) => a.line - b.line || a.col - b.col);
+    if (this.live) file.live = true;
     return file;
   }
 

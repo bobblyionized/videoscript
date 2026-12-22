@@ -894,7 +894,20 @@ function generate(seed: number): string {
     const digits = whole!.padStart(3, "0");
     return `${digits.slice(0, -2).replace(/^0+(?=\d)/, "")}.${digits.slice(-2)}${frac}`.replace(/\.?0+$/, "") || "0";
   };
+  /** The same value as a calculation, written as untidily as everything else. */
+  const calculated = (kind: SlotKind, plain: string): string => {
+    const open = pick(["(", "( "]);
+    const by = pick(["*", " *", "* ", "  *  "]);
+    if (kind === "word" || kind === "string") return `if(1${pick(["<", " < "])}2,${plain},${plain})`;
+    if (kind === "color" || kind === "paint") return pick([`mix(${plain},${colour()} ,${pick(["30%", "0.5"])})`, `alpha( ${plain}, 40%)`, `pick(3, red,${plain})`, `(${plain})`]);
+    return pick([`${open}${plain}${by}1)`, `${open}1${by}(${plain}))`, `${open}(${plain}+${plain})/2)`, `(${plain} -0)`, `max( ${plain})`, `${open}-(-${plain.startsWith("-") ? `(${plain})` : plain}))`, `pick(0,${plain},rand(1, 2))`, `(${plain})`]);
+  };
   const value = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
+    const plain = plainValue(spec, kind, slot, moving);
+    // A gradient is no part of a calculation but as a whole.
+    return chance(0.8) || (kind === "paint" && plain.includes("(")) ? plain : calculated(kind, plain);
+  };
+  const plainValue = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
     const [lo, hi] = spec.range ?? [-Infinity, Infinity];
     switch (kind) {
       case "percent":
@@ -970,7 +983,7 @@ function generate(seed: number): string {
     const clauses: string[] = [];
     if (kind === "rect" && chance(0.4)) clauses.push(words("radius", size()));
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
-    if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f"])));
+    if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
     if (depth === 0 && chance(0.3)) clauses.push(words("for", pick(["20f", "1s", "40f"])));
     const specs = propertiesOf(kind);
     const children = kind === "group" ? int(specs.length === 0 ? 1 : 0, 3) : 0;

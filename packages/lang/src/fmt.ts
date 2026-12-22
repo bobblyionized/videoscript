@@ -16,6 +16,9 @@
  *     given its unit (`scale 1.05` is `scale 105%`, `pos 5 6` is `pos 5px 6px`).
  *     The numbers of an element header are left as they are written, and so is
  *     the value of a `let`, whose kind only the place it is used in knows;
+ *   - a calculation in brackets, with one space on each side of an operator, none
+ *     inside the ends of a bracket, and no bracket that says nothing
+ *     (`(50% + 2 * 3px)`); numbers in it keep the unit they have or lack;
  *   - an ID after two spaces (`rect 10 10:  #box`), a comment after a statement
  *     after two spaces, a comment as `# text`;
  *   - at most one blank line in a row, none at the start or the end of the
@@ -32,7 +35,7 @@
  */
 import { PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
-import type { File, MposValue, NumValue, Scalar, Stmt, StrValue, TimeExpr, Unit, Value } from "./syntax/ast.js";
+import type { ExprNode, File, MposValue, NumValue, Stmt, TimeExpr, Unit, Value } from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { parse } from "./syntax/parser.js";
 
@@ -162,8 +165,6 @@ function settleUnits(file: File): void {
 // ---- printing ----
 
 const num = (v: NumValue): string => plainNumber(v.value) + v.unit;
-const scalar = (v: Scalar): string => (v.kind === "num" ? num(v) : v.name);
-const arg = (v: Scalar | StrValue): string => (v.kind === "str" ? quoteString(v.value) : scalar(v));
 const mpos = (v: MposValue): string => `@${plainNumber(v.bar)}:${plainNumber(v.beat)}${v.sixteenth === undefined ? "" : `.${plainNumber(v.sixteenth)}`}`;
 
 function value(v: Value): string {
@@ -188,14 +189,36 @@ function value(v: Value): string {
       if (v.angle !== undefined) parts.push(`${plainNumber(v.angle)}deg`);
       return `${v.paint}(${parts.join(", ")})`;
     }
+    case "expr":
+      return "op" in v.node && v.node.op !== "call" ? `(${node(v.node)})` : "kind" in v.node && v.node.kind !== "var" && v.node.kind !== "paint" ? `(${value(v.node)})` : node(v.node);
+    case "mix":
+    case "lost":
+      return ""; // made by the expansion, and in no tree that is printed
   }
+}
+
+/** How tightly an operator holds what is beside it. A looser one inside a tighter one needs brackets. */
+function strength(n: ExprNode): number {
+  if (!("op" in n) || n.op === "call") return 4;
+  if (n.op === "neg") return 3;
+  return n.op === "*" || n.op === "/" ? 2 : n.op === "+" || n.op === "-" ? 1 : 0;
+}
+
+/** A part of a calculation, without the brackets around it: one space around each operator, and no bracket that says nothing. */
+function node(n: ExprNode): string {
+  if (!("op" in n)) return n.kind === "var" ? `$${n.name}` : value(n);
+  if (n.op === "call") return `${n.name}(${n.args.map(node).join(", ")})`;
+  const own = strength(n);
+  const side = (part: ExprNode, least: number): string => (strength(part) < least ? `(${node(part)})` : node(part));
+  if (n.op === "neg") return `-${side(n.a, own + 1)}`;
+  // Read from left to right, so the right side needs brackets at the same strength. Of two comparisons, either side does.
+  return `${side(n.a, own === 0 ? 1 : own)} ${n.op} ${side(n.b, own + 1)}`;
 }
 
 const tuple = (values: readonly Value[]): string => values.map(value).join(" ");
 
 function time(t: TimeExpr): string {
-  const base = t.base.kind === "num" ? num(t.base) : t.base.kind === "mpos" ? mpos(t.base) : t.base.name;
-  return t.offset === undefined ? base : base + t.offset.sign + scalar(t.offset.value);
+  return value(t.base) + t.offsets.map((o) => o.sign + value(o.value)).join("");
 }
 
 /** A comment as it is written: `# text`. One that starts with another `#` keeps its row of marks unbroken (`## heading`, `#######`). */
@@ -212,23 +235,25 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     case "palette":
       return `palette ${s.entries.map((e) => `${e.name} ${value(e.color)}`).join(", ")}`;
     case "tempo":
-      return `tempo ${scalar(s.bpm)}${s.offset === undefined ? "" : ` offset ${time(s.offset)}`}`;
+      return `tempo ${value(s.bpm)}${s.offset === undefined ? "" : ` offset ${time(s.offset)}`}`;
     case "music":
-      return `music ${quoteString(s.path.value)}${s.from === undefined ? "" : ` from ${time(s.from)}`}${s.gain === undefined ? "" : ` gain ${scalar(s.gain)}`}`;
+      return `music ${quoteString(s.path.value)}${s.from === undefined ? "" : ` from ${time(s.from)}`}${s.gain === undefined ? "" : ` gain ${value(s.gain)}`}`;
     case "imageDecl":
       return `image ${s.name} = ${quoteString(s.path.value)}`;
     case "let":
       return `let ${s.name} = ${value(s.value)}`;
     case "mark":
       return `mark ${s.name} at ${time(s.at)}`;
+    case "seed":
+      return `seed ${value(s.value)}`;
     case "lens":
-      return `lens ${scalar(s.value)}`;
+      return `lens ${value(s.value)}`;
     case "bg":
       return `bg ${value(s.paint)}`;
     case "scene": {
       let out = `scene ${s.name}`;
-      if (s.duration !== undefined) out += ` for ${scalar(s.duration)}`;
-      if (s.origin !== undefined) out += ` origin ${s.origin.map(scalar).join(" ")}`;
+      if (s.duration !== undefined) out += ` for ${value(s.duration)}`;
+      if (s.origin !== undefined) out += ` origin ${s.origin.map(value).join(" ")}`;
       if (s.intent !== undefined) out += ` intent ${quoteString(s.intent.value)}`;
       return out;
     }
@@ -236,10 +261,10 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `note ${quoteString(s.text.value)}`;
     case "element": {
       let out: string = s.element;
-      for (const a of s.args) out += ` ${arg(a)}`;
-      if (s.radius !== undefined) out += ` radius ${scalar(s.radius)}`;
+      for (const a of s.args) out += ` ${value(a)}`;
+      if (s.radius !== undefined) out += ` radius ${value(s.radius)}`;
       if (s.at !== undefined) out += ` at ${time(s.at)}`;
-      if (s.duration !== undefined) out += ` for ${scalar(s.duration)}`;
+      if (s.duration !== undefined) out += ` for ${value(s.duration)}`;
       return out;
     }
     case "prop": {
@@ -247,13 +272,13 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       for (const step of s.chain.steps) {
         out += ` -> ${tuple(step.values)}`;
         if (step.ease !== undefined) out += ` ease ${step.ease}`;
-        if (step.over !== undefined) out += ` over ${scalar(step.over)}`;
+        if (step.over !== undefined) out += ` over ${value(step.over)}`;
       }
       if (s.chain.at !== undefined) out += ` at ${time(s.chain.at)}`;
       return out;
     }
     case "flash":
-      return `flash ${value(s.color)} ${scalar(s.duration)}${s.at === undefined ? "" : ` at ${time(s.at)}`}`;
+      return `flash ${value(s.color)} ${value(s.duration)}${s.at === undefined ? "" : ` at ${time(s.at)}`}`;
   }
 }
 

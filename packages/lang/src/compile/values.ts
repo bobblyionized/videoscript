@@ -7,12 +7,14 @@
  * wherever a value is read. A method that reads one answers `undefined` when it
  * cannot, and has then reported why.
  */
+import { partsOf, sumText } from "../expand/sums.js";
 import type { PropStmt, Span, Value } from "../syntax/ast.js";
+import { mixColor } from "../timeline/color.js";
 import type { GradientStop, Paint, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
 import { Declarations, type PaletteRec } from "./scope.js";
-import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, type NumberKind } from "./units.js";
+import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, tidy, type NumberKind } from "./units.js";
 
 /**
  * What other tools call a turn about one axis, in small letters. `rotate` is
@@ -31,7 +33,7 @@ export const copyColor = (c: RGBA): RGBA => [c[0], c[1], c[2], c[3]];
 export function describeValue(v: Value): string {
   switch (v.kind) {
     case "num":
-      return `"${v.value}${v.unit}"`;
+      return `"${sumText(v)}"`;
     case "color":
       return `the colour "#${v.hex}"`;
     case "str":
@@ -46,6 +48,11 @@ export function describeValue(v: Value): string {
       return "a musical position";
     case "paint":
       return "a gradient";
+    case "mix":
+      return "a mixed colour";
+    case "expr":
+    case "lost":
+      return "a calculation";
   }
 }
 
@@ -58,7 +65,8 @@ export class Values extends Declarations {
   /**
    * Follows a name through the lets to the value it stands for. A name that is
    * not a let comes back as it is, for the caller to read as a colour, a mark
-   * or a word. `undefined`, with a report, for a let defined in terms of itself.
+   * or a word. `undefined`, with a report, for a let defined in terms of itself;
+   * and for a value that is lost, which has its report already.
    * The value keeps the span of where it is written, which is where a wrong
    * name inside it is reported; a value of the wrong kind is reported where it
    * is used.
@@ -81,7 +89,7 @@ export class Values extends Declarations {
       rec.used = true;
       v = rec.stmt.value;
     }
-    return v;
+    return v.kind === "lost" ? undefined : v;
   }
 
   /** The names of the lets that hold a value of this kind, as candidates for a suggestion. */
@@ -103,12 +111,17 @@ export class Values extends Declarations {
       this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not ${describeValue(v)}`);
       return undefined;
     }
-    const n = convert(v.value, v.unit, kind, { width: this.width, height: this.height });
-    if (n === undefined) {
-      this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${v.unit}"`);
-      return undefined;
+    let sum = 0;
+    for (const part of partsOf(v)) {
+      const n = convert(part.value, part.unit, kind, { width: this.width, height: this.height });
+      if (n === undefined) {
+        this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${part.unit}"`);
+        return undefined;
+      }
+      if (v.more === undefined) return n;
+      sum += n;
     }
-    return n;
+    return tidy(sum);
   }
 
   protected string(value: Value, what: string): string | undefined {
@@ -145,6 +158,15 @@ export class Values extends Declarations {
     if (v.kind === "color") {
       const color = hexColor(v.hex);
       if (color !== undefined) return color;
+    } else if (v.kind === "mix") {
+      const parts: RGBA[] = [];
+      for (const c of v.of) {
+        const color = this.color(c, what);
+        if (color === undefined) return undefined;
+        parts.push(color);
+      }
+      const [r, g, b, a] = parts.length === 1 ? parts[0]! : mixColor(parts[0]!, parts[1]!, v.t);
+      return [r, g, b, a * v.alpha];
     } else if (v.kind === "ident") {
       const rec = this.palette.get(v.name);
       if (rec !== undefined) {
@@ -242,6 +264,8 @@ export class Values extends Declarations {
 
   /** Checks how many values a property was given. */
   protected count(spec: PropertySpec, values: readonly Value[]): boolean {
+    // One mistake in a line is enough: what it leaves is not counted.
+    if (values.some((v) => v.kind === "lost")) return false;
     const most = spec.slots.length;
     if (values.length >= spec.min && values.length <= most) return true;
     const takes = `"${spec.name}" takes ${spec.usage}`;

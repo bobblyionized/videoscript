@@ -64,6 +64,13 @@ export class Piece extends Elements {
     else this.report("E209", s.value.span, "the lens is a focal length of more than zero");
   }
 
+  protected readSeed(): void {
+    const s = this.seedStmt;
+    if (s === undefined) return;
+    const seed = this.number(s.value, "number", "the seed");
+    if (seed !== undefined && !Number.isInteger(seed)) this.report("E209", s.value.span, "the seed is a whole number");
+  }
+
   protected readMusic(): void {
     const s = this.musicStmt;
     if (s === undefined) return;

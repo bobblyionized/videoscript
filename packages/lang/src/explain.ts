@@ -50,15 +50,15 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E110", "unexpected token",
-        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), an ID that is not the last thing on its line, a comment with no space after its "#", and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
+        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
-        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
+        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
       ],
       [
         "E202", "unknown property",
@@ -78,7 +78,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E206", "duplicate name or ID",
-        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music and one lens line. Rename or remove the second definition: the message gives the line of the first.',
+        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
       ],
       [
         "E208", "unknown font",
@@ -86,7 +86,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups or brackets nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -103,6 +103,10 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "E213", "path on the network",
         'An image, a music line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.',
+      ],
+      [
+        "E214", "a calculation without a result",
+        'What stands in brackets, or a function, can be read and comes to nothing. Units are added when one place could take both ("50% - 40px", "1b + 2f") and not otherwise ("10deg + 5px"); "*" and "/" take one plain number ("3 * 30deg"), so two lengths have no product; nothing is divided by zero; two numbers are compared in one unit; and a function was given too few values, too many or the wrong kind: the message shows how it is written. A point in time (a mark, "end", the edge of a scene) can be moved by a time where a time stands, as in "at (hit + 1b - 2f)", and nothing else is done with it: a let cannot hold one, and mark NAME at TIME can. Change the calculation so that the units fit.',
       ],
       [
         "E301", "scene needs a duration",

@@ -23,7 +23,8 @@
  *     edge: that much is rounding, and is never an error.
  */
 import { correction } from "../diagnostics.js";
-import type { MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr } from "../syntax/ast.js";
+import { partsOf } from "../expand/sums.js";
+import type { MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
 import type { SceneInfo } from "../timeline/ir.js";
 import type { Motion } from "./motion.js";
 import { suggest } from "./names.js";
@@ -151,13 +152,23 @@ export class Times extends Values {
 
   /** The length of a written time, in frames. `at` is where it is used. */
   private frames(v: NumValue, what: string, at: Span): number | undefined {
-    let d = durationFrames(v.value, v.unit, { fps: this.fps, tempo: this.tempo });
+    let sum = 0;
+    for (const part of partsOf(v)) {
+      const d = this.partFrames(part.value, part.unit, what, at);
+      if (d === undefined || v.more === undefined) return d;
+      sum += d;
+    }
+    return tidy(sum);
+  }
+
+  private partFrames(value: number, unit: Unit, what: string, at: Span): number | undefined {
+    let d = durationFrames(value, unit, { fps: this.fps, tempo: this.tempo });
     if (d === "tempo") {
       this.needTempo(at);
-      d = durationFrames(v.value, v.unit, { fps: this.fps, tempo: this.tempo });
+      d = durationFrames(value, unit, { fps: this.fps, tempo: this.tempo });
     }
     if (typeof d !== "number") {
-      this.report("E204", at, `${what} is a time: write it in s, ms, f, b or bar${v.unit === "" ? "" : `, not "${v.unit}"`}`);
+      this.report("E204", at, `${what} is a time: write it in s, ms, f, b or bar${unit === "" ? "" : `, not "${unit}"`}`);
       return undefined;
     }
     if (!Number.isFinite(d) || Math.abs(d) > MAX_FRAMES) {
@@ -201,10 +212,10 @@ export class Times extends Values {
   protected time(expr: TimeExpr, block: Block, what: string): number | undefined {
     let t = this.timeBase(expr.base, block, what, expr.base.span);
     if (t === undefined) return undefined;
-    if (expr.offset !== undefined) {
-      const d = this.duration(expr.offset.value, "the amount a time is moved by");
+    for (const { sign, value } of expr.offsets) {
+      const d = this.duration(value, "the amount a time is moved by");
       if (d === undefined) return undefined;
-      t += expr.offset.sign === "-" ? -d : d;
+      t += sign === "-" ? -d : d;
     }
     return t;
   }
@@ -215,6 +226,8 @@ export class Times extends Values {
       const d = this.frames(base, what, at);
       return d === undefined ? undefined : block.t0 + d;
     }
+    // What could not be worked out has been reported.
+    if (base.kind !== "ident") return undefined;
     const name = base.name;
     if (name === "end") return block.t1;
     if (name.includes(".")) return this.sceneEdge(base.name, base.span, block);

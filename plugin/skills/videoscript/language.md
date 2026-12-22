@@ -43,6 +43,7 @@ scene pour for 3s intent "the cup arrives":
 | `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. SVG, video and paths on the network cannot be used. |
 | `let NAME = VALUE` | A value to use by name. |
 | `mark NAME at TIME` | A moment to use by name. |
+| `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
 | `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
@@ -61,6 +62,33 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 | Colour | `#rgb`, `#rrggbb`, `#rrggbbaa`, a palette name, or `white black red green blue yellow cyan magenta` |
 | Paint | a colour, `none`, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`; the stops are evenly spaced, `0deg` runs left to right and `90deg` top to bottom |
 | Text | `"…"`, with `\n` for a new line, `\"` and `\\` |
+
+### Calculations
+
+Wherever a value goes, a calculation in brackets or a function can go: `rotate (3 * 30deg)`, `pos (50% + 120px) max(lift, 200px)`, `at (hit + 1b - 2f)`. Operators work inside brackets only, so `pos 10px -5px` is two values and `pos (10px -5px) 0px` is one sum and a zero.
+
+- `+ - * /`, and `< > <= >= == !=` for `if`. `*` and `/` take one plain number: `(gap * 2)`, not `(gap * 2px)`. `+` and `-` take any units that could stand in the same place: `50% - 40px`, `1b + 2f`. `+` also joins text: `text ("No. " + pad(3, 2))`.
+- A mark or a scene's edge can be in a calculation where a time stands, and time added to it. A `let` cannot hold one; use `mark late at hit+1b`.
+
+| Function | Comes to |
+|---|---|
+| `min(A, B, …)`, `max(A, B, …)`, `clamp(X, LOW, HIGH)` | one of them; all in one unit |
+| `abs(X)`, `round(X)`, `floor(X)`, `ceil(X)`, `mod(X, BY)` | in the unit of X |
+| `sin(DEGREES)`, `cos(DEGREES)` | a plain number from -1 to 1 |
+| `if(QUESTION, YES, NO)` | `if(size > 40px, 2, 1)`: only what is taken is worked out |
+| `pick(N, A, B, …)` | the one with number N, counted from 0; past the last it starts again |
+| `mix(A, B, T)` | T of the way from A to B: two numbers, or two colours |
+| `alpha(COLOR, PERCENT)` | the colour, that much of it: `alpha(ink, 20%)` |
+| `rand(A, B)` | a number between the two, always the same one for the same place in the script. `rand(A, B, SEED)`: the same one wherever that seed is given |
+| `pad(N, DIGITS)` | N as text with leading zeros |
+
+```vs-scene
+rect (2 * 180) max(40, 24):
+  fill mix(ink, sun, 30%)
+  pos (50% - 90px) (100% / 3)
+  rotate rand(-6deg, 6deg)
+  opacity 0% -> 100% over (2 * 5f) at (hit - 0.5b)
+```
 
 To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. To fade to nothing, end on the same colour with `00` for its alpha: `radial(#ffb52ecc, #ffb52e00)`.
 
@@ -189,4 +217,4 @@ A spring needs time to settle: its `over` is the whole swing, and most of the wa
 
 ## Limits
 
-Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, a scale to 100000000%. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, also one that is worked out, a scale to 100000000%. Brackets nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.

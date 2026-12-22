@@ -32,7 +32,12 @@ export interface HashToken extends TokenBase { kind: "hash"; name: string }
 export interface SizeToken extends TokenBase { kind: "size"; w: number; h: number }
 export interface FpsToken extends TokenBase { kind: "fps"; value: number }
 export interface MposToken extends TokenBase { kind: "mpos"; bar: number; beat: number; sixteenth?: number }
-export interface PunctToken extends TokenBase { kind: "punct"; text: ":" | "," | "=" | "(" | ")" | "->" | "+" | "-" }
+export interface PunctToken extends TokenBase {
+  kind: "punct";
+  text: ":" | "," | "=" | "(" | ")" | "->" | "+" | "-" | "*" | "/" | "<" | ">" | "<=" | ">=" | "==" | "!=";
+}
+/** `$i`: a name that a loop gives, without its `$`. */
+export interface VarToken extends TokenBase { kind: "var"; name: string }
 /** A comment to the end of the line. `comment` is its text without the `#`, the one space after it, and trailing spaces. */
 export interface CommentToken extends TokenBase { kind: "comment"; comment: string }
 /**
@@ -43,7 +48,7 @@ export interface CommentToken extends TokenBase { kind: "comment"; comment: stri
 export interface LayoutToken extends TokenBase { kind: "blank" | "newline" | "indent" | "dedent" | "misdent" | "error" | "eof" }
 
 export type Token =
-  | IdentToken | NumToken | StrToken | HashToken | SizeToken | FpsToken | MposToken | PunctToken | CommentToken | LayoutToken;
+  | IdentToken | NumToken | StrToken | HashToken | SizeToken | FpsToken | MposToken | PunctToken | VarToken | CommentToken | LayoutToken;
 
 /**
  * The largest number that can be written, whatever its unit. It is far beyond
@@ -55,7 +60,9 @@ export const MAX_NUMBER = 1e9;
 const tooLarge = (n: number): boolean => Math.abs(n) > MAX_NUMBER;
 
 const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar"]);
-const PUNCT = ":,=()+-";
+const PUNCT = ":,=()+-*/<>";
+/** What is read as one sign when the two characters touch. */
+const PAIRS: ReadonlySet<string> = new Set(["->", "<=", ">=", "==", "!="]);
 
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
 const isLetter = (c: string | undefined): boolean => c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
@@ -165,9 +172,11 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
 
-    if (c === "-" && line[i + 1] === ">") {
-      out.push({ kind: "punct", text: "->", span: span(i + 2) });
-      i += 2;
+    if (c === "$" && isNameStart(line[i + 1])) {
+      let j = i + 2;
+      while (isNameChar(line[j])) j++;
+      out.push({ kind: "var", name: line.slice(i + 1, j), text: line.slice(i, j), span: span(j) });
+      i = j;
       continue;
     }
 
@@ -237,6 +246,12 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
 
+    const pair = c + (line[i + 1] ?? "");
+    if (PAIRS.has(pair)) {
+      out.push({ kind: "punct", text: pair as PunctToken["text"], span: span(i + 2) });
+      i += 2;
+      continue;
+    }
     if (PUNCT.includes(c)) {
       out.push({ kind: "punct", text: c as PunctToken["text"], span: span(i + 1) });
       i++;

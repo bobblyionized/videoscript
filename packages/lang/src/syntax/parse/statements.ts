@@ -9,7 +9,7 @@
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
 import type {
-  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteStmt, ProjectStmt, SceneStmt, Stmt, TempoStmt,
+  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
 } from "../ast.js";
 import type { Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
@@ -17,7 +17,7 @@ import { ELEMENTS, Elements, PROPERTIES } from "./elements.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
@@ -49,6 +49,7 @@ export class Statements extends Elements {
       case "let": this.only(t, atTop, "at the top level"); return this.letDecl(t);
       case "mark": this.only(t, atTop, "at the top level"); return this.mark(t);
       case "lens": this.only(t, atTop, "at the top level"); return this.lens(t);
+      case "seed": this.only(t, atTop, "at the top level"); return this.seed(t);
       case "scene": this.only(t, atTop, "at the top level: a scene cannot be inside a block"); return this.scene(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
@@ -170,10 +171,15 @@ export class Statements extends Elements {
     return this.finish({ kind: "lens", value: this.scalar("a focal length"), span: first.span }, first);
   }
 
+  private seed(first: Token): SeedStmt {
+    this.pos++;
+    return this.finish({ kind: "seed", value: this.scalar("a whole number"), span: first.span }, first);
+  }
+
   private bg(first: Token): BgStmt {
     this.pos++;
     const paint = this.value("a colour or a gradient");
-    if (paint.kind !== "color" && paint.kind !== "ident" && paint.kind !== "paint") this.fail(paint.span, "expected a colour or a gradient");
+    if (paint.kind !== "color" && paint.kind !== "ident" && paint.kind !== "paint" && paint.kind !== "expr") this.fail(paint.span, "expected a colour or a gradient");
     return this.finish({ kind: "bg", paint, span: first.span }, first);
   }
 

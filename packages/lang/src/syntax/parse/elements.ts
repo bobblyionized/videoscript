@@ -9,7 +9,8 @@
 import type { Chain, ChainStep, ElementKind, ElementStmt, FlashStmt, PropStmt } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
-import { RESERVED, Values } from "./values.js";
+import { RESERVED } from "./expressions.js";
+import { Values } from "./values.js";
 
 /** What each element takes after its keyword, named the way a message asks for it. */
 export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly string[] }> = new Map(
@@ -45,11 +46,7 @@ export class Elements extends Values {
     this.pos++;
     const stmt: ElementStmt = { kind: "element", element: kind, args: [], body: [], span: first.span };
     if (kind === "text" || kind === "path") {
-      const t = this.tok;
-      if (t.kind === "str") {
-        stmt.args.push({ kind: "str", value: t.value, span: t.span });
-        this.pos++;
-      } else stmt.args.push(this.nameValue(args[0]!));
+      stmt.args.push(this.words(args[0]!));
     } else if (kind === "image") {
       stmt.args.push(this.nameValue(args[0]!));
     } else {

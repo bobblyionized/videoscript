@@ -169,7 +169,7 @@ describe("top-level statements", () => {
     expect(top<MusicStmt>('music "a.wav" from 1s gain -6db\n')).toMatchObject({ from: { base: { value: 1, unit: "s" } }, gain: { value: -6 } });
     expect(top<MusicStmt>('music "a.wav" gain -3db from 2s\n')).toMatchObject({ from: { base: { value: 2, unit: "s" } }, gain: { value: -3 } });
     expect(top<MusicStmt>('music "a.wav" from @5:1 gain -3db\n')).toMatchObject({ from: { base: { kind: "mpos", bar: 5, beat: 1 } }, gain: { value: -3 } });
-    expect(top<MusicStmt>('music "a.wav" from 1s\n').from!.offset).toBeUndefined();
+    expect(top<MusicStmt>('music "a.wav" from 1s\n').from!.offsets).toEqual([]);
     expect(top<MusicStmt>('music "a.wav"\n').gain).toBeUndefined();
   });
   test("image declaration", () => {
@@ -236,7 +236,7 @@ describe("scenes", () => {
     expect((body[0] as NoteStmt).text).toMatchObject({ kind: "str", value: "dots orbit in" });
     expect(body[2] as FlashStmt).toMatchObject({ color: { kind: "color", hex: "fff" }, duration: { kind: "num", value: 2, unit: "f" } });
     expect((body[2] as FlashStmt).at).toBeUndefined();
-    expect((body[3] as FlashStmt).at).toMatchObject({ base: { kind: "ident", name: "hit" }, offset: { sign: "+", value: { kind: "num", value: 2, unit: "f" } } });
+    expect((body[3] as FlashStmt).at).toMatchObject({ base: { kind: "ident", name: "hit" }, offsets: [{ sign: "+", value: { kind: "num", value: 2, unit: "f" } }] });
   });
 });
 
@@ -411,7 +411,7 @@ describe("time expressions", () => {
 
   test("a plain time", () => {
     expect(at("12f")).toMatchObject({ base: { kind: "num", value: 12, unit: "f" } });
-    expect(at("12f")!.offset).toBeUndefined();
+    expect(at("12f")!.offsets).toEqual([]);
   });
   test("marks, scene edges and the element's end", () => {
     expect(at("hit")).toMatchObject({ base: { kind: "ident", name: "hit" } });
@@ -420,19 +420,19 @@ describe("time expressions", () => {
     expect(at("end")).toMatchObject({ base: { kind: "ident", name: "end" } });
   });
   test("offsets, written tight or spaced", () => {
-    expect(at("end-6f")).toMatchObject({ base: { kind: "ident", name: "end" }, offset: { sign: "-", value: { kind: "num", value: 6, unit: "f" } } });
-    expect(at("hit+2f")).toMatchObject({ base: { name: "hit" }, offset: { sign: "+", value: { value: 2, unit: "f" } } });
-    expect(at("card.start + 1s")).toMatchObject({ base: { name: "card.start" }, offset: { sign: "+", value: { value: 1, unit: "s" } } });
-    expect(at("scene.end - 1.5s")).toMatchObject({ base: { name: "scene.end" }, offset: { sign: "-", value: { value: 1.5, unit: "s" } } });
-    expect(at("1s+6f")).toMatchObject({ base: { value: 1, unit: "s" }, offset: { sign: "+", value: { value: 6, unit: "f" } } });
-    expect(at("hit - pad")).toMatchObject({ base: { name: "hit" }, offset: { sign: "-", value: { kind: "ident", name: "pad" } } });
+    expect(at("end-6f")).toMatchObject({ base: { kind: "ident", name: "end" }, offsets: [{ sign: "-", value: { kind: "num", value: 6, unit: "f" } }] });
+    expect(at("hit+2f")).toMatchObject({ base: { name: "hit" }, offsets: [{ sign: "+", value: { value: 2, unit: "f" } }] });
+    expect(at("card.start + 1s")).toMatchObject({ base: { name: "card.start" }, offsets: [{ sign: "+", value: { value: 1, unit: "s" } }] });
+    expect(at("scene.end - 1.5s")).toMatchObject({ base: { name: "scene.end" }, offsets: [{ sign: "-", value: { value: 1.5, unit: "s" } }] });
+    expect(at("1s+6f")).toMatchObject({ base: { value: 1, unit: "s" }, offsets: [{ sign: "+", value: { value: 6, unit: "f" } }] });
+    expect(at("hit - pad")).toMatchObject({ base: { name: "hit" }, offsets: [{ sign: "-", value: { kind: "ident", name: "pad" } }] });
   });
   test("musical positions", () => {
     expect(at("@17:3")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3 } });
-    expect(at("@17:3.2+1b")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3, sixteenth: 2 }, offset: { sign: "+", value: { value: 1, unit: "b" } } });
+    expect(at("@17:3.2+1b")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3, sixteenth: 2 }, offsets: [{ sign: "+", value: { value: 1, unit: "b" } }] });
   });
   test("the offset's span leaves out the sign", () => {
-    expect(at("end-6f")!.offset!.value.span).toEqual({ line: 1, col: 27, endLine: 1, endCol: 29 });
+    expect(at("end-6f")!.offsets[0]!.value.span).toEqual({ line: 1, col: 27, endLine: 1, endCol: 29 });
     expect(at("end-6f")!.span).toEqual({ line: 1, col: 23, endLine: 1, endCol: 29 });
   });
 });
