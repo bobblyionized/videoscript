@@ -21,16 +21,36 @@ export function dice(seed: number): Dice {
 }
 
 const COLORS = ["#e8432d", "#2d7be8", "#f2c230", "#33a35a", "#eceae4", "#16181d", "#ffffff", "#000000", "#b04ad8"];
+/** Any of the effects that change what is there already, with values from the whole of their range. */
+function randomEffect({ pick, int, some }: Dice): string {
+  const chain = (value: () => string): string => (some(0.4) ? `${value()} -> ${value()}` : value());
+  return pick([
+    () => `gradientmap ${pick(COLORS)}, ${pick(COLORS)} ${int(20, 80)}%, ${pick(COLORS)}`,
+    () => `duotone ${chain(() => `${pick(COLORS)} ${pick(COLORS)}`)}`,
+    () => `threshold ${chain(() => `${int(0, 100)}%`)}`,
+    () => `posterize ${int(2, 6)}`,
+    () => `invert ${chain(() => `${int(0, 100)}%`)}`,
+    () => `tint ${chain(() => `${pick(COLORS)} ${int(0, 100)}%`)}`,
+    () => `halftone ${chain(() => `${int(0, 14)}px ${int(-90, 90)}deg`)}`,
+    () => `pixelate ${chain(() => `${int(0, 40)}px`)}`,
+    () => `scramble ${chain(() => `${int(1, 12)} ${int(0, 50)}px`)}${some(0.5) ? ` every ${int(1, 4)}f` : ""}`,
+    () => `rgbsplit ${chain(() => `${int(-9, 9)}px ${int(-9, 9)}px`)}`,
+    () => `zoomblur ${chain(() => `${int(0, 90)}%`)}`,
+    () => `displace ${chain(() => `${int(0, 20)}px ${int(5, 80)}px`)}`,
+    () => `grit ${chain(() => `${int(0, 100)}%`)}`,
+  ])();
+}
 const indented = (lines: readonly string[]): string[] => lines.map((line) => `  ${line}`);
 
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
  * four deep, with shapes and texts in them, masks, blend modes, shadows, glows,
- * blurs and a camera that may have some of it out of focus. A few of the scripts
+ * other effects, blurs and a camera that may have some of it out of focus. A few of the scripts
  * do not compile: a mask can turn out to lie in another picture than what it cuts.
  */
 export function randomPiece(seed: number, width: number, height: number): string {
-  const { pick, int, some } = dice(seed);
+  const chances = dice(seed);
+  const { pick, int, some } = chances;
   /** A value that stays, or a chain to another one. */
   const chain = (value: () => string): string => (some(0.45) ? `${value()} -> ${value()}${some(0.4) ? ` over ${int(3, 20)}f` : ""}` : value());
   const percent = (a: number, b: number) => (): string => `${int(a, b)}%`;
@@ -42,6 +62,9 @@ export function randomPiece(seed: number, width: number, height: number): string
   if (some(0.3)) camera.push(`orbit ${chain(two(40, 30))}`);
   if (some(0.2)) camera.push(`roll ${chain(() => `${int(-30, 30)}deg`)}`);
   if (some(0.35)) camera.push(`dof ${chain(() => `${int(0, 30)}px`)}`);
+  // What is done to the frame. Neither its fringes nor its grain are an effect like the others: the finish has the ones, and a frame has no edge for the others.
+  const onFrame = some(0.25) ? randomEffect(chances) : "";
+  if (!/^(rgbsplit|grit|$)/.test(onFrame)) camera.push(onFrame);
 
   let names = 0;
   const things = (depth: number, masks: readonly string[]): string[] => {
@@ -75,6 +98,12 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.25)) {
         const color = some(0.5) ? ` ${pick(COLORS)}` : "";
         own.push(`glow ${chain(() => `${int(0, 40)}px ${int(30, 150)}%${color}`)}`);
+      }
+      if (some(0.35)) {
+        const [first, second] = [randomEffect(chances), randomEffect(chances)];
+        own.push(first);
+        // One kind can only be there once.
+        if (some(0.5) && second.split(" ")[0] !== first.split(" ")[0]) own.push(second);
       }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
@@ -140,7 +169,8 @@ export function randomGroup(seed: number): { plain: string; picture: string } {
 
 /** Something that adds its light to a black frame: once by itself, and once as two halves, what a mask shows of it and what it hides. The frame to look at is the seventh, in which most of them move. */
 export function randomMask(seed: number): { whole: string; halves: string } {
-  const { pick, int, some } = dice(seed);
+  const chances = dice(seed);
+  const { pick, int, some } = chances;
   const thing = (mask: boolean): { head: string; own: string[] } => {
     const kind = pick(["rect", "ellipse", "text", "panel", "flat", "group"]);
     const deep = some(0.3);
@@ -150,6 +180,7 @@ export function randomMask(seed: number): { whole: string; halves: string } {
     if (some(0.4)) own.push(`rotate ${int(-90, 90)}deg -> ${int(-90, 90)}deg`);
     if (some(0.4)) own.push(`scale ${int(30, 100)}% -> ${int(100, 400)}%`);
     if (some(0.3)) own.push(`opacity ${int(20, 100)}%`);
+    if (some(0.3)) own.push(randomEffect(chances));
     if (some(0.3)) own.push(`blur ${int(1, 14)}px`);
     if (!mask && some(0.3)) own.push(`shadow #6090d0 ${int(0, 20)}px ${int(-10, 10)}px 8px`);
     if (kind === "text") own.push(`size ${int(30, 60)}px`, "color #b0d040");

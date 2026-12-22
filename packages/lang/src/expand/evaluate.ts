@@ -107,7 +107,7 @@ class Evaluator {
         // What the last one stands for could not be seen before.
         if (partsOf(v).some(({ unit }) => unit !== "" && unit !== "deg")) throw new Problem(`the angle of linear() is in degrees, and this is ${sumText(v)}`, "E204", s.span);
         out.angle = v.value;
-      } else throw new Problem(`a stop of a gradient is a colour, not ${named(v)}`, "E204", s.span);
+      } else throw new Problem(p.paint === "map" ? `a gradientmap takes colours, and this is ${named(v)}` : `a stop of a gradient is a colour, not ${named(v)}`, "E204", s.span);
     });
     if (p.places !== undefined) out.places = places;
     if (p.values !== undefined) out.values = p.values.map((v) => ({ ...v, value: this.numberOf(v.value, `"${v.name}" of ${p.paint}()`) }));

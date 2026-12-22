@@ -8,15 +8,15 @@
  */
 import type { ElementKind, PaintValue, Value } from "../syntax/ast.js";
 import type { BlendMode, EffectKind } from "../timeline/ir.js";
-import { EFFECTS, EFFECT_KINDS, effectTracks } from "./effects.js";
+import { EFFECTS, EFFECT_KINDS, effectTracks, isEffect } from "./effects.js";
 import type { NumberKind } from "./units.js";
 
 /**
  * What one value of a property is: a number of some kind (see `NumberKind`),
  * a solid colour, a paint (a colour, `none` or a gradient), one of a few words,
- * the ID of an element, or a quoted string.
+ * the ID of an element, a quoted string, or a row of colours with their places.
  */
-export type SlotKind = NumberKind | "color" | "paint" | "word" | "element" | "string";
+export type SlotKind = NumberKind | "color" | "paint" | "word" | "element" | "string" | "map";
 
 export interface PropertySpec {
   name: string;
@@ -149,15 +149,19 @@ export type PropertyPlace = ElementKind | "scene";
  * The property `name` as it applies in `place`. `"unknown"` when no property
  * has that name; `"misplaced"` when one does but not there (a `radius` on an
  * ellipse, a `pos` in a scene, a `zoom` under an element).
+ *
+ * An effect can be in a scene too, unless the finish has one of its name.
  */
 export function findProperty(name: string, place: PropertyPlace): PropertySpec | "unknown" | "misplaced" {
+  let effect: PropertySpec | undefined;
   let known = false;
   for (const spec of PROPERTIES) {
     if (spec.name !== name) continue;
     known = true;
     if (place === "scene" ? spec.scope !== "element" : spec.scope === "element" && spec.elements.includes(place)) return spec;
+    if (place === "scene" && isEffect(name) && EFFECTS[name].notInScene === undefined) effect = spec;
   }
-  return known ? "misplaced" : "unknown";
+  return effect ?? (known ? "misplaced" : "unknown");
 }
 
 /** The names that can be written in `place`, in the order of the table. */
@@ -193,4 +197,5 @@ const place: PaintNumber = { kind: "percent", default: 0.5, range: [-100, 100] }
 export const GRADIENTS: Readonly<Record<PaintValue["paint"], Readonly<Record<string, PaintNumber>>>> = {
   linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity] } },
   radial: { x: place, y: place, r: { ...place, range: [0, 100] } },
+  map: {},
 };

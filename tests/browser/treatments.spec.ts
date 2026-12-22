@@ -1,8 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mixColor } from "@videoscript/lang";
+import { compileOk } from "../../packages/lang/src/testing.js";
+import { differing, fonts, openHarness, render } from "./helpers.js";
 import { CARD, FADE, RAMP, ROUND, SQUARE, at, channel, flat, fx, hex, luma, mean, openPasses, sum, treated, type Effect, type Pixels } from "./pass-pictures.js";
 
-/** The effects that treat a picture as a printer or a glitch would, each by itself. */
+/** The effects that treat a picture as a printer or a glitch would: first each by itself, and then as a script has them. */
 
 test.beforeEach(({ page }) => openPasses(page));
 
@@ -245,4 +247,172 @@ test("has its grid in the same place at every scale", async ({ page }) => {
     });
     expect(mean(off), effect.kind).toBeLessThan(4);
   }
+});
+
+test.describe("from the script to the picture", () => {
+  test.beforeEach(({ page }) => openHarness(page));
+
+  /** A scene of these lines on a frame of 200 x 200 at 60 pictures a second. */
+  const piece = (...lines: string[]): string => [`project "t" 200x200 @60`, "scene s for 1s:", ...lines.map((line) => `  ${line}`), ""].join("\n");
+  const drawn = async (page: Page, script: string, frame = 0, quality?: Parameters<typeof render>[3]): Promise<Pixels> => {
+    const tl = compileOk(script, { fonts });
+    const bytes = await render(page, tl, frame, quality);
+    const w = Math.round(tl.width * (quality?.scale ?? 1));
+    return { w, h: bytes.length / 4 / w, ms: 0, bytes: new Uint8Array(bytes) };
+  };
+  const [RED, BLUE] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+  const RAMPED = (...effects: string[]): string => piece("rect 200 200:", "  fill linear(black, white, 90deg)", ...effects.map((e) => `  ${e}`));
+  const GREY = (grey: number, ...effects: string[]): string => piece("rect 200 200:", `  fill #${grey.toString(16).padStart(2, "0").repeat(3)}`, ...effects.map((e) => `  ${e}`));
+
+  test("maps brightness to colours, with places and without", async ({ page }) => {
+    for (const [grey, want] of [[0, [16, 32, 48, 255]], [128, mixColor(hex("#102030"), hex("#ff8040"), 128 / 255).map((v) => v * 255)], [255, [255, 128, 64, 255]]] as const) {
+      near(at(await drawn(page, GREY(grey, "gradientmap #102030, #ff8040")), 100, 100), [...want], 2);
+    }
+    for (const [grey, want] of [[0, RED], [51, RED], [102, BLUE], [204, WHITE], [255, WHITE]] as const) near(at(await drawn(page, GREY(grey, "gradientmap red 20%, blue 40%, white 80%")), 9, 9), want, 1);
+  });
+
+  test("knows only the colours it is given", async ({ page }) => {
+    expect(others(await drawn(page, RAMPED("threshold 50% red blue")), [RED, BLUE])).toBeLessThanOrEqual(2 * 200);
+    expect(others(await drawn(page, RAMPED("threshold 50%")), [BLACK, WHITE])).toBeLessThanOrEqual(2 * 200);
+    expect(others(await drawn(page, RAMPED("posterize 2")), [BLACK, WHITE])).toBeLessThanOrEqual(2 * 200);
+    expect(others(await drawn(page, GREY(128, "halftone 12px")), [BLACK, WHITE]) / 40000).toBeLessThan(0.25);
+  });
+
+  test("prints as dark as it was", async ({ page }) => {
+    for (const grey of [0, 64, 128, 192, 255]) expect(Math.abs(mean(channel(await drawn(page, GREY(grey, "halftone 12px 32deg")), 0)) - grey), `${grey}`).toBeLessThan(0.015 * 255);
+  });
+
+  test("keeps the edge of what it prints", async ({ page }) => {
+    const disc = (...effects: string[]): string => piece("bg #0000ff", "ellipse 140 90:", "  fill black", "  tilt 0deg 30deg", ...effects.map((e) => `  ${e}`));
+    // All black it prints all black, so that only its edge could tell the two apart.
+    expect(differing((await drawn(page, disc("halftone 12px 32deg"))).bytes, (await drawn(page, disc("invert 0.001%"))).bytes, 2)).toBe(0);
+  });
+
+  test("makes cells of one colour, one on the middle", async ({ page }) => {
+    const [p, ramp] = [await drawn(page, RAMPED("pixelate 20px")), await drawn(page, RAMPED())];
+    for (let cell = 0; cell < 9; cell++) {
+      const [left, of] = [10 + 20 * cell, (picture: Pixels) => [...Array(20).keys()].flatMap((dx) => [91, 100, 108].map((y) => at(picture, 10 + 20 * cell + dx, y)[0]!))];
+      expect(new Set(of(p)).size, `from ${left}`).toBe(1);
+      expect(Math.abs(of(p)[0]! - mean(of(ramp))), `from ${left}`).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test("makes nothing of nothing: the light of a small card is not more in cells of any size", async ({ page }) => {
+    const card = (effect: string): string => piece("bg black", "panel 87 53 radius 9:", "  fill white", `  ${effect}`);
+    const before = sum(channel(await drawn(page, card("invert 0%")), 0));
+    for (const size of [5, 9, 17, 23, 38, 50]) expect(sum(channel(await drawn(page, card(`pixelate ${size}px`)), 0)) / before, `${size} px`).toBeCloseTo(1, 1.7);
+    // The card ends inside its middle row of cells, and the rows above and below stay as empty as they were.
+    for (const size of [54, 60, 71]) {
+      const p = await drawn(page, card(`pixelate ${size}px`));
+      const beside = Math.max(...[...Array(200).keys()].flatMap((x) => [100 - size / 2 - 5, 100 + size / 2 + 5].map((y) => at(p, x, Math.round(y))[0]!)));
+      expect(beside, `beside the cells of ${size} px`).toBeLessThanOrEqual(4);
+    }
+  });
+
+  test("is a sketch on the storyboard: its cells and its rows, and no dots, streaks, fringes or grain", async ({ page }) => {
+    const card = (effect: string): string => piece("bg #888", "panel 120 120:", "  fill linear(#fff, #000, 90deg)", `  ${effect}`);
+    const sketch = async (effect: string): Promise<Uint8Array> => (await drawn(page, card(effect), 0, { look: "sketch" })).bytes;
+    const plain = await sketch("invert 0%");
+    for (const effect of ["halftone 9px", "zoomblur 40%", "rgbsplit 9px", "grit 100%", "pixelate 5px"]) expect(differing(await sketch(effect), plain, 40), effect).toBeLessThan(40);
+    for (const effect of ["pixelate 24px", "scramble 5 40px", "displace 12px 40px", "threshold 50%", "invert 100%"]) expect(differing(await sketch(effect), plain, 40), effect).toBeGreaterThan(150);
+  });
+
+  /** How far each line of a white bar has gone that stands in the middle, 40 px wide. */
+  const gone = (p: Pixels): number[] => [...Array(p.h).keys()].map((y) => [...Array(p.w).keys()].find((x) => at(p, x, y)[0]! > 127)! - 80);
+  test("moves whole rows, and draws them again every second frame", async ({ page }) => {
+    const script = piece("rect 40 200:", "  scramble 6 40px");
+    const [a, b, c] = [gone(await drawn(page, script, 0)), gone(await drawn(page, script, 1)), gone(await drawn(page, script, 2))];
+    expect(runs(a).length).toBe(6);
+    expect(Math.max(...a.map(Math.abs))).toBeLessThanOrEqual(40);
+    expect(b).toEqual(a);
+    expect(c).not.toEqual(a);
+    // The same rows in a group without a box: they divide the frame.
+    const group = gone(await drawn(page, piece("group:", "  scramble 6 40px", "  rect 40 200", "  rect 40 200")));
+    expect(runs(group).length).toBe(6);
+  });
+
+  test("splits the channels without losing light", async ({ page }) => {
+    const square = (...effects: string[]): string => piece("bg black", "rect 80 80:", ...effects.map((e) => `  ${e}`), "  motionblur off");
+    const [before, after] = [await drawn(page, square()), await drawn(page, square("rgbsplit 10px"))];
+    for (const k of [0, 1, 2]) expect(sum(channel(after, k))).toBe(sum(channel(before, k)));
+    expect([-5, 5, 40, 75, 85].map((x) => at(after, 60 + x, 100))).toEqual([[0, 0, 255, 255], [0, 255, 255, 255], WHITE, [255, 255, 0, 255], [255, 0, 0, 255]]);
+  });
+
+  test("streaks from the middle outward, and is cut nowhere", async ({ page }) => {
+    const p = await drawn(page, piece("bg black", "ellipse 130 130:", "  fill none", "  stroke white 10px", "  zoomblur 30%"));
+    for (const d of [0, 20, 40, 57]) expect(at(p, 100 + d, 100)[0], `${d} px from the middle`).toBe(0);
+    const tail = [71, 76, 81, 86, 91, 96].map((d) => at(p, 100 + d, 100)[0]!);
+    for (let i = 1; i < tail.length; i++) expect(tail[i]!, `${tail}`).toBeLessThan(tail[i - 1]!);
+    expect(tail.at(-1)).toBeGreaterThan(2);
+    // Something that lies beside the middle of its group streaks away from that only.
+    const wide = await drawn(page, `project "t" 400x200 @60\nscene s for 1s:\n  bg black\n  group:\n    pos 0px 100px\n    zoomblur 80%\n    rect 20 60:\n      pos 90px 0px\n`);
+    const line = [...Array(400).keys()].map((x) => at(wide, x, 100)[0]!);
+    // At a distance d the mean runs from 0.2 d to d, and that much of it lies on the dot: nothing before it, and none of it is cut on the way out to the frame's other side.
+    for (let d = 5; d < 395; d += 10) expect(Math.abs(line[d]! / 255 - Math.max(0, Math.min(100, d + 0.5) - Math.max(80, 0.2 * (d + 0.5))) / (0.8 * (d + 0.5))), `at ${d}`).toBeLessThan(0.02);
+  });
+
+  test("bends no farther than it says, again and again when it is told to", async ({ page }) => {
+    const bent = piece("bg black", "rect 80 80:", "  displace 8px 40px every 6f");
+    const [a, b, c] = [await drawn(page, bent, 0), await drawn(page, bent, 5), await drawn(page, bent, 6)];
+    let farthest = 0;
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) if (at(a, x, y)[0]! > 0) farthest = Math.max(farthest, Math.hypot(Math.max(0, 59.5 - x, x - 139.5), Math.max(0, 59.5 - y, y - 139.5)));
+    expect(farthest).toBeGreaterThan(3);
+    expect(farthest).toBeLessThanOrEqual(9);
+    expect(differing(a.bytes, b.bytes)).toBe(0);
+    expect(differing(a.bytes, c.bytes, 40)).toBeGreaterThan(300);
+  });
+
+  test("turns a soft edge to grain that stays where it is, and keeps its light", async ({ page }) => {
+    const fade = (...effects: string[]): string => piece("bg black", "rect 200 200:", "  fill radial(white 20%, alpha(white, 0%), r=50%)", ...effects.map((e) => `  ${e}`));
+    const [before, after, next] = [await drawn(page, fade()), await drawn(page, fade("grit 100%")), await drawn(page, fade("grit 100%"), 1)];
+    const values = channel(after, 0);
+    expect(values.filter((v) => v === 0 || v === 255).length / values.length).toBeGreaterThan(0.95);
+    expect(Math.abs(mean(values) / mean(channel(before, 0)) - 1)).toBeLessThan(0.02);
+    expect(differing(after.bytes, next.bytes)).toBe(0);
+  });
+
+  test("changes nothing where it does nothing", async ({ page }) => {
+    const card = (...effects: string[]): string => piece("bg #223", "panel 150 120 radius 20:", "  fill linear(#ffb25e, #5b2a86, 30deg)", ...effects.map((e) => `  ${e}`), "  tilt 10deg 24deg", '  text "Halo":', "    size 40px");
+    const before = (await drawn(page, card())).bytes;
+    for (const effect of ["pixelate 0px", "halftone 0.2px", "posterize 0", "invert 0%", "tint red 0%", "rgbsplit 0px", "zoomblur 0%", "displace 0px 10px", "grit 0%", "scramble 4 0px"]) {
+      expect(differing((await drawn(page, card(effect))).bytes, before), effect).toBe(0);
+    }
+  });
+
+  test("does one after the other, in the order they are written", async ({ page }) => {
+    const share = async (allowed: number[][], ...effects: string[]): Promise<number> => others(await drawn(page, GREY(128, ...effects)), allowed) / 40000;
+    expect(await share([RED, BLUE], "halftone 24px", "duotone red blue")).toBeLessThan(0.12);
+    expect(await share([BLACK, WHITE], "duotone red blue", "halftone 24px")).toBeLessThan(0.12);
+  });
+
+  test("lies on the thing: what it draws moves and turns with that, and is as sharp when it is near", async ({ page }) => {
+    const dots = (...lines: string[]): string => piece("bg black", "panel 80 80:", "  fill linear(white, black)", "  halftone 10px 20deg", ...lines.map((line) => `  ${line}`));
+    const [still, moved] = [await drawn(page, dots()), await drawn(page, dots("pos 137px 81px"))];
+    for (let y = 0; y < 80; y += 3) for (let x = 0; x < 80; x += 3) expect(at(moved, 97 + x, 41 + y), `${x} ${y}`).toEqual(at(still, 60 + x, 60 + y));
+    // Seen twice as large the edge of a dot is no softer: about a pixel for every pixel of its length.
+    const near = await drawn(page, dots("scale 200%"));
+    const soft = (p: Pixels): number => channel(p, 0).filter((v) => v > 20 && v < 235).length;
+    expect(soft(near) / soft(still)).toBeLessThan(2.4);
+  });
+
+  test("is done to everything in a scene, with nothing missing at the edges of the frame", async ({ page }) => {
+    const all = (...effects: string[]): string => piece(...effects, "bg linear(#ff8040, #ffffff, 90deg)", "rect 60 60:", "  fill #2040c0");
+    for (const effect of ["pixelate 37px", "halftone 13px 30deg", "scramble 7 60px", "displace 25px 40px", "zoomblur 70%", "posterize 4", "invert 30%", "glow 40px"]) for (const scale of [1, 0.655]) {
+      const p = await drawn(page, all(effect), 0, { scale });
+      const darkest = (x: number, y: number): number => Math.max(...at(p, x, y).slice(0, 3));
+      // Everything on the frame has a strong red or blue in it, but for the dots, so what is nearly black is a hole.
+      let holes = 0;
+      for (let i = 0; i < p.w; i++) for (const [x, y] of [[i, 0], [i, p.h - 1], [0, i], [p.w - 1, i]] as const) if (darkest(x, y) < 90) holes++;
+      if (!effect.startsWith("halftone")) expect(holes, `${effect} at ${scale}`).toBe(0);
+      expect(differing(p.bytes, (await drawn(page, all(), 0, { scale })).bytes, 8) / (p.w * p.h), `${effect} at ${scale}`).toBeGreaterThan(0.1);
+    }
+    // One after the other, and only in the scene that says so.
+    const two = await drawn(page, all("halftone 24px", "duotone red blue"));
+    expect(others(two, [RED, BLUE]) / 40000).toBeLessThan(0.15);
+    // A row that is pushed out on one side comes in on the other.
+    const rows = await drawn(page, piece("scramble 5 80px seed 3", "bg black", "rect 200 200:", "  fill linear(black, white, 90deg)"));
+    const line = (y: number): number[] => [...Array(200).keys()].map((x) => at(rows, x, y)[0]!).sort((a, b) => a - b);
+    const plain = await drawn(page, RAMPED());
+    for (const y of [3, 60, 120, 196]) expect(Math.max(...line(y).map((v, x) => Math.abs(v - at(plain, x, y)[0]!)))).toBeLessThanOrEqual(1);
+  });
 });

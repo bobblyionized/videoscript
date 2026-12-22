@@ -103,17 +103,17 @@ float roundShare(float size) {
 float dots(vec2 p) {
   float gap = uValues[0], angle = uValues[2], fade = uValues[3], height = uValues[4];
   vec2 q = turned(p, angle) / gap;
-  float here = uValues[1] * (1.0 - fade * (1.0 - clamp(p.y / height + 0.5, 0.0, 1.0))), share = 0.0;
-  float both = shared(here);
+  float here = uValues[1] * (1.0 - fade * (1.0 - clamp(p.y / height + 0.5, 0.0, 1.0)));
+  vec4 away, wide;
   // A dot may be wider than its cell, so the four around the place are looked at.
   for (int i = 0; i < 4; i++) {
     vec2 middle = floor(q) + vec2(i & 1, i >> 1);
     // One size for the whole dot, from where its middle is.
     float down = clamp(turned(middle * gap, -angle).y / height + 0.5, 0.0, 1.0);
-    float r = 0.5 * uValues[1] * (1.0 - fade * (1.0 - down)) * gap / uPixel;
-    share = joined(share, covered(distance(q, middle) * gap / uPixel, r), both);
+    away[i] = distance(q, middle) * gap / uPixel;
+    wide[i] = drawn(0.5 * uValues[1] * (1.0 - fade * (1.0 - down)) * gap / uPixel);
   }
-  return mix(share, roundShare(here), fine(uPixel / gap));
+  return mix(together(covered(away, wide), shared(here)), roundShare(here), fine(uPixel / gap));
 }
 
 float grid(vec2 p) {

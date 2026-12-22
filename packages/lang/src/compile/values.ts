@@ -13,6 +13,8 @@ import { ELEMENTS } from "../syntax/parse/elements.js";
 import { mixColor } from "../timeline/color.js";
 import type { Color, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
+import { EFFECTS, isEffect } from "./effects.js";
+import { PATTERNS } from "./patterns.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
 import { Declarations, put, type PaletteRec } from "./scope.js";
 import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, tidy, type NumberKind } from "./units.js";
@@ -105,7 +107,7 @@ export class Values extends Declarations {
     const v = this.deref(value);
     if (v === undefined) return undefined;
     if (v.kind === "ident") {
-      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name)) {
+      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name) || Object.hasOwn(PATTERNS, v.name)) {
         this.report("E204", value.span, `${what} takes ${describeKind(kind)}, and "${v.name}" is not a number`);
       } else this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("num"));
       return undefined;
@@ -250,7 +252,9 @@ export class Values extends Declarations {
     if (spec.scope !== "element") {
       message = `"${p.name}" belongs to the ${spec.scope}, not to an element: write it in the scene or at the top level`;
     } else if (place === "scene") {
-      message = `"${p.name}" is a property of an element: write it indented under the element it belongs to`;
+      const why = isEffect(p.name) ? EFFECTS[p.name].notInScene : undefined;
+      message = why === undefined ? `"${p.name}" is a property of an element: write it indented under the element it belongs to`
+        : `"${p.name}" is for a thing in the scene, for ${why}: write it indented under an element or a group`;
     } else {
       const takers = [...new Set(PROPERTIES.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
       message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;

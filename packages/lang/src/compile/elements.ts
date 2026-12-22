@@ -423,7 +423,7 @@ export class Elements extends Texts {
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
     if (layer.stroke !== null) Object.assign(layer.stroke, { dash }, text !== null && LETTER_LINE);
-    layer.effects = this.effects(effects, block);
+    layer.effects = this.effects(effects, block, layer.id);
   }
 
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */

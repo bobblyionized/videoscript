@@ -1,7 +1,7 @@
 import type { EffectDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import { DEVIATIONS, gaussian, pairsOf, stepFor, varianceAt } from "./blur.js";
-import { isSound, isUntouched, neededFor, planEffects, treatmentReach } from "./effects.js";
+import { isSound, isUntouched, neededFor, planEffects, treatmentReach, type Subject, type Treatment } from "./effects.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Rect } from "./math.js";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
@@ -14,6 +14,11 @@ const shadow = (blur: number, x: number, y: number): EffectDraw => ({ kind: "sha
 const glow = (radius: number): EffectDraw => ({ kind: "glow", values: [radius, 1], colors: [], seed: 0 });
 const textureOf = (width: number, height: number, scale = 1, pad = 1): LayerTexture => ({ tex: {} as WebGLTexture, width, height, scale, pad });
 const everything = (all: Rect): Rect => all;
+/** A texture with a layer whose box fills it, but for the margin. */
+const subject = (width: number, height: number, scale = 1, pad = 1): Subject => ({ texture: textureOf(width, height, scale, pad), box: { x0: pad, y0: pad, x1: width - pad, y1: height - pad } });
+/** How far a treatment reaches past a square of 100 px that fills its box. */
+const SQUARE: Rect = { x0: 0, y0: 0, x1: 100, y1: 100 };
+const reachOf = (treatment: Treatment): readonly number[] => treatmentReach(treatment, SQUARE, SQUARE);
 
 /** What a blur weighs in all, and how wide it is. */
 function measured(weights: readonly number[]): { sum: number; variance: number } {
@@ -81,11 +86,11 @@ describe("the blur", () => {
 
 describe("what a treatment takes", () => {
   test("it reaches as far as all that is done, one after the other", () => {
-    expect(treatmentReach({ effects: [], blur: 0 })).toEqual([0, 0, 0, 0]);
-    expect(treatmentReach({ effects: [shadow(20, 0, 20)], blur: 0 })).toEqual([30, 10, 30, 50]);
-    expect(treatmentReach({ effects: [shadow(0, -30, 4)], blur: 0 })).toEqual([30, 0, 0, 4]);
-    expect(treatmentReach({ effects: [shadow(20, 0, 20), glow(10)], blur: 0 })).toEqual([45, 25, 45, 65]);
-    const [soft] = treatmentReach({ effects: [], blur: 10 });
+    expect(reachOf({ effects: [], blur: 0 })).toEqual([0, 0, 0, 0]);
+    expect(reachOf({ effects: [shadow(20, 0, 20)], blur: 0 })).toEqual([30, 10, 30, 50]);
+    expect(reachOf({ effects: [shadow(0, -30, 4)], blur: 0 })).toEqual([30, 0, 0, 4]);
+    expect(reachOf({ effects: [shadow(20, 0, 20), glow(10)], blur: 0 })).toEqual([45, 25, 45, 65]);
+    const [soft] = reachOf({ effects: [], blur: 10 });
     expect(soft).toBeGreaterThanOrEqual(20);
     expect(soft).toBeLessThanOrEqual(25);
   });
@@ -106,7 +111,7 @@ describe("what a treatment takes", () => {
   });
 
   test("all of it: the texture and as far as each step reaches past it, on whole texels", () => {
-    const plan = planEffects(textureOf(102, 102), { effects: [shadow(20, 0, 20)], blur: 10 }, everything)!;
+    const plan = planEffects(subject(102, 102), { effects: [shadow(20, 0, 20)], blur: 10 }, everything)!;
     expect(plan).toMatchObject({ smaller: 1, scale: 1 });
     expect(plan.steps.map(({ effect }) => effect?.kind ?? "blur")).toEqual(["shadow", "blur"]);
     expect(plan.steps[0]!.part).toEqual({ x0: -30, y0: -10, x1: 132, y1: 152 });
@@ -114,29 +119,49 @@ describe("what a treatment takes", () => {
     expect(plan.steps[1]!.part).toEqual({ x0: -30 - reach, y0: -10 - reach, x1: 132 + reach, y1: 152 + reach });
     // The first texel is an even one and the rows are even in number, whatever the reach is.
     for (let blur = 0; blur < 9; blur += 0.37) {
-      const { part } = planEffects(textureOf(33, 47), { effects: [shadow(blur, 1.3, -2.1)], blur: 0 }, everything)!.steps[0]!;
+      const { part } = planEffects(subject(33, 47), { effects: [shadow(blur, 1.3, -2.1)], blur: 0 }, everything)!.steps[0]!;
       expect([part.x0 % 2, part.y0 % 2, (part.y1 - part.y0) % 2].map(Math.abs), `${blur}`).toEqual([0, 0, 0]);
     }
   });
 
   test("a part of it: each step draws what the next one needs of it, and no more", () => {
     const window: Rect = { x0: 500, y0: 500, x1: 600, y1: 600 };
-    const plan = planEffects(textureOf(2000, 2000), { effects: [shadow(20, 0, 20)], blur: 10 }, () => window)!;
+    const plan = planEffects(subject(2000, 2000), { effects: [shadow(20, 0, 20)], blur: 10 }, () => window)!;
     const reach = Math.ceil(DEVIATIONS * plan.sigma);
     expect(plan.steps[1]!.part).toEqual(window);
     expect(plan.steps[0]!.part).toEqual({ x0: 500 - reach, y0: 500 - reach, x1: 600 + reach, y1: 600 + reach });
-    expect(planEffects(textureOf(2000, 2000), { effects: [], blur: 10 }, () => null)).toBeNull();
+    expect(planEffects(subject(2000, 2000), { effects: [], blur: 10 }, () => null)).toBeNull();
     // What is wanted lies where nothing comes out.
-    expect(planEffects(textureOf(200, 200), { effects: [], blur: 10 }, () => window)).toBeNull();
+    expect(planEffects(subject(200, 200), { effects: [], blur: 10 }, () => window)).toBeNull();
+  });
+
+  test("what is drawn out from the middle reaches as far as that is away, on each side", () => {
+    const streaks: EffectDraw = { kind: "zoomblur", values: [0.5], colors: [], seed: 0 };
+    expect(reachOf({ effects: [streaks], blur: 0 })).toEqual([50, 50, 50, 50]);
+    // Of what lies beside the box too, and after a shadow of that as well. What does not reach the middle is drawn out to one side only.
+    const beside: Rect = { x0: 80, y0: 0, x1: 200, y1: 60 };
+    expect(treatmentReach({ effects: [streaks], blur: 0 }, beside, SQUARE)).toEqual([0, 50, 150, 10]);
+    expect(treatmentReach({ effects: [shadow(0, 0, 30), streaks], blur: 0 }, beside, SQUARE)).toEqual([0, 50, 150, 70]);
+    // The middle is that of the box, on a texture that goes on past it.
+    const plan = planEffects({ texture: textureOf(400, 100, 2, 0), box: { x0: 0, y0: 0, x1: 100, y1: 100 } }, { effects: [streaks], blur: 0 }, everything)!;
+    expect(plan.steps[0]!.part).toEqual({ x0: -50, y0: -50, x1: 750, y1: 150 });
+    expect(plan.box).toEqual({ x0: 0, y0: 0, x1: 100, y1: 100 });
+  });
+
+  test("a whole frame stays one: no step goes past it", () => {
+    const frame: Subject = { texture: textureOf(270, 481, 0.25, 0), box: { x0: 0, y0: 0, x1: 270, y1: 481 }, whole: true };
+    const pushed: EffectDraw = { kind: "scramble", values: [6, 400], colors: [], seed: 0 };
+    const plan = planEffects(frame, { effects: [pushed, glow(100), pushed], blur: 0 }, () => frame.box)!;
+    expect(plan.steps.map(({ part }) => part)).toEqual(Array(3).fill({ x0: 0, y0: 0, x1: 270, y1: 482 }));
   });
 
   test("no step draws on more than the largest texture, however far it reaches", () => {
     const side = MAX_TEXTURE_SIDE;
-    const plan = planEffects(textureOf(side, 300), { effects: [shadow(400, 0, 0)], blur: 0 }, everything)!;
+    const plan = planEffects(subject(side, 300), { effects: [shadow(400, 0, 0)], blur: 0 }, everything)!;
     expect(plan.smaller).toBe(2);
     expect(plan.scale).toBe(0.5);
     expect(plan.steps[0]!.part).toEqual({ x0: -300, y0: -300, x1: side / 2 + 300, y1: 450 });
-    for (const { part } of planEffects(textureOf(side, side), { effects: [shadow(1e5, 3e4, 0), glow(500)], blur: 200 }, everything)!.steps) {
+    for (const { part } of planEffects(subject(side, side), { effects: [shadow(1e5, 3e4, 0), glow(500)], blur: 200 }, everything)!.steps) {
       expect(Math.max(part.x1 - part.x0, part.y1 - part.y0)).toBeLessThanOrEqual(side);
     }
   });

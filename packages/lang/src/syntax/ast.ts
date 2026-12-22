@@ -127,7 +127,8 @@ export interface MposValue {
  */
 export interface PaintValue {
   kind: "paint";
-  paint: "linear" | "radial";
+  /** `map` is no paint of its own: it is the row of colours that a `gradientmap` takes, `red, blue 40%, black`. */
+  paint: "linear" | "radial" | "map";
   /**
    * The colours. In a `linear` the last one may turn out to be the angle: a
    * name or a calculation does not say what it stands for.
@@ -457,6 +458,9 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
+  /** What belongs to an effect and not to its steps: how often a `scramble` or a `displace` is drawn again, and the seed of a `scramble`. */
+  every?: Scalar;
+  seed?: Scalar;
 }
 
 /**

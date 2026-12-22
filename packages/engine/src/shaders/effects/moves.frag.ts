@@ -4,6 +4,7 @@
  */
 import { ASKEW, BETWEEN, CORNERS, HASH } from "../noise.glsl.js";
 import { DITHER, HERE, KEPT, from } from "../pass.glsl.js";
+import { MIRROR } from "./frame.glsl.js";
 
 const MOVE = `#version 300 es
 precision highp float;
@@ -73,39 +74,32 @@ void main() {
 }
 `;
 
-/** The most reads that one of the two passes of a zoom blur takes. */
-export const ZOOM_READS = 12;
-
 /**
  * The mean of what lies on the way to the middle. Two of these make one blur: the
- * first takes many reads close together, the second as many whose gaps are just
- * what the first has filled, so 12 and 12 do what 144 would.
+ * first takes `reads` of them close together, the second as many whose gaps are just
+ * what the first has filled, so 12 and 12 do what 144 would. How many there are is
+ * part of the program, for a GPU is a third slower when it has to count them.
  *
  * Each read is `uRatio` times as far from the middle as the one before, and the
  * first is `uFrom` of the way. One farther out stands for a longer piece of the
  * way, and counts for more.
  *
- * With a `uMirror` the picture is the size of that and goes on outside as in a
- * mirror, for a frame that is shown smaller than it is.
+ * With a `uFrame` it is one of those that is shown smaller than it is.
  */
-export const ZOOM_FRAG = `${MOVE}
+export const zoomFrag = (reads: number): string => `${MOVE}
 ${DITHER}
 uniform vec2 uMiddle;
 uniform float uFrom;
 uniform float uRatio;
 uniform bool uLast;
-uniform vec2 uMirror;
 ${KEPT}
-vec4 at(vec2 p) {
-  // Past the end of a target is nothing, so what is read stays half a texel inside.
-  return readSource(uMirror.x > 0.0 ? clamp(uMirror - abs(mod(p, 2.0 * uMirror) - uMirror), vec2(0.5), uMirror - 0.5) : p);
-}
+${MIRROR}
 void main() {
   vec2 away = here() + uCorner - uMiddle;
   vec4 sum = vec4(0.0);
   float share = uFrom, all = 0.0;
-  for (int i = 0; i < ${ZOOM_READS}; i++) {
-    sum += share * at(uMiddle + share * away);
+  for (int i = 0; i < ${reads}; i++) {
+    sum += share * readSource(inFrame(uMiddle + share * away));
     all += share;
     share *= uRatio;
   }
@@ -120,6 +114,7 @@ uniform uint uSeed;
 uniform vec2 uMiddle;
 uniform float uSide;
 uniform float uMost;
+${MIRROR}
 ${CORNERS}
 ${ASKEW}
 ${BETWEEN}
@@ -137,7 +132,7 @@ void main() {
   vec2 p = here() + uCorner;
   vec2 q = (p - uMiddle) / uSide;
   vec2 bend = 2.2 * (hills(q + vec2(0.37, 0.71), 0u) + 0.4 * hills(ASKEW * q * 2.0 + vec2(0.13, 0.29), 1u));
-  outColor = readSource(p + uMost * bend / max(1.0, length(bend)));
+  outColor = readSource(inFrame(p + uMost * bend / max(1.0, length(bend))));
 }
 `;
 

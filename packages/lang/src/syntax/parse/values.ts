@@ -15,7 +15,8 @@ import { Expressions, RESERVED, isHexColor, num, unsigned } from "./expressions.
 const ident = (t: IdentToken): IdentValue => ({ kind: "ident", name: t.name, span: t.span });
 
 /** What is wrong with a gradient of fewer than two colours. */
-export const fewColours = (paint: PaintValue["paint"]): string => `${paint}() needs at least two colours`;
+export const fewColours = (paint: PaintValue["paint"]): string =>
+  paint === "map" ? 'a gradientmap needs at least two colours, with a "," between them, as in "gradientmap red, blue"' : `${paint}() needs at least two colours`;
 
 /** The value as one that has to be worked out, for a place where a plain one of its kind cannot stand: what it says there is for a later stage to find wrong. */
 const asExpr = (v: Value): ExprValue => (v.kind === "expr" ? v : { kind: "expr", node: v, span: v.span });
@@ -183,6 +184,39 @@ export class Values extends Expressions {
     const place = this.inBrackets("where the colour is, as a percent");
     if (place.kind !== "num" && place.kind !== "ident" && place.kind !== "expr") this.fail(place.span, `the colours of ${paint}() are separated with ",", and what stands behind one is its place, as in "red 40%"`);
     places.push(place);
+  }
+
+  /**
+   * The colours of a `gradientmap`, `C1 [AT], C2 [AT], …`: a gradient without a name and brackets. The words `ends` go on
+   * with the line. A place is a value as it stands outside brackets, so a calculation needs its own.
+   */
+  protected map(ends: ReadonlySet<string>): Value {
+    const first = this.tok;
+    const value: PaintValue = { kind: "paint", paint: "map", stops: [], span: first.span };
+    const places: (Scalar | null)[] = [];
+    const commas = 'the colours of a gradientmap are separated with ",", and what stands behind one is its place, as in "gradientmap red, blue 40%, black"';
+    for (;;) {
+      const color = this.value("a colour");
+      if (color.kind === "paint") this.fail(color.span, 'a gradientmap takes colours, not a gradient: write them one after the other, as in "gradientmap red, blue"', "E204");
+      if (color.kind !== "color" && color.kind !== "ident" && color.kind !== "expr") this.fail(color.span, `expected a colour: ${commas}`);
+      value.stops.push(color);
+      const t = this.tok;
+      // A name or a word that ends the line, and a `#name` there, which is the ID of the statement.
+      if (!this.startsValue(t) || (t.kind === "ident" && ends.has(t.name) && !this.computes()) || (t.kind === "hash" && this.endsLine(1))) places.push(null);
+      else {
+        const place = this.value("where the colour is, as a percent");
+        if (place.kind !== "num" && place.kind !== "ident" && place.kind !== "expr") this.fail(place.span, commas);
+        places.push(place);
+      }
+      if (!isPunct(this.tok, ",")) break;
+      this.pos++;
+    }
+    // `gradientmap none` is the same word as after every effect.
+    if (value.stops.length === 1 && places[0] === null && value.stops[0]!.kind === "ident" && value.stops[0]!.name === "none") return value.stops[0]!;
+    if (places.some((p) => p !== null)) value.places = places;
+    value.span = join(first.span, this.prevSpan());
+    if (value.stops.length < 2) this.fail(value.span, fewColours("map"));
+    return value;
   }
 
   private namedValue(value: PaintValue): void {

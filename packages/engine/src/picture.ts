@@ -26,7 +26,7 @@
  */
 import { MAX_BLUR, type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
 import { common, isEmpty } from "./blur.js";
-import { isSound, isUntouched, neededFor, planEffects, runEffects, treatmentReach, type Plan, type Treatment } from "./effects.js";
+import { isSound, isUntouched, neededFor, planEffects, runEffects, sketched, treatmentReach, type Plan, type Subject, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { makeLevels, type Target } from "./gl/targets.js";
 import type { Outlines } from "./letters.js";
@@ -211,7 +211,7 @@ interface Sheet {
 
 /** A texture with something done to it. */
 interface Treated {
-  from: LayerTexture;
+  from: Subject;
   treatment: Treatment;
   /** Which part of it that is. */
   key: string;
@@ -271,7 +271,7 @@ export class Painter {
     this.glyphs = glyphs;
     this.textures = textures;
     this.taps = blurTaps;
-    this.passes.even = view.calm > 0;
+    this.passes.calm = view.calm;
     return this.placeOn(view, layers);
   }
 
@@ -291,13 +291,16 @@ export class Painter {
     if (!seen) return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
     // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
-    const treatment: Treatment = { effects: layer.effects, blur: view.calm > 0 ? 0 : layer.blur };
+    const treatment: Treatment = view.calm > 0 ? { effects: sketched(layer.effects), blur: 0 } : layer;
 
     let texture: LayerTexture | null;
+    /** Where the layer's box begins, in the pixels that the homographies count. */
+    let [x, y] = [0, 0];
     if (layer.picture !== null) {
       const sheet = this.sheetOf(layer, layer.picture, homographies, view, treatment);
       if (!sheet) return null;
       texture = sheet.texture;
+      [x, y] = [-sheet.corner.x, -sheet.corner.y];
       homographies = homographies.map((h) => shiftHomography(h, sheet.corner.x, sheet.corner.y));
     } else {
       texture = this.textures(layer, view);
@@ -305,7 +308,7 @@ export class Painter {
       if (texture.missing) this.standIns++;
     }
     if (!isUntouched(treatment, texture.scale)) {
-      const treated = this.treat(texture, treatment, layer.defocus, homographies, view);
+      const treated = this.treat(texture, { x0: x, y0: y, x1: x + layer.width, y1: y + layer.height }, treatment, layer.defocus, homographies, view);
       if (!treated) return null;
       texture = treated.texture;
       homographies = homographies.map((h) => shiftHomography(h, treated.corner.x, treated.corner.y));
@@ -410,7 +413,7 @@ export class Painter {
     const { full } = view;
     const still = layerHomography(cameraOf(view.picture, layer).viewProj, layer.model, full.width, full.height);
     if (!still) return null;
-    const reach = treatmentReach(treatment);
+    const reach = treatmentReach(treatment, all, sizeOf(layer));
     const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view, reach);
 
     const wanted = worthDrawing(reaching(all, reach), homographies, view, scaleStep(shown, 0, 0), layer.defocus);
@@ -459,25 +462,27 @@ export class Painter {
     return sheet;
   }
 
-  /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies. */
-  private treat(texture: LayerTexture, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View): Treated | null {
+  /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies, and `own` is the layer's box in the pixels they count. */
+  private treat(texture: LayerTexture, own: Rect, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View): Treated | null {
     const { scale } = texture;
     const [left, top] = cornerOf(texture);
-    const plan = planEffects(texture, treatment, (all) => {
+    const subject: Subject = { texture, box: { x0: own.x0 * scale + left, y0: own.y0 * scale + top, x1: own.x1 * scale + left, y1: own.y1 * scale + top } };
+    const plan = planEffects(subject, treatment, (all) => {
       const box: Rect = { x0: (all.x0 - left) / scale, y0: (all.y0 - top) / scale, x1: (all.x1 - left) / scale, y1: (all.y1 - top) / scale };
       const part = worthDrawing(box, homographies, view, scale, defocus);
       return part === box ? all : part && { x0: part.x0 * scale + left, y0: part.y0 * scale + top, x1: part.x1 * scale + left, y1: part.y1 * scale + top };
     });
     if (!plan) return null;
     const { x0, y0, x1, y1 } = plan.steps.at(-1)!.part;
-    const key = [x0, y0, x1, y1, plan.smaller, treatment.blur, view.calm > 0].join(" ");
-    const there = this.treated.find((one) => one.from === texture && one.key === key && sameDrawing(one.treatment.effects, treatment.effects));
+    // The box too: a line that is drawn on has a texture as large as all of it, and may be a longer one on the next frame.
+    const key = [x0, y0, x1, y1, plan.smaller, treatment.blur, view.calm > 0, ...Object.values(plan.box)].join(" ");
+    const there = this.treated.find((one) => one.from.texture === texture && one.key === key && sameDrawing(one.treatment.effects, treatment.effects));
     if (there) {
       there.used = this.frame;
       return there;
     }
     const treated: Treated = {
-      from: texture, treatment, key, plan, target: null, used: this.frame,
+      from: subject, treatment, key, plan, target: null, used: this.frame,
       // The texture itself is put in when it has been drawn: what it is drawn in is only known then.
       texture: { ...texture, width: x1 - x0, height: y1 - y0, scale: plan.scale, pad: 0, shift: [0, 0], levels: false },
       corner: { x: (x0 * plan.smaller - left) / scale, y: (y0 * plan.smaller - top) / scale },
@@ -566,7 +571,7 @@ export class Painter {
       const box = contentBox(layer);
       own = box && grown({ x0: 0, y0: 0, x1: box.width, y1: box.height }, spill(layer, this.glyphs));
     }
-    return own && reaching(own, treatmentReach(layer));
+    return own && reaching(own, treatmentReach(layer, own, sizeOf(layer)));
   }
 
   /** What a layer can touch of the picture it is in. */
@@ -588,6 +593,27 @@ export class Painter {
   // -------------------------------------------------------------------------
   // Drawing
   // -------------------------------------------------------------------------
+
+  /**
+   * Does the effects of a scene to a whole frame that has been drawn onto `frame`. `scale` is how many texels of that there
+   * are to a pixel of the frame, and `size` how much of it the frame takes.
+   */
+  treatFrame(frame: Target, size: Size, scale: number, effects: Treatment["effects"]): void {
+    const treatment: Treatment = { effects: this.passes.calm > 0 ? sketched(effects) : effects, blur: 0 };
+    if (treatment.effects.length === 0 || !isSound(treatment)) return;
+    const all: Rect = { x0: 0, y0: 0, x1: size.width, y1: size.height };
+    const subject: Subject = { texture: { tex: frame.texture, ...size, scale, pad: 0, drawn: { width: frame.width, height: frame.height } }, box: all, whole: true };
+    const plan = planEffects(subject, treatment, () => all);
+    if (!plan) return;
+    const { gl } = this;
+    const { target, ...lent } = runEffects(this.passes, subject, plan);
+    // Back to where it came from, whose last row lies at the bottom. What was drawn may have a row more than the frame.
+    const { smaller } = plan;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame.framebuffer);
+    gl.blitFramebuffer(0, lent.height - Math.ceil(size.height / smaller), Math.ceil(size.width / smaller), lent.height, 0, 0, size.width, size.height, gl.COLOR_BUFFER_BIT, smaller === 1 ? gl.NEAREST : gl.LINEAR);
+    this.pool.giveBack(target);
+  }
 
   /** Draws the sheets that the frame has placed and that are not there yet, and what is done to textures. */
   drawSheets(): void {
@@ -780,6 +806,8 @@ const aimed = (found: Found, x: number, y: number): Found => ({
 const rectOf = ({ x, y, w, h }: RoundBox): Rect => ({ x0: x, y0: y, x1: x + w, y1: y + h });
 const grown = ({ x0, y0, x1, y1 }: Rect, by: number): Rect => ({ x0: x0 - by, y0: y0 - by, x1: x1 + by, y1: y1 + by });
 const reaching = ({ x0, y0, x1, y1 }: Rect, [left, top, right, bottom]: readonly [number, number, number, number]): Rect => ({ x0: x0 - left, y0: y0 - top, x1: x1 + right, y1: y1 + bottom });
+/** The box of a layer on its own plane. */
+const sizeOf = ({ width, height }: DrawLayer): Rect => ({ x0: 0, y0: 0, x1: width, y1: height });
 const union = (a: Rect, b: Rect): Rect => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
 
 /** `n`, or one more, so that it is odd when `like` is odd and even when that is even. */

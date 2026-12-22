@@ -1,4 +1,4 @@
-import { reachOfEffects } from "../compile/effects.js";
+import { halfOf, reachOfEffects, type Sides } from "../compile/effects.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
 import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
@@ -117,12 +117,15 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
  * part of its size, and one that is larger than the text it stands in by more.
  */
-function reachOf({ shape }: Layer, { stroke }: Look, { effects, blur }: DrawLayer): number {
-  let reach = Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur;
+function reachOf({ shape }: Layer, { stroke }: Look, draw: DrawLayer): number {
+  let reach = 0;
   if (stroke) reach += 2 * Math.abs(stroke.width);
   if (shape?.kind === "glyphs") reach += shape.size;
-  return reach;
+  const { left, top } = halfOf(draw.width, draw.height);
+  return reach + treatedBy(draw, { left: left + reach, top: top + reach, right: left + reach, bottom: top + reach });
 }
+/** How much farther it reaches with what is done to it, given how far that goes from its middle to each side. */
+const treatedBy = ({ effects, blur }: DrawLayer, extent: Sides): number => Math.max(...reachOfEffects(effects, extent)) + BLUR_REACH * blur;
 
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
 export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = layerIndex(tl)): FrameRecipe {
@@ -221,7 +224,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
       source: layer.source,
       picture: null,
-      effects: effectsAt(layer, now, meaning),
+      effects: effectsAt(layer.effects, now, meaning),
       blur: blurAt(layer, now),
       defocus: null,
       mask: null,
@@ -282,6 +285,9 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
           const [px, py] = pointOf(layer);
           item.model = multiply(draw.model, translation(all.x, all.y, 0));
           [item.width, item.height, item.ax, item.ay] = [all.w, all.h, all.w > 0 ? (px - all.x) / all.w : 0, all.h > 0 ? (py - all.y) / all.h : 0];
+          // Only now it is known how far what is in it goes from its middle.
+          const [mx, my, edge] = [draw.width / 2, draw.height / 2, 2 * (picture.edge?.stroke.width ?? 0)];
+          item.reach = edge + treatedBy(draw, { left: mx - all.x + edge, top: my - all.y + edge, right: all.x + all.w - mx + edge, bottom: all.y + all.h - my + edge });
         }
       }
       if (picture.layers.length === 0 && picture.edge === null) return false;
@@ -315,7 +321,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     },
     clip: null,
     edge: null,
-    effects: [],
+    effects: scene === null ? [] : effectsAt(scene.effects, frame, meaningIn(scene.name)),
     holdsMotion: false,
   };
   settle(picture, asSeen);

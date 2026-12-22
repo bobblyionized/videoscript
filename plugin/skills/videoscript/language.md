@@ -290,8 +290,6 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect and panel | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
-| `glow` | `R [STRENGTH] [COLOR]`: light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given. `STRENGTH` is `100%` when left out | none | yes, with a colour at both ends or at neither |
 | `step` | pictures a second: `12fps` | every frame | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
@@ -303,13 +301,48 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
-
-`shadow` and `glow` are effects. They act in the order they are written, each on what the one before it left: a glow after a shadow lights the shadow's edge too. With one value and an `at`, as in `glow 40px at hit`, an effect begins then. A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `step` and every effect.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
 An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
+
+## Effects
+
+What is done to the picture of an element, a text, a panel or a group; written among its properties. Written in a scene, one is done to everything in it.
+
+| Effect | Value | What it does |
+|---|---|---|
+| `shadow` | `COLOR BLUR X Y` | a shadow; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint |
+| `glow` | `R [STRENGTH] [COLOR]` | light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given, which both ends of a move have or neither. `STRENGTH` is `100%` when left out |
+| `gradientmap` | `C1 [AT], C2 [AT], C3 [AT]`, 2 to 16 | every brightness gets a colour: black the first, white the last, the greys what lies between. `AT` is where a colour is, as in a gradient. Both ends of a move have as many colours |
+| `duotone` | `DARK LIGHT` | a gradientmap of two colours |
+| `threshold` | `AT [BELOW ABOVE]` | two colours and nothing between: `BELOW` for what is darker than `AT`, `ABOVE` for the rest; black and white when left out |
+| `posterize` | `STEPS`, 2 to 64, or 0 for none | only so many steps of each of red, green and blue |
+| `invert` | percent | the opposite colours, `100%` for all the way |
+| `tint` | `COLOR SHARE` | that much of the colour over it, as mixed paint |
+| `halftone` | `PITCH [ANGLE]` | black dots on white, as in print: the darker, the larger, `PITCH` px apart, in rows turned by `ANGLE`, `45deg` when left out. A colour treatment after it gives the dots and the paper their colours |
+| `pixelate` | px | squares of that size, each of one colour |
+| `scramble` | `ROWS SHIFT [every D] [seed N]` | cut into so many rows, each pushed left or right by up to `SHIFT` px; again every 2 frames, or as `every` says |
+| `rgbsplit` | `X [Y]` in px | red moved that far one way and blue the other. In a scene it is the one of the finish, below, and takes one number |
+| `zoomblur` | percent, up to `90%` | drawn out from its middle, as by a zoom during the exposure |
+| `displace` | `AMOUNT SIZE [every D]` | its edges and all in it bent by waves `SIZE` px long, up to `AMOUNT` px. With an `every`, bent anew that often: a hand-drawn line that boils |
+| `grit` | percent | its soft and see-through parts turned into grains, there or not there |
+
+```vs-scene
+text "Halo":
+  size 24%
+  halftone 14px 32deg
+  gradientmap #1b0a3a, #d3202a 40%, #ffe27a
+  scramble 9 60px -> 9 0px over 12f
+```
+
+- They act in the order in which they are first written, each on what the one before it left: `halftone` and then `duotone red blue` is red dots on blue, the other way round black dots on white.
+- What has no effect with 0 can come and go: `invert 0% -> 100%`. One value with an `at`, as in `duotone red blue at hit`, begins then. `none` is for no effect at all.
+- `every` and `seed` go after the values and belong to all the lines about that effect. The same seed is the same chance; without one, each element and each `seed` of the piece has its own.
+- Pixels are those of the element. Dots, cells, rows and grains lie on it: they move, turn and grow with it.
+- A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
+- A scene can have all but `shadow` and `grit`, which need an edge. They act on the scene with its backdrop, before the finish. A top-level line is not possible: an effect is of one scene.
 
 ## Camera
 

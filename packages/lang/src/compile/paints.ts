@@ -134,13 +134,12 @@ export class Paints extends Motions {
     const v = this.deref(value);
     if (v === undefined) return undefined;
     if (isNone(v)) return null;
-    if (v.kind === "paint") return this.gradient(v);
+    if (v.kind === "paint" && v.paint !== "map") return this.gradient(v, v.paint);
     const color = this.colorOf(v, value.span, what);
     return color === undefined ? undefined : { kind: "solid", color };
   }
 
-  private gradient(v: PaintValue): Paint | undefined {
-    const { paint } = v;
+  private gradient(v: PaintValue, paint: "linear" | "radial"): Paint | undefined {
     const known = GRADIENTS[paint];
     const values: Record<string, number> = {};
     for (const name in known) values[name] = known[name]!.default;
@@ -186,7 +185,7 @@ export class Paints extends Motions {
   }
 
   /** Where the stops of a gradient are, from 0 to 1. The first and the last are at its ends, and any others evenly between those that say, when they do not say it themselves. */
-  private places(written: readonly (Scalar | null)[]): number[] | undefined {
+  protected places(written: readonly (Scalar | null)[]): number[] | undefined {
     const last = written.length - 1;
     const at: (number | undefined)[] = [];
     /** Where the last one is that says so. */

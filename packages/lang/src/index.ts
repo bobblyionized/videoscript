@@ -27,7 +27,7 @@ export type * from "./syntax/ast.js";
 export type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./fonts/types.js";
 export { parse } from "./syntax/parser.js";
 export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta, type SourceProblem } from "./compile/compile.js";
-export { EFFECTS, reachOfEffects, sidesOf, type EffectSpec, type Sides } from "./compile/effects.js";
+export { EFFECTS, halfOf, reachOfEffects, sidesOf, type EffectSpec, type Sides } from "./compile/effects.js";
 export { nearest } from "./compile/names.js";
 export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 export { format } from "./fmt.js";

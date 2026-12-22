@@ -154,6 +154,7 @@ export class RasterCache {
     if (!homography) return null;
     const past = spill(layer, glyphs);
     const h = shiftHomography(aimHomography(homography, x / scale, y / scale), -past, -past);
-    return scale * onScreenScale(h, box.width + 2 * past, box.height + 2 * past, { width: width / scale, height: height / scale }, treatmentReach(layer));
+    const reach = treatmentReach(layer, { x0: -past, y0: -past, x1: box.width + past, y1: box.height + past }, { x0: 0, y0: 0, x1: box.width, y1: box.height });
+    return scale * onScreenScale(h, box.width + 2 * past, box.height + 2 * past, { width: width / scale, height: height / scale }, reach);
   }
 }

@@ -243,6 +243,7 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     painter.draw(placed, this.scene.framebuffer, size, true);
+    painter.treatFrame(this.scene, size, size.width / recipe.width, recipe.picture.effects);
     this.drawFinish(recipe, quality, size);
     painter.done();
 

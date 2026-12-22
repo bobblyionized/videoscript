@@ -13,7 +13,7 @@ import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
+import type { Color, ColorTrack, Effect, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
 import type { EffectDraw } from "./timeline/picture.js";
 import { isGiven, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "color", "align", "wrap" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only what places it, "blend", "blur", "flat", "mask", "step" and the effects, such as "shadow". A property of an element cannot be written directly in a scene, except for an effect, and of those not "shadow" and "grit", since a scene has no edge. An effect cannot be written at the top level, nor a camera or finish property under an element. The code is also given when a property that is fixed for the whole element, such as "blend", is animated, when a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. Under "em" it is given to what is about a whole text, such as "align": only how the marked words look goes there. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -444,14 +444,16 @@ function edged({ stroke, tracks, colors }: Layer, now: Stroke<RGBA>, painted: Pa
 }
 
 /** An effect as it would be written with what it has `now`. */
-function effect({ effects }: Layer, { kind, values, colors }: EffectDraw, painted: Painted): string {
+function effect(effects: readonly Effect[], { kind, values, colors }: EffectDraw, painted: Painted): string {
   const [numbers, paints] = [[...values], [...colors]];
   const parts = EFFECTS[kind].slots.map((slot) => {
+    if (slot.kind === "map") return colors.map((color, i) => `${hex(color)} ${percent(values[i]!)}`).join(", ");
     if (slot.kind === "color") return paints.length === 0 ? "" : hex(paints.shift()!);
     const v = numbers.shift() ?? 0;
-    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : show(v);
+    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : slot.kind === "angle" ? deg(v) : show(v);
   });
   const own = effects.find((other) => other.kind === kind);
+  if (own !== undefined && own.every > 0) parts.push(`every ${show(own.every)}f`);
   return painted([kind, ...parts].filter((part) => part !== "").join(" "), (own?.colors ?? []).map((still, i) => [own!.colorTracks[i], still] as const), Object.values(own?.tracks ?? {}));
 }
 
@@ -493,7 +495,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   if (own !== undefined && (own.kind === "shape" || own.kind === "backdrop")) out.push(filled("fill", layer, own.fill, painted));
   const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
   if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
-  for (const e of draw.effects) out.push(effect(layer, e, painted));
+  for (const e of draw.effects) out.push(effect(layer.effects, e, painted));
   if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur, t.dBlur], frame));
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
@@ -586,6 +588,9 @@ export function explainAt(tl: Timeline, frame: number): string {
   if (fin.rgbsplit !== 0) finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
   if (fin.flash !== 0) finish.push(`flash ${percent(fin.flash)} ${hex([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
   lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
+  if (scene !== null && recipe.picture.effects.length > 0) {
+    lines.push(`effects on the scene: ${recipe.picture.effects.map((e) => effect(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
+  }
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
   const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);

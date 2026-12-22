@@ -2,10 +2,10 @@
  * What is done to a layer after it is drawn, as it is at one frame: its
  * effects, its blur, and how far the camera's focus leaves it soft.
  */
-import { EFFECTS, numbersOf } from "../compile/effects.js";
+import { EFFECTS, slotOf } from "../compile/effects.js";
 import { cameraTracks, type CameraPose } from "./camera.js";
 import { colorAlong, type Meaning } from "./color.js";
-import type { Focus, Layer, Mat4, SceneInfo, Timeline } from "./ir.js";
+import type { Effect, Focus, Layer, Mat4, SceneInfo, Timeline } from "./ir.js";
 import { transformPoint } from "./mat.js";
 import { chance } from "./noise.js";
 import type { EffectDraw } from "./picture.js";
@@ -20,16 +20,21 @@ export const BLUR_REACH = 2;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
- * The effects of a layer with their numbers and colours as they are at `now`, what time it is for the layer; `meaning`
- * tells what the names of colours are on the frame. One that does nothing, or not yet, is not among them.
+ * Effects with their numbers and colours as they are at `now`, what time it is for what has them; `meaning` tells what
+ * the names of colours are on the frame. One that does nothing, or not yet, is not among them.
  */
-export function effectsAt(layer: Layer, now: number, meaning: Meaning): EffectDraw[] {
+export function effectsAt(effects: readonly Effect[], now: number, meaning: Meaning): EffectDraw[] {
   const out: EffectDraw[] = [];
-  for (const { kind, values, tracks, colors: written, colorTracks, every, seed, from } of layer.effects) {
+  for (const { kind, values, tracks, colors: written, colorTracks, every, seed, from } of effects) {
     if (now < from) continue;
-    const slots = numbersOf(kind);
     // An easing may shoot past the values it runs between, and out of what they may be.
-    const numbers = values.map((v, i) => clamp(evalTrack(tracks[i], now, v), ...(slots[i]?.range ?? ([-Infinity, Infinity] as const))));
+    const numbers = values.map((v, i) => {
+      const slot = slotOf(kind, i);
+      const at = clamp(evalTrack(tracks[i], now, v), ...(slot?.range ?? ([-Infinity, Infinity] as const)));
+      return slot?.whole === true ? Math.round(at) : at;
+    });
+    // And past the place of the colour beside it.
+    if (slotOf(kind, 0)?.kind === "map") for (let i = 1; i < numbers.length; i++) numbers[i] = Math.max(numbers[i - 1]!, numbers[i]!);
     const colors = written.map((color, i) => colorAlong(colorTracks[i], now, color, meaning));
     if (EFFECTS[kind].idle(numbers, colors)) continue;
     out.push({ kind, values: numbers, colors, seed: every > 0 ? Math.floor(chance(seed, Math.floor(now / every + 1e-9)) * 0x100000000) : seed });

@@ -12,7 +12,7 @@
  * What an effect leaves alone is copied texel for texel, and stays as sharp as
  * it was.
  */
-import { EFFECTS, sidesOf, type EffectDraw, type EffectKind, type RGBA } from "@videoscript/lang";
+import { EFFECTS, reachOfEffects, sidesOf, type EffectDraw, type EffectKind, type RGBA, type Sides } from "@videoscript/lang";
 import { DEVIATIONS, common, isEmpty, soften } from "./blur.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Reach, Rect } from "./math.js";
@@ -20,6 +20,7 @@ import type { Lent, Passes, Stage } from "./passes.js";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
 import { BLURRED_FRAG, GATHER_FRAG } from "./shaders/blur.frag.js";
 import { GLOW_FRAG, SHADOW_FRAG } from "./shaders/effects.frag.js";
+import { TREATMENTS, type Asked, type Sheet } from "./treatments.js";
 
 /** The deviation of the Gaussian that `blur 1px` is. At twice the radius an edge has faded out, but for the last of its 255 steps. */
 const BLUR = 0.8;
@@ -31,17 +32,15 @@ const MOST = MAX_TEXTURE_SIDE - 32;
 /** The deviations of the three blurs that a glow of radius 1 is made of, and how much each of them counts. */
 const HALO: readonly (readonly [sigma: number, weight: number])[] = [[0.05, 0.6], [0.13, 0.12], [0.5, 1.2]];
 
-/** Reads one picture and draws the next. `scale` is the number of texels to a pixel of the layer. */
-type Run = (passes: Passes, effect: EffectDraw, source: Stage, onto: Lent, scale: number) => void;
-
 const premultiplied = ([r, g, b, a]: RGBA): number[] => [r * a, g * a, b * a, a];
 const lightOf = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 /** Where one picture begins on another, in texels. */
 const cornerIn = (on: Stage, stage: Stage): [number, number] => [stage.x - on.x, stage.y - on.y];
 const partOf = ({ x, y, width, height }: Stage, dx = 0, dy = 0): Rect => ({ x0: x + dx, y0: y + dy, x1: x + width + dx, y1: y + height + dy });
 
-const RUN: Record<EffectKind, Run> = {
-  shadow: (passes, { values, colors }, source, onto, scale) => {
+const RUN: Record<EffectKind, (passes: Passes, asked: Asked, sheet: Sheet) => void> = {
+  ...TREATMENTS,
+  shadow: (passes, { values, colors }, { source, onto, scale }) => {
     const [blur = 0, dx = 0, dy = 0] = values;
     const [x, y] = [dx * scale, dy * scale];
     // A browser's shadow, and so that of every design tool, is a Gaussian of half its blur.
@@ -52,7 +51,7 @@ const RUN: Record<EffectKind, Run> = {
     });
     passes.giveBack(soft);
   },
-  glow: (passes, { values, colors }, source, onto, scale) => {
+  glow: (passes, { values, colors }, { source, onto, scale }) => {
     const [radius = 0, strength = 1] = values;
     const [color] = colors;
     const of = color === undefined ? "bright" : { color: [lightOf(color[0]), lightOf(color[1]), lightOf(color[2])] as const };
@@ -71,6 +70,15 @@ export interface Treatment {
   blur: number;
 }
 
+/** A texture that something is to be done to. */
+export interface Subject {
+  texture: LayerTexture;
+  /** Where the layer's box lies on it, in its texels. What has rows or a grid lays it by that. */
+  box: Rect;
+  /** It is a whole frame: there is nothing past its edges, and nothing is to be missing at them. */
+  whole?: true;
+}
+
 /** What that takes. */
 export interface Plan {
   /** The effects in their order, and null for the blur; each with the part of the layer's texels that it draws. */
@@ -81,11 +89,18 @@ export interface Plan {
   scale: number;
   /** The deviation of the blur, in them. */
   sigma: number;
+  /** The layer's box, in them. */
+  box: Rect;
 }
 
 /** False when a number in it is none. There is no picture of that to draw. */
 export const isSound = ({ effects, blur }: Treatment): boolean =>
   Number.isFinite(blur) && effects.every(({ values, colors }) => values.every(Number.isFinite) && colors.every((color) => color.every(Number.isFinite)));
+
+/** What a pencil has no line for: it would draw a streak or a fringe as more edges, and grain as dirt. */
+const NO_LINE: ReadonlySet<EffectKind> = new Set(["zoomblur", "rgbsplit", "grit"]);
+/** The effects that a storyboard shows. */
+export const sketched = (effects: readonly EffectDraw[]): readonly EffectDraw[] => effects.filter(({ kind }) => !NO_LINE.has(kind));
 
 /** True when nothing is to be done to a layer whose texture has so many texels to its pixels. */
 export const isUntouched = ({ effects, blur }: Treatment, scale: number): boolean => effects.length === 0 && !(BLUR * blur * scale >= LEAST);
@@ -104,12 +119,17 @@ function onTexels(r: Rect): Rect {
   return { x0, y0, x1: Math.ceil(r.x1), y1: y0 + 2 * Math.ceil((r.y1 - y0) / 2) };
 }
 
-/** How far a treatment reaches past a layer to each side, in the layer's own pixels. */
-export function treatmentReach({ effects, blur }: Treatment): Reach {
+/** How far a part goes from the middle of a box to each side. */
+const fromMiddle = (part: Rect, box: Rect, scale = 1): Sides => {
+  const [x, y] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+  return { left: (x - part.x0) / scale, top: (y - part.y0) / scale, right: (part.x1 - x) / scale, bottom: (part.y1 - y) / scale };
+};
+
+/** How far a treatment reaches past what there is of a layer, `all`, to each side. `box` is the layer's own; everything is in its pixels. */
+export function treatmentReach({ effects, blur }: Treatment, all: Rect, box: Rect): Reach {
   const soft = DEVIATIONS * BLUR * blur;
-  const out: [number, number, number, number] = [soft, soft, soft, soft];
-  for (const { kind, values } of effects) sidesOf(EFFECTS[kind].reach(values)).forEach((side, i) => (out[i]! += side));
-  return out;
+  const [left, top, right, bottom] = reachOfEffects(effects, fromMiddle(all, box));
+  return [left + soft, top + soft, right + soft, bottom + soft];
 }
 
 /**
@@ -117,19 +137,27 @@ export function treatmentReach({ effects, blur }: Treatment): Reach {
  * comes out of it, in the texture's texels, and says which part of that is
  * wanted; `null` for nothing.
  */
-export function planEffects(texture: LayerTexture, { effects, blur }: Treatment, wanted: (all: Rect) => Rect | null): Plan | null {
+export function planEffects({ texture, box: own, whole }: Subject, { effects, blur }: Treatment, wanted: (all: Rect) => Rect | null): Plan | null {
   for (let smaller = 1; ; smaller *= 2) {
     const scale = texture.scale / smaller;
     const sigma = BLUR * blur * scale;
-    const todo: { effect: EffectDraw | null; reach: Reach }[] = effects.map((effect) => ({
-      effect, reach: sidesOf(EFFECTS[effect.kind].reach(effect.values)).map((side) => Math.ceil(side * scale)) as [number, number, number, number],
-    }));
-    const soft = Math.ceil(DEVIATIONS * sigma);
-    if (sigma >= LEAST) todo.push({ effect: null, reach: [soft, soft, soft, soft] });
+    const box: Rect = { x0: own.x0 / smaller, y0: own.y0 / smaller, x1: own.x1 / smaller, y1: own.y1 / smaller };
 
     // All that comes out of each step, from the first to the last; and then from the last to the first, what the one after it needs of that.
     let all: Rect = { x0: 0, y0: 0, x1: Math.ceil(texture.width / smaller), y1: Math.ceil(texture.height / smaller) };
-    const outs = todo.map(({ reach }) => (all = reaching(all, reach)));
+    const todo: { effect: EffectDraw | null; reach: Reach }[] = [];
+    const outs: Rect[] = [];
+    const add = (effect: EffectDraw | null, sides: Reach): void => {
+      const reach = sides.map((side) => (whole ? 0 : Math.ceil(side))) as [number, number, number, number];
+      todo.push({ effect, reach });
+      outs.push((all = reaching(all, reach)));
+    };
+    for (const effect of effects) {
+      const [left, top, right, bottom] = sidesOf(EFFECTS[effect.kind].reach(effect.values, fromMiddle(all, box, scale)));
+      add(effect, [left * scale, top * scale, right * scale, bottom * scale]);
+    }
+    const soft = DEVIATIONS * sigma;
+    if (sigma >= LEAST) add(null, [soft, soft, soft, soft]);
     const part = wanted({ x0: all.x0 * smaller, y0: all.y0 * smaller, x1: all.x1 * smaller, y1: all.y1 * smaller });
     if (!part) return null;
     let need: Rect = { x0: part.x0 / smaller, y0: part.y0 / smaller, x1: part.x1 / smaller, y1: part.y1 / smaller };
@@ -140,12 +168,12 @@ export function planEffects(texture: LayerTexture, { effects, blur }: Treatment,
       steps.unshift({ effect: todo[i]!.effect, part: onTexels(out) });
       need = neededFor(out, todo[i]!.reach);
     }
-    if (steps.every(({ part: { x0, y0, x1, y1 } }) => x1 - x0 <= MOST && y1 - y0 <= MOST)) return { steps, smaller, scale, sigma };
+    if (steps.every(({ part: { x0, y0, x1, y1 } }) => x1 - x0 <= MOST && y1 - y0 <= MOST)) return { steps, smaller, scale, sigma, box };
   }
 }
 
 /** Draws what was planned for a texture. What comes out lies in a target of its own, which whoever asked for it gives back. */
-export function runEffects(passes: Passes, texture: LayerTexture, { steps, smaller, scale, sigma }: Plan): Lent {
+export function runEffects(passes: Passes, { texture, whole }: Subject, { steps, smaller, scale, sigma, box }: Plan): Lent {
   let lent: Lent | null = null;
   let source: Stage = { tex: texture.tex, width: texture.width, height: texture.height, x: 0, y: 0, step: 1, ...(texture.drawn ? { drawn: texture.drawn } : {}) };
   const next = (stage: Lent): void => {
@@ -159,7 +187,7 @@ export function runEffects(passes: Passes, texture: LayerTexture, { steps, small
   }
   for (const { effect, part } of steps) {
     const stage = passes.lend({ x: part.x0, y: part.y0, width: part.x1 - part.x0, height: part.y1 - part.y0 });
-    if (effect) RUN[effect.kind](passes, effect, source, stage, scale);
+    if (effect) RUN[effect.kind](passes, effect, { source, onto: stage, scale, box, ...(whole && { whole }) });
     else {
       const soft = soften(passes, source, sigma, part);
       passes.draw("blurred", BLURRED_FRAG, stage, { Soft: soft }, { uSoftCorner: cornerIn(stage, soft), uStep: soft.step });

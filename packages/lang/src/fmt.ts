@@ -264,6 +264,8 @@ function value(v: Value): string {
 }
 
 function paint(v: PaintValue): string {
+  // The colours of a `gradientmap` have no brackets around them, so every calculation has its own.
+  if (v.paint === "map") return v.stops.map((stop, i) => value(stop) + (v.places?.[i] ? ` ${value(v.places[i]!)}` : "")).join(", ");
   const parts = v.stops.map((stop, i) => {
     const place = v.places?.[i];
     if (!place) return inBrackets(stop);
@@ -320,12 +322,13 @@ const staggered = (s: Stagger | undefined): string => (s === undefined ? "" : cl
 const moving = (m: Moving): string =>
   (m.ease === undefined ? "" : ` ease ${m.ease}${m.easeArgs === undefined ? "" : `(${m.easeArgs.map(inBrackets).join(", ")})`}`) + clause("over", m.over);
 const colours = (entries: readonly PaletteEntry[]): string => entries.map((e) => `${e.name} ${value(e.color)}`).join(", ");
-function chain({ start, steps, smooth, every, loop, times, at }: Chain): string {
+/** `own` is what stands behind the steps and is no part of them. */
+function chain({ start, steps, smooth, every, loop, times, at }: Chain, own = ""): string {
   let out = tuple(start);
   steps.forEach((step, i) => {
     out += "hold" in step ? ` -> hold ${value(step.hold)}` : ` -> ${tuple(step.values)}${smooth && i === steps.length - 1 ? " smooth" : ""}${moving(step)}`;
   });
-  return out + clause("every", every) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
+  return out + own + clause("every", every) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
 }
 
 /** A statement without its colon, its ID and its comment. */
@@ -373,7 +376,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     case "em":
       return "em";
     case "prop":
-      return `${s.name} ${chain(s.chain)}`;
+      return `${s.name} ${chain(s.chain, clause("every", s.every) + clause("seed", s.seed))}`;
     case "moveProp":
       return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
     case "include":

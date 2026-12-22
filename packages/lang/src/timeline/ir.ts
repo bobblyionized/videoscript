@@ -148,7 +148,12 @@ export type Slot =
   | { ring: number; face: "up" | "out" | "camera" };
 
 /** What can be done to a finished picture. */
-export type EffectKind = "shadow" | "glow";
+export type EffectKind =
+  | "shadow" | "glow"
+  // Treatments: other colours, or coarser ones.
+  | "gradientmap" | "duotone" | "threshold" | "posterize" | "invert" | "tint" | "halftone" | "pixelate"
+  // What takes a picture apart, or bends it.
+  | "scramble" | "rgbsplit" | "zoomblur" | "displace" | "grit";
 
 /** An effect on a picture. A picture has them in the order in which they are applied. */
 export interface Effect {
