@@ -2,12 +2,13 @@
  * The piece as a whole: its scenes, laid end to end, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
- * Built on palettes.ts, as one of the classes that make up the compiler
+ * Built on followers.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
  * calls in this order: `readScenes` says when each scene is, `walk` goes
  * through everything written in the piece, and `pieceTracks` makes tracks of
  * what `walk` has found for the camera and the finish. Between the first two,
- * `readPalettes` in palettes.ts says which colours change.
+ * `readPalettes` in palettes.ts says which colours change, and between the last
+ * two `readNames` gives its place to what goes to something by its name.
  */
 import type { Expected } from "../check/expect.js";
 import type { Expectation, ExpectStmt, FlashStmt, MovePropStmt, PropStmt, Scalar, SceneStmt, TopStmt } from "../syntax/ast.js";
@@ -17,9 +18,9 @@ import { EASINGS } from "../timeline/easing.js";
 import type { AudioClip, Color, EffectKind, Focus, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { lineOf } from "./findings.js";
+import { Followers } from "./followers.js";
 import { TOP } from "./ids.js";
 import { copyEase, copyTrack, hold, jump, type Added, type Motion, type Point } from "./motion.js";
-import { Palettes } from "./palettes.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
@@ -46,8 +47,10 @@ const AT_REST: ReadonlyMap<string, number> = new Map(
 );
 /** The camera's `look`, axis by axis. */
 const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
+/** How the camera is turned. */
+const TURNS: readonly string[] = ["yaw", "pitch", "roll"];
 
-export class Piece extends Palettes {
+export class Piece extends Followers {
   protected lens = DEFAULT_LENS;
   private readonly sceneOf = new Map<SceneStmt, SceneRec>();
   protected readonly audio: AudioClip[] = [];
@@ -282,7 +285,7 @@ export class Piece extends Palettes {
       if (spec.scope === "element") m = this.sceneEffect(p, spec, block);
       else {
         // A scene's `look` is measured from the scene's origin, like everything else in the scene.
-        m = moves = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
+        m = moves = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined, true);
         if (moves !== undefined && spec.name === "dof" && !this.readFocus(p, moves)) m = moves = undefined;
       }
       if (m !== undefined && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
@@ -347,6 +350,24 @@ export class Piece extends Palettes {
     return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
   }
 
+  /** Has everything that goes to something by its name go there. What stands in a ring may face the camera, and how that is turned has no names in it. */
+  protected readNames(): void {
+    const known = new Map<SceneInfo | null, Tracks>();
+    const turns = (scene: SceneInfo | null): Tracks => {
+      let own = known.get(scene);
+      if (own === undefined) known.set(scene, (own = turnsOf(scene)));
+      return own;
+    };
+    const turnsOf = (scene: SceneInfo | null): Tracks => {
+      if (scene === null) return this.tracksOf(this.pieceMotions, TURNS, this.piece(), (track) => this.untouched(track), this.pieceAdded);
+      const rec = this.scenes.find(({ info }) => info === scene)!;
+      const atRest = (track: string): number => evalTrack(turns(null)[track], scene.start, this.untouched(track));
+      const under = (track: string): Track => copyTrack(turns(null)[track] ?? { keys: [{ f: scene.start, v: atRest(track) }] });
+      return this.tracksOf(rec.motions, TURNS, this.sceneBlock(rec), atRest, rec.added, under);
+    };
+    this.settleLed(turns);
+  }
+
   /** The value of a camera or finish track when nothing is written on it. */
   private untouched(track: string): number {
     return track === "lookX" ? this.width / 2 : track === "lookY" ? this.height / 2 : AT_REST.get(track)!;
@@ -366,8 +387,8 @@ export class Piece extends Palettes {
    */
   private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks, focus: readonly Focus[]): void {
     const { info, added } = rec;
-    const { motions, weights, things } = this.withFocus(rec.motions, info, focus);
     const block = this.sceneBlock(rec);
+    const { motions, weights, things } = this.withFocus(this.lookingAt(rec.motions, block), info, focus);
     /** Where the scene's camera looks, on one axis, for as long as the scene does not say so. */
     const home = (axis: number): number => {
       const name = LOOK[axis]!;
@@ -442,7 +463,7 @@ export class Piece extends Palettes {
 
   /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   protected pieceTracks(): { camera: Tracks; finish: Tracks; focus: Focus[] } {
-    const { motions, weights, things } = this.withFocus(this.pieceMotions, null, []);
+    const { motions, weights, things } = this.withFocus(this.lookingAt(this.pieceMotions, this.piece()), null, []);
     const atRest = (track: string): number => weights.get(track) ?? this.untouched(track);
     const { camera, focus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...weights.keys()], this.piece(), atRest, this.pieceAdded), things);
     const finish = this.tracksOf(motions, FINISH_TRACKS, this.piece(), atRest, this.pieceAdded);

@@ -348,7 +348,7 @@ text "FIELD TOYS":
 - It takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `color` and `blur`, with `wiggle` and `sway` of them. A `pos` is from where the letter stands in the text, and it turns and grows about its own middle. All else is about the whole text and stands under the text.
 - `$i`, `$n`, `$t` and `$d` count the letters here, whatever loops are around; a space is none. To use the number of a loop as well, name the loop: `repeat 3 as line:`. `rand` draws anew for each letter.
 - `stagger` and `spread` are those of a loop. A letter is not there before its turn, and its times count from then. For a wave through a text that stands there, leave `stagger` out and put the delay on the line: `pos 0px 0px -> 0px -30px over 8f -> 0px 0px over 8f at (1s + $i * 2f)`.
-- The place the text takes, its lines and its paint stay those of the whole text. With `#title` on the text, `title.2` is its second letter.
+- The place the text takes, its lines and its paint stay those of the whole text. `vs explain` calls the second letter of a text `#title` `title.2`; in the script that is its second word.
 - Words marked for `em:` do what `each` says too, and where `em:` says something about the same property, that counts instead.
 
 **A text that is typed, looked for or counted.** The text takes the place of its last words from the start, so nothing around it moves.
@@ -462,7 +462,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 
 | Property | Value | Without it | Moves |
 |---|---|---|---|
-| `pos` | `X Y [Z]` | the middle of the frame; in a group, `0px 0px`; a `line`, where its points are | yes |
+| `pos` | `X Y [Z]`, or where another element is, by its name (see [Places by name](#places-by-name)) | the middle of the frame; in a group, `0px 0px`; a `line`, where its points are | yes |
 | `pin` | `POINT [X [Y]]`: a point of the frame or the panel, and how far in from it | none | the distances |
 | `turn` | degrees, clockwise; ring: takes its children around, and leaves them upright | `0deg` | yes |
 | `scale` | `S` or `SX SY`; negative mirrors | `100%` | yes |
@@ -509,6 +509,36 @@ A Z that is left out of `pos` stays as it was, and is 0 until a statement sets i
 
 An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
 
+### Places by name
+
+Where a `pos` or a `look` takes numbers it also takes a name: `pos card` is the middle of the element `#card`, `look title.2` the middle of the second word of the text `#title`. Nothing has to be worked out, and it still fits when the layout changes.
+
+```vs-scene
+ring 420 face camera:  #wheel
+  pos 50% 40%
+  tilt 80deg 0deg
+  turn 0deg -> 120deg ease soft
+  repeat 6:  #card
+    rect 160 220 radius 20:
+      fill sea
+ellipse 40 40:  #ball
+  fill sun
+  pos card.1 0px -60px -> card.3 0px -60px ease pro over 16f -> hold 14f -> card.4 0px -60px ease pro over 16f
+text "make it bright":  #title
+  pos 50% 80%
+look wheel -> title.2 ease pro over 20f at 2s
+```
+
+- It goes along. While it holds, it stays on the thing, however that moves and whatever groups the two are in; on the way from one to another it is between where both are at that moment. Only the place is taken over, not the size or the turn.
+- Numbers behind a name are how far from there: `pos card 0px -40px` is 40 px above the middle of it. A third number is how much farther away; without one it is as deep as the thing.
+- The middle of a word is the middle of its line, so a camera that goes from word to word does not bob. Counted are always the words, also in a text whose letters move by themselves.
+- What is named is in the same scene or outside of all of them, and both are `fixed on` or neither is (`E309`). What is not there yet counts where it begins, and what is gone where it ended.
+- A `pos` goes along with how the thing comes and goes, too. A `look` does not, so the picture stays calm while something pops in.
+- A name can be handed on. After `each goal in card, title.2:` the `pos` of what is in the loop takes `goal`, and a part can have a value for it.
+- The middle of the frame, or of the panel around, is no name but `pin center`.
+
+`vs explain FILE @TIME` says what everything that goes by a name is on, or on its way to.
+
 ## Effects
 
 What is done to the picture of an element, a text, a panel or a group; written among its properties. Written in a scene, one is done to everything in it.
@@ -553,13 +583,13 @@ In a scene or at the top level. What a scene sets holds for that scene, whatever
 
 | Property | Value | Without it |
 |---|---|---|
-| `look` | `X Y [Z]`: the point in the middle of the picture | the middle of the frame |
+| `look` | `X Y [Z]`: the point in the middle of the picture; or what is there, by its [name](#places-by-name) | the middle of the frame |
 | `zoom` | percent: moves the camera nearer | `100%` |
 | `orbit` | `YAW PITCH` degrees about that point. Positive yaw takes the camera to the right of it, positive pitch above it, up to 89 degrees | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
 | `dof` | `R [focus NAME]`, depth of field: things infinitely far away are blurred by `R` px, up to `200px`, things in focus not at all, things nearer than that again. In focus is the point the camera looks at, or an element: `dof 40px focus a -> 40px focus b` pulls the focus | `0px` |
 
-A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own.
+A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own. A `look` by a name needs none of this: it is where the thing is. At the top level it can only name what stands there too.
 
 With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. That is also where the camera stands: F divided by the zoom, in front of the point it looks at. What comes nearer than that has gone past it. So to put a layer 900 px back and keep its size, give it `scale 160%`.
 

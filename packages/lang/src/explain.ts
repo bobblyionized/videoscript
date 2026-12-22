@@ -14,7 +14,7 @@ import { coloursOf, isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { entryAt } from "./timeline/film.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stroke, Timeline, Track } from "./timeline/ir.js";
+import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stop, Stroke, Timeline, Track, Trip } from "./timeline/ir.js";
 import { isPanel, type EffectDraw } from "./timeline/picture.js";
 import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
@@ -63,7 +63,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E201", "unknown name",
-        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; what "around", "under", "mask" and "focus" name is an element, by the #name at the end of its line, and after the first two also a word of a text by its number, as in "title.2", which has to have so many; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
+        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; what "pos", "look", "around", "under", "mask" and "focus" name is an element, by the #name at the end of its line, and after the first four also a word of a text by its number, as in "title.2", which has to have so many; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
       ],
       [
         "E202", "unknown property",
@@ -159,7 +159,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E309", "a place that cannot be reached by name",
-        'Where "pos" and "look" take numbers they also take the name of an element or of a word, and what is named here has no place that could be worked out. Either it belongs to another scene, and each scene has a space of its own: an element is reached from within its scene, or from everywhere when it stands at the top level. Or the names go round in a ring, one element standing where another does and that one where the first does, so that none of them has a place to begin with. Name something in the same scene, or write one of the places in numbers. An element that is not there yet, or not any more, is no mistake: it counts where it begins, or where it ended.',
+        'Where "pos" and "look" take numbers they also take the name of an element or of a word, and what is named here has no place that could be worked out. Either it belongs to another scene, and each scene has a space of its own: an element is reached from within its scene, or from everywhere when it stands at the top level. Or one of the two has "fixed on" and the other has not: what is fixed ignores the camera, so the two have no space in common, and the camera cannot look at it either. Or the names go round in a ring, one element standing where another does and that one where the first does, so that none of them has a place to begin with; one that stands in a group goes where that goes, and cannot be what the group goes to. Name something in the same scene, or write one of the places in numbers. An element that is not there yet, or not any more, is no mistake: it counts where it begins, or where it ended.',
       ],
       [
         "E310", "no room for a transition",
@@ -307,14 +307,32 @@ function movingUntil(track: Track | ColorTrack | undefined, frame: number): numb
   return null;
 }
 
-/** One value of the answer, with a note when it is in the middle of a move, has one added to it, or has the colour that the palette gives a name now. */
-function entry(text: string, tracks: readonly (Track | ColorTrack | undefined)[], frame: number, follows: readonly string[] = []): string {
+/** The ways that the place of an element has by the names of others; none for one that is in numbers. */
+export const tripsOf = (tl: Timeline, id: string): readonly Trip[] => (Object.hasOwn(tl.statements, id) ? tl.statements[id]!.goes : undefined) ?? [];
+/** The same for the camera, which in a scene without a "look" of its own has that of the piece. */
+export const looksOf = (tl: Timeline, scene: SceneInfo | null): readonly Trip[] => tripsOf(tl, scene?.camera.lookX === undefined ? "/look" : `${scene.name}/look`);
+
+/** Where something is that goes by the names of others, or from where to where it is on its way; null when its numbers say it all. */
+function headed(trips: readonly Trip[], frame: number): string | null {
+  const i = trips.findIndex(({ start, end }) => start <= frame && frame < end);
+  const { at, to, end } = trips[i] ?? {};
+  if (at === undefined || (to === undefined && at.of === undefined)) return null;
+  const said = ({ of, by }: Stop): string => (of === undefined ? by! : by === undefined ? name(of) : `${name(of)} ${by}`);
+  const until = i < trips.length - 1 ? ` until frame ${show(end!)}` : "";
+  return to === undefined ? `on ${said(at)}${until}` : `on the way from ${said(at)} to ${said(to)}${until}`;
+}
+
+/**
+ * One value of the answer, with a note when it is in the middle of a move, has one added to it, or has the colour that the
+ * palette gives a name now. `heading` is what `headed` says of a place: of such a one every frame has a key of its own.
+ */
+function entry(text: string, tracks: readonly (Track | ColorTrack | undefined)[], frame: number, follows: readonly string[] = [], heading: string | null = null): string {
   let until: number | null = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until)) until = end;
   }
-  const notes = until === null ? [] : [`moving until frame ${show(until)}`];
+  const notes = heading !== null ? [heading] : until === null ? [] : [`moving until frame ${show(until)}`];
   for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]] as const) if (tracks.some((track) => track !== undefined && "moves" in track && track.moves?.some((m) => m.kind === kind))) notes.push(does);
   if (follows.length > 0) notes.push(`follows ${list([...new Set(follows)])}`);
   return notes.length === 0 ? text : `${text} (${notes.join(", ")})`;
@@ -457,7 +475,7 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
     const corner = cornerOf(tl, layer);
     const [x, y] = [at(t.posX, rest[0]) + at(t.posXShare, 0) * panel.width - corner[0], at(t.posY, rest[1]) + at(t.posYShare, 0) * panel.height - corner[1]];
-    out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame));
+    out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame, [], headed(tripsOf(tl, layer.id), frame)));
   }
   if (t.scaleX || t.scaleY) {
     const x = at(t.scaleX, 1);
@@ -755,7 +773,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
     return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
   };
   lines.push(`camera: ${[
-    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
+    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame, [], headed(looksOf(tl, scene), frame)),
     entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
     entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
     entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
@@ -975,7 +993,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;
-    return !byId.has(id) && frame >= s.start && frame < s.end;
+    return isGiven(id) && !byId.has(id) && frame >= s.start && frame < s.end;
   });
   if (named.length > 0) lines.push("named statements in effect:");
   for (const id of named) {

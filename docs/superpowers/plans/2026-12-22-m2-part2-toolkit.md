@@ -638,6 +638,19 @@ it("leaves a frame around the picture alone", () => expect(frameRecipe(compileOk
 - [ ] **Step 4:** Run everything: build, Vitest, all browser specs. Lay sixteen frames of `scramble` beside the description of R1 in `timings.md`, and `glow` beside that of R2's four letters. Expected: PASS; a frame of a transition takes at most twice the longer of its two scenes.
 - [ ] **Step 5:** Commit.
 
+**As built: `fixed`, `zindex` and places by name.** What later tasks use, and where it is other than planned:
+
+- `fixed on` goes for all that is in a group and for what goes round such a thing. What is part of a picture that the camera sees as a whole cannot have it by itself (`E212`). `zindex` counts among the things in the same group.
+- There is no `PlaceValue` and no `follow`. A step of a `pos` or a `look` is a `Spot { name, at, share }` (`compile/motion.ts`): how far from the thing of that name, or from nothing. `compile/goals.ts` says where such a place is at any time, by placing the thing with the code that places it in a frame, in a piece that has nothing else in it. `compile/followers.ts` makes keys of that, after everything else is settled and in the order in which the followers need each other.
+- Where every place of a line stands still while the line has to do with it, its keys are the ones that numbers would have given. Otherwise there is one on every frame, and what jumps does so between two frames as anywhere.
+- `pos` goes to where the thing is with everything that is done to it, also while it comes and goes. `look` goes to where it will be, so the picture stands still while something pops in.
+- `NAME.N` is always the Nth word of a text, also when its letters move by themselves. Numbers behind a name are in the space of the group that the follower is in, and a percent there is of the panel around or else of the frame.
+- What goes elsewhere counts for the size of its group as if it had no `pos`, and only if it has a place of its own in there or there is nothing else: a ball that hops from card to card does not make the group of both grow.
+- A thing and what is `fixed` have no space in common, so neither goes to the other (`E309`). A group cannot go to something in itself.
+- `StatementInfo.goes` tells of the ways of whatever goes by names, as `Trip { start, end, at, to? }` with stops `{ of?, by? }`, and `vs explain` says them in words: "on the way from #card.3 to #card.6 +0px -20px until frame 66". The camera has them under the IDs `/look` and `SCENE/look`.
+- `pos card + 5px - 5px`, `pos #card`, `pos center` and `pin top-left` are told what was meant, each with a fix.
+- Measured: a minute at 60 fps with a turning ring of ten cards and twenty balls that hop between them has 146,000 keys, 3.9 MB of timeline. It compiles in 0.6 s, and a frame of it is worked out in 0.8 ms. With one ball it is 0.05 s. Checked against what a place by name means, worked out another way, on every frame of 847 pieces put together by chance.
+
 ### Task 18: `expect`
 
 Design, section 10.

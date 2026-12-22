@@ -302,6 +302,44 @@ scene s for 1s:
     expect(text).toMatch(/^ {4}fill radial\(#ff0000, #0000ff\)$/m);
   });
 
+  test("what an element and the camera go to by its name, and from where", () => {
+    const tl = timeline(`project "t" 100x100 @10
+rect 6 6:  #far
+  pos 90px 90px
+look far
+scene a for 1s:
+  repeat 2:  #card
+    rect 10 10:  #spot
+      pos (20px + $i * 30px) 50px
+    rect 2 2:
+      pos spot -> title 5% 0px smooth ease linear over 5f
+  text "ab cd":  #title
+    size 10px
+    pos 50px 20px -> 50px 30px ease linear over 9f
+  rect 3 3:  #one
+    pos title.2 -> card.1 ease linear over 3f every 5f
+  look title.2 -> 50px 50px ease linear over 4f at 2f
+scene b for 1s:
+  rect 1 1:
+    pos far
+`);
+    const notes = (frame: number, what: RegExp): (string | undefined)[] => explainAt(tl, frame).split("\n").filter((line) => what.test(line)).map((line) => /\((on [^)]*)\)/.exec(line)?.[1]);
+    expect(notes(0, /^camera/)).toEqual(["on #title.2 until frame 2"]);
+    expect(notes(3, /^camera/)).toEqual(["on the way from #title.2 to 50px 50px until frame 6"]);
+    // It stands where it is then, and its numbers say so.
+    expect(notes(8, /^camera/)).toEqual([undefined]);
+    expect(notes(12, /^camera/)).toEqual(["on #far"]);
+    // The one that is gone to has nothing to say of it.
+    expect(notes(12, /^ {4}pos /)).toEqual([undefined, "on #far"]);
+    // Round after round.
+    expect([1, 4, 6, 9].map((frame) => explainAt(tl, frame).split("\n").find((line, i, all) => all[i - 1]?.includes("#one"))!.replace(/.*\((on .*)\).*/, "$1"))).toEqual([
+      "on the way from #title.2 to #card.1 until frame 3", "on #card.1 until frame 5", "on the way from #title.2 to #card.1 until frame 8", "on #card.1",
+    ]);
+    // What is in a copy has the name of that before its own.
+    expect(explainAt(tl, 2)).toContain("(on the way from #card.2.spot to #title +5px 0px until frame 5)");
+    expect(explainAt(tl, 2)).not.toContain("named statements");
+  });
+
   test("the camera's depth of field, and what it is focused on", () => {
     const tl = timeline(`project "t" 1080x1920 @30
 scene s for 3s:

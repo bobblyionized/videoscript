@@ -70,6 +70,8 @@ export interface NumValue {
   more?: { value: number; unit: Unit }[];
   /** How many decimals are written, when the last of them are zeros, which the number does not show: `2.50`. Only what `count` counts to has it. */
   digits?: number;
+  /** Whether it is written with its "+" behind the name of an element, `title +5px -5px`: how far from there a place is. */
+  plus?: true;
   span: Span;
 }
 

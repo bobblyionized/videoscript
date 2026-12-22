@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { identity, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation } from "./mat.js";
+import { identity, inverse, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation } from "./mat.js";
 
 const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6));
 
@@ -13,6 +13,18 @@ describe("mat4", () => {
   test("multiply applies the right-hand matrix first", () => {
     const m = multiply(translation(10, 0, 0), scaling(2, 2, 2));
     close(transformPoint(m, [1, 1, 1]), [12, 2, 2]);
+  });
+
+  test("the inverse of a matrix leads back, and there is none where nothing is left of a space", () => {
+    const m = [translation(3, -4, 50), rotationZ(20), rotationY(-35), rotationX(70), scaling(2, -0.5, 1), translation(9, 1, -2)].reduce(multiply);
+    for (const p of [[0, 0, 0], [100, -20, 7], [-3, 400, 1000]] as [number, number, number][]) {
+      close(transformPoint(inverse(m)!, transformPoint(m, p)), p);
+      close(transformPoint(m, transformPoint(inverse(m)!, p)), p);
+    }
+    close([...inverse(identity())!], [...identity()]);
+    expect(inverse(multiply(rotationX(30), scaling(1, 0, 1)))).toBeNull();
+    // Small is not flat.
+    close(transformPoint(inverse(scaling(0.001, 0.002, 1))!, [0.05, 0.05, 1]), [50, 25, 1]);
   });
 
   test("rotationZ turns clockwise on a y-down screen", () => {

@@ -32,6 +32,12 @@ describe("evalTrack", () => {
     expect(evalTrack(t, 30, 7)).toBe(5);
   });
 
+  test("two keys on one frame are a cut there, on the first frame too", () => {
+    const cut = { keys: [{ f: 5, v: 1 }, { f: 5, v: 9 }, { f: 10, v: 4 }] };
+    expect([4.9, 5, 7.5, 10].map((f) => evalTrack(cut, f, 0))).toEqual([1, 9, 6.5, 4]);
+    expect([4.9, 5, 99].map((f) => evalTrack({ keys: cut.keys.slice(0, 2) }, f, 0))).toEqual([1, 9, 9]);
+  });
+
   test("a key with no ease is linear", () => {
     expect(evalTrack({ keys: [{ f: 0, v: 0 }, { f: 10, v: 10 }] }, 2.5, 0)).toBeCloseTo(2.5, 6);
   });
@@ -177,6 +183,21 @@ describe("evalTrackFrom", () => {
     const track = there([{ f: 10, v: 10, ease: hold }, { f: 20, v: 0, ease: linear }]);
     expect(evalTrackFrom(track, 9.75, 10, 0)).toBe(10);
     expect(evalTrackFrom(track, 10.25, 10, 0)).toBeCloseTo(9.75, 6);
+  });
+
+  test("a cut on the very first key is one as well", () => {
+    const track: Track = { keys: [{ f: 5, v: 1 }, { f: 5, v: 9 }, { f: 15, v: 19 }] };
+    expect([[4.75, 5], [5.25, 5], [4.25, 4], [5.25, 4]].map(([t, frame]) => evalTrackFrom(track, t!, frame!, 0))).toEqual([9, 9.25, 1, 1]);
+  });
+
+  test("a track with a key on every frame is read as quickly as a short one", () => {
+    let reads = 0;
+    const keys = Array.from({ length: 4000 }, (_, f): Key => ({ get f() { reads++; return f; }, v: 2 * f }));
+    for (const [t, frame] of [[1999.875, 2000], [2000.125, 2000], [0.125, 0], [3998.875, 3999]] as const) {
+      reads = 0;
+      expect(evalTrackFrom({ keys }, t, frame, 0)).toBeCloseTo(2 * t, 9);
+      expect(reads).toBeLessThan(60);
+    }
   });
 
   test("reads curves and motions on the frame's side too", () => {

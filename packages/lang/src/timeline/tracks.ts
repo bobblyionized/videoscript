@@ -100,7 +100,8 @@ function along(at: readonly number[], v: readonly number[], p: number): number {
 function valueOf(keys: readonly Key[], f: number): number {
   const first = keys[0]!;
   const last = keys[keys.length - 1]!;
-  if (f <= first.f) return first.v;
+  // Two keys on the first frame are a cut as they are on any other: from there on it is the later one's.
+  if (f < first.f) return first.v;
   if (f >= last.f) return last.v;
   const hi = nextKey(keys, f);
   const a = keys[hi - 1]!;
@@ -121,6 +122,18 @@ export function nextKey(keys: readonly When[], f: number): number {
     else hi = mid;
   }
   return hi;
+}
+
+/** How many of the keys are at frame `f` or before it. */
+function keysUntil(keys: readonly When[], f: number): number {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (keys[mid]!.f <= f) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /** How far the move from key `a` to the next one, `b`, has come on a frame between them: 0 at `a`, 1 at `b`. */
@@ -158,23 +171,19 @@ export function evalTrackFrom(track: Track | undefined, t: number, frame: number
     return k.f === before.f || (k.ease?.kind === "hold" && k.v !== before.v);
   };
   const inSteps = (i: number): boolean => keys[i]!.ease?.kind === "steps";
+  // Only the keys right beside the frame matter, and what goes along with something that moves has one on every frame.
+  const next = keysUntil(keys, frame);
   if (t < frame) {
-    // The last step in (t, frame]: the track is read from there.
-    for (let i = keys.length - 1; i >= 1; i--) {
-      const f = keys[i]!.f;
-      if (f <= t) break;
-      if (f > frame) {
-        const from = keys[i - 1]!;
-        if (inSteps(i) && from.f <= frame) {
-          const here = valueOf(keys, frame);
-          if (from.f <= t || here !== from.v) return finished(track, here, t);
-        }
-      } else if (isStep(i) || inSteps(i)) return evalTrack(track, f, fallback);
+    if (next > 0 && next < keys.length && inSteps(next)) {
+      const [from, here] = [keys[next - 1]!, valueOf(keys, frame)];
+      if (from.f <= t || here !== from.v) return finished(track, here, t);
     }
+    // The last step in (t, frame]: the track is read from there.
+    for (let i = next - 1; i >= 1 && keys[i]!.f > t; i--) if (isStep(i) || inSteps(i)) return evalTrack(track, keys[i]!.f, fallback);
     return evalTrack(track, t, fallback);
   }
   // The first step in (frame, t]: the track is read up to it. A step holds the value of the key before it.
-  for (let i = 1; i < keys.length; i++) {
+  for (let i = Math.max(1, next); i < keys.length; i++) {
     const f = keys[i]!.f;
     const from = keys[i - 1]!;
     if (inSteps(i) && f > frame && from.f < t) return finished(track, from.f <= frame ? valueOf(keys, frame) : from.v, t);

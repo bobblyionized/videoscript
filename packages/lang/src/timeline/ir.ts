@@ -363,6 +363,26 @@ export interface StatementInfo {
   beside?: { word: "around" | "under"; of: string };
   /** For a drawing: its name, how large it is, and how many parts it has. */
   drawing?: { name: string; w: number; h: number; parts: number };
+  /** For what goes to others by their names, all of its ways. The camera of a scene has them too, under the ID `SCENE/look`, and that of the piece under `/look`. */
+  goes?: Trip[];
+}
+
+/** Where something is for a while; and where it goes to meanwhile, when it is on its way. Frames, [start, end). */
+export interface Trip {
+  start: number;
+  end: number;
+  at: Stop;
+  to?: Stop;
+}
+
+/**
+ * The middle of an element, by its ID, or of a word or a part of one, as `ID.N`; and how far from there, as in
+ * "+5px -5px". A place in numbers has only these, and one of a line that has no names at all nothing: its tracks say all
+ * there is to say.
+ */
+export interface Stop {
+  of?: string;
+  by?: string;
 }
 
 /** A ready-made way in which an element comes, goes or changes. */

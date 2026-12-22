@@ -108,7 +108,7 @@ export function colorAlong(track: ColorTrack | undefined, frame: number, fallbac
   const keys = track?.keys;
   if (keys === undefined || keys.length === 0) return meaning(fallback);
   const [first, last] = [keys[0]!, keys[keys.length - 1]!];
-  if (frame <= first.f) return meaning(first.c);
+  if (frame < first.f) return meaning(first.c);
   if (frame >= last.f) return meaning(last.c);
   const next = nextKey(keys, frame);
   const [a, b] = [keys[next - 1]!, keys[next]!];

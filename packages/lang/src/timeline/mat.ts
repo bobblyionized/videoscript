@@ -66,6 +66,18 @@ export function transformPoint(m: Mat4, p: Vec3): Vec3 {
   ];
 }
 
+/** The way back of an affine matrix; null for one that leaves nothing of a space to come back from, as a scale of 0 does. */
+export function inverse(m: Mat4): Mat4 | null {
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
+  const det = a * (e * i - f * h) + b * (f * g - d * i) + c * (d * h - e * g);
+  if (!(Math.abs(det) > 1e-12)) return null;
+  const across = [(e * i - h * f) / det, (h * c - b * i) / det, (b * f - e * c) / det] as const;
+  const down = [(g * f - d * i) / det, (a * i - g * c) / det, (d * c - a * f) / det] as const;
+  const ahead = [(d * h - g * e) / det, (g * b - a * h) / det, (a * e - d * b) / det] as const;
+  const back = (axis: 0 | 1 | 2): number => -(across[axis] * x + down[axis] * y + ahead[axis] * z);
+  return [...across, 0, ...down, 0, ...ahead, 0, back(0), back(1), back(2), 1];
+}
+
 /**
  * Projects a point through a view-projection matrix. `x` and `y` are normalized
  * device coordinates after the divide; `w` is the depth in front of the camera.

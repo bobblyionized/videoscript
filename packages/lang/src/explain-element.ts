@@ -7,11 +7,11 @@
  */
 import { areaOf, outlineOf, wholeFrames, type Corner, type Span } from "./board/stage.js";
 import { nearest } from "./compile/names.js";
-import { describedAt, frames, name, partOf, show, type Described } from "./explain.js";
+import { describedAt, frames, looksOf, name, partOf, show, tripsOf, type Described } from "./explain.js";
 import { quoted } from "./syntax/lexer.js";
 import { cameraAtRest, cameraPose, cameraTracks, sceneAt } from "./timeline/camera.js";
 import { isMove } from "./timeline/color.js";
-import type { ColorTrack, Layer, Timeline, Track } from "./timeline/ir.js";
+import type { ColorTrack, Layer, Timeline, Track, Trip } from "./timeline/ir.js";
 import { isGiven, layerIndex, layersAt, type LayerIndex } from "./timeline/placement.js";
 import { tracksOfLayer } from "./timeline/tracks.js";
 
@@ -87,6 +87,20 @@ function movesOf(tracks: readonly (Track | ColorTrack | undefined)[]): Move[] {
       return same ? [] : [{ from: Math.ceil(b.f - HAIR), to: Math.ceil(b.f - HAIR) }];
     });
   });
+}
+
+/**
+ * The same for all there is to move something, of which `places` are where it is. Where that goes by the names of others,
+ * its tracks have a key on every frame, and `trips` say what it does.
+ */
+function movesBy(tracks: readonly (Track | ColorTrack | undefined)[], places: readonly (Track | undefined)[], trips: readonly Trip[]): Move[] {
+  if (trips.length === 0) return movesOf(tracks);
+  const [others, own] = [movesOf(tracks.filter((track) => !(places as typeof tracks).includes(track))), movesOf(places)];
+  return [...others, ...trips.flatMap(({ start, end, at, to }): Move[] => {
+    const [from, until] = [Math.floor(start + HAIR), Math.ceil(end - HAIR)];
+    if (to === undefined && at.of === undefined && at.by === undefined) return own.filter((m) => m.from >= from && m.to <= until);
+    return [{ from: to === undefined ? Math.ceil(start - HAIR) : from, to: to === undefined ? Math.ceil(start - HAIR) : until }];
+  })];
 }
 
 /**
@@ -169,11 +183,12 @@ function overLife(tl: Timeline, index: LayerIndex, element: Element): string[] {
   const named = (Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.moves : undefined) ?? [];
   // Letters that are typed do not move: they are there, one after the other. The line that does that says until when.
   const byLine = named.map(({ start, end }): Move => ({ from: Math.floor(start + HAIR), to: Math.ceil(end - HAIR) }));
-  const moves = new Map<string, Move[]>([["", [...movesOf(tracksOfLayer(layer)), ...together(pieces, byLine)]]]);
-  for (const group of groups) moves.set(name(group.id), movesOf(Object.values(group.tracks)));
+  const placed = ({ id, tracks: { posX, posY, posZ, posXShare, posYShare } }: Layer, all: readonly (Track | ColorTrack | undefined)[]): Move[] => movesBy(all, [posX, posY, posZ, posXShare, posYShare], tripsOf(tl, id));
+  const moves = new Map<string, Move[]>([["", [...placed(layer, tracksOfLayer(layer)), ...together(pieces, byLine)]]]);
+  for (const group of groups) moves.set(name(group.id), placed(group, Object.values(group.tracks)));
   if (drawn.some((l) => !l.fixed && l.kind !== "backdrop")) {
-    const views = new Set(tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => cameraTracks(tl, s)));
-    moves.set("the camera", [...views].flatMap(({ lookX, lookY, lookZ, zoom, yaw, pitch, roll }) => movesOf([lookX, lookY, lookZ, zoom, yaw, pitch, roll])));
+    const views = new Map(tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => [cameraTracks(tl, s), s]));
+    moves.set("the camera", [...views].flatMap(([{ lookX, lookY, lookZ, zoom, yaw, pitch, roll }, s]) => movesBy([lookX, lookY, lookZ, zoom, yaw, pitch, roll], [lookX, lookY, lookZ], looksOf(tl, s))));
   }
   const inLife = (frame: number): boolean => frame >= life.first && frame <= life.last;
   const stops = [...new Set([life.first, ...[...moves.values()].flat().flatMap(({ from, to }) => [from, to]).filter(inLife), life.last])].sort((a, b) => a - b);

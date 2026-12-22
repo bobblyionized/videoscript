@@ -799,6 +799,23 @@ describe("syntax errors", () => {
     expect(diags("fill #dot\n")).toMatchObject([{ code: "E110", line: 1, col: 6, endCol: 10 }]);
     expect(codes("bg #ffff\n")).toEqual(["E110"]);
   });
+  test("the ID of an element with its hash gets a fix that takes it off, and what is no element's stays a colour", () => {
+    const file = (line: string): string => `scene s for 2s:\n  rect 1 1  #card\n  repeat 2:  #dot\n    ${line}\n`;
+    for (const [line, col, id] of [["pos #card", 9, "card"], ["pos #dot.2 5px 5px", 9, "dot"], ["mask #card", 10, "card"], ["pos 5px 5px -> #card over 5f", 20, "card"]] as const) {
+      expect(diags(file(line))).toMatchObject([{ code: "E110", line: 4, col, fix: { line: 4, col, endLine: 4, endCol: col + 1, text: "" }, message: expect.stringContaining(`write ${id}`) }]);
+    }
+    for (const line of ["pos #other", "color #dots"]) expect(diags(file(line))).toMatchObject([{ code: "E110", message: expect.stringContaining("is not a colour") }]);
+  });
+  test("how far from an element, written as a calculation, gets a fix that puts the signs in front of the numbers", () => {
+    const fixed = (line: string): unknown => diags(`scene s for 2s:\n  rect 1 1  #card\n  rect 2 2:\n    ${line}\n`).map(({ code, fix }) => [code, fix && `${line.slice(0, fix.col - 5)}${fix.text}${line.slice(fix.endCol - 5)}`]);
+    expect(fixed("pos card + 5px - 5px")).toEqual([["E110", "pos card +5px -5px"]]);
+    expect(fixed("pos card.2 - 5px 3px -> card + 1% -2px 3px ease pro over 5f")).toEqual([["E110", "pos card.2 -5px 3px -> card + 1% -2px 3px ease pro over 5f"]]);
+    expect(fixed("pos 1px 1px -> card + 1% -2px 3px ease pro over 5f")).toEqual([["E110", "pos 1px 1px -> card +1% -2px 3px ease pro over 5f"]]);
+    // The name of a number: that is one.
+    expect(fixed("pos left + 5px 3px")).toEqual([["E110", "pos (left + 5px) 3px"]]);
+    expect(fixed("pos card * 2 3px")).toEqual([["E110", "pos (card * 2) 3px"]]);
+    expect(fixed("pin top-left 5px")).toEqual([["E110", "pin top left 5px"]]);
+  });
   test("a comment without its space gets a fix that adds it", () => {
     const [d] = diags("scale 1 -> 2  #push it harder\n");
     expect(d).toMatchObject({ code: "E110", line: 1, col: 15, endCol: 20, fix: { line: 1, col: 16, endLine: 1, endCol: 16, text: " " } });

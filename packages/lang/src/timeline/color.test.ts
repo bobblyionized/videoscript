@@ -1,10 +1,25 @@
 import { describe, expect, test } from "vitest";
-import { mixColor } from "./color.js";
-import type { RGBA } from "./ir.js";
+import { evalColor, mixColor } from "./color.js";
+import type { ColorTrack, RGBA } from "./ir.js";
 
 const RED: RGBA = [1, 0, 0, 1];
 const BLUE: RGBA = [0, 0, 1, 1];
 const bytes = (c: RGBA): number[] => c.map((v) => Math.round(v * 255));
+
+describe("the colour of a track", () => {
+  const at = (track: ColorTrack, frame: number): RGBA => evalColor({ palette: {} }, null, track, frame, [0, 0, 0, 1]);
+
+  test("holds its first key until then and its last from then on", () => {
+    const track: ColorTrack = { keys: [{ f: 5, c: RED }, { f: 10, c: BLUE }] };
+    expect([0, 5, 10, 50].map((f) => at(track, f))).toEqual([RED, RED, BLUE, BLUE]);
+    expect(at({ keys: [] }, 5)).toEqual([0, 0, 0, 1]);
+  });
+
+  test("changes at once where two keys are on one frame, on the first as well", () => {
+    const track: ColorTrack = { keys: [{ f: 5, c: RED }, { f: 5, c: BLUE }, { f: 10, c: RED }] };
+    expect([4.9, 5, 10].map((f) => at(track, f))).toEqual([RED, BLUE, RED]);
+  });
+});
 
 describe("mixColor", () => {
   test("mixes by how light a colour looks, not by its numbers", () => {

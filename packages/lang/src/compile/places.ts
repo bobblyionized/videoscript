@@ -76,11 +76,12 @@ export class Places extends Elements {
 
   /**
    * What a name stands for in the statement that uses it: an element, or word N of a text for `NAME.N` when no element is
-   * called that. Undefined when it is none of them, with a report that says what `use` is ("around").
+   * called that. Undefined when it is none of them, with a report that says what `use` is ("around"). With `orPoint` a
+   * group with nothing in it stands for its own point.
    */
-  protected placeNamed(name: IdentValue, by: StmtBase, use: string): Place | undefined {
+  protected placeNamed(name: IdentValue, by: StmtBase, use: string, orPoint = false): Place | undefined {
     const layer = this.elementNamed(name, by);
-    if (layer !== undefined) return this.placeOf(layer, name, use);
+    if (layer !== undefined) return this.placeOf(layer, name, use, orPoint);
     const [, whole, number] = /^(.+)\.(\d+)$/.exec(name.name) ?? [];
     if (whole !== undefined) {
       const text = this.elementNamed({ ...name, name: whole }, by);
@@ -97,13 +98,15 @@ export class Places extends Elements {
     return undefined;
   }
 
-  private placeOf(layer: Layer, { name, span }: IdentValue, use: string): Place | undefined {
+  private placeOf(layer: Layer, { name, span }: IdentValue, use: string, orPoint: boolean): Place | undefined {
     if (layer.kind === "backdrop") {
       this.report("E209", span, `"${name}" is a background, which covers everything: "${use}" takes an element`);
       return undefined;
     }
     const [box, ink] = [this.tree.measure(layer), this.tree.measure(layer, true)];
     if (box !== null && ink !== null) return { layer, box, ink, line: this.lineOf(layer) };
+    const point: Box = { x: 0, y: 0, w: 0, h: 0 };
+    if (orPoint) return { layer, box: point, ink: point, line: null };
     this.report("E209", span, `"${name}" has nothing in it that takes up room, so there is no place that "${use}" could go by`);
     return undefined;
   }
@@ -200,7 +203,7 @@ export class Places extends Elements {
   }
 
   /** The homes that have their place, each with what it stands by. */
-  private readonly homes: { home: Layer; what: Layer }[] = [];
+  protected readonly homes: { home: Layer; what: Layer }[] = [];
 
   /** Has a home stand where something stands, for as long as it is there. How it moves comes later (see `handOn`). */
   private settleHome({ layer, home }: Beside, what: Layer): void {
@@ -211,8 +214,8 @@ export class Places extends Elements {
   }
 
   /** Has every home move as what it stands by does, also while that comes and goes: so this is done when it is known how it does. */
-  protected handOn(): void {
-    for (const { home, what } of this.homes) {
+  protected handOn(homes: readonly { home: Layer; what: Layer }[] = this.homes): void {
+    for (const { home, what } of homes) {
       const tracks: Tracks = {};
       for (const name of HANDED_ON) if (what.tracks[name] !== undefined) tracks[name] = copyTrack(what.tracks[name]!);
       home.tracks = tracks;
@@ -263,7 +266,7 @@ export class Places extends Elements {
   }
 
   /** Whether the size of something can be another at another time. */
-  private changes({ layer: { tracks }, word }: Place): boolean {
+  protected changes({ layer: { tracks }, word }: Place): boolean {
     return word === undefined && (tracks.w !== undefined || tracks.h !== undefined || tracks.wShare !== undefined || tracks.hShare !== undefined);
   }
 

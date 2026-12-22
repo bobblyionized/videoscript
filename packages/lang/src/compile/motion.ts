@@ -16,7 +16,7 @@
 import { correction } from "../diagnostics.js";
 import { Random } from "../expand/random.js";
 import { partsOf, sumOf } from "../expand/sums.js";
-import type { Chain, MovePropStmt, Moving, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
+import type { Chain, IdentValue, MovePropStmt, Moving, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
 import { sameColor } from "../timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "../timeline/easing.js";
 import type { Color, EaseSpec, Move, Track, Tracks } from "../timeline/ir.js";
@@ -25,7 +25,7 @@ import { evalTrack } from "../timeline/tracks.js";
 import { isEffect } from "./effects.js";
 import { lineOf } from "./findings.js";
 import { fullId } from "./ids.js";
-import { SHARE_TRACKS, type PropertyPlace, type PropertySpec } from "./properties.js";
+import { PIN_POINTS, SHARE_TRACKS, type PropertyPlace, type PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, nearOf, noted, round, type Block, type Kind } from "./times.js";
 import { hundredth, tidy, type NumberKind } from "./units.js";
 
@@ -55,6 +55,17 @@ interface Stop<V> {
   again: "cut" | "on" | undefined;
 }
 
+/**
+ * A place in a line in which at least one place is the name of something: numbers, or the middle of what `name` stands
+ * for and from there `at`. Without a third number `at` has null for it, and what is written as a share of a panel is in
+ * `share`.
+ */
+export interface Spot {
+  name: IdentValue | null;
+  at: readonly [x: number, y: number, z: number | null];
+  share: readonly [x: number, y: number];
+}
+
 /** One property statement, resolved: the keys it asks for on each of its tracks. */
 export interface Motion<V extends Point = number> {
   stmt: PropStmt;
@@ -73,6 +84,10 @@ export interface Motion<V extends Point = number> {
   t1: number;
   /** A still value written with `at`: a step at that time, not a value for the whole block. */
   step: boolean;
+  /** Where a `pos` or a `look` goes that names something: at its start, and at the end of each of its steps. Until these are numbers (see followers.ts) its keys say no more than when. */
+  places?: readonly Spot[];
+  /** It goes along with something, frame by frame, and has a key on frames where nothing happens. */
+  along?: true;
 }
 
 /** How the values of a statement are read. */
@@ -221,10 +236,21 @@ function straightened(m: Motion): Motion {
  * The line of a `smooth` move. How far two places are apart is measured in pixels, and `extra` says how many of them one
  * of each of the last parts is.
  */
-function lineThrough(places: readonly (readonly number[])[], extra: readonly number[]): { at: number[]; points: number[][] } {
+export function lineThrough(places: readonly (readonly number[])[], extra: readonly number[] = []): { at: number[]; points: number[][] } {
   const pixels = (part: number, parts: number): number => extra[part - parts + extra.length] || 1;
   const { at, points } = arcSpline(places.map((place) => place.map((v, part) => v * pixels(part, place.length))));
   return { at: at.map(tidy), points: points.map((point) => point.map((v, part) => tidy(v / pixels(part, point.length)))) };
+}
+
+/** A track without the keys in the middle of a row of the same value: where it stands still, two are enough. */
+function lean({ keys, ...rest }: PointTrack<number>): PointTrack<number> {
+  const kept: PointKey<number>[] = [];
+  keys.forEach((key, i) => {
+    const [before, after] = [kept[kept.length - 1], keys[i + 1]];
+    if (before?.v === key.v && (after === undefined || (after.v === key.v && before.f < key.f && key.f < after.f))) return;
+    kept.push(key);
+  });
+  return { keys: kept, ...rest };
 }
 
 const isNothing = ({ keys, curve }: PointTrack<number>): boolean => (curve === undefined ? keys.every(({ v }) => v === 0) : curve.v.every((v) => v === 0));
@@ -352,11 +378,15 @@ export class Motions extends Times {
   /**
    * Resolves one statement of a property that can change over time: its values,
    * its easings, and when each key falls. Notes it for the animation after it.
+   * `byName` says that it is one that can go to where something is.
    */
-  protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[]): Motion | undefined {
+  protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[], byName = false): Motion | undefined {
     const { panel } = block;
     /** The tracks behind those of the property, for the shares. All its statements in a panel write them: one in pixels ends the share of the one before it. */
     const shares = panel === undefined ? [] : (spec.shares ?? []);
+    if (byName && spec.name === "pos" && this.meansPin(p)) return undefined;
+    const name = spec.name === "pos" || spec.name === "look" ? this.firstName(p) : null;
+    if (name !== null) return this.toNames(p, spec, name, block, origin, shares, byName);
     return this.animation(p, block, {
       tuple: (values) => this.tuple(spec, values, origin, shares.length),
       tracks: (parts) => [...spec.tracks!.slice(0, parts - shares.length), ...shares],
@@ -365,6 +395,69 @@ export class Motions extends Times {
       ...(spec.pace !== undefined && { pace: spec.pace }),
       ...(panel !== undefined && shares.length > 0 && { extra: [panel.w, panel.h] }),
     });
+  }
+
+  /** Reports a `pos` in the words of a `pin`, as in "pos center". */
+  private meansPin(p: PropStmt): boolean {
+    const { start, steps, at } = p.chain;
+    const first = this.deref(start[0]!);
+    if (first?.kind !== "ident" || !Object.hasOwn(PIN_POINTS, first.name) || this.find(first, p) !== null) return false;
+    const words = start.every((v) => v.kind === "ident" && Object.hasOwn(PIN_POINTS, v.name)) ? (start as IdentValue[]).map((v) => v.name).join(" ") : first.name;
+    const { line, col, endLine, endCol } = p.nameSpan;
+    this.report("E201", first.span, `there is no element called "${first.name}": where the ${words} of the frame is meant, or of the panel around, that is "pin ${words}"`,
+      steps.length === 0 && at === undefined && words.split(" ").length === start.length ? { fix: { line, col, endLine, endCol, text: "pin" } } : undefined);
+    return true;
+  }
+
+  /** The name in one of the places of a line, which stands for an element; null when it has none. */
+  private nameIn(values: readonly Value[], p: PropStmt): IdentValue | null {
+    const [first] = values;
+    const v = first?.kind === "ident" ? this.deref(first) : undefined;
+    // With one value behind it, it is sooner a number whose name is misspelt. The name of a number has no dot in it.
+    return v?.kind === "ident" && (values.length !== 2 || v.name.includes(".") || this.find(v, p) !== null) ? v : null;
+  }
+
+  private firstName(p: PropStmt): IdentValue | null {
+    let name = this.nameIn(p.chain.start, p);
+    for (const step of p.chain.steps) if ("values" in step) name ??= this.nameIn(step.values, p);
+    return name;
+  }
+
+  /**
+   * A `pos` or a `look` that goes to where something is. What it names may be written after it, so its places stay as they
+   * are written, and what is worked out here is when it is at each of them. All of them have three numbers.
+   */
+  private toNames(p: PropStmt, spec: PropertySpec, first: IdentValue, block: Block, origin: readonly number[] | undefined, shares: readonly string[], byName: boolean): Motion | undefined {
+    if (!byName) {
+      this.report("E204", first.span, `"${spec.name}" takes numbers here, which say how far it goes from where it stands: only the "${spec.name}" of a whole element goes to "${first.name}"`);
+      return undefined;
+    }
+    const spots: Spot[] = [];
+    const m = this.animation(p, block, {
+      tuple: (values) => {
+        const name = this.nameIn(values, p);
+        const rest = name === null ? values : values.slice(1);
+        if (name !== null && rest.length === 1) {
+          this.report("E110", rest[0]!.span, `after the name of an element come two numbers or none, for how far from its middle: "${spec.name} ${name.name} +5px 0px"`);
+          return undefined;
+        }
+        const at = rest.length === 0 ? [0, 0, ...shares.map(() => 0)] : this.tuple(spec, rest, name === null ? origin : undefined, shares.length);
+        if (at === undefined) return undefined;
+        const [x, y, z = null] = at.slice(0, at.length - shares.length);
+        const [shareX = 0, shareY = 0] = at.slice(at.length - shares.length);
+        spots.push({ name, at: [x!, y!, z], share: [shareX, shareY] });
+        return [x!, y!, z ?? 0, ...at.slice(at.length - shares.length)];
+      },
+      tracks: () => [...spec.tracks!, ...shares],
+      isAngle: () => false,
+      smooth: () => true,
+    });
+    if (m === undefined) return undefined;
+    // What holds stays at the place before it.
+    let at = 0;
+    const places = [spots[0]!, ...p.chain.steps.map((step) => spots["hold" in step ? at : ++at]!)];
+    delete m.curve;
+    return { ...m, places };
   }
 
   /** The same for whatever a reader can make points of. */
@@ -536,7 +629,7 @@ export class Motions extends Times {
     const before = this.allKeys;
     this.allKeys += keys * tracks + points;
     if (this.allKeys <= MAX_ALL_KEYS) return true;
-    if (before <= MAX_ALL_KEYS) this.report("E209", at, `the piece has more than ${MAX_ALL_KEYS} keys: what starts again and again, or is smooth, adds up in many copies, so do it less often or in fewer of them`);
+    if (before <= MAX_ALL_KEYS) this.report("E209", at, `the piece has more than ${MAX_ALL_KEYS} keys: what starts again and again, is smooth or goes along with something that moves adds up in many copies, so do it less often or in fewer of them`);
     return false;
   }
 
@@ -687,11 +780,12 @@ export class Motions extends Times {
       else row.push(m);
     }
     const built = this.keysOf(rows, block, atRest);
+    const along = new Set(rows.filter((row) => row.some((m) => m.along)).flatMap((row) => row.flatMap((m) => m.tracks)));
     const tracks: Tracks = {};
     for (const name of names) {
       const own = built.get(name);
       // A share that is nothing all along says nothing.
-      if (own !== undefined && !(SHARE_TRACKS.has(name) && isNothing(own))) tracks[name] = own;
+      if (own !== undefined && !(SHARE_TRACKS.has(name) && isNothing(own))) tracks[name] = along.has(name) ? lean(own) : own;
       if (added.length === 0) continue;
       const more = added.flatMap((one) => one.filter(([track]) => track === name).map(([, move]) => move));
       if (more.length === 0) continue;

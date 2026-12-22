@@ -161,9 +161,9 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 - **Elements** are `rect W H [radius R]`, `ellipse W H`, `poly SIDES R`, `star POINTS R INNER`, `line X1 Y1 X2 Y2`, `path "M …"`, `text "…"`, `image NAME` and `group`. Each can have `at TIME` and `for DURATION`, and a colon when properties follow.
 - **An animation** is one line: `PROP A -> B ease NAME over DURATION at TIME`. More steps go on the same line: `-> C ease NAME over DURATION`. A property can have several such lines at different times; between them its value holds. Leaving out `ease` gives `pro`. Leaving out `over` on the last step stretches it to the end of the element.
 - **Times** are `12f`, `1.5s`, `2b` (beats) or `1bar`. A bare time counts from the start of the block it stands in: the element, else the scene, else the piece. `SCENE.start`, `SCENE.end` and marks count from the start of the piece, and take `+DUR` or `-DUR`.
-- **Places** are pixels or percent of the frame, from its top left; X runs right, Y down, and Z away from the viewer. Inside a group they are offsets from the group.
+- **Places** are pixels or percent of the frame, from its top left; X runs right, Y down, and Z away from the viewer. Inside a group they are offsets from the group. A name does it too: `pos card` is the middle of `#card` and goes along with it, `pos card 0px -40px` a little above.
 - **Layouts** place things, so that you need not work out where they go: `row gap G:`, `stack gap G align start:`, `grid N gap G:`, `ring R:`, `panel hug X Y:` around its content, `pin bottom left 48px` for a corner or a side of the frame, `rect around NAME.2 X Y` for a word. In one of them a `pos` is an offset from the thing's own place. Use them before you count pixels.
-- **The camera** is written in a scene or at the top level: `look X Y`, `zoom`, `orbit YAW PITCH`, `roll`. So is the finish: `vignette`, `grain`, `exposure`, `saturation` and others.
+- **The camera** is written in a scene or at the top level: `look X Y`, or `look title.1 -> title.2` from word to word, `zoom`, `orbit YAW PITCH`, `roll`. So is the finish: `vignette`, `grain`, `exposure`, `saturation` and others.
 
 ## What trips people up
 
@@ -180,12 +180,11 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 
 ## What it cannot do yet
 
-This is version 0.0.2, the first milestone. Say so plainly when the user asks for one of these, and offer the nearest thing that works.
+This is version 0.0.2, an early one. Say so plainly when the user asks for one of these, and offer the nearest thing that works.
 
-- **Text moves as one block.** For words that arrive one by one, write one `text` for each word.
-- **Four typefaces,** named in [language.md](language.md): no italics, and no font files of the user's.
+- **Four typefaces** come with it, named in [language.md](language.md), and none of them has an italic. Any other is a font file of the user's.
 - **No designed sound.** `music` plays one audio file of the user's. Do not promise sound effects.
-- **No video clips, SVG files, cutouts or 3D models.** Pictures are PNG, JPEG, WebP, AVIF, GIF or BMP. A shape out of an SVG file can be written as a `path`.
+- **No video clips, cutouts or 3D models.** Pictures are PNG, JPEG, WebP, AVIF, GIF or BMP, and drawings are SVG files.
 - **The editor is for watching.** Notes come through the conversation.
 
 ## More

@@ -110,7 +110,7 @@ export class Values extends Declarations {
     const v = this.deref(value);
     if (v === undefined) return undefined;
     if (v.kind === "ident") {
-      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name) || isPattern(v.name)) {
+      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name) || isPattern(v.name) || this.elementIds.has(v.name)) {
         this.report("E204", value.span, `${what} takes ${describeKind(kind)}, and "${v.name}" is not a number`);
       } else this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("num"));
       return undefined;

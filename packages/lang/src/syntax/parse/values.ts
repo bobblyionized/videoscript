@@ -64,7 +64,9 @@ export class Values extends Expressions {
         if (!isHexColor(t.name)) this.strayHash(t, false);
       }
       if (!this.startsValue(t)) break;
-      values.push(this.value(what));
+      const value = this.value(what);
+      if (values.length === 1 && values[0]!.kind === "ident" && value.kind === "num" && t.kind === "num" && t.sign === "+") value.plus = true;
+      values.push(value);
     }
     if (values.length === 0) this.expected(what);
     return values;

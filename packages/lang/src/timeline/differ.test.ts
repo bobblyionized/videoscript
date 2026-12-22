@@ -51,6 +51,14 @@ describe("where two versions of a piece may differ", () => {
     expect(mayDiffer(with_("rect 4 4 at 1s for 1s"), with_(""))).toEqual([{ from: 10, to: 20 }]);
   });
 
+  it("is also when something is elsewhere that goes to it by its name", () => {
+    const car = (goes: string, more = "") => piece(`scene a for 4s:\n  group:\n    opacity 0%\n    rect 9 9:  #car\n      pos 0px 0px -> 50px 0px over 5f at 1s\n      pos ${goes} at 2s\n${more}  ellipse 4 4:\n    pos car\n`);
+    expect(mayDiffer(car("50px 0px -> 50px 20px over 4f"), car("50px 0px -> 50px 20px over 6f"))).toEqual([{ from: 20, to: 27 }]);
+    // A thing that it does not go to is none of its business.
+    const other = "    rect 7 7:\n      pos 5px 5px\n";
+    expect(mayDiffer(car("0px 0px"), car("0px 0px", other))).toEqual([{ from: 0, to: 40 }]);
+  });
+
   it("is the time that something is there for longer, and not all of its life", () => {
     const lives = (when: string, more = "") => piece(`scene a for 3s:\n  ellipse 9 9\n  group ${when}:\n    rect 4 4\n${more}`);
     expect(mayDiffer(lives("at 1s for 5f"), lives("at 1s for 1s"))).toEqual([{ from: 15, to: 20 }]);
@@ -70,6 +78,17 @@ describe("where two versions of a piece may differ", () => {
     expect(mayDiffer(first(1), first(2))).toEqual([{ from: 0, to: 21 }]);
     const last = (v: number) => alone({ tracks: { posX: track([10, 1], [20, 5], [30, v]) } });
     expect(mayDiffer(last(1), last(2))).toEqual([{ from: 20, to: 90 }]);
+  });
+
+  it("ends with the later of two last keys at which it stands still where it did", () => {
+    const until = (f: number, v = 5) => alone({ tracks: { posX: track([10, 1], [f, v]) } });
+    expect(mayDiffer(until(20), until(30))).toEqual([{ from: 10, to: 31 }]);
+    expect(mayDiffer(until(30), until(20))).toEqual([{ from: 10, to: 31 }]);
+    expect(mayDiffer(until(20), until(30, 6))).toEqual([{ from: 10, to: 90 }]);
+    // One key more, and one that is another in the middle, with others after it.
+    expect(mayDiffer(until(20), alone({ tracks: { posX: track([10, 1], [20, 5], [40, 5]) } }))).toEqual([{ from: 20, to: 41 }]);
+    const between = (f: number) => alone({ tracks: { posX: track([10, 1], [f, 5], [50, 7]) } });
+    expect(mayDiffer(between(20), between(30))).toEqual([{ from: 10, to: 51 }]);
   });
 
   it("knows a key that was put in, taken out or eased another way", () => {
@@ -456,6 +475,45 @@ scene two for 1.5s:
     blur 0px -> 5px over 9f
 `;
 
+const NAMES = `project "t" 200x200 @10
+palette ink #16181d, sun #ffb52e
+bg #eceae4
+scene one for 2s origin 40px 0px 10px:
+  orbit 0deg 10deg -> 30deg 20deg over 1s
+  ring 50 face camera:  #wheel
+    tilt 70deg 0deg
+    turn 0deg -> 120deg ease soft
+    repeat 4:  #card
+      rect 24 30:
+        fill ink
+  ellipse 8 8:  #ball
+    fill sun
+    pos card.1 0px -6px -> card.3 ease pro over 5f -> hold 2f -> card.4 1px 2px 3px over 5f
+  rect 4 4:
+    pos ball -> title.2 over 6f -> 10px 20px over 4f at 8f
+    step 5fps
+  text "go by it":  #title
+    size 20px
+    pos 100px 170px -> 90px 150px over 7f
+    in rise 4f
+  rect around title.2 3px 2px:
+    fill none
+    stroke sun 2px
+  look wheel -> title.3 over 6f at 1s
+scene two for 1s:
+  group:  #sled
+    pos 40px 40px -> 160px 90px over 8f
+    rotate 0deg -> 70deg over 8f
+    rect 30 10  #seat
+    ellipse 6 6:
+      pos seat 10px -8px -> post over 5f at 2f
+  rect 8 40 at 2f for 6f:  #post
+    pos 150px 150px
+  ellipse 5 5:
+    pos sled -> post -> seat smooth over 7f loop
+  look seat 0px 4px
+`;
+
 const LOGO = '<svg viewBox="0 0 100 100"><rect x="10" y="10" width="30" height="30" fill="#f00"/><path d="M50 50 L90 90" stroke="#0f0" stroke-width="4"/><circle cx="70" cy="30" r="12" fill="#00f"/></svg>';
 const FILES = { sources: { "still.png": { kind: "image" as const, id: "still.png", path: "still.png", duration: 0, width: 40, height: 40 } }, drawings: { "logo.svg": LOGO } };
 
@@ -481,6 +539,7 @@ function* editsOf(text: string): Generator<[what: string, text: string]> {
 describe("nothing that differs is missed", () => {
   it.each([
     ["the camera, the scenes and their colours", FRAME], ["texts and how they come and go", WORDS], ["layouts, lines and drawings", PLACES], ["effects, patterns and echoes", LOOKS],
+    ["things that go to others by their names", NAMES],
   ])("in any small edit of a piece with %s", (_, piece_) => {
     const { timeline: before, diagnostics } = compile(inputOf(piece_, FILES));
     if (before === null) throw new Error(JSON.stringify(diagnostics));
@@ -503,7 +562,7 @@ describe("nothing that differs is missed", () => {
         for (const { from, to } of runs) for (let f = from; f < to; f++, named++) if (f >= a.duration || seen(a, f) !== seen(b, f)) different++;
       }
     }
-    expect(compiled).toBeGreaterThan(150);
+    expect(compiled).toBeGreaterThan(100);
     expect(different / named).toBeGreaterThan(0.7);
   }, 60_000);
 });

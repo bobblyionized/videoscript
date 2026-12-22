@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boxOf, codesOf, compileOk, inputOf, layer, middleOf, opacityOf, positionOf, scene } from "../testing.js";
+import { HEAD, boxOf, codesOf, compileOk, inputOf, layer, middleOf, opacityOf, positionOf, scene } from "../testing.js";
+import { cameraPose } from "../timeline/camera.js";
 import type { Timeline } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { layersAt } from "../timeline/placement.js";
@@ -206,6 +207,32 @@ describe("under", () => {
     expect(saidOf(lines('text "ab"  #title', "line around title"))).toMatch(/^E110 4:8 .*under/);
     expect(saidOf(lines('text "ab"  #title', "rect under title"))).toMatch(/^E110 4:8 .*around/);
   });
+});
+
+describe("a place by name", () => {
+  /** Where the camera looks. */
+  const lookOf = (body: string, frame: number): number[] => cameraPose(compileOk(scene(body)), frame).look.slice(0, 2).map((v) => Math.round(v * 1000) / 1000 + 0);
+
+  it("goes to where a thing is, and along with it", () => {
+    const tl = compileOk(scene(lines("rect 4 4:  #a", "  pos 10px 20px", "group:  #g", "  pos 50px 50px -> 90px 50px ease linear over 10f", "  rect 4 4:  #b", "    pos 0px 30px", "rect 2 2:  #dot", "  pos a -> b ease linear over 4f")));
+    expect([0, 2, 4, 6].map((f) => positionOf(tl, "dot", f))).toEqual([[10, 20, 0], [34, 50, 0], [66, 80, 0], [74, 80, 0]]);
+  });
+
+  it("looks from word to word at one height", () => {
+    const body = lines('text "ab cd":  #t', "  size 100px", "  pos 0px 0px", "look t.1 -> t.2 ease linear over 5f");
+    expect([0, 5].map((f) => lookOf(body, f))).toEqual([[-90, 0], [90, 0]]);
+  });
+
+  it("offsets a place", () => {
+    expect(positionOf(compileOk(scene(lines("rect 4 4:  #a", "  pos 10px 20px", "rect 2 2:  #d", "  pos a +5px -5px"))), "d", 0)).toEqual([15, 15, 0]);
+  });
+
+  it.each([
+    [["scene a for 1s:", "  rect 4 4  #x", "scene b for 1s:", "  rect 4 4:", "    pos x"], "E309 6:9"],
+    [["scene a for 1s:", "  rect 4 4:  #x", "    pos y", "  rect 4 4:  #y", "    pos x"], "E309 4:9"],
+    [["scene a for 1s:", "  rect 4 4:  #x", "    pos x"], "E309 4:9"],
+    [["scene a for 1s:", "  rect 4 4  #card", "  rect 4 4:", "    pos crad"], "E201 5:9"],
+  ])("cannot reach %#", (body, code) => expect(codesOf(lines(HEAD, ...body))).toEqual([code]));
 });
 
 it("leaves a text that is cut into words where it is", () => {

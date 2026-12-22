@@ -57,7 +57,7 @@ const LINED: readonly ElementKind[] = [...SHAPE_KINDS, "svg", "text"];
 const GROUPS: readonly ElementKind[] = ["group", ...LAYOUT_KINDS];
 /** Everything that has a box of its own: every element but those. */
 const BOXED: readonly ElementKind[] = ["panel", ...SHAPE_KINDS, "pixels", "svg", "text", "image"];
-const EVERY: readonly ElementKind[] = [...GROUPS, ...BOXED];
+export const ELEMENT_KINDS: readonly ElementKind[] = [...GROUPS, ...BOXED];
 /** The points of a frame or a panel that an element can be pinned to, by the words for them: where they are to the sides and up and down, from -1 to 1. */
 export const PIN_POINTS: Readonly<Record<string, readonly [x: number, y: number]>> = {
   center: [0, 0], top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0],
@@ -89,7 +89,7 @@ function element(name: string, elements: readonly ElementKind[], usage: string, 
 /** An effect, which can be on everything that is drawn, and all of which can change. Its ranges are in its own table. */
 function effect(kind: EffectKind): PropertySpec {
   const { usage, slots } = EFFECTS[kind];
-  return element(kind, EVERY, usage, slots.map((slot) => slot.kind), { min: slots.filter((slot) => slot.rest === undefined && slot.free !== true).length, tracks: effectTracks(kind) });
+  return element(kind, ELEMENT_KINDS, usage, slots.map((slot) => slot.kind), { min: slots.filter((slot) => slot.rest === undefined && slot.free !== true).length, tracks: effectTracks(kind) });
 }
 function piece(scope: "camera" | "finish", name: string, usage: string, slots: readonly SlotKind[], tracks: readonly string[], extra: Partial<PropertySpec> = {}): PropertySpec {
   return { name, scope, elements: [], usage, slots, min: slots.length, tracks, ...extra };
@@ -101,15 +101,15 @@ function piece(scope: "camera" | "finish", name: string, usage: string, slots: r
  * move; on a text it is the font size.
  */
 export const PROPERTIES: readonly PropertySpec[] = [
-  element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
-  element("pin", EVERY, "POINT [DX [DY]]", ["word", "lengthX", "lengthY"], { min: 1, tracks: ["pinX", "pinY"], shares: ["pinXShare", "pinYShare"], words: Object.keys(PIN_POINTS) }),
-  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
-  element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
-  element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
-  element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
+  element("pos", ELEMENT_KINDS, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
+  element("pin", ELEMENT_KINDS, "POINT [DX [DY]]", ["word", "lengthX", "lengthY"], { min: 1, tracks: ["pinX", "pinY"], shares: ["pinXShare", "pinYShare"], words: Object.keys(PIN_POINTS) }),
+  element("scale", ELEMENT_KINDS, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
+  element("rotate", ELEMENT_KINDS, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
+  element("tilt", ELEMENT_KINDS, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
+  element("opacity", ELEMENT_KINDS, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
   element("anchor", BOXED, "X Y", ["percent", "percent"]),
-  element("blend", EVERY, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
-  element("blur", EVERY, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
+  element("blend", ELEMENT_KINDS, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
+  element("blur", ELEMENT_KINDS, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
   element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
   element("fill", ["panel", ...SHAPE_KINDS, "pixels", "svg"], "PAINT", ["paint"], { painted: true }),
   element("stroke", ["panel", ...SHAPE_KINDS, "svg", "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE }),
@@ -124,13 +124,13 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
   element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
   ...EFFECT_KINDS.map(effect),
-  element("echo", EVERY, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
+  element("echo", ELEMENT_KINDS, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fixed", EVERY, "on or off", ["word"], { words: ["on", "off"] }),
-  element("zindex", EVERY, "NUMBER", ["number"]),
-  element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
-  element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
+  element("fixed", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),
+  element("zindex", ELEMENT_KINDS, "NUMBER", ["number"]),
+  element("mask", ELEMENT_KINDS, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
+  element("step", ELEMENT_KINDS, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),
   element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1000], rangeText: "a whole number from 1 to 1000" }),
   element("color", ["text"], "PAINT", ["paint"], { painted: true }),
@@ -198,13 +198,15 @@ export function propertiesOf(place: PropertyPlace): string[] {
   return PROPERTY_NAMES.filter((name) => typeof findProperty(name, place) !== "string");
 }
 
+/** The tracks that a `pos` writes. */
+export const PLACE_TRACKS: readonly string[] = ["posX", "posY", "posZ", "posXShare", "posYShare"];
 /**
  * The order tracks are written in, so that the same script always gives the
  * same timeline whatever order its properties are in. The names are the ones
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "posXShare", "posYShare", "pinX", "pinY", "pinXShare", "pinYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "turn",
+  ...PLACE_TRACKS, "pinX", "pinY", "pinXShare", "pinYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "turn",
   "trimStart", "trimEnd", "count",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];

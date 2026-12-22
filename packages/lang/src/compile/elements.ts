@@ -22,7 +22,7 @@ import { pointName, type PinPoint } from "./layouts.js";
 import type { Added, Motion } from "./motion.js";
 import { PAINTED, type LineLook, type Painted } from "./paints.js";
 import { pressTexts } from "./pieces.js";
-import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
+import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, PLACE_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { changesIn } from "./lettering.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
@@ -46,6 +46,16 @@ export interface Beside {
   home: Layer;
 }
 
+/** An element whose `pos` goes to something by its name. Where that is comes out when every element has a place, so its own tracks for it are made last. */
+export interface Led {
+  layer: Layer;
+  block: Block;
+  /** All that is written of its place, also in numbers, and what is added to that. */
+  motions: readonly Motion[];
+  added: readonly Added[];
+  atRest: (track: string) => number;
+}
+
 const isPinLine = (s: { kind: string }): boolean => s.kind === "prop" && (s as PropStmt).name === "pin";
 /** Whether a line says where the element it is under stands. */
 const isPlaceLine = (s: { kind: string }): boolean => isPinLine(s) || (s.kind === "prop" && (s as PropStmt).name === "pos");
@@ -58,7 +68,8 @@ export class Elements extends Drawings {
   protected readonly globalBackdrops: Layer[] = [];
   protected layers: Layer[] = [];
   /** What lies over an element while it comes or goes as a whole. */
-  private laid: ReadonlyMap<Layer, readonly Layer[]> = new Map();
+  protected laid: ReadonlyMap<Layer, readonly Layer[]> = new Map();
+  protected readonly led: Led[] = [];
 
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     const group = parent === null ? undefined : this.tree.byId.get(parent);
@@ -568,8 +579,10 @@ export class Elements extends Drawings {
           }
           m = pin?.motion;
         } else {
-          const one = this.motion(p, spec, block, spec.name === "pos" ? block.corner : undefined);
-          if (one !== undefined) motions.push(one);
+          const one = this.motion(p, spec, block, spec.name === "pos" ? block.corner : undefined, true);
+          const held = one?.places === undefined ? undefined : this.heldBy(stmt, isPinned);
+          if (held !== undefined) this.report("E212", p.nameSpan, held);
+          else if (one !== undefined) motions.push(one);
           m = one;
         }
         if (id !== undefined) this.statement(id, p, m === undefined ? block.start : round(m.t0), block.end, stmt.element);
@@ -685,7 +698,13 @@ export class Elements extends Drawings {
     this.drawnOnce(stmt.body.find((s) => s.kind === "prop" && s.name === "trim"), ways);
     // A group is held by its box, which is not known yet; anything else by its own point.
     if (pinned !== null && (layer.shape !== null || !holdsOthers(stmt.element))) [layer.anchorX, layer.anchorY] = [(pinned[0] + 1) / 2, (pinned[1] + 1) / 2];
-    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned), added);
+    const atRest = (track: string): number => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned);
+    const isLed = motions.some((m) => m.places !== undefined);
+    layer.tracks = this.tracksOf(motions, isLed ? LAYER_TRACKS.filter((track) => !PLACE_TRACKS.includes(track)) : LAYER_TRACKS, block, atRest, added);
+    if (isLed) {
+      this.led.push({ layer, block, motions: motions.filter((m) => m.name === "pos"), added, atRest });
+      this.tree.away.add(layer);
+    }
     if (stmt.element === "ring") layer.tracks.radius ??= { keys: [{ f: block.start, v: this.laidAtRest(layer, "radius", null, block)! }] };
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
     if (layer.stroke !== null) Object.assign(layer.stroke, line);
@@ -701,6 +720,13 @@ export class Elements extends Drawings {
     const what = `what goes ${stmt.by.word} something has its place and its size from that`;
     if (name === "size") return `${what}: the numbers after its name say how much larger it is, as in "${stmt.element} around ${stmt.by.name.name} 20px 10px"`;
     return name === "pin" ? `${what}: a "pos" moves it from there` : undefined;
+  }
+
+  /** Why an element cannot go to something by its name, when something else says already where it is. */
+  private heldBy({ by }: ElementStmt, pinned: boolean): string | undefined {
+    const numbers = 'only how far from there, in numbers, as in "pos 0px -20px"';
+    if (pinned) return `a "pin" says where this element is, and a "pos" next to it ${numbers}`;
+    return by === undefined || by.word === "hug" ? undefined : `what goes ${by.word} something has its place from that, and a "pos" says ${numbers}`;
   }
 
   /** `echo N every D [fade P]`: so many copies of the element, each as it was that much earlier than the one before it. */

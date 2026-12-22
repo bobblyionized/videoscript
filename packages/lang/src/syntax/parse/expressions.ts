@@ -14,6 +14,7 @@ import type { ColorValue, ExprNode, NumValue, Operator, Value } from "../ast.js"
 import type { HashToken, IdentToken, NumToken, Token } from "../lexer.js";
 import { suggest } from "../../compile/names.js";
 import { PATTERN_KINDS, isPattern } from "../../compile/patterns.js";
+import { ELEMENT_KINDS, PIN_POINTS } from "../../compile/properties.js";
 import { correction } from "../../diagnostics.js";
 import { Cursor, isPunct, join } from "./cursor.js";
 
@@ -43,6 +44,9 @@ export const unsigned = (t: NumToken): NumValue => ({ kind: "num", value: Math.a
 const isOperator = (t: Token): boolean => t.kind === "punct" && OPERATORS.has(t.text);
 /** A calculation of one value and nothing else is that value. */
 const isValue = (node: ExprNode): node is Value => "kind" in node && node.kind !== "var";
+
+/** The words that begin a line whose ID is that of an element, or of all that is made of what is under it. */
+const NAMING: ReadonlySet<string> = new Set([...ELEMENT_KINDS, "repeat", "each", "use"]);
 
 export abstract class Expressions extends Cursor {
   /** Whether something in the file has to be worked out before it can be compiled. */
@@ -254,6 +258,7 @@ export abstract class Expressions extends Cursor {
   protected freeOperator(from: number, signed = false): never {
     const at = this.tok;
     const shown = at.kind === "num" ? at.sign : at.text;
+    if (!signed) this.noCalculation(from);
     const end = this.calculationEnd(from, signed);
     const message = `"${shown}" is read inside brackets only`;
     if (end === null) return this.fail(at.span, `${message}: put them around the whole calculation, as in (2 * 3px)`);
@@ -261,6 +266,37 @@ export abstract class Expressions extends Cursor {
     const [first, last] = [this.tokens[from]!.span, this.tokens[end - 1]!.span];
     return this.fail(at.span, text.length > 60 ? `${message}: put them around the whole calculation` : `${message}: write ${text}`, "E110", {
       fix: { line: first.line, col: first.col, endLine: last.endLine, endCol: last.endCol, text },
+    });
+  }
+
+  /** Reports what looks like a calculation and is something else that is written without one: a corner, or how far a place is from an element. */
+  private noCalculation(from: number): void {
+    const [first, sign, next] = this.tokens.slice(from, from + 3) as [Token, Token, Token?];
+    if (first.kind !== "ident" || next === undefined || !(isPunct(sign, "-") || isPunct(sign, "+"))) return;
+    const instead = (message: string, last: Token, text: string): never =>
+      this.fail(sign.span, `${message}: ${text}`, "E110", { fix: { line: first.span.line, col: first.span.col, endLine: last.span.endLine, endCol: last.span.endCol, text } });
+    if (next.kind === "ident" && Object.hasOwn(PIN_POINTS, first.name) && Object.hasOwn(PIN_POINTS, next.name)) instead("a corner is written in two words", next, `${first.name} ${next.name}`);
+    if (next.kind !== "num" || !this.namesElement(first.name)) return;
+    let text = first.name;
+    let i = from + 1;
+    for (; ; i++) {
+      const [t, after] = [this.tokens[i]!, this.tokens[i + 1]];
+      if (t.kind === "num") text += ` ${t.text}`;
+      else if ((isPunct(t, "+") || isPunct(t, "-")) && after?.kind === "num" && after.sign === "") {
+        text += ` ${t.text}${after.text}`;
+        i++;
+      } else break;
+    }
+    instead(`how far from "${first.name}" is written in numbers behind it, each with its sign right in front`, this.tokens[i - 1]!, text);
+  }
+
+  /** Whether an element of the file has this ID; also for one of its copies, words or parts, as in "card.2". Only what is wrong anyway asks for it. */
+  private namesElement(name: string): boolean {
+    let first: Token | undefined;
+    const id = name.replace(/\.\d+$/, "");
+    return this.tokens.some((t, i) => {
+      if (t.kind === "ident" && first?.span.line !== t.span.line) first = t;
+      return t.kind === "hash" && (t.name === name || t.name === id) && this.endsLine(i + 1 - this.pos) && first?.span.line === t.span.line && NAMING.has(first.text);
     });
   }
 
@@ -313,6 +349,10 @@ export abstract class Expressions extends Cursor {
 
   /** A `#word` read as a colour. */
   protected hexColor(t: HashToken): ColorValue {
+    if (!isHexColor(t.name) && this.namesElement(t.name)) {
+      const { line, col } = t.span;
+      this.fail(t.span, `"${t.text}" is an ID, and has its "#" only at the end of its own element's line: write ${t.name}`, "E110", { fix: { line, col, endLine: line, endCol: col + 1, text: "" } });
+    }
     if (!isHexColor(t.name)) this.fail(t.span, `"${t.text}" is not a colour: write #rgb, #rrggbb or #rrggbbaa`);
     this.pos++;
     return { kind: "color", hex: t.name, span: t.span };

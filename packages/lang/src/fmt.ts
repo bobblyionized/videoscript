@@ -21,8 +21,9 @@
  *     `wiggle NAME AMOUNT every D seed N at T`,
  *     `palette ease NAME over D every D times N at T`;
  *   - a number in plain digits (`0.5`, never `.5`, `+5`, `1.50` or `5e-7`; what
- *     `count` counts to keeps its zeros, since it is shown with as many), and
- *     a time moved by a duration with no spaces (`end-6f`);
+ *     `count` counts to keeps its zeros, since it is shown with as many, and how
+ *     far a place is from an element its sign, `pos title +5px -5px`), and a time
+ *     moved by a duration with no spaces (`end-6f`);
  *   - a bare number that stands for a percent, a length, an angle, a gain or a rate is
  *     given its unit (`scale 1.05` is `scale 105%`, `pos 5 6` is `pos 5px 6px`).
  *     In a gradient so are the angle, the places and what has a name.
@@ -184,7 +185,9 @@ function settleUnits(file: File): void {
           if (block.place !== "scene" && isOldSwitch(s.name, s.chain.start)) s.name = "motionblur";
           const slots = slotsOf(s.name, block.place);
           for (const tuple of tuplesOf(s.chain)) {
-            tuple.forEach((v, i) => settle(v, slots[i]));
+            // Behind the name of an element stands how far from it, in as many numbers as a place has.
+            const name = (s.name === "pos" || s.name === "look") && tuple[0]?.kind === "ident" && tuple.length > slots.length ? 1 : 0;
+            tuple.forEach((v, i) => settle(v, slots[i - name]));
             tuple.forEach(settlePaint);
           }
           settle(s.fade, "percent");
@@ -253,7 +256,7 @@ function withZeros(text: string, digits: number | undefined): string {
 
 /** A number; one with parts in several units, which only a calculation comes to, in brackets. */
 function num(v: NumValue): string {
-  const first = withZeros(plainNumber(v.value), v.digits) + v.unit;
+  const first = (v.plus ? "+" : "") + withZeros(plainNumber(v.value), v.digits) + v.unit;
   return v.more === undefined ? first : `(${first}${v.more.map((p) => ` ${p.value < 0 ? "-" : "+"} ${plainNumber(Math.abs(p.value))}${p.unit}`).join("")})`;
 }
 const mpos = (v: MposValue): string => `@${plainNumber(v.bar)}:${plainNumber(v.beat)}${v.sixteenth === undefined ? "" : `.${plainNumber(v.sixteenth)}`}`;

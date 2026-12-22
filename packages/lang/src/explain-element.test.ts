@@ -47,6 +47,32 @@ describe("an element over its life", () => {
     ]);
   });
 
+  test("one that goes to others by their names says to whom, and has no line for every frame", () => {
+    const tl = compileOk(scene('rect 10 10:  #a\n  pos 20px 20px -> 40px 20px ease linear over 9f\nrect 4 4:  #b\n  pos 80px 80px\nrect 2 2:  #dot\n  pos a -> b 1px -1px ease linear over 3f -> hold 2f -> 50px 50px ease linear over 2f at 1f'));
+    expect(told(tl, "dot")).toEqual([
+      "#dot  rect 2x2  t.vs:7",
+      "there on frames 0 to 9 (0s to 0.9s), in scene a",
+      "  frame 0 (0s): x 19 to 21, y 19 to 21",
+      "    pos 20px 20px (on #a until frame 1), fill #ffffff",
+      "  frame 1 (0.1s): x 21 to 24, y 19 to 21",
+      "    pos 22.222px 20px (on the way from #a to #b +1px -1px until frame 4)",
+      "  frame 4 (0.4s): x 80 to 82, y 78 to 80",
+      "    pos 81px 79px (on #b +1px -1px until frame 6)",
+      "  frame 6 (0.6s): the same place",
+      "    pos 81px 79px (on the way from #b +1px -1px to 50px 50px until frame 8)",
+      "  frame 8 (0.8s): x 49 to 51, y 49 to 51",
+      "    pos 50px 50px",
+      "  frame 9 (0.9s): the same place",
+    ]);
+  });
+
+  test("what the camera does by such names is one move as well, and a line in numbers next to one with names is told of by its own", () => {
+    const tl = compileOk(scene("rect 10 10:  #a\n  pos 20px 20px -> 40px 20px ease linear over 9f\nrect 4 4:  #b\n  pos 80px 80px\nlook b\nlook a -> b ease linear over 3f at 2f\nlook 50px 50px -> 60px 50px ease linear over 2f at 7f"));
+    expect(short(tl, "b").slice(2).map((line) => line.replace(/: x \d.*?(;|$)/, "$1"))).toEqual([
+      "  frame 0 (0s)", "  frame 2 (0.2s); the camera moves until frame 5", "  frame 5 (0.5s)", "  frame 7 (0.7s); the camera moves until frame 9", "  frame 9 (0.9s)",
+    ]);
+  });
+
   test("one that comes while the camera is on its way says so on its first frame", () => {
     const tl = compileOk(scene("rect 10 10 at 4f  #late\nzoom 100% -> 200% ease linear over 8f"));
     expect(short(tl, "late")).toEqual([

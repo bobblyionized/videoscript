@@ -131,7 +131,7 @@ let size = 48px
     const lines = (all: readonly string[]): string => all.map((l) => `  ${l}\n`).join("");
     yield `${TOP}${line}\n${lines(under)}scene pour for 3s:\n  rect 9 9\nscene offer for 3s\n`;
     for (const place of PLACES) {
-      yield `${TOP}scene pour for 3s:\n  text "Three words here"  #title\n  rect 9 9  #a\n  rect 9 9 for 1s  #b\n${lines(place(line, under))}scene offer for 3s:\n  rect 9 9\n`;
+      yield `${TOP}scene pour for 3s:\n  text "Three words here"  #title\n  rect 9 9  #card\n  rect 9 9  #a\n  rect 9 9 for 1s  #b\n${lines(place(line, under))}scene offer for 3s:\n  rect 9 9\n`;
       yield `${TOP}scene pour for 3s:\n  rect 9 9\nscene offer for 3s:\n${lines(place(line, under))}`;
     }
   }

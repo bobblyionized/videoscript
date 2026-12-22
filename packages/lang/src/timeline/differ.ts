@@ -243,10 +243,11 @@ function apart(a: Moving, b: Moving): [first: number, last: number] | null {
     const [one, other] = [a.keys[head], b.keys[head]];
     const jump = one?.ease?.kind === "hold" && other?.ease?.kind === "hold" && one.f === other.f;
     first = Math.min(first, head === 0 ? -Infinity : jump ? one.f : a.keys[head - 1]!.f);
-    // And one that is reached another way, but is where it was, is behind them.
+    // And one that is reached another way, but is where it was, is behind them. After the last key of all it does not even matter when that was.
     const [lastOne, lastOther] = [a.keys[m - 1 - tail], b.keys[n - 1 - tail]];
-    const reached = m - tail > head && n - tail > head && same({ ...lastOne!, ease: undefined }, { ...lastOther!, ease: undefined });
-    last = Math.max(last, reached ? lastOne!.f : tail === 0 ? Infinity : a.keys[m - tail]!.f);
+    const isLevel = lastOne !== undefined && lastOther !== undefined && same({ ...lastOne, f: 0, ease: undefined }, { ...lastOther, f: 0, ease: undefined });
+    if (tail === 0) last = isLevel ? Math.max(last, lastOne.f, lastOther.f) : Infinity;
+    else last = Math.max(last, isLevel && lastOne.f === lastOther.f && m - tail > head && n - tail > head ? lastOne.f : a.keys[m - tail]!.f);
   }
   return first <= last ? [first, last] : null;
 }

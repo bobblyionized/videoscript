@@ -12,6 +12,7 @@ import { around, isPanel } from "../timeline/picture.js";
 import { hasShares, placement, restPosition, shapeBox, type Share } from "../timeline/placement.js";
 import { restValue } from "../timeline/tracks.js";
 import { unitsOf } from "./pieces.js";
+import { PLACE_TRACKS } from "./properties.js";
 import type { TextLayout } from "./text.js";
 
 /** To a thousandth of a pixel, as the letters of a text are placed, and never "-0". */
@@ -51,6 +52,8 @@ export class LayerTree {
   readonly laid = new Map<string, Box>();
   /** How large the drawings are that are drawn in several layers, by the IDs of their elements. */
   readonly drawings = new Map<string, { w: number; h: number }>();
+  /** What goes to where something else is, wherever that is: the group it is in is no larger for that. */
+  readonly away = new Set<Layer>();
   private readonly inside = new Map<string, Layer[]>();
 
   /** `sources` has the sizes of the pictures. It may grow, as the layers do. */
@@ -105,11 +108,16 @@ export class LayerTree {
     return (ink ? undefined : this.laid.get(layer.id)) ?? this.contents(layer, ink);
   }
 
-  /** The box of what is in a group, from the group's own point, or in a panel from the panel's middle. What is pinned there does not count. */
+  /**
+   * The box of what is in a group, from the group's own point, or in a panel from the panel's middle. What is pinned there
+   * does not count, and nor does what is somewhere else, unless there is nothing but that.
+   */
   contents(group: Layer, ink = false): Box | null {
-    return boxAround(this.childrenOf(group).flatMap((child) => {
-      const own = isPinned(child) ? null : this.measure(child, ink);
-      return own === null ? [] : [this.settled(child, group, own)];
+    const own = this.childrenOf(group).filter((child) => !isPinned(child));
+    const here = own.filter((child) => child.slot !== null || !this.away.has(child));
+    return boxAround((here.length === 0 ? own : here).flatMap((child) => {
+      const box = this.measure(child, ink);
+      return box === null ? [] : [this.settled(child, group, box)];
     }));
   }
 
@@ -134,9 +142,10 @@ export class LayerTree {
     return { width: size?.w ?? 0, height: size?.h ?? 0 };
   }
 
-  /** Where the box of something in a group lies in that group. */
+  /** Where the box of something in a group lies in that group; for what goes to something else, where it would be if it did not. */
   settled(child: Layer, group: Layer, box: Box): Box {
-    const own = placement(child, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+    const here = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name]) => !PLACE_TRACKS.includes(name))) } : child;
+    const own = placement(here, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
     const { slot } = child;
     const [dx, dy] = slot !== null && "ring" in slot ? [slot.x ?? 0, slot.y ?? 0] : [0, 0];
     const corners = cornersOf(box).map((corner) => transformPoint(own, corner)).map(([x, y, z]): Vec3 => [x + dx, y + dy, z]);

@@ -146,7 +146,7 @@ export class Declarations {
   /** Statement IDs, with the place where each was first written. */
   private readonly ids = new Map<string, Span>();
   /** The IDs of all elements and backgrounds, each in full. */
-  private readonly elementIds = new Set<string>();
+  protected readonly elementIds = new Set<string>();
 
   protected readonly sources: Record<string, Source> = {};
   protected readonly statements: Record<string, StatementInfo> = {};

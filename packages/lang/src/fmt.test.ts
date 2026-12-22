@@ -362,6 +362,11 @@ describe("properties", () => {
   });
 
   test("a pin: its numbers are lengths, whether its point has one word or two", () => {
+    // Behind the name of an element, how far from it is written with its sign.
+    expect(under("rect 10 10", "pos card +5 -5", "pos card.2 5 5 5 -> card   +0.50 +5 0 over 3f", "pos +5 +5", "pos left 5", "pos left 5 +5")).toEqual([
+      "pos card +5px -5px", "pos card.2 5px 5px 5px -> card +0.5px 5px 0px over 3f", "pos 5px 5px", "pos left 5px", "pos left 5px 5px",
+    ]);
+    expect(inScene("look card.1 +5 5 -> card.2 -5 5 -5 over 3f")).toEqual(["look card.1 +5px 5px -> card.2 -5px 5px -5px over 3f"]);
     expect(under("rect 10 10", "pin center", "pin   top left 48  0.5", "pin left 4 -> 8 -> hold 2f -> 2% over 3f", "pin bottom right (2*9)", "pin way 4 5")).toEqual([
       "pin center", "pin top left 48px 0.5px", "pin left 4px -> 8px -> hold 2f -> 2% over 3f", "pin bottom right (2 * 9)", "pin way 4px 5px",
     ]);

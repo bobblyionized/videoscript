@@ -83,6 +83,8 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-22: What Claude is likely to bring along from CSS is corrected and not only refused: `z-index` is told that it is `zindex` here.
 - 2026-12-22: `vs explain` tells of one word, one letter or one part of a drawing by its number (`#title.2`), and says of letters that come one after the other that they are one move.
 - 2026-12-22: Task 17 is done in two halves, since they touch different files: places by name, and transitions.
+- 2026-12-22: `pos card.3` goes along with the card, wherever that goes and whatever it is in; `look` does so too, but not while the thing comes and goes, or the picture would jump with everything that pops in.
+- 2026-12-22: `title.2` is the second word of a text wherever a place is named, also when its letters move by themselves. Only `vs explain` calls the letters so. A text can then be given a move of its letters without a change to what goes to its words.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## Known limits
