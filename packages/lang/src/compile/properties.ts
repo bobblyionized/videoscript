@@ -101,6 +101,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
   element("radius", ["panel", "rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
   ...EFFECT_KINDS.map(effect),
+  element("echo", EVERY, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", ["group"], "on or off", ["word"], { words: ["on", "off"] }),
   element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),

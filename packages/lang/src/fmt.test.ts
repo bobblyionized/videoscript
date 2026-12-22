@@ -1019,6 +1019,8 @@ function generate(seed: number): string {
   const plainValue = (spec: PropertySpec, kind: SlotKind, slot: number): string => {
     const effect = isEffect(spec.name) ? EFFECTS[spec.name].slots[slot]! : undefined;
     const [lo, hi] = (effect === undefined ? spec.range : effect.range) ?? [-Infinity, Infinity];
+    // So many copies, and not so many and a half.
+    if (spec.name === "echo") return String(int(lo, hi));
     if (effect?.whole === true) return String(effect.never === undefined ? int(lo, hi) : pick([lo, int(effect.never + 1, hi)]));
     switch (kind) {
       case "percent":
@@ -1066,10 +1068,11 @@ function generate(seed: number): string {
     const repeats = pick(PATTERN_KINDS);
     form = chance(0.4) ? colour : chance(0.5) ? () => gradient(kind, colours) : () => pattern(repeats);
     mapped = colours;
-    // What says how often an effect is drawn again, and with which seed, is of the line and not of a step.
+    // What says how often an effect is drawn again, and with which seed, is of the line and not of a step. So is how far apart the copies of an echo are, which has to be there, and how much the last one has lost.
     const own = [
-      ...(["scramble", "displace"].includes(spec.name) && chance(0.4) ? [words("every", pick(["3f", "100ms", "(1f + 1f)"]))] : []),
+      ...(["scramble", "displace"].includes(spec.name) && chance(0.4) || spec.name === "echo" ? [words("every", pick(["3f", "100ms", "(1f + 1f)"]))] : []),
       ...(spec.name === "scramble" && chance(0.4) ? [words("seed", pick(["7", "(1+ 2)"]))] : []),
+      ...(spec.name === "echo" && chance(0.4) ? [words("fade", pick([".4", "80%", "(1 / 2)"]))] : []),
     ];
     const tuple = (): string => words(...slots.map((k, i) => value(spec, k, i)));
     let text = words(spec.name, tuple());

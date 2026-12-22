@@ -40,7 +40,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "glow",
-  "gradientmap", "duotone", "threshold", "posterize", "invert", "tint", "halftone", "pixelate", "scramble", "zoomblur", "displace", "grit",
+  "gradientmap", "duotone", "threshold", "posterize", "invert", "tint", "halftone", "pixelate", "scramble", "zoomblur", "displace", "grit", "reflect", "echo",
   "clip", "flat", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll", "dof",
@@ -50,13 +50,17 @@ export const PROPERTIES: ReadonlySet<string> = new Set([
 /** The properties whose last values are colours that may be left out: from which place on one can stand, and how many of them. In these a `#` and digits at the end of the line are a colour, and not an ID. */
 const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1, most: 1 }], ["duotone", { from: 1, most: 1 }], ["threshold", { from: 1, most: 2 }]]);
 
-/** The effects that are drawn again and again by themselves, so that an `every` of theirs says how often, and which of them can have a seed. */
-const DRAWN_AGAIN: ReadonlyMap<string, { seed: boolean }> = new Map([["scramble", { seed: true }], ["displace", { seed: false }]]);
+/**
+ * The effects with words behind their values that are about all of the effect: how often one is drawn again, or how far
+ * apart the copies of an echo are; the seed of its chance; how much the last copy has lost.
+ */
+const OWN_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["echo", new Set(["every", "fade"])]]);
 
 /** The words that can follow the values of a step. */
 const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
-/** The same for an effect that is drawn again and again. */
-const AFTER_CHANCE: ReadonlySet<string> = new Set([...AFTER_VALUES, "seed"]);
+/** The same for an effect that has words of its own. */
+const AFTER_OWN: ReadonlySet<string> = new Set([...AFTER_VALUES, "seed"]);
+const AFTER_ECHO: ReadonlySet<string> = new Set([...AFTER_VALUES, "fade"]);
 /** The same for a motion that is added to a property. */
 const MOVE_WORDS: ReadonlySet<string> = new Set(["every", "seed"]);
 /** The words that say something about a whole line, all of them before its `at`. */
@@ -120,19 +124,21 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
-    const again = DRAWN_AGAIN.get(first.name);
+    const own = OWN_WORDS.get(first.name);
     const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start: [], steps: [] }, span: first.span };
     const row: Row = first.name === "gradientmap" ? (_, ends) => [this.map(ends)] : (what, ends) => this.tuple(what, ends, LAST_COLORS.get(first.name));
-    stmt.chain = again === undefined ? this.steps(`a value for "${first.name}"`, row) : this.steps(`a value for "${first.name}"`, (what) => row(what, AFTER_CHANCE), () => this.ownWord(stmt, again.seed));
+    const ends = own?.has("fade") ? AFTER_ECHO : AFTER_OWN;
+    stmt.chain = own === undefined ? this.steps(`a value for "${first.name}"`, row) : this.steps(`a value for "${first.name}"`, (what) => row(what, ends), () => this.ownWord(stmt, own));
     if (isPunct(this.tok, ",") && !PROPERTIES.has(first.name) && suggest(first.name, [...PROPERTIES])?.suggestion === "gradientmap") {
       this.fail(first.span, `unknown property "${first.name}"`, "E202", correction(first.span, suggest(first.name, [...PROPERTIES])));
     }
+    if (first.name === "echo" && stmt.every === undefined) this.expected('"every" and how long each copy is behind the next one, as in: echo 6 every 2f');
     this.startsAt(stmt.chain);
     return this.finish(stmt, first);
   }
 
-  /** Takes `every D` or `seed N` of an effect that is drawn again and again. False when there is neither here. */
-  private ownWord(stmt: PropStmt, seeded: boolean): boolean {
+  /** Takes one of the `words` that an effect has behind its values, with what it says. False when there is none of them here. */
+  private ownWord(stmt: PropStmt, words: ReadonlySet<string>): boolean {
     const t = this.tok;
     if (isWord(t, "every")) {
       this.once(t, stmt.every);
@@ -140,9 +146,13 @@ export class Elements extends Values {
       stmt.every = this.scalar('a duration after "every"');
     } else if (isWord(t, "seed")) {
       this.once(t, stmt.seed);
-      if (!seeded) this.fail(t.span, `a "${stmt.name}" has no seed of its own, only a "scramble" has: its chance comes from the "seed" of the piece`);
+      if (!words.has("seed")) this.fail(t.span, `a "${stmt.name}" has no seed of its own, only a "scramble" has: its chance comes from the "seed" of the piece`);
       this.pos++;
       stmt.seed = this.scalar('a number after "seed"');
+    } else if (words.has("fade") && isWord(t, "fade")) {
+      this.once(t, stmt.fade);
+      this.pos++;
+      stmt.fade = this.scalar('after "fade" how much the last copy has lost, as in "fade 80%"');
     } else return false;
     return true;
   }

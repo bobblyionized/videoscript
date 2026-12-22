@@ -4,6 +4,7 @@
  * storyboard follows a layer from frame to frame with it.
  */
 import { cameraAtRest, cameraPose, focalOf, sceneAt, type CameraPose } from "./camera.js";
+import { echoesOf, type Echoes } from "./echo.js";
 import type { Layer, Mat4, SceneInfo, ShapeSpec, Slot, Timeline, Track } from "./ir.js";
 import { multiply, rotationX, rotationY, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
 import { pathBounds } from "./path.js";
@@ -141,6 +142,7 @@ export interface LayerIndex {
   masks: ReadonlySet<string>;
   /** The group whose picture a layer is drawn in; null for the frame's own. */
   home(layer: Layer): Layer | null;
+  echoes: Echoes;
 }
 export function layerIndex(tl: Timeline): LayerIndex {
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
@@ -148,7 +150,7 @@ export function layerIndex(tl: Timeline): LayerIndex {
   // Asked for when it is needed: a long piece has thousands of layers, and few of them are there on any one frame.
   const homes = new Map<Layer, Layer | null>();
   return {
-    byId, masks,
+    byId, masks, echoes: echoesOf(tl.layers, byId),
     origins: new Map(tl.scenes.map((s) => [s.name, s.origin] as const)),
     steps: tl.layers.some((l) => l.step !== null),
     home: (layer) => {
@@ -191,10 +193,27 @@ export interface LayersAt {
   pointOf(picture: Layer): [number, number];
   /** For a picture, where its own camera stands. */
   before(picture: Layer, t: number): Before;
+  /** World to camera for the camera of the frame, as a layer that is drawn in the frame's own picture has it. */
+  view(layer: Layer, t: number): Mat4;
+  /** For a picture that is one as it is seen, the way from what is around it to its plane (see `planeSeen`). */
+  back(picture: Layer, t: number): Mat4;
 }
 
-export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, masks, home }: LayerIndex = layerIndex(tl), scene: SceneInfo | null = sceneAt(tl, frame)): LayersAt {
+/**
+ * When it is only some layers that are asked for, those of a copy of an echo, as they were a while ago: `late` frames
+ * before the frame of `now`. The camera that sees them is the one of then on, and so are the pictures that they are in and
+ * that are not in the echo themselves.
+ */
+export interface Past {
+  late: number;
+  now: LayersAt;
+  layers: ReadonlySet<Layer>;
+}
+
+export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, masks, home }: LayerIndex = layerIndex(tl), scene: SceneInfo | null = sceneAt(tl, frame), past: Past | null = null): LayersAt {
   const focal = focalOf(tl);
+  /** Where a picture is asked about: for one that an echo is in, and that is not part of it, those of now. */
+  const nowOf = (picture: Layer): Past | null => (past === null || past.layers.has(picture) ? null : past);
   const parentOf = (layer: Layer): Layer | undefined => (layer.parent === null ? undefined : byId.get(layer.parent));
 
   const alive = (layer: Layer): boolean => {
@@ -253,6 +272,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
   const cameras = new Map<number, CameraPose>();
   /** The scene's camera, as a layer that is drawn in the frame's own picture has it. */
   const sceneView = (layer: Layer, t: number): Mat4 => {
+    if (past !== null) return past.now.view(layer, t + past.late);
     const key = layer.fixed ? Number.NaN : t;
     let camera = cameras.get(key);
     if (camera === undefined) cameras.set(key, (camera = layer.fixed ? cameraAtRest(tl) : cameraPose(tl, t, frame, scene)));
@@ -261,6 +281,8 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
 
   /** Where a picture has the group's own point on its plane. It stays there while a panel's box grows about it. */
   const pointOf = (picture: Layer): [number, number] => {
+    const now = nowOf(picture);
+    if (now !== null) return now.now.pointOf(picture);
     if (!isPanel(picture)) return [tl.width / 2, tl.height / 2];
     const { width, height } = box(picture, frame);
     return [picture.anchorX * width, picture.anchorY * height];
@@ -272,9 +294,15 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     return [(0.5 - group.anchorX) * width, (0.5 - group.anchorY) * height];
   };
   const before = (picture: Layer, t: number): Before => {
+    const now = nowOf(picture);
+    if (now !== null) return now.now.before(picture, t + now.late);
     const [px, py] = pointOf(picture);
     const [dx, dy] = pictureKind(picture, masks) === "seen" ? seen(picture, t).eye : middleOf(picture, t);
     return { x: px + dx, y: py + dy, distance: focal };
+  };
+  const back = (picture: Layer, t: number): Mat4 => {
+    const now = nowOf(picture);
+    return now === null ? seen(picture, t).back : now.now.back(picture, t + now.late);
   };
   const viewIn = (picture: Layer | null, layer: Layer, t: number): Mat4 => (picture === null ? sceneView(layer, t) : viewBefore(before(picture, t)));
 
@@ -311,7 +339,8 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
       else {
         const [px, py] = pointOf(parent);
         around = translation(px, py, 0);
-        if (pictureKind(parent, masks) === "seen") around = multiply(around, seen(parent, t).inside);
+        // A copy in the picture of a group that has gone on is where the group had it, seen from where the group is.
+        if (pictureKind(parent, masks) === "seen") around = multiply(around, nowOf(parent) === null ? seen(parent, t).inside : multiply(back(parent, t), placedIn(home(parent), parent, t)));
       }
       if (dx !== 0 || dy !== 0) around = multiply(around, translation(dx, dy, 0));
       const { slot } = layer;
@@ -319,7 +348,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
       else if (picture !== null && pictureKind(picture, masks) === "seen") {
         // It faces the camera that the picture faces too: where it is there, taken to the picture's plane.
         const [px, py] = pointOf(picture);
-        m = multiply(translation(px, py, 0), multiply(seen(picture, t).back, placedIn(home(picture), layer, t)));
+        m = multiply(translation(px, py, 0), multiply(back(picture, t), placedIn(home(picture), layer, t)));
       } else m = multiply(facing(slot, parent, around, viewIn(picture, layer, t), t), own(layer, t));
     }
     placed.set(layer, m);
@@ -366,7 +395,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
   };
 
   return {
-    alive, opacity, clock, panel, local, world, inPicture, pointOf, before,
+    alive, opacity, clock, panel, local, world, inPicture, pointOf, before, back, view: sceneView,
     stepped: (layer) => beatOf(layer) !== undefined,
     box: (layer, t = frame) => box(layer, t),
   };

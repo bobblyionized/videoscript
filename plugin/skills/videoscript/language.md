@@ -295,7 +295,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 - A property directly under a loop is of the group each copy is, so times in a copy count from that copy.
 - IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
 - A loop makes no group around its copies. To move them all, write the loop in a `group`.
-- A piece has at most 20,000 layers, copies and what is in them included, and 200,000 letters. Parts go 16 deep.
+- A piece has at most 20,000 layers, the copies of loops and echoes and what is in them included, and 200,000 letters. Parts go 16 deep.
 
 ## Element properties
 
@@ -320,6 +320,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect and panel | from the header, else `0px` | yes |
 | `step` | pictures a second: `12fps` | every frame | no |
+| `echo` | `N every D [fade P]`: so many earlier copies of it behind it, 1 to 30, each `D` older than the one before. They are evenly fainter, and the last one has lost `P` of its opacity, `80%` when left out | none | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | paint; text | `white` | yes |
@@ -330,7 +331,9 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `step` and every effect.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `step`, `echo` and every effect.
+
+`echo 6 every 2f fade 80%` is a trail. The copies stand where the thing was, with the size, the paint and the effects it had, and are seen by the camera of now: a camera that moves past something still leaves none. None is from before the thing's start, and behind what has come to rest there is nothing. A group is echoed as a whole. Every copy is drawn anew, with all that is in it: give a full-frame group only a few.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
@@ -357,6 +360,7 @@ What is done to the picture of an element, a text, a panel or a group; written a
 | `zoomblur` | percent, up to `90%` | drawn out from its middle, as by a zoom during the exposure |
 | `displace` | `AMOUNT SIZE [every D]` | its edges and all in it bent by waves `SIZE` px long, up to `AMOUNT` px. With an `every`, bent anew that often: a hand-drawn line that boils |
 | `grit` | percent | its soft and see-through parts turned into grains, there or not there |
+| `reflect` | `GAP [OPACITY] [LENGTH]` | its mirror image below it, `GAP` px under its lower edge: `OPACITY` of it at the top, `25%` when left out, and evenly less until it is gone at `LENGTH` of the thing's height, `60%` when left out. A group's lower edge is that of what is in it at rest, so the mirror stays where it is while the group tumbles over it |
 
 ```vs-scene
 text "Halo":
@@ -371,7 +375,7 @@ text "Halo":
 - `every` and `seed` go after the values and belong to all the lines about that effect. The same seed is the same chance; without one, each element and each `seed` of the piece has its own.
 - Pixels are those of the element. Dots, cells, rows and grains lie on it: they move, turn and grow with it.
 - A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
-- A scene can have all but `shadow` and `grit`, which need an edge. They act on the scene with its backdrop, before the finish. A top-level line is not possible: an effect is of one scene.
+- A scene can have all but `shadow`, `grit` and `reflect`, which need an edge. They act on the scene with its backdrop, before the finish. A top-level line is not possible: an effect is of one scene.
 
 ## Camera
 

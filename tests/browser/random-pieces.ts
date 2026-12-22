@@ -38,6 +38,7 @@ function randomEffect({ pick, int, some }: Dice): string {
     () => `zoomblur ${chain(() => `${int(0, 90)}%`)}`,
     () => `displace ${chain(() => `${int(0, 20)}px ${int(5, 80)}px`)}`,
     () => `grit ${chain(() => `${int(0, 100)}%`)}`,
+    () => `reflect ${chain(() => `${int(0, 40)}px ${int(0, 100)}% ${int(0, 100)}%`)}`,
   ])();
 }
 /** A pattern, or one that turns into another of its kind. Not finer than a few pixels: then it is a grey, and nothing could go wrong with it. */
@@ -60,7 +61,7 @@ const indented = (lines: readonly string[]): string[] => lines.map((line) => `  
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
  * four deep, with shapes and texts in them, patterns, masks, blend modes, shadows, glows,
- * other effects, blurs and a camera that may have some of it out of focus. A few of the scripts
+ * other effects, blurs, echoes and a camera that may have some of it out of focus. A few of the scripts
  * do not compile: a mask can turn out to lie in another picture than what it cuts.
  */
 export function randomPiece(seed: number, width: number, height: number): string {
@@ -77,9 +78,9 @@ export function randomPiece(seed: number, width: number, height: number): string
   if (some(0.3)) camera.push(`orbit ${chain(two(40, 30))}`);
   if (some(0.2)) camera.push(`roll ${chain(() => `${int(-30, 30)}deg`)}`);
   if (some(0.35)) camera.push(`dof ${chain(() => `${int(0, 30)}px`)}`);
-  // What is done to the frame. Neither its fringes nor its grain are an effect like the others: the finish has the ones, and a frame has no edge for the others.
+  // What is done to the frame. Its fringes, its grain and its mirror image are no effects like the others: the finish has the ones, and a frame has no edge for the others.
   const onFrame = some(0.25) ? randomEffect(chances) : "";
-  if (!/^(rgbsplit|grit|$)/.test(onFrame)) camera.push(onFrame);
+  if (!/^(rgbsplit|grit|reflect|$)/.test(onFrame)) camera.push(onFrame);
 
   let names = 0;
   const things = (depth: number, masks: readonly string[]): string[] => {
@@ -122,6 +123,7 @@ export function randomPiece(seed: number, width: number, height: number): string
         if (some(0.5) && second.split(" ")[0] !== first.split(" ")[0]) own.push(second);
       }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
+      if (some(0.12)) own.push(`echo ${int(1, 3)} every ${int(1, 5)}f fade ${int(0, 100)}%`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
       if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
       else if (kind === "group") own.push(...things(depth + 1, known));

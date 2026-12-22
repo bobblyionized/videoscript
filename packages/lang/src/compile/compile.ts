@@ -129,6 +129,8 @@ class Compiler extends Piece {
     this.readPalettes();
     this.walk(body);
     this.readMasks();
+    this.readFeet();
+    this.readEchoes();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);
     this.readMusic();

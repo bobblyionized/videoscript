@@ -8,7 +8,7 @@ import type { EffectDraw } from "../timeline/picture.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { compile } from "./compile.js";
-import { EFFECTS, EFFECT_KINDS, reachOfEffects, sidesOf } from "./effects.js";
+import { EFFECTS, EFFECT_KINDS, neededBy, reachOfEffects, sidesOf } from "./effects.js";
 
 /** A scene of 60 frames in a piece of 1000 x 800, with these lines in it. */
 const scene = (...lines: string[]): string => ['project "t" 1000x800 @30', "scene s for 2s:", ...lines.map((line) => `  ${line}`), ""].join("\n");
@@ -31,7 +31,7 @@ const drawn = (tl: Timeline, frame: number): EffectDraw[] => frameRecipe(tl, fra
 /** An effect that can be seen, of each kind. */
 const SOME: Record<EffectKind, string> = {
   shadow: "black 9px 3px 0px", glow: "9px", gradientmap: "red, blue", duotone: "red blue", threshold: "50%", posterize: "4", invert: "100%", tint: "red 50%",
-  halftone: "9px", pixelate: "9px", scramble: "4 9px", rgbsplit: "9px", zoomblur: "9%", displace: "9px 40px", grit: "100%",
+  halftone: "9px", pixelate: "9px", scramble: "4 9px", rgbsplit: "9px", zoomblur: "9%", displace: "9px 40px", grit: "100%", reflect: "9px 50%",
 };
 /** Those that have values with which they do nothing. The others change every colour, whatever they are given. */
 const COMES_AND_GOES = EFFECT_KINDS.filter((kind) => EFFECTS[kind].nothing !== null);
@@ -291,6 +291,83 @@ describe("treatments and displacements", () => {
     expect([0, 4, 5, 6, 8, 9, 10, 32].map((f) => drawn(steps, f)[0]?.values[0])).toEqual([undefined, undefined, undefined, 2, 2, 2, 3, 8]);
     const rows = pieceOf("rect 100 100:", "  scramble 10 40px -> 2 40px ease linear over 32f");
     expect([0, 1, 3, 5, 7, 32].map((f) => drawn(rows, f)[0]!.values[0])).toEqual([10, 10, 9, 9, 8, 2]);
+  });
+});
+
+describe("reflect", () => {
+  const values = (tl: Timeline, frame = 0): number[] => drawn(tl, frame)[0]!.values;
+  const of = (first: string, ...lines: string[]): Timeline => pieceOf(`${first}:  #a`, ...lines.map((line) => `  ${line}`));
+
+  test("takes a gap, and if it is told so how much of the image there is and how far down", () => {
+    const written = (line: string): number[] => rect(line).effects[0]!.values;
+    expect(written("reflect 20px")).toEqual([20, 0.25, 0.6]);
+    expect(written("reflect 20px 50%")).toEqual([20, 0.5, 0.6]);
+    expect(written("reflect 20px 50% 100%")).toEqual([20, 0.5, 1]);
+    expect(written("reflect 0px")).toEqual([0, 0.25, 0.6]);
+  });
+
+  test("is drawn below the box that the thing has on the frame: from its middle to its lower edge, and how high it is", () => {
+    for (const what of ["rect 100 40", "ellipse 100 40", "panel 100 40", 'path "M 0 0 H 100 V 40 H 0 Z"']) expect(values(of(what, "fill red", "reflect 20px")), what).toEqual([20, 0.25, 0.6, 20, 40]);
+    const grows = of("rect 100 40", "size 100px 40px -> 100px 80px ease linear over 10f", "reflect 20px");
+    expect([0, 5, 10].map((f) => values(grows, f).slice(3))).toEqual([[20, 40], [30, 60], [40, 80]]);
+    // From its middle, wherever the point is that it is placed by. Its scale and its turn are done to the image as well.
+    expect(values(of("rect 100 40", "anchor 0% 0%", "scale 200%", "rotate 45deg", "reflect 20px"))).toEqual([20, 0.25, 0.6, 20, 40]);
+  });
+
+  test("of a group is below what is in it when it has settled, and stays there while the group turns", () => {
+    const tl = of("group", "tilt 0deg 0deg -> 360deg 0deg ease linear", "reflect 20px", "rect 100 40:", "  pos 0px 30px -> 0px 10px ease linear over 10f", "ellipse 10 10:", "  pos 0px -25px");
+    for (const f of [0, 5, 10, 25, 59]) expect(values(tl, f)).toEqual([20, 0.25, 0.6, 30, 60]);
+    // A text with a marked word is a group, and its box is that of its lines.
+    const word = of('text "Lo*op*"', "size 100px", "reflect 20px", "em:", "  color red");
+    const still = of('text "Loop"', "size 100px", "reflect 20px");
+    const [, , , bottom, height] = values(still);
+    expect(bottom).toBeCloseTo(height! / 2, 6);
+    expect(height).toBeGreaterThan(100);
+    for (const f of [3, 59]) values(word, f).forEach((v, i) => expect(v).toBeCloseTo(values(still)[i]!, 2));
+    // And a group in a group.
+    expect(drawn(of("group", "reflect 20px", "group:", "  scale 200%", "  rect 100 40"), 0)[0]!.values.slice(3)).toEqual([40, 80]);
+  });
+
+  test("of nothing is nothing", () => {
+    for (const line of ["reflect 20px 0%", "reflect 20px 50% 0%"]) expect(drawn(of("rect 100 40", line), 0), line).toEqual([]);
+    expect(drawn(of("rect 100 0", "reflect 20px"), 0)).toEqual([]);
+    expect(compileOk(scene("group:  #a", "  reflect 20px", "rect 1 1")).layers).toHaveLength(2);
+    expect(frameRecipe(compileOk(scene("group:", "  reflect 20px", "  group:", "    scale 200%", "rect 1 1")), 0).picture.layers).toHaveLength(1);
+  });
+
+  test("can change, and goes with the other effects in the order they are written", () => {
+    const tl = of("rect 100 40", "reflect 0px 0% -> 20px 50% ease linear over 10f", "shadow black 10px 0px 0px");
+    expect([0, 5, 10].map((f) => drawn(tl, f).map(({ kind, values: v }) => [kind, ...v]))).toEqual([[["shadow", 10, 0, 0]], [["reflect", 10, 0.25, 0.6, 20, 40], ["shadow", 10, 0, 0]], [["reflect", 20, 0.5, 0.6, 20, 40], ["shadow", 10, 0, 0]]]);
+  });
+
+  test("reaches down as far as the image goes, and needs what lies as far above", () => {
+    const box = { left: 50, top: 20, right: 50, bottom: 20 };
+    const reach = (gap: number, length: number, extent = box): number[] => reachOfEffects([{ kind: "reflect", values: [gap, 0.5, length, 20, 40] }], extent);
+    expect(reach(20, 0.5)).toEqual([0, 0, 0, 40]);
+    expect(reach(20, 1)).toEqual([0, 0, 0, 60]);
+    // What goes past the box goes past it in the image, and what there is not is not there in it.
+    expect(reach(20, 1, { ...box, bottom: 30 })).toEqual([0, 0, 0, 50]);
+    expect(reach(20, 1, { ...box, top: 0 })).toEqual([0, 0, 0, 40]);
+    // The mirror is 30 below the middle. For the rows from 40 to 60 it takes those from 20 down to 0, and for what lies above it nothing.
+    const needed = (top: number, bottom: number): (number | undefined)[] => Object.values(neededBy({ kind: "reflect", values: [20, 0.5, 1, 20, 40] }, { left: 7, top: -top, right: 9, bottom }, box));
+    expect(needed(40, 60)).toEqual([7, 0, 9, 60]);
+    expect(needed(-20, 25)).toEqual([7, 20, 9, 25]);
+    expect(needed(-5, 75)).toEqual([7, 15, 9, 75]);
+    // Another effect needs as much more to one side as it reaches to the other.
+    expect(neededBy({ kind: "shadow", values: [0, 10, 4] }, { left: 1, top: 2, right: 3, bottom: 4 }, box)).toEqual({ left: 11, top: 6, right: 3, bottom: 4 });
+  });
+
+  test("says what is wrong with it", () => {
+    const wrong = (line: string): { code: string; message: string; fix?: string } => only("rect 1 1:", `  ${line}`);
+    expect(wrong("reflect -4px")).toMatchObject({ code: "E209", message: "the gap of a reflect cannot be negative" });
+    expect(wrong("reflect 4px 120%")).toMatchObject({ code: "E209", message: "the opacity of a reflect is between 0% and 100%" });
+    expect(wrong("reflect 4px 20% 200%")).toMatchObject({ code: "E209", message: "the length of a reflect is between 0% and 100%" });
+    expect(wrong("reflect")).toMatchObject({ code: "E110" });
+    expect(wrong("reflect 4px 20% 30% 4px").code).toBe("E110");
+    expect(wrong("reflect 40%").code).toBe("E204");
+    expect(wrong("reflect red").code).toBe("E204");
+    expect(wrong("reflekt 4px")).toMatchObject({ code: "E202", fix: "reflect" });
+    expect(only("reflect 4px", "rect 1 1")).toMatchObject({ code: "E212", message: expect.stringContaining("write it indented under an element or a group") });
   });
 });
 

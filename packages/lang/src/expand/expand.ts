@@ -477,7 +477,8 @@ class Expansion {
         const chain = this.chain(s.chain, at);
         const every = this.optional(s.every, at);
         const seed = this.optional(s.seed, at);
-        return chain === s.chain && every === s.every && seed === s.seed ? s : { ...s, chain, ...(every && { every }), ...(seed && { seed }) };
+        const fade = this.optional(s.fade, at);
+        return chain === s.chain && every === s.every && seed === s.seed && fade === s.fade ? s : { ...s, chain, ...(every && { every }), ...(seed && { seed }), ...(fade && { fade }) };
       }
       case "moveProp": {
         const amounts = mapped(s.amounts, (v) => this.value(v, at));

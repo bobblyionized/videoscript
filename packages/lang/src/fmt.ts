@@ -178,6 +178,7 @@ function settleUnits(file: File): void {
             tuple.forEach((v, i) => settle(v, slots[i]));
             tuple.forEach(settlePaint);
           }
+          settle(s.fade, "percent");
           break;
         }
         case "moveProp": {
@@ -376,7 +377,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     case "em":
       return "em";
     case "prop":
-      return `${s.name} ${chain(s.chain, clause("every", s.every) + clause("seed", s.seed))}`;
+      return `${s.name} ${chain(s.chain, clause("every", s.every) + clause("seed", s.seed) + clause("fade", s.fade))}`;
     case "moveProp":
       return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
     case "include":
@@ -415,7 +416,9 @@ export function written(s: Stmt, place: PropertyPlace): string {
   });
   if (s.kind === "moveProp") return head({ ...s, amounts: settled(s.amounts) });
   const { start, steps } = s.chain;
-  return head({ ...s, chain: { ...s.chain, start: settled(start), steps: steps.map((step) => ("hold" in step ? step : { ...step, values: settled(step.values) })) } });
+  const fade = s.kind === "prop" && s.fade !== undefined ? { ...s.fade } : undefined;
+  settle(fade, "percent");
+  return head({ ...s, ...(fade && { fade }), chain: { ...s.chain, start: settled(start), steps: steps.map((step) => ("hold" in step ? step : { ...step, values: settled(step.values) })) } });
 }
 
 const hasBlock = (s: Stmt): s is Header => isHeader(s) && s.body.length > 0;

@@ -159,12 +159,16 @@ export type EffectKind =
   // Treatments: other colours, or coarser ones.
   | "gradientmap" | "duotone" | "threshold" | "posterize" | "invert" | "tint" | "halftone" | "pixelate"
   // What takes a picture apart, or bends it.
-  | "scramble" | "rgbsplit" | "zoomblur" | "displace" | "grit";
+  | "scramble" | "rgbsplit" | "zoomblur" | "displace" | "grit"
+  | "reflect";
 
 /** An effect on a picture. A picture has them in the order in which they are applied. */
 export interface Effect {
   kind: EffectKind;
-  /** Its numbers, in an order that belongs to its kind. */
+  /**
+   * Its numbers, in an order that belongs to its kind. The `reflect` of a group has two more: how far below the group's
+   * own point its lower edge is when all in it has settled, and how high it is then. What has a box is asked on the frame.
+   */
   values: number[];
   /** Those that change over time, by their place in `values`. */
   tracks: Record<number, Track>;
@@ -244,10 +248,20 @@ export interface Layer {
    * is still being looked for. `x` and `y` lead from the layer's own point to the middle of the box of what is shown.
    */
   film: { f: number; shape: ShapeSpec; words: string; x: number; y: number }[] | null;
-  /** So many copies of it as it was `every` frames ago, twice as long ago and so on, are drawn behind it, evenly fainter: the last has lost the share `fade` of its opacity. */
-  echo: { count: number; every: number; fade: number } | null;
+  echo: Echo | null;
   /** Its outline bends as one drawn by hand: up to `amount` pixels to a side, in bends about `size` pixels long, and anew after so many frames; 0 for never. */
   wobble: { amount: number; size: number; every: number; seed: number } | null;
+}
+
+/**
+ * Copies of a layer, or of a group with all that is in it, that are drawn behind it: `count` of them, the first as it was
+ * `every` frames ago, the next twice as long ago and so on. They are evenly fainter, and the last has lost the share `fade`
+ * of its opacity.
+ */
+export interface Echo {
+  count: number;
+  every: number;
+  fade: number;
 }
 
 export interface AudioClip {

@@ -15,7 +15,7 @@
  * A pattern is the first thing that is done to a layer: what is there of it
  * until then is the mask that the pattern fills (patterns.ts).
  */
-import { EFFECTS, reachOfEffects, sidesOf, type EffectDraw, type EffectKind, type RGBA, type Sides } from "@videoscript/lang";
+import { EFFECTS, neededBy, reachOfEffects, sidesOf, type EffectDraw, type EffectKind, type RGBA, type Sides } from "@videoscript/lang";
 import { DEVIATIONS, common, isEmpty, soften } from "./blur.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Reach, Rect } from "./math.js";
@@ -123,8 +123,14 @@ export const sketched = (effects: readonly EffectDraw[]): readonly EffectDraw[] 
 export const isUntouched = ({ filling, effects, blur }: Treatment, scale: number): boolean => !filling && effects.length === 0 && !(BLUR * blur * scale >= LEAST);
 
 const reaching = (r: Rect, [left, top, right, bottom]: Reach): Rect => ({ x0: r.x0 - left, y0: r.y0 - top, x1: r.x1 + right, y1: r.y1 + bottom });
-/** What has to be there of a picture for a part of what comes out: an effect that puts something 10 px to the right needs what lies 10 px to the left. */
+/** What has to be there of a picture for a part of what comes out: something that puts it 10 px to the right needs what lies 10 px to the left. */
 export const neededFor = (part: Rect, [left, top, right, bottom]: Reach): Rect => reaching(part, [right, bottom, left, top]);
+/** The same for an effect on what there is of a layer, `all`; its box and the rest are in the picture's texels, so many to a pixel of the layer. */
+function neededIn(part: Rect, effect: EffectDraw, all: Rect, box: Rect, scale = 1): Rect {
+  const [x, y] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+  const { left, top, right, bottom } = neededBy(effect, fromMiddle(part, box, scale), fromMiddle(all, box, scale));
+  return { x0: x - left * scale, y0: y - top * scale, x1: x + right * scale, y1: y + bottom * scale };
+}
 
 /**
  * As a part of whole texels that begins with an even one and has an even number
@@ -149,6 +155,14 @@ export function treatmentReach({ effects, blur }: Treatment, all: Rect, box: Rec
   return [left + soft, top + soft, right + soft, bottom + soft];
 }
 
+/** What there has to be of a layer for a part of what a treatment makes of it. The rest is as for `treatmentReach`. */
+export function treatmentNeeds({ effects, blur }: Treatment, all: Rect, box: Rect, part: Rect): Rect {
+  const alls = [all];
+  for (const { kind, values } of effects) alls.push(reaching(alls[alls.length - 1]!, sidesOf(EFFECTS[kind].reach(values, fromMiddle(alls[alls.length - 1]!, box)))));
+  const soft = DEVIATIONS * BLUR * blur;
+  return effects.reduceRight((need, effect, i) => neededIn(need, effect, alls[i]!, box), neededFor(part, [soft, soft, soft, soft]));
+}
+
 /**
  * Works out what a treatment takes on a texture. `wanted` is given all that
  * comes out of it, in the texture's texels, and how many texels it has to a
@@ -162,17 +176,20 @@ export function planEffects({ texture, box: own, whole, finer = 1 }: Subject, { 
 
     // All that comes out of each step, from the first to the last; and then from the last to the first, what the one after it needs of that.
     let all: Rect = { x0: 0, y0: 0, x1: Math.ceil(texture.width / smaller), y1: Math.ceil(texture.height / smaller) };
-    const todo: { does: Step["does"]; reach: Reach }[] = [];
+    const todo: { does: Step["does"]; needs: (part: Rect) => Rect }[] = [];
     const outs: Rect[] = [];
-    const add = (does: Step["does"], sides: Reach): void => {
+    const add = (does: Step["does"], sides: Reach, needs?: (part: Rect) => Rect): void => {
       const reach = sides.map((side) => (whole ? 0 : Math.ceil(side))) as [number, number, number, number];
-      todo.push({ does, reach });
+      todo.push({ does, needs: needs ?? ((part) => neededFor(part, reach)) });
       outs.push((all = reaching(all, reach)));
     };
     if (filling) add(filling, [0, 0, 0, 0]);
     for (const effect of effects) {
       const [left, top, right, bottom] = sidesOf(EFFECTS[effect.kind].reach(effect.values, fromMiddle(all, box, scale)));
-      add(effect, [left * scale, top * scale, right * scale, bottom * scale]);
+      const before = all;
+      // One that says what it needs reads between the texels, so it takes one more all round.
+      const needs = EFFECTS[effect.kind].needs && ((part: Rect): Rect => reaching(neededIn(part, effect, before, box, scale), [1, 1, 1, 1]));
+      add(effect, [left * scale, top * scale, right * scale, bottom * scale], needs);
     }
     const soft = DEVIATIONS * sigma;
     if (sigma >= LEAST) add("blur", [soft, soft, soft, soft]);
@@ -184,7 +201,7 @@ export function planEffects({ texture, box: own, whole, finer = 1 }: Subject, { 
       const out = common(need, outs[i]!);
       if (isEmpty(out)) return null;
       steps.unshift({ does: todo[i]!.does, part: onTexels(out) });
-      need = neededFor(out, todo[i]!.reach);
+      need = todo[i]!.needs(out);
     }
     if (steps.every(({ part: { x0, y0, x1, y1 } }) => x1 - x0 <= MOST && y1 - y0 <= MOST)) return { steps, smaller, scale, sigma, box };
   }

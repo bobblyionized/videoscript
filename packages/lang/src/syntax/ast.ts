@@ -462,9 +462,13 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
-  /** What belongs to an effect and not to its steps: how often a `scramble` or a `displace` is drawn again, and the seed of a `scramble`. */
+  /**
+   * What belongs to an effect and not to its steps: how often a `scramble` or a `displace` is drawn again, and the seed of a
+   * `scramble`; how far apart the copies of an `echo` are, and how much of it the last of them has lost.
+   */
   every?: Scalar;
   seed?: Scalar;
+  fade?: Scalar;
 }
 
 /**

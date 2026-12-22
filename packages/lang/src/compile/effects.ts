@@ -50,6 +50,16 @@ export interface EffectSpec {
    * that goes from the middle of the layer.
    */
   reach(values: readonly number[], extent: Sides): number | Sides;
+  /**
+   * Which part of what it is on it needs to draw a part, both as they go from the middle of the layer; for one that takes
+   * what it puts down from farther away than it reaches. The others need as much more to one side as they reach to the other.
+   */
+  needs?(values: readonly number[], part: Sides): Sides;
+  /**
+   * It goes by the lower edge of the thing. When it is drawn it has two values more than are written: how far below the
+   * middle of the thing its lower edge is, and how high the thing is.
+   */
+  onFoot?: true;
   /** True when it would leave everything as it is. */
   idle(values: readonly number[], colors: readonly RGBA[]): boolean;
   /** There is chance in it, so it has a seed. */
@@ -73,6 +83,8 @@ const LENGTH = { range: NOT_NEGATIVE, rangeText: "cannot be negative" } as const
 /** A shadow's blur is two deviations of a Gaussian, as in a browser, and three of them are all that can be seen. */
 const DEVIATIONS = 1.5;
 const NO_EDGE = "a scene fills the frame and has no edge";
+/** How far below the middle of a thing the mirror lies that its image is in: half way between the two. */
+const mirrorOf = ([gap = 0, , , bottom = 0]: readonly number[]): number => bottom + gap / 2;
 const BLACK: RGBA = [0, 0, 0, 1];
 const WHITE: RGBA = [1, 1, 1, 1];
 /** To every side by the same, but no farther than there is something. */
@@ -228,6 +240,27 @@ export const EFFECTS: Record<EffectKind, EffectSpec> = {
     once: true,
     notInScene: NO_EDGE,
   },
+  reflect: {
+    usage: "GAP [OPACITY] [LENGTH]",
+    nothing: "0px 0%",
+    slots: [
+      { kind: "length", what: "the gap of a reflect", ...LENGTH },
+      { kind: "percent", what: "the opacity of a reflect", rest: 0.25, ...SHARE },
+      { kind: "percent", what: "the length of a reflect", rest: 0.6, ...SHARE },
+    ],
+    // As far as the image has not faded out, and no farther than there is something above to be mirrored.
+    reach: (values, { top, bottom: low }) => {
+      const [gap = 0, , length = 0, bottom = 0, height = 0] = values;
+      return { left: 0, top: 0, right: 0, bottom: Math.max(0, Math.min(bottom + gap + length * height, 2 * mirrorOf(values) + top) - low) };
+    },
+    needs: (values, part) => {
+      const line = mirrorOf(values);
+      return part.bottom > line ? { ...part, top: Math.max(part.top, part.bottom - 2 * line) } : part;
+    },
+    idle: ([, opacity = 0, length = 0, , height = 0]) => !(opacity > 0 && length > 0 && height > 0),
+    onFoot: true,
+    notInScene: "a scene fills the frame and has nothing below it",
+  },
 };
 
 export const EFFECT_KINDS = Object.keys(EFFECTS) as EffectKind[];
@@ -248,6 +281,14 @@ export const effectTracks = (kind: EffectKind, numbers = numbersOf(kind).length)
 /** A reach as its four sides: left, top, right and bottom. */
 export function sidesOf(reach: number | Sides): [number, number, number, number] {
   return typeof reach === "number" ? [reach, reach, reach, reach] : [reach.left, reach.top, reach.right, reach.bottom];
+}
+
+/** What an effect needs of the picture that it is on to draw a part of the next one, both as they go from the middle of the layer. `extent` is how far there is something. */
+export function neededBy({ kind, values }: { kind: EffectKind; values: readonly number[] }, part: Sides, extent: Sides): Sides {
+  const { needs, reach } = EFFECTS[kind];
+  if (needs !== undefined) return needs(values, part);
+  const [left, top, right, bottom] = sidesOf(reach(values, extent));
+  return { left: part.left + right, top: part.top + bottom, right: part.right + left, bottom: part.bottom + top };
 }
 
 /** How far something that is as large as a box goes from the middle of that. */

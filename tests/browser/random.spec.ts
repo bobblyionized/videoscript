@@ -44,7 +44,8 @@ function apart(a: Uint8Array, b: Uint8Array): { most: number; mean: number } {
 }
 
 test.beforeEach(async ({ page }) => {
-  test.setTimeout(60_000 * Math.max(1, TIMES));
+  // Some of them are blown up a hundred times, with trails, and take ten seconds each.
+  test.setTimeout(120_000 * Math.max(1, TIMES));
   await openHarness(page);
 });
 

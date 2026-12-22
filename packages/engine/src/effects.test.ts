@@ -1,7 +1,7 @@
 import type { EffectDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import { DEVIATIONS, gaussian, pairsOf, stepFor, varianceAt } from "./blur.js";
-import { isSound, isUntouched, neededFor, planEffects, treatmentReach, type Subject, type Treatment } from "./effects.js";
+import { isSound, isUntouched, neededFor, planEffects, treatmentNeeds, treatmentReach, type Subject, type Treatment } from "./effects.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Rect } from "./math.js";
 import type { Filling } from "./patterns.js";
@@ -147,6 +147,24 @@ describe("what a treatment takes", () => {
     const plan = planEffects({ texture: textureOf(400, 100, 2, 0), box: { x0: 0, y0: 0, x1: 100, y1: 100 } }, { effects: [streaks], blur: 0 }, everything)!;
     expect(plan.steps[0]!.part).toEqual({ x0: -50, y0: -50, x1: 750, y1: 150 });
     expect(plan.box).toEqual({ x0: 0, y0: 0, x1: 100, y1: 100 });
+  });
+
+  test("a mirror image takes what lies as far above the mirror as it is below it", () => {
+    // A square of 100 with a gap of 20: the mirror is at 110, and the image goes from 120 to 180.
+    const reflect: EffectDraw = { kind: "reflect", values: [20, 0.5, 0.6, 50, 100], colors: [], seed: 0 };
+    expect(reachOf({ effects: [reflect], blur: 0 })).toEqual([0, 0, 0, 80]);
+    const square: Subject = { texture: textureOf(100, 100, 1, 0), box: SQUARE };
+    expect(planEffects(square, { effects: [reflect], blur: 0 }, everything)!.steps[0]!.part).toEqual({ x0: 0, y0: 0, x1: 100, y1: 180 });
+    // When only the image is on the screen, what it shows is not, and is needed all the same: with a shadow before it, and at twice the size.
+    const low = { x0: 10, y0: 130, x1: 20, y1: 150 };
+    expect(treatmentNeeds({ effects: [reflect], blur: 0 }, SQUARE, SQUARE, low)).toEqual({ x0: 10, y0: 70, x1: 20, y1: 150 });
+    expect(treatmentNeeds({ effects: [shadow(0, 4, 3), reflect], blur: 0 }, SQUARE, SQUARE, low)).toEqual({ x0: 6, y0: 67, x1: 20, y1: 150 });
+    const plan = planEffects(square, { effects: [shadow(0, 4, 4), reflect], blur: 0 }, () => low)!;
+    expect(plan.steps.map(({ part }) => part)).toEqual([{ x0: 8, y0: 68, x1: 21, y1: 104 }, { x0: 10, y0: 130, x1: 20, y1: 150 }]);
+    const twice = planEffects({ texture: textureOf(200, 200, 2, 0), box: { x0: 0, y0: 0, x1: 200, y1: 200 } }, { effects: [shadow(0, 0, 0), reflect], blur: 0 }, () => ({ x0: 20, y0: 260, x1: 40, y1: 300 }))!;
+    expect(twice.steps.map(({ part }) => part)).toEqual([{ x0: 18, y0: 138, x1: 41, y1: 200 }, { x0: 20, y0: 260, x1: 40, y1: 300 }]);
+    // Above the mirror it is not there, and takes nothing.
+    expect(treatmentNeeds({ effects: [reflect], blur: 0 }, SQUARE, SQUARE, { x0: 0, y0: 40, x1: 100, y1: 60 })).toEqual({ x0: 0, y0: 40, x1: 100, y1: 60 });
   });
 
   test("a whole frame stays one: no step goes past it", () => {

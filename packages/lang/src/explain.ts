@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "color", "align", "wrap" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only what places it, "blend", "blur", "flat", "mask", "step" and the effects, such as "shadow". A property of an element cannot be written directly in a scene, except for an effect, and of those not "shadow" and "grit", since a scene has no edge. An effect cannot be written at the top level, nor a camera or finish property under an element. The code is also given when a property that is fixed for the whole element, such as "blend", is animated, when a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. Under "em" it is given to what is about a whole text, such as "align": only how the marked words look goes there. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "color", "align", "wrap" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only what places it, "blend", "blur", "flat", "mask", "step", "echo" and the effects, such as "shadow". A property of an element cannot be written directly in a scene, except for an effect, and of those not "shadow", "grit" and "reflect", since a scene has no edge. An effect cannot be written at the top level, nor a camera or finish property under an element. The code is also given when a property that is fixed for the whole element, such as "blend", is animated, when a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. Under "em" it is given to what is about a whole text, such as "align": only how the marked words look goes there. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -416,6 +416,7 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
   if (t.opacity || faded) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity], frame));
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
+  if (layer.echo !== null) out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
   return out;
 }
 

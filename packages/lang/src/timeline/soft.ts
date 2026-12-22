@@ -21,9 +21,10 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /**
  * Effects with their numbers and colours as they are at `now`, what time it is for what has them; `meaning` tells what
- * the names of colours are on the frame. One that does nothing, or not yet, is not among them.
+ * the names of colours are on the frame. `height` is that of the box they are on, if it has one. One that does nothing, or
+ * not yet, is not among them.
  */
-export function effectsAt(effects: readonly Effect[], now: number, meaning: Meaning): EffectDraw[] {
+export function effectsAt(effects: readonly Effect[], now: number, meaning: Meaning, height: number | null = null): EffectDraw[] {
   const out: EffectDraw[] = [];
   for (const { kind, values, tracks, colors: written, colorTracks, every, seed, from } of effects) {
     if (now < from) continue;
@@ -33,6 +34,7 @@ export function effectsAt(effects: readonly Effect[], now: number, meaning: Mean
       const at = clamp(evalTrack(tracks[i], now, v), ...(slot?.range ?? ([-Infinity, Infinity] as const)));
       return slot?.whole === true ? Math.round(at) : at;
     });
+    if (EFFECTS[kind].onFoot === true && height !== null) numbers.push(height / 2, height);
     // And past the place of the colour beside it.
     if (slotOf(kind, 0)?.kind === "map") for (let i = 1; i < numbers.length; i++) numbers[i] = Math.max(numbers[i - 1]!, numbers[i]!);
     const colors = written.map((color, i) => colorAlong(colorTracks[i], now, color, meaning));

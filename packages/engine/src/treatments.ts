@@ -1,7 +1,8 @@
 /**
  * The effects that treat a picture as a printer or a glitch would: its colours
  * are mapped to others, it becomes dots or coarse pixels, its rows slip, its
- * colours come apart, it streaks, bends or breaks up into grain.
+ * colours come apart, it streaks, bends or breaks up into grain. And the one
+ * that lays its mirror image below it.
  *
  * Each entry draws one of them from a picture onto the next. All of them count
  * in the texels of the layer's texture, and all that has a grid lays it from
@@ -12,6 +13,7 @@ import type { Rect } from "./math.js";
 import type { Lent, Numbers, Passes, Stage } from "./passes.js";
 import { DOTS_FRAG, FOUR_FRAG, HALF_FRAG, MEANS_FRAG, PIXELS_FRAG } from "./shaders/effects/cells.frag.js";
 import { DISPLACE_FRAG, GRIT_FRAG, SCRAMBLE_FRAG, SPLIT_FRAG, zoomFrag } from "./shaders/effects/moves.frag.js";
+import { REFLECT_FRAG } from "./shaders/effects/reflect.frag.js";
 import { GREY_FRAG, MAP_FRAG, POSTERIZE_FRAG, THRESHOLD_FRAG, TOWARD_FRAG } from "./shaders/effects/tones.frag.js";
 
 /** The rest of the effects lay something under or over a layer: see effects.ts. */
@@ -189,6 +191,13 @@ export const TREATMENTS: Record<TreatmentKind, (passes: Passes, asked: Asked, sh
       // A layer that is shown larger has more texels, and keeps its grain as fine as before: it is halved for every doubling.
       uCorner: cornerOf(sheet), uSeed: seed, uMiddle: middleOf(sheet), uSide: (GRAIN * sheet.scale) / 2 ** Math.floor(Math.log2((GRAIN * sheet.scale) / LEAST_GRAIN)), uShare: share,
     }),
+  reflect: (passes, { values: [gap = 0, opacity = 0, length = 0, bottom = 0, height = 0] }, sheet) => {
+    const { scale } = sheet;
+    const foot = middleOf(sheet)[1] + bottom * scale;
+    passes.draw("reflect", REFLECT_FRAG, sheet.onto, { Source: sheet.source }, {
+      uCorner: cornerOf(sheet), uMirror: foot + (gap / 2) * scale, uTop: foot + gap * scale, uLength: Math.max(1e-3, length * height * scale), uOpacity: opacity,
+    });
+  },
 };
 
 const rectOf = ({ x, y, width, height }: Stage): Rect => ({ x0: x, y0: y, x1: x + width, y1: y + height });

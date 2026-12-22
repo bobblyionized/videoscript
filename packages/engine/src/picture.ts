@@ -26,7 +26,7 @@
  */
 import { MAX_BLUR, type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
 import { common, isEmpty } from "./blur.js";
-import { isSound, isUntouched, neededFor, planEffects, runEffects, sketched, treatmentReach, type Plan, type Subject, type Treatment } from "./effects.js";
+import { isSound, isUntouched, planEffects, runEffects, sketched, treatmentNeeds, treatmentReach, type Plan, type Subject, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { createTexture, deleteTexture, makeLevels, type Target } from "./gl/targets.js";
 import type { Outlines } from "./letters.js";
@@ -427,7 +427,7 @@ export class Painter {
     const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view, reach);
 
     const wanted = worthDrawing(reaching(all, reach), homographies, view, scaleStep(shown, 0, 0), layer.defocus);
-    const part = wanted && common(all, neededFor(wanted, reach));
+    const part = wanted && common(all, treatmentNeeds(treatment, all, sizeOf(layer), wanted));
     if (!part || isEmpty(part)) return null;
 
     let scale = scaleStep(shown, part.x1 - part.x0, part.y1 - part.y0);

@@ -214,10 +214,11 @@ test("does one after the other, in the order they are written", async ({ page })
 
 const EVERY: Effect[] = [
   fx("gradientmap", [0, 0.3, 1], [hex("#102030"), hex("#ff8040"), hex("#ffffff")]), fx("duotone", [], [hex("#102030"), hex("#ff8040")]), fx("threshold", [0.45]), fx("posterize", [5]), fx("invert", [0.7]), fx("tint", [0.4], [hex("#2f4bd6")]),
-  fx("halftone", [9, 32]), fx("pixelate", [13.5]), fx("scramble", [7, 24]), fx("rgbsplit", [5, 3]), fx("zoomblur", [0.4]), fx("displace", [6, 25]), fx("grit", [0.8]),
+  fx("halftone", [9, 32]), fx("pixelate", [13.5]), fx("scramble", [7, 24]), fx("rgbsplit", [5, 3]), fx("zoomblur", [0.4]), fx("displace", [6, 25]), fx("grit", [0.8]), fx("reflect", [0, 0.7, 1, 80, 160]), fx("reflect", [16, 0.7, 0.5, 20, 100]),
 ];
-for (const effect of EVERY) {
-  test(`draws a part of ${effect.kind} as it draws the whole`, async ({ page }) => {
+for (const [i, effect] of EVERY.entries()) {
+  const again = EVERY.findIndex(({ kind }) => kind === effect.kind) < i ? ", again" : "";
+  test(`draws a part of ${effect.kind} as it draws the whole${again}`, async ({ page }) => {
     const whole = await treated(page, CARD, [effect], { past: 30 });
     for (const part of [[-30, -30, 40, 50], [61, 37, 183, 121], [100, 100, 230, 230]] as [number, number, number, number][]) {
       const some = await treated(page, CARD, [effect], { part });
@@ -229,7 +230,7 @@ for (const effect of EVERY) {
       expect(most, `${part}`).toBeLessThanOrEqual(effect.kind === "zoomblur" ? 2 : 1);
     }
   });
-  test(`never has more colour than alpha with ${effect.kind}`, async ({ page }) => {
+  test(`never has more colour than alpha with ${effect.kind}${again}`, async ({ page }) => {
     const { bytes } = await treated(page, CARD, [effect], { past: 30 });
     let over = 0;
     for (let i = 0; i < bytes.length; i += 4) over = Math.max(over, bytes[i]! - bytes[i + 3]!, bytes[i + 1]! - bytes[i + 3]!, bytes[i + 2]! - bytes[i + 3]!);
@@ -393,6 +394,99 @@ test.describe("from the script to the picture", () => {
     const near = await drawn(page, dots("scale 200%"));
     const soft = (p: Pixels): number => channel(p, 0).filter((v) => v > 20 && v < 235).length;
     expect(soft(near) / soft(still)).toBeLessThan(2.4);
+  });
+
+  test.describe("a mirror image", () => {
+    /** How bright each row is in a column, or at the brightest place of some. */
+    const rows = (p: Pixels, x: number, to = x): number[] => [...Array(p.h).keys()].map((y) => Math.max(...[...Array(to - x + 1).keys()].map((i) => at(p, x + i, y)[0]!)));
+    /** The first and the last row, or column, that is not black. */
+    const lit = (line: readonly number[], least = 0): [number, number] => [line.findIndex((v) => v > least), line.length - 1 - [...line].reverse().findIndex((v) => v > least)];
+
+    test("lies the gap below a thing, as strong as it is told, and fades to nothing", async ({ page }) => {
+      const p = await drawn(page, piece("bg black", "rect 40 40:", "  pos 100px 60px", "  reflect 20px 50%"));
+      const down = rows(p, 100);
+      expect(down.slice(0, 100)).toEqual([...Array(40).fill(0), ...Array(40).fill(255), ...Array(20).fill(0)]);
+      expect(Math.abs(down[100]! - 128)).toBeLessThanOrEqual(4);
+      for (let i = 0; i < 40; i++) expect(Math.abs(down[100 + i]! - 127.5 * Math.max(0, 1 - (i + 0.5) / 24)), `row ${i}`).toBeLessThanOrEqual(1);
+      // As wide as the thing, and nowhere else.
+      for (const y of [100, 110, 120]) expect([...Array(200).keys()].filter((x) => at(p, x, y)[0]! > 0), `row ${y}`).toEqual([...Array(40).keys()].map((i) => 80 + i));
+      // Without a number for either it is a quarter as strong, and as long.
+      const plain = rows(await drawn(page, piece("bg black", "rect 40 40:", "  pos 100px 60px", "  reflect 20px")), 100);
+      expect(Math.abs(plain[100]! - 63)).toBeLessThanOrEqual(2);
+      expect(lit(plain.slice(100))[1]).toBeGreaterThan(20);
+    });
+
+    test("is upside down", async ({ page }) => {
+      const p = await drawn(page, piece("bg black", "rect 60 60:", "  pos 100px 60px", "  fill linear(black, white, 90deg)", "  reflect 10px 100% 100%"));
+      const down = rows(p, 100);
+      for (let i = 0; i < 60; i++) expect(Math.abs(down[100 + i]! - down[89 - i]! * (1 - (i + 0.5) / 60)), `row ${i}`).toBeLessThanOrEqual(1.5);
+    });
+
+    test("lies under what is drawn, and shows through where that does", async ({ page }) => {
+      // With no gap and a line about it the image reaches into the thing.
+      const p = await drawn(page, piece("bg black", "rect 60 60:", "  pos 100px 60px", "  fill #202020", "  stroke #ff0000 10px", "  reflect 0px 100% 100%"));
+      const plain = await drawn(page, piece("bg black", "rect 60 60:", "  pos 100px 60px", "  fill #202020", "  stroke #ff0000 10px"));
+      for (let y = 0; y < 95; y++) expect(at(p, 100, y), `row ${y}`).toEqual(at(plain, 100, y));
+    });
+
+    test("has no line where the mirror is, though a shadow lies across it", async ({ page }) => {
+      const down = rows(await drawn(page, piece("bg white", "rect 60 60:", "  pos 100px 60px", "  shadow black 0px 0px 40px", "  reflect 24px 60%")), 100);
+      expect(down[89]).toBe(255);
+      // From the lower edge of the thing to the top of its image, which is black there but for what the sheet lets through.
+      const between = down.slice(91, 113);
+      expect(Math.max(...between.slice(1).map((v, i) => Math.abs(v - between[i]!)))).toBeLessThanOrEqual(10);
+    });
+
+    test("is there when the thing itself is out of sight", async ({ page }) => {
+      const above = (what: string, ...inside: string[]): string => piece("bg black", `${what}:`, "  pos 100px -30px", "  reflect 20px 100% 100%", ...inside);
+      const want = [...Array(200).keys()].map((y) => (y < 10 || y >= 50 ? 0 : 255 * (1 - (y - 9.5) / 40)));
+      for (const [name, script] of Object.entries({
+        rect: above("rect 40 40"), panel: above("panel 40 40", "  fill white"), group: above("group", "  rect 40 40"), flat: above("group", "  flat on", "  rect 40 40"),
+        inside: piece("bg black", "group:", "  glow 0px 100% -> 1px 1%", "  rect 40 40:", "    pos 0px -130px", "    reflect 20px 100% 100%"),
+      })) {
+        const down = rows(await drawn(page, script), 100);
+        want.forEach((v, y) => expect(Math.abs(down[y]! - v), `${name}, row ${y}`).toBeLessThanOrEqual(name === "inside" ? 6 : 1.5));
+      }
+      // Blown up, with only the end of the image on the frame.
+      const near = await drawn(page, piece("bg black", "rect 40 40:", "  pos 100px -300px", "  scale 1000%", "  reflect 0px 100% 100%"));
+      const down = rows(near, 100);
+      for (let y = 5; y < 195; y += 10) expect(Math.abs(down[y]! - 255 * (1 - (y + 100.5) / 400)), `row ${y}`).toBeLessThanOrEqual(1.5);
+    });
+
+    test("stays where it is while a group turns over it", async ({ page }) => {
+      const turning = piece("bg black", "group:", "  pos 100px 60px", "  tilt 0deg 0deg -> 0deg 360deg ease linear", "  reflect 20px 50% 100%", "  rect 60 40", "  rect 60 40:", "    pos 0px 0px 12px");
+      for (const f of [0, 7, 14, 23, 30, 38, 45, 52, 59]) {
+        const p = await drawn(page, turning, f, { blurTaps: 1 });
+        const down = rows(p, 0, 199);
+        // Things nearer to the camera are larger, and so is their image: a pixel or two.
+        const [top, bottom] = [lit(down.slice(0, 90), 100), lit(down.slice(90), 20)];
+        expect(Math.abs(top[1] - 79), `frame ${f}`).toBeLessThanOrEqual(3);
+        expect(Math.abs(bottom[0] + 90 - 100), `frame ${f}`).toBeLessThanOrEqual(3);
+        expect(Math.abs((top[1] + bottom[0] + 90) / 2 - 89.5), `the mirror on frame ${f}`).toBeLessThanOrEqual(0.5);
+      }
+    });
+
+    const HALF = ["def half:", "  repeat 6:", "    ellipse 300 300:", "      fill #ff5b37", "      pos 0px 0px ($i * -7px)", "  ellipse 300 300:", "    fill white", "    pos 0px 0px -42px", "def yoyo(gap):", "  use half:", "    pos 0px 0px (gap / 2)", "    tilt 0deg 180deg", "  use half:", "    pos 0px 0px (gap / -2)"];
+    test("of a thick thing that is edge on shows its wall", async ({ page }) => {
+      const toy = (angle: number): string => ['project "t" 600x900 @60', ...HALF, "scene s for 1s:", "  bg black", "  use yoyo(30px):", "    pos 50% 260px", `    tilt 0deg ${angle}deg`, "    reflect 70px 60% 100%", ""].join("\n");
+      const p = await drawn(page, toy(90));
+      const across = (y: number): [number, number] => lit([...Array(600).keys()].map((x) => at(p, x, y)[0]!), 8);
+      const [thing, image] = [across(260), across(630)];
+      // Twice 42 and the 30 between them, seen where the discs are 150 px nearer to a camera that stands 1500 px away on a frame 1080 wide.
+      const [wide, away] = [114, (1500 * 600) / 1080];
+      expect(Math.abs(thing[1] - thing[0] + 1 - (wide * away) / (away - 150))).toBeLessThanOrEqual(3);
+      expect(image.map((x, i) => Math.abs(x - thing[i]!)).every((d) => d <= 1), `${thing} and ${image}`).toBe(true);
+      const down = rows(p, 0, 599);
+      expect(Math.abs(lit(down.slice(0, 440), 100)[1] - 409)).toBeLessThanOrEqual(2);
+      expect(Math.abs(lit(down.slice(440), 8)[0] + 440 - 480)).toBeLessThanOrEqual(2);
+    });
+
+    test("is on the storyboard, and gone with the thing", async ({ page }) => {
+      const card = (...lines: string[]): string => piece("bg #ffffff", "rect 60 60:", "  pos 100px 60px", "  fill #203050", ...lines.map((line) => `  ${line}`));
+      const [without, sketch] = [await drawn(page, card(), 0, { look: "sketch" }), await drawn(page, card("reflect 10px 60%"), 0, { look: "sketch" })];
+      expect(differing(sketch.bytes, without.bytes, 20)).toBeGreaterThan(200);
+      expect(differing((await drawn(page, card("reflect 10px", "opacity 0%"))).bytes, (await drawn(page, card("opacity 0%"))).bytes)).toBe(0);
+    });
   });
 
   test("is done to everything in a scene, with nothing missing at the edges of the frame", async ({ page }) => {
