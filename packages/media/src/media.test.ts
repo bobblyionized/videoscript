@@ -358,6 +358,17 @@ describe("probe", () => {
   test("an ffprobe that cannot start is a toolchain error, not a missing file", async () => {
     await expect(probe({ ...tc, ffprobe: t("no-ffprobe.exe") }, m("still.png"))).rejects.toThrow(/X001/);
   });
+
+  test("so is a file in ffprobe's place that is no program, or half of one", async () => {
+    // The system refuses these in another way than a file that is not there: the call that starts them throws.
+    await writeFile(t("text.exe"), "not a program");
+    await writeFile(t("half.exe"), (await readFile(tc.ffprobe)).subarray(0, 100_000));
+    for (const name of ["text.exe", "half.exe"]) {
+      const failed = probe({ ...tc, ffprobe: t(name) }, m("still.png"));
+      await expect(failed, name).rejects.toBeInstanceOf(VsError);
+      await expect(failed, name).rejects.toThrow(`X001 toolchain missing: run setup again (${setupCommand(tc.dataDir)}): ffprobe cannot be started at ${t(name)}`);
+    }
+  });
 });
 
 describe("hashes", () => {

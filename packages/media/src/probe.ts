@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { open, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Source } from "@videoscript/lang";
+import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 /** A timeline source before it has an id: the id comes from the file's hash. */
@@ -46,28 +47,34 @@ interface FfReport {
  * @throws VsError `X001` when ffprobe itself cannot be started. That is a broken
  *   toolchain, and reporting it as "not media" would make every asset look missing.
  */
-function ffprobeReport(ffprobe: string, args: string[]): Promise<FfReport | null> {
+function ffprobeReport({ ffprobe, dataDir }: Toolchain, args: string[]): Promise<FfReport | null> {
   return new Promise((done, fail) => {
-    execFile(
-      ffprobe,
-      args,
-      { encoding: "utf8", shell: false, windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) {
-          // A failed spawn carries the system call that failed; a bad exit code or a timeout does not.
-          if (typeof error.syscall === "string") {
-            fail(new VsError("X001", `toolchain missing: run setup again: ffprobe cannot be started at ${ffprobe} (${String(error.code)})`));
-          } else done(null);
-          return;
-        }
-        try {
-          const report: unknown = JSON.parse(stdout);
-          done(typeof report === "object" && report !== null ? (report as FfReport) : null);
-        } catch {
-          done(null);
-        }
-      },
-    );
+    const unstarted = (error: unknown): void =>
+      fail(new VsError("X001", `toolchain missing: run setup again (${setupCommand(dataDir)}): ffprobe cannot be started at ${ffprobe} (${String((error as { code?: unknown }).code)})`));
+    try {
+      execFile(
+        ffprobe,
+        args,
+        { encoding: "utf8", shell: false, windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error) {
+            // A failed spawn carries the system call that failed; a bad exit code or a timeout does not.
+            if (typeof error.syscall === "string") unstarted(error);
+            else done(null);
+            return;
+          }
+          try {
+            const report: unknown = JSON.parse(stdout);
+            done(typeof report === "object" && report !== null ? (report as FfReport) : null);
+          } catch {
+            done(null);
+          }
+        },
+      );
+    } catch (error) {
+      // A file that is no program, or half of one, is refused by the call itself and not later.
+      unstarted(error);
+    }
   });
 }
 
@@ -205,8 +212,8 @@ export async function probe(tc: Toolchain, path: string): Promise<ProbeResult | 
   // A "%d" in the name makes FFmpeg's image reader look for a numbered sequence
   // (shot1.png, shot2.png, …) and not this file. The option turns that off, but
   // every other reader rejects it, so it is tried first and only for such names.
-  if (absolute.includes("%")) report = await ffprobeReport(tc.ffprobe, [...REPORT_ARGS, "-pattern_type", "none", input]);
-  report ??= await ffprobeReport(tc.ffprobe, [...REPORT_ARGS, input]);
+  if (absolute.includes("%")) report = await ffprobeReport(tc, [...REPORT_ARGS, "-pattern_type", "none", input]);
+  report ??= await ffprobeReport(tc, [...REPORT_ARGS, input]);
   if (!report) return null;
 
   const meta = classify(report, path);

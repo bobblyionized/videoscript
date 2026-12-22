@@ -34,7 +34,7 @@
  * No message made here names a folder of this machine, except one the caller
  * gave as the place for the output.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
@@ -158,7 +158,14 @@ export function run(name: "ffmpeg" | "ffprobe", program: string, args: string[],
   const { signal, timeout, input = "" } = options;
   return new Promise((done, fail) => {
     signal.throwIfAborted();
-    const child = spawn(program, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const unstarted = (error: NodeJS.ErrnoException) => fail(new VsError("X001", `toolchain missing: run setup again: ${name} cannot be started (${error.code ?? "unknown error"})`));
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(program, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      // A file that is no program, or half of one, is refused by the call itself and not later.
+      return unstarted(error as NodeJS.ErrnoException);
+    }
     let stdout = "";
     let stderr = "";
     let late = false;
@@ -178,7 +185,7 @@ export function run(name: "ffmpeg" | "ffprobe", program: string, args: string[],
       // Without a process there is nothing to wait for. Any other error leaves one, and its end is heard below.
       if (child.pid !== undefined) return;
       over();
-      fail(new VsError("X001", `toolchain missing: run setup again: ${name} cannot be started (${error.code ?? "unknown error"})`));
+      unstarted(error);
     });
     child.once("close", (code) => {
       over();

@@ -682,13 +682,17 @@ describe("when the page or the browser fails", () => {
   test("an FFmpeg that is nowhere is the toolchain's fault: X001, however late it is noticed", async () => {
     // Noticed when the GPU's encoder is tried, or, where there is none to try, by the first frame: then it has come
     // back from the server by way of the page, and still has its own code.
-    for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }]) {
-      const bare = { ...tc, encoders, ffmpeg: join(dir, "no-ffmpeg.exe") };
-      const error = await errorOf(renderFile(await script("mid.vs", SMALL.replace("64x64", "640x360")), bare, { mode: "raw" }));
-      expect(error.message).toMatch(/^X001 toolchain missing: .*ffmpeg cannot be started/);
-      expect(error.message).not.toContain(dir);
+    // So is one that is there and is no program, as an install that was cut off leaves it.
+    await writeFile(join(dir, "half-ffmpeg.exe"), "MZ, and no more");
+    for (const name of ["no-ffmpeg.exe", "half-ffmpeg.exe"]) {
+      for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }]) {
+        const bare = { ...tc, encoders, ffmpeg: join(dir, name) };
+        const error = await errorOf(renderFile(await script("mid.vs", SMALL.replace("64x64", "640x360")), bare, { mode: "raw" }));
+        expect(error.message, name).toMatch(/^X001 toolchain missing: .*ffmpeg cannot be started/);
+        expect(error.message, name).not.toContain(dir);
+      }
     }
-    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledTimes(2);
     expect(await names(segmentsDir())).toEqual([]);
   });
 });
