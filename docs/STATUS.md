@@ -9,7 +9,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress:** Part 2 of Milestone 2. Its shared ground is in `main`; next are three streams side by side: text (Tasks 10, 11), layout and lines (12, 16), and effects (13, 14, 15).
+**In progress:** Part 2 of Milestone 2. Text, layouts, lines, effects, patterns, the checks and Claude's tools are joined and in `main`, and so are `fixed on` and `zindex` of Task 17. What is left of Task 17 is built in two halves at the same time: places by name (`pos card.3`, `look title.1 -> title.2`) and the transitions between scenes.
 
 ## Where things are
 
@@ -27,7 +27,7 @@ This file is the single place that says where the build is. Claude reads it at t
 |---|---|---|
 | 0 | Scaffold and research | done 2026-12-20 |
 | 1 | Language core, graphics engine core, storyboard, editor v0, export | done 2026-12-21 |
-| 2 | Motion toolkit | in progress: Part 1 done 2026-12-22, Part 2 begun |
+| 2 | Motion toolkit | in progress: Part 1 done 2026-12-22, 9 of 13 tasks of Part 2 done |
 | 3 | Sound environment | designed; starts after Milestone 2 |
 | 4 | Media and ML | not started |
 | 5 | Oversight | not started |
@@ -43,15 +43,15 @@ This file is the single place that says where the build is. Claude reads it at t
 **Milestone 2, Part 2**
 
 - [x] Shared ground: new fields of the timeline, line ends and joins, what an element measures, the codes of all messages
-- [ ] 10 Letters, words and lines
-- [ ] 11 Ready-made moves, typing, decoding, counting
-- [ ] 12 Layouts, `pin`, `around` and `under`
-- [ ] 13 Treatments and displacements
-- [ ] 14 Patterns
-- [ ] 15 Echo and reflection
-- [ ] 16 Lines
-- [ ] 17 Space and scenes
-- [ ] 18 `expect`
+- [x] 10 Letters, words and lines
+- [x] 11 Ready-made moves, typing, decoding, counting
+- [x] 12 Layouts, `pin`, `around` and `under`
+- [x] 13 Treatments and displacements
+- [x] 14 Patterns
+- [x] 15 Echo and reflection
+- [x] 16 Lines
+- [ ] 17 Space and scenes: `fixed on` and `zindex` done; places by name and transitions in progress
+- [x] 18 `expect`
 - [x] 19 Ranges, drafts, single frames, and the MCP server
 - [ ] 20 The four studies, finished, and the skill that teaches from them
 - [ ] 21 The two demos
@@ -77,12 +77,20 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-22: Motion blur takes as many samples as the way a layer goes needs, one for every 1.25 px up to 64, in place of 12 for everything. Fast things have no steps in them any more, slow ones cost almost nothing, and the dearest frame of Milestone 1 takes little more than half as long (`docs/perf.md`).
 - 2026-12-22: Claude works through seven tools of its own (`vs_check`, `vs_apply`, `vs_board`, `vs_sheet`, `vs_explain`, `vs_render`, `vs_editor`) and has the command line for the rest. The main one is `vs_apply`: edits go in together, are saved only if the script then compiles, and what they changed comes back as pictures, in about half a second for a piece of a minute. What the plan had otherwise is written under Task 19 there.
 - 2026-12-22: The server speaks the protocol by hand instead of through the SDK, which would have been a third of the bundle for a few messages. The SDK's own client tests it.
+- 2026-12-22: A loop changes nothing about places. What stands in a copy at the top of a scene counts from the frame's corner, as it would without the loop, until the copy itself is given a `pos` or a `pin`.
+- 2026-12-22: `blur` in a scene, or at the top level, is done to the finished picture after the scene's effects. It keeps its light at the frame's edges, so nothing gets darker there.
+- 2026-12-22: `fixed on` goes for all that is in a group, and for what goes round such a thing. Something inside a picture that the camera sees as a whole cannot be fixed by itself (`E212`), and nothing can be focused on what is fixed (`E209`). `zindex` counts among the things in the same group, as in CSS.
+- 2026-12-22: What Claude is likely to bring along from CSS is corrected and not only refused: `z-index` is told that it is `zindex` here.
+- 2026-12-22: `vs explain` tells of one word, one letter or one part of a drawing by its number (`#title.2`), and says of letters that come one after the other that they are one move.
+- 2026-12-22: Task 17 is done in two halves, since they touch different files: places by name, and transitions.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## Known limits
 
 - A flat group that is shown several times its size and tilted by 50 degrees or more has a softer edge than a layer by itself: 0.4 of 255 levels on average, 33 in the worst pixel found.
-- Groups inside groups inside groups, each shown several times its size, take a great deal of graphics memory. They are drawn smaller when it runs short.
+- Groups inside groups inside groups, each shown several times its size, take a great deal of graphics memory, and so do long echoes of large groups. They are drawn smaller when it runs short, but nothing keeps a piece from asking for more than there is. For Task 22.
+- Two things that lie over each other and cross the same edge of the frame while they move fast let a little more of what is behind them through than one picture of both would, because each is blurred by its motion on its own. A letter seen almost from the side has a slightly softer edge under a mask than without. Both were found by drawing 2,400 random pieces in two ways each: of all these, three were off by more than the tests allow.
+- `in focus by letter` with hundreds of letters that all come at once takes up to 38 ms a frame: a video is only slower to make, but the preview leaves out frames there.
 - What is saved while the editor is open is hashed for the export: 0.2 s for an edit in one scene of a minute with 855 layers, 1.7 s for one that moves all that comes after it, 3.5 s for a colour of the palette. Claude's own tools leave the hashes out until a render.
 - The graphics process takes about twice the memory that the engine counts: 1.2 to 1.7 GB with a full cache of textures, on a laptop with 8 GB. An editor, a sheet for Claude and a render at once are too much for that. For Task 22.
 

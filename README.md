@@ -4,11 +4,14 @@ A Claude Code plugin that lets Claude make **motion graphics** by writing **Vide
 
 You describe a piece, or point at a reference video. Claude writes a `.vs` script, renders a sketched storyboard for you to react to, animates it, designs the sound, reviews its own draft, and shows it in a localhost editor where you can watch it work and leave notes.
 
-> **Status: pre-release, second milestone.** The language, the GPU engine, the storyboard, the live editor and the MP4 export work. Text animation, masks, effects, designed sound, video clips and notes in the editor are still to come. See [Roadmap](#roadmap) and [docs/STATUS.md](docs/STATUS.md).
+> **Status: pre-release, second milestone.** The language, the GPU engine, text animation, layouts, effects, the storyboard, the live editor and the MP4 export work. Transitions between scenes, designed sound, video clips and notes in the editor are still to come. See [Roadmap](#roadmap) and [docs/STATUS.md](docs/STATUS.md).
 
 ## What works today
 
 - **A readable language.** Shapes, text, images and groups, placed in 3D space, animated with named easings and springs, seen through a camera. `vs check` answers in a moment and offers fixes.
+- **Type that moves.** By the letter, the word or the line: ready-made entrances and exits, typing, decoding, counting, or a move of your own for each. Lines run under words, and boxes go round them.
+- **Layouts that place themselves.** Rows, stacks, grids and rings, panels that fit what is in them, things pinned to a corner.
+- **A look of its own.** Glow, halftone, duotone, threshold, grit, echoes and reflections; stripes, dots, rings and paper as paints; drawings from SVG files whose lines draw themselves; masks, depth of field, motion blur.
 - **Storyboard first.** Before anything moves, the real engine draws a sketched storyboard from the script, so the layout can be fixed while it is cheap.
 - **One engine for preview and export.** What you watch is what gets exported, motion blur included, and an edit draws only the two-second parts it touched.
 - **Tools that let Claude see.** An edit is saved only if the script still compiles, and comes back as pictures of the frames it changed, half a second later and without a render.
@@ -22,7 +25,7 @@ You describe a piece, or point at a reference video. Claude writes a `.vs` scrip
 - **Designed sound.** Sound effects are synthesized from layers and anchored to the motion they belong to.
 - **Reference breakdown.** Claude can take a reference video apart into techniques and build an original piece at the same level. The first baseline is five motion design posts, [broken down here](docs/research/references/README.md).
 - **A self-review.** Every draft is checked for hierarchy, easing, timing, readability and sound sync before you see it.
-- **More to make things with:** text that moves by letter and word, masks, blur and glow, layout helpers, transitions; later video layers, subject cutouts and music-synced edits.
+- **More to make things with:** transitions between scenes; later video layers, subject cutouts and music-synced edits.
 - **A say in it:** notes on a moment or a panel, locks, a pause button, history.
 
 A taste of the language: a disc springs in, and stretches into a card right through the cut to the next scene.
@@ -44,12 +47,14 @@ scene open for 1bar intent "one warm shape":
   zoom 100% -> 104% ease soft
 
 scene offer for 1bar intent "the disc opens into a card that carries the promise":
-  note "the words rise once the card has landed"
-  text "Wake up to the sun." at 16f:
+  note "the words rise once the card has landed, and a line runs under the last one"
+  text "Wake up to the sun.":  #promise
     size 76px
     color ink
-    pos 540px 1000px -> 540px 960px ease arriveSoft over 24f
-    opacity 0% -> 100% ease soft over 10f
+    in rise by word stagger 4f at 16f
+  line under promise.5 10px:
+    stroke ink 6px
+    in draw 14f at 44f
 ```
 
 ## Roadmap

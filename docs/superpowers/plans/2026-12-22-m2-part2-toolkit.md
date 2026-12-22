@@ -95,7 +95,7 @@ Design, section 4, "Letters, words and lines".
 - A unit whose letters have more than one look (`each line` over a marked word), or that is too large for one picture, is a group `ID.3` with the pieces `ID.3:1` …. For that `cutText` is told where the middle is that it places the pieces from, instead of reading it off the text's anchor. Whatever counts a text as one thing (the editor's rows, the board, `explain`) goes by `of` up to the element, not by the ID.
 - A line in `em:` replaces the units' line of the same name for marked units. In a text without units the pieces `ID:1` … are what they are in Task 7, and the marked ones get the lines as their tracks. `em:` takes what the body of a unit takes, next to `EM_PROPERTIES`; an `em:` with nothing but motion cuts the text as well.
 
-- [ ] **Step 1: Write the failing tests** (10 fps, `boxFonts()`: 0.6 em a letter)
+- [x] **Step 1: Write the failing tests** (10 fps, `boxFonts()`: 0.6 em a letter)
 
 ```ts
 const units = (tl: Timeline) => tl.layers.filter((l) => l.of === "t");
@@ -130,10 +130,20 @@ it("counts units toward the limit", () =>
 
   For the board: a text whose letters all come from below has one arrow by the text's name; one whose letters come from all sides has no arrow, its name once under `also`.
 
-- [ ] **Step 2:** Run. Expected: `E111` for `each letter:`.
-- [ ] **Step 3:** Implement. The editor shows a text and its pieces as one row.
-- [ ] **Step 4:** Run the language, engine and editor suites, `pieces.spec.ts`, `text.spec.ts`, `letters.spec.ts`, `board.spec.ts`. Measure a frame with a text of 60 moving letters: at most 2 ms more than the same text in one piece. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E111` for `each letter:`.
+- [x] **Step 3:** Implement. The editor shows a text and its pieces as one row.
+- [x] **Step 4:** Run the language, engine and editor suites, `pieces.spec.ts`, `text.spec.ts`, `letters.spec.ts`, `board.spec.ts`. Measure a frame with a text of 60 moving letters: at most 2 ms more than the same text in one piece. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- `compile/pieces.ts` says what the units of a text are, `compile/each.ts` works out the lines under `each letter` and `em:` once for every one of them, `compile/lettering.ts` reads what is written of a text, and `compile/texts.ts` makes the layers. The lines under `each letter` are left alone by the expansion, since what they come to is another thing for each letter; `$i $n $t` count the units there.
+- The IDs are those above: `ID.N` for a unit, `ID:N` for a run of a text without units, `ID.N:K` for a run of a unit. A script can name the first and nobody the others. `partOf(tl, layer)` in `explain.ts` says which of how many a layer is.
+- Effects, a blur, a blend and a wipe of a text are done to all of it at once, in its plane; only a text of which a letter leaves the plane (a tilt, a depth) is seen in space with them (`pressTexts`).
+- A marked word is marked with the comma or the full stop behind it. A unit that would start at or after the end of its text is `E302`, once for the line.
+- A letter by itself has the same edge as in the text it was cut from, whatever margin its picture has, because outlines are laid on a grid of 1/1024 of a pixel (`GRID` in `fonts/outline.ts`). The ink of a text in units and of the same text in one piece differ by at most 0.6% at 24 px, not the 0.5% asked for.
+- The storyboard names a text that flies in by its letters once, with one arrow when they all go one way.
+- Measured, a frame with a text whose letters each move: 60 letters 2.5 to 4.7 ms, 400 letters 2.9 to 10.5 ms, where it was 6 and 20 ms before this task. The dearest is `in focus by letter` with 400 letters that all come at once, 38.5 ms.
 
 ### Task 11: Ready-made moves, typing, decoding, counting
 
@@ -179,7 +189,7 @@ Design, section 4, "Ready-made moves".
   - A text in several pieces (`text "*{}* of 12"` with `em:`), or with units by word or line, has a film for each, and the place of each entry in it: `film: { f; shape; words; x; y }[]`, `x` and `y` from the slot to the middle of its box, 0 for a text in one piece. Units by letter are `E212`: the letters of a number come and go.
 - `Panel.changes: string[]`: what enters and leaves between a panel and the next, in the script's words: `Loop: in scatter by letter`. The sheet prints it under the panel, two lines at most.
 
-- [ ] **Step 1: Write the failing tests** (10 fps, a `rect 40 20` that lives for ten frames; `offsets(line, f)` are its offset tracks at a frame)
+- [x] **Step 1: Write the failing tests** (10 fps, a `rect 40 20` that lives for ten frames; `offsets(line, f)` are its offset tracks at a frame)
 
 ```ts
 it.each([
@@ -235,10 +245,19 @@ it.each(["", " ", "a"])('takes "%s" for every one of them', (words) => {
 });
 ```
 
-- [ ] **Step 2:** Run. Expected: `E111` for `in`.
-- [ ] **Step 3:** Implement. `vs explain` prints a move as the lines it stands for, for the first unit (`pos 0px 8px -> 0px 0px ease arrive over 5f`), and what its block does in a sentence.
-- [ ] **Step 4:** Run the language, engine, board and editor suites. Draw a sheet with every move at five moments, `in` and `out`, on a word, on a card and by letter, and look at it. Expected: PASS; no block shows ink at its edge; no letter flickers at a landing.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E111` for `in`.
+- [x] **Step 3:** Implement. `vs explain` prints a move as the lines it stands for, for the first unit (`pos 0px 8px -> 0px 0px ease arrive over 5f`), and what its block does in a sentence.
+- [x] **Step 4:** Run the language, engine, board and editor suites. Draw a sheet with every move at five moments, `in` and `out`, on a word, on a card and by letter, and look at it. Expected: PASS; no block shows ink at its edge; no letter flickers at a landing.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- `compile/entrances.ts` says when each unit has its turn, `compile/moves.ts` what a move does to one, `compile/overs.ts` has the blocks, the outlines and the cursor, `compile/films.ts` what a text shows while it decodes or counts, and `compile/told.ts` a move in words, for `vs explain` and the storyboard. Those words are worked out from the tracks, so they cannot say anything else than what is drawn.
+- What lies over something, `ID/in`, `ID/out` and `ID/cursor`, stands beside it in the same group and slot. It is drawn after all units of a text, not after its own, so that the block of a word is never under the next word. `isOver` in `timeline/placement.ts` tells such a layer.
+- `statements[ID].moves` has the lines of what comes and goes with the frames each takes and what it does; the checks of Task 18 and the storyboard read it there.
+- Edges are two half planes at most (`timeline/edges.ts`), a film is read by `timeline/film.ts`. Both are drawn without a new texture for a frame.
+- A text has one kind of unit: `in … by letter` beside `each word` is `E110`. `trim` on something without a stroke is `E212`, `in draw` beside a `trim` `E305`, `type` with an `each letter` that has a stagger `E110`. A `type` or `decode` that is longer than its text runs faster, and `W409` says so.
+- A block goes 1.5 px past a shape, so that no edge of it shows.
 
 ### Task 12: Layouts, `pin`, `around` and `under`
 
@@ -258,7 +277,7 @@ Design, section 5.
 - `hug`: the measured box of the children that are not pinned, moved so that its middle is the panel's, plus the margins. `size` next to `hug` is `E212`.
 - `compile/places.ts`: `find(name: string, from: Stmt): { layer: Layer; box: Box; ink: Box; line: { baseline: number } | null } | null`: an element, or word N of a text for `NAME.N` when no element has that id. `around` and `under` become a rect, an ellipse or a line inside a group that has the slot, the tracks, the parent and the life of what they belong to; the panel's changing size goes along. They are worked out after all elements, so the target may stand further down.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 const cells = [[10, 10], [30, 20], [20, 10]].map(([w, h]) => ({ w: w!, h: h!, base: null }));
@@ -300,10 +319,19 @@ it("runs a line under a word", () => expect(endsOf('text "ab cd":  #t\n    size 
 it("knows no such word", () => expect(codesOf(scene('text "ab":  #title\n  rect around titel 5px'))).toEqual(["E201 4:15"]));
 ```
 
-- [ ] **Step 2:** Run. Expected: `E111` for `row`.
-- [ ] **Step 3:** Implement. `vs explain` says of a layout `row of 5, 428 x 64 px`, and of a child `slot 3 of 5, 0px 0px from the middle of #swatches`. On the board the children of a layout share an arrow when they go the same way.
-- [ ] **Step 4:** Run the language, media, editor and `board.spec.ts` suites. Compile the lines of the four studies that use layouts and look at a frame of each. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E111` for `row`.
+- [x] **Step 3:** Implement. `vs explain` says of a layout `row of 5, 428 x 64 px`, and of a child `slot 3 of 5, 0px 0px from the middle of #swatches`. On the board the children of a layout share an arrow when they go the same way.
+- [x] **Step 4:** Run the language, media, editor and `board.spec.ts` suites. Compile the lines of the four studies that use layouts and look at a frame of each. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- `compile/layouts.ts` gives the slots, `compile/places.ts` answers where a name is (`placeNamed(name, by, use)`, one way for elements, words and masks), and `compile/measure.ts` how large something is. All of them measure what has settled, so an entrance, or a line that is typed, moves nothing beside it.
+- What goes round something or runs under it stands in a group of its own, its home (`ID:home`), beside that thing in the same picture, and moves as it does. `statements[ID].beside` says of what.
+- A loop changes nothing about places: a copy at the top of a scene that says no place of its own counts from the frame's corner, as the same lines would outside the loop, and its own `scale` and `rotate` go about the frame's middle. Under a `pos` or a `pin` of the copy, its content counts from there.
+- `pin top left 20px 30px` takes two distances for a corner and one for a side.
+- What it saves: the ring of `cards.vs`, 57 lines placed by hand, is 14 lines and lies within 0.046 px of it.
+- Measured, compiling and the median of a frame: 34 bars in a row 4.4 and 0.51 ms, 27 dots in a grid 2.1 and 0.46 ms, ten cards with texts on a ring 2.5 and 0.53 ms.
 
 ### Task 13: Treatments and displacements
 
@@ -340,7 +368,7 @@ Design, section 7, "Effects".
 - The recipe leaves an effect out when it is off, and before its `from`. A number below its smallest use (`pixelate` and `halftone` under 1 px on the screen) is off as well. `EffectDraw.seed` is the hash of the effect's seed and the number of its step.
 - An effect in a scene acts on everything in it, before the finish; `rgbsplit` there stays the finish's.
 
-- [ ] **Step 1: Write the failing tests** (browser; `treated(effect, content)` draws a 200x200 element on transparent and reads its pixels). The passes themselves have these tests already; here the effects are written in a script and go the whole way.
+- [x] **Step 1: Write the failing tests** (browser; `treated(effect, content)` draws a 200x200 element on transparent and reads its pixels). The passes themselves have these tests already; here the effects are written in a script and go the whole way.
 
 ```ts
 test("maps brightness to colours, mixed as the language mixes them", async () => {
@@ -372,10 +400,19 @@ test("one after the other, in the order they are written", async () => { /* half
 
   In `effects.test.ts`: `pixelate 44px at 5f` is absent from the recipes of frames 0 to 4 and there from 5 on; `blur 0px -> 10px over 5f at 5f` counts from its first value; `threshold 200%` is `E209`, `halftone dots` (no number) `E204`, `pixelat 4px` suggests `pixelate`.
 
-- [ ] **Step 2:** Run. Expected: `E202` for `gradientmap`.
-- [ ] **Step 3:** Implement. All noise comes from integer hashes, so that every GPU draws the same.
-- [ ] **Step 4:** Run the whole Vitest suite and all browser specs. Measure each pass on a full 1080x1920 picture; expected: none above 1.5 ms but `zoomblur` (3 ms). `vsTreat` of the harness page takes `times` for that. Draw a sheet of every effect on the pear of `scramble.vs`, on the word "Halo" and on a card, and look at it.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E202` for `gradientmap`.
+- [x] **Step 3:** Implement. All noise comes from integer hashes, so that every GPU draws the same.
+- [x] **Step 4:** Run the whole Vitest suite and all browser specs. Measure each pass on a full 1080x1920 picture; expected: none above 1.5 ms but `zoomblur` (3 ms). `vsTreat` of the harness page takes `times` for that. Draw a sheet of every effect on the pear of `scramble.vs`, on the word "Halo" and on a card, and look at it.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- An effect is an entry in `EFFECTS` (`compile/effects.ts`) and a function in the engine. `compile/effect-lines.ts` reads the lines, `effectsAt(effects, now, meaning, since, height)` in `timeline/soft.ts` has them at a frame, and in the engine `planEffects` says how large a picture each needs before `runEffects` draws them. `treatmentReach` and `treatmentNeeds` say how far a layer's effects reach and what of it they read, so only that is drawn.
+- `reflect` and `scramble` stand on the thing's foot: they are told how far below its middle its lower edge is, and how high it is (`onFoot`, `readFeet`). So the rows of a `scramble` on a group are those of the group and not of the frame.
+- An effect in a scene is done to the whole picture before the finish. `shadow`, `grit` and `reflect` are `E212` there, since a whole picture has no edge for them, and any effect outside a scene is `E212` as well.
+- `blur R` in a scene, or at the top level for the whole piece, is a part of the finish, done after the scene's effects and before anything else. At the frame's edges it counts what there is and mixes in no black.
+- `halftone` and `pixelate` are off when their cells are under 1 px on the screen. The storyboard shows `halftone` as one grey and leaves out what is only glitter (`zoomblur`, `rgbsplit`, `grit`).
+- Measured on a full picture, one pass (a plain copy takes 0.69 ms): between 0.66 and 1.5 ms, but for `halftone` with cells of 3 px (1.8) and `zoomblur` (2.9 to 3.0). `docs/perf.md` has them all.
 
 ### Task 14: Patterns
 
@@ -405,7 +442,7 @@ Design, section 7, "Patterns are paints".
 - Coverage is worked out over one output pixel, so an edge is as soft as a shape's, and a pattern finer than two pixels becomes its mean.
 - A `noise` that moves is drawn at half the size, and brought up again, where its cells are 64 output pixels or larger: it has no edges, and measured between black and white it is then off by 3 of 255 levels at the most (7 at 40 px, 18 at 24 px, which are therefore drawn in full). At full size it takes 1.7 ms for a frame of 1080x1920, more than an animated pattern may; the others take 0.3 to 0.8 ms, and `paper` 1.8, which is drawn once.
 
-- [ ] **Step 1: Write the failing tests** (browser; 200x200, `A` red, `B` blue)
+- [x] **Step 1: Write the failing tests** (browser; 200x200, `A` red, `B` blue)
 
 ```ts
 test.each([
@@ -431,10 +468,17 @@ test("reaches both ends of a noise", async () => { /* 5% of the pixels within 10
 
   In `patterns.test.ts`: `bg rings(a, b, gap=150px, phase=0) -> rings(a, b, gap=150px, phase=3) ease linear` writes the track `fill.phase` from 0 to 3 and nothing for `gap`; `rings(…) -> dots(…)` is `E215`; `rings(a, b, gab=3px)` suggests `gap`; a palette that changes changes the pattern.
 
-- [ ] **Step 2:** Run. Expected: `E201` for `stripes`.
-- [ ] **Step 3:** Implement. A pattern is drawn into a target at the size the layer has on the screen, through a mask of the shape; the stroke is drawn over it. A pattern that does not change is drawn once.
-- [ ] **Step 4:** Run the suites and all browser specs. Expected: PASS; an animated full-frame pattern takes at most 1.5 ms a frame.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E201` for `stripes`.
+- [x] **Step 3:** Implement. A pattern is drawn into a target at the size the layer has on the screen, through a mask of the shape; the stroke is drawn over it. A pattern that does not change is drawn once.
+- [x] **Step 4:** Run the suites and all browser specs. Expected: PASS; an animated full-frame pattern takes at most 1.5 ms a frame.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- What a pattern fills is rasterized as a mask (red the fill, green the stroke) and coloured by `drawPattern` in `packages/engine/src/patterns.ts`, at the size it has on the screen. A pattern that stands still is drawn once.
+- The colours come first and then `NAME=VALUE`; every number can move and has a track of its own, `fill.NAME`. The colour of a text takes a pattern as well, laid over the whole text, also when its letters move by themselves. Under `em:` or `each letter` it is laid over each piece.
+- The storyboard draws `paper` and `noise` in one shade, and the others in pencil.
+- Measured on a full picture: 0.7 to 0.8 ms, `dots` 1.4, `paper` 2.0 (once), `noise` 2.3 with cells of 40 px and 1.5 with cells of 64 px and more, which are drawn at half the size and are at most 5 levels off.
 
 ### Task 15: Echo and reflection
 
@@ -444,7 +488,7 @@ test("reaches both ends of a noise", async () => { /* 5% of the pixels within 10
 - `reflect GAP [OPACITY] [LENGTH]` (defaults 25%, 60%): the values are the line of the mirror in the layer's pixels below its origin (the measured bottom plus half of `GAP`), the opacity and the length (a share of the measured height). The mirror image of a pixel at `y` is at `2 * line - y`; its opacity falls evenly from `OPACITY` at the line to 0 at `LENGTH`. It reaches down only. The line stays where it is while the thing turns.
 - `echo N every D [fade P]` (N 1 to 30, default `fade 80%`): the recipe adds `N` copies of the layer, or of the whole group, as it was `k * D` earlier, drawn before it, with its opacity times `1 - P * k / N`. None from before the element's start. Copies stand where the thing was, seen by the camera of now.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("draws a thing where it was", () => {
@@ -458,10 +502,18 @@ it.each([["echo 0 every 2f", "E209 4:10"], ["echo 31 every 2f", "E209 4:10"], ["
 
   In the browser: a white 40x40 square with `reflect 20px 50%` on black has its copy from 20 to 60 px below it, 128 bright at its top (±4), falling evenly to 0 at 24 px; the toy of `cards.vs`, tilted by 90 degrees, shows its wall (42 px and the gap, ±2) and the same below; a group that turns by 360 degrees never moves the top edge of the mirror line.
 
-- [ ] **Step 2:** Run. Expected: `E202`.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the suites and all browser specs; look at the toy at eight angles. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E202`.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the suites and all browser specs; look at the toy at eight angles. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- A copy of an echo is made by the recipe and is nothing of its own in the timeline: `ID~N`, seen by the camera of now, with the place, size, paint and mask of its time (`timeline/echo.ts`). Copies lie behind the thing, whatever their depth, and are never more opaque than it is now. One that would look the same as the next within 1 px is not drawn, so a thing at rest has none.
+- They end with the thing. A mask's own echo does nothing. With all copies a piece has at most 20,000 layers (`E209`).
+- Whoever asks since when something is there asks `LayerIndex.since(layer)`; whoever asks what may be seen of it later counts `Echoes.lag` with it.
+- `reflect` starts at the foot of what is measured at rest. Its mirror turns with a group's own `rotate` and stays where it is while the group tilts. It fades from the top of the image on, not from the line.
+- Measured, a whole frame of the preview and of a video: `echo 8` of a panel 3.1 and 6.5 ms, `echo 30` 5.5 and 14.7 ms. There is no ceiling yet for the graphics memory that echoes of large groups take (Task 22).
 
 ### Task 16: Lines
 
@@ -482,7 +534,7 @@ Design, section 8.
 - `svg NAME = "logo.svg"` at the top level, `svg NAME [WIDTH]` as an element: a group with one shape for each drawn part (`NAME.1` …), in place, its middle at `pos`; without a `WIDTH` as large as its `viewBox`. `each path [stagger …]:` works as units do on a text. As built, `readSvg(text: string): Drawing` with `Drawing { width; height; parts: DrawingPart[]; left: string[]; problem: string | null }` and `DrawingPart { d; rule: "nonzero" | "evenodd"; fill: string | null; stroke: string | null; strokeWidth; dash: number[] | null; cap; join; opacity }`; it never throws, `problem` is the sentence of the `E217`, and `strokeWidth` is 0 without a stroke: `path rect circle ellipse line polyline polygon g use`, `transform`, `viewBox`, `style`, and rules for classes in `<style>`. What it leaves out (text, images, masks, filters, patterns …; a gradient is drawn in its mean colour) is one `W410` that lists the kinds in `left`. At most 2,000 parts and 32 levels (`E217`); entities other than the five of XML are not expanded.
 - `pixels SIZE:` with `row "…"` and `key LETTER COLOR, …`: one layer for each colour, `of` the element, neighbours in a row joined to one run. Rows may differ in length. A letter without a colour is `E201`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it.each(["", "<svg", "<html></html>", `<svg>${"<g>".repeat(40)}${"</g>".repeat(40)}</svg>`])("does not fall over %#", (text) => expect(codesOfDrawing(text)).toEqual([expect.stringMatching(/^E217 /)]));
@@ -500,10 +552,20 @@ it("writes a picture in rows", () => {
 
   In `lines.spec.ts`: a 200 px line 20 px wide with `taper 50% 0%` is 14.1 px wide (±1) at a quarter of its length and 20 at three quarters, and with `trim 50% 100%` the same at a quarter of what is seen; a half-transparent tapered line has one tone; `cap round` adds half the width at both ends; `burst 8 20 60` with `trim 0% 50%` has ink from 20 to 40 px in eight directions, one of them straight up; a cell picture has no seams at zoom 137%.
 
-- [ ] **Step 2:** Run. Expected: fail.
-- [ ] **Step 3:** Implement. A tapered or bent line is filled as one outline in the mask, then coloured, so that nothing overlaps itself.
-- [ ] **Step 4:** Run the suites and all browser specs. Look at the signature, the loops and the burst of `type.vs` enlarged, on six frames each. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail.
+- [x] **Step 3:** Implement. A tapered or bent line is filled as one outline in the mask, then coloured, so that nothing overlaps itself.
+- [x] **Step 4:** Run the suites and all browser specs. Look at the signature, the loops and the burst of `type.vs` enlarged, on six frames each. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- `compile/drawings.ts` reads all of it, `compile/svg-parts.ts` turns an SVG file into shapes, `timeline/bend.ts` and `timeline/brush.ts` bend and taper when something is drawn.
+- `trim` counts along the line before it is bent, and so do dashes and tapers: a line that is being drawn does not shift while it wobbles.
+- `each path` takes `pos scale rotate tilt opacity blur trim fill stroke` and the additions `wiggle` and `sway`. What is written there replaces what the file says; a paint is laid over the whole drawing.
+- A drawing has a layer for each part, so copies of a large one count towards the 20,000 layers of a piece. The opacity of a group in an SVG goes to each of its parts, and `W410` says so when they may overlap. What sticks out of the `viewBox` is drawn.
+- Corners are pointed up to four times the line's width, as SVG has it, and flat beyond.
+- A straight line has no inside: a `line`, a `burst` and a straight path in a drawing take a `stroke` and are not told of as having a fill.
+- Measured: four loops that wobble every six frames 0.20 ms in the median, 10.8 ms on the slowest frame, on which they are drawn anew.
 
 ### Task 17: Space and scenes
 
@@ -593,9 +655,18 @@ Design, section 10.
   - `still <= T` (`W506`): the longest run of frames whose recipes are equal but for grain.
 - Each message has the time, the element and the measured number: `W501 cards.vs:12:3 "Field Toys" can be read for 0.42 s (from 3.10s) and needs 0.60 s`.
 
-- [ ] **Step 1: Write the failing tests:** for each of the six one script that keeps it and one that breaks it, with the whole message; a text that comes word by word is counted from its last word; a piece without texts, without scenes, and one with an error give no warning; an expectation in a scene says nothing of the next scene.
-- [ ] **Step 2:** Run. Expected: `E111` for `expect`.
-- [ ] **Step 3:** Implement. **Step 4:** Run the language suite and `cli.test.ts`; a 60 s piece is checked in under 0.5 s. **Step 5:** Commit.
+- [x] **Step 1: Write the failing tests:** for each of the six one script that keeps it and one that breaks it, with the whole message; a text that comes word by word is counted from its last word; a piece without texts, without scenes, and one with an error give no warning; an expectation in a scene says nothing of the next scene.
+- [x] **Step 2:** Run. Expected: `E111` for `expect`.
+- [x] **Step 3:** Implement. **Step 4:** Run the language suite and `cli.test.ts`; a 60 s piece is checked in under 0.5 s. **Step 5:** Commit.
+
+**As built.** What later tasks use, and where it is other than planned:
+
+- `check/expect.ts` with one file for each kind of question: `readable.ts` (when a text can be read, and where it stands then), `colour.ts`, `behind.ts` (what is behind a text at a point, through every picture on the way) and `still.ts`. They run at the end of a compile, only when it found no error, and their warnings are printed last, in `--json` too.
+- `W501`, `W504` and `W505` stand at the line of the text, `W502`, `W503` and `W506` at that of the expectation.
+- What a scene expects of its texts, its contrast, its margin and its stillness counts in place of what the piece expects; palette and fonts are counted for both.
+- A shadow's colour is no colour of the palette. Over an image, a pattern or a blend there is no verdict on contrast.
+- A camera that moves and sees nothing (only a background, or what is `fixed`) is no motion for `still`.
+- Measured on a piece of 60 s with 180 texts: all six together under 0.5 s, the slowest 0.22 s.
 
 ### Task 19: Ranges, drafts, single frames, and the MCP server
 
@@ -616,7 +687,7 @@ Design, section 11.
 - An answer has at most one picture, at most 1,568 px on its longer side, and in `short` at most 40 lines of text. A tool only reads and writes inside the folder of the script; a path that leads out of it is refused.
 - `.mcp.json`: `node ${CLAUDE_PLUGIN_ROOT}/dist/mcp.mjs --data ${CLAUDE_PLUGIN_DATA}`. `initialize` is answered within 500 ms, so everything else is loaded on first use. The bundle adds at most 1 MB.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("finds the frames that an edit changes", () => {
@@ -631,10 +702,10 @@ it.each(EXAMPLES)("finds the same frames as the exact way: %s", (file) => { for 
 
   In `render.test.ts`: `--from 1s --to 2s` of a 3 s piece at 10 fps has 10 frames, equal to frames 10 to 19 of the whole; a second render of an overlapping range draws only what is new; `--draft` of 1080x1920 is 540x960.
 
-- [ ] **Step 2:** Run. Expected: fail.
-- [ ] **Step 3:** Implement. Check the details of `.mcp.json` in a plugin against the current documentation first.
-- [ ] **Step 4:** Run everything, `claude plugin validate plugin`, and the plugin in a fresh `claude --plugin-dir` session: the server connects and `vs_check` answers. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail.
+- [x] **Step 3:** Implement. Check the details of `.mcp.json` in a plugin against the current documentation first.
+- [x] **Step 4:** Run everything, `claude plugin validate plugin`, and the plugin in a fresh `claude --plugin-dir` session: the server connects and `vs_check` answers. Expected: PASS.
+- [x] **Step 5:** Commit.
 
 **As built.** What later tasks use, and where it is other than planned:
 
