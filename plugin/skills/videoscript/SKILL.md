@@ -58,7 +58,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing: what lives through a cut gets one still value for each scene, as in `pos 540px 960px at offer.start`. Run `vs_check`, then `vs_board`, and judge the sheet by the list below; the other sheets, if there are more, open with the Read tool. Fix it and board it again until the stills work without any motion.
 3. **Show the board.** Give the user the sheet and say in a line or two what will move. Wait for their go before you animate, unless they told you not to.
 4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. `vs_apply` shows you the frames of each step. Board it again at the end: the panels now show start, pose and end, with arrows.
-5. **Watch it.** Look at the whole with `vs_sheet`, then at every cut and every fast move frame by frame. Write down what is wrong with frame numbers, fix it, look again. Stills hide timing, so go round at least twice, and more for a piece that matters.
+5. **Watch it.** Look at the whole with `vs_sheet`, then at every cut, every transition and every fast move frame by frame. Write down what is wrong with frame numbers, fix it, look again. Stills hide timing, so go round at least twice, and more for a piece that matters.
 6. **Hand over.** Run `vs fmt --write`, then `vs_render`. Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
 
 **How to read a board**

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, explainCode, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
 import { MOVES, MOVE_NAMES } from "../packages/lang/src/compile/moves.js";
+import { TRANSITIONS, TRANSITION_NAMES } from "../packages/lang/src/compile/transitions.js";
 import { bundledFonts } from "../packages/lang/src/node/fonts.js";
 import { EXPECTATIONS } from "../packages/lang/src/syntax/ast.js";
 import { TOOLS } from "@videoscript/mcp/tools";
@@ -129,6 +130,7 @@ let size = 48px
   /** The files there are to try: with it at the top level, in the first scene, which has things with the names that the guides use, or in the second. */
   function* files(line: string, under: readonly string[]): Generator<string> {
     const lines = (all: readonly string[]): string => all.map((l) => `  ${l}\n`).join("");
+    if (line.startsWith("transition ")) yield `${TOP}scene pour for 3s:\n  rect 9 9\nscene offer for 3s ${line}\n`;
     yield `${TOP}${line}\n${lines(under)}scene pour for 3s:\n  rect 9 9\nscene offer for 3s\n`;
     for (const place of PLACES) {
       yield `${TOP}scene pour for 3s:\n  text "Three words here"  #title\n  rect 9 9  #a\n  rect 9 9 for 1s  #b\n${lines(place(line, under))}scene offer for 3s:\n  rect 9 9\n`;
@@ -137,7 +139,7 @@ let size = 48px
   }
   const STATEMENTS = [
     "rect", "ellipse", "poly", "star", "line", "burst", "path", "text", "image", "svg", "group", "panel", "row", "stack", "grid", "ring", "pixels", "key", "repeat", "each", "use", "def", "let", "mark", "scene", "palette",
-    "flash", "note", "expect", "music", "tempo", "seed", "lens", "project", "in", "out", "type", "decode", "wiggle", "sway", "at", "until", "for", "by", "stagger", "spread", "from", "start", "arc", "face", "gap", "em",
+    "flash", "note", "expect", "music", "tempo", "seed", "lens", "project", "in", "out", "type", "decode", "wiggle", "sway", "at", "until", "for", "by", "stagger", "spread", "from", "start", "arc", "face", "gap", "em", "transition",
   ];
   const words = new Set([...PROPERTIES.map(({ name }) => name), ...STATEMENTS]);
 
@@ -174,11 +176,22 @@ describe("what it says", () => {
   });
 
   test("the reference has every ready-made move, with what stands behind its name and how long it takes", () => {
-    const table = language.slice(language.indexOf("## Coming and going"), language.indexOf("## Parts and copies"));
+    const table = language.slice(language.indexOf("## Coming and going"), language.indexOf("## From scene to scene"));
     const rows = [...table.matchAll(/^\| (`[a-z].*?`) \| .* \| `(\d+)f` \|$/gm)].flatMap(([, names, frames]) =>
       [...names!.matchAll(/`(\w+)( \[?[A-Z]+\]?)?`/g)].map(([, name, takes]) => [name!, takes === undefined ? null : takes.replace(/\W/g, "").toLowerCase(), Number(frames)] as const));
     expect(rows.map(([name]) => name).sort()).toEqual([...MOVE_NAMES].sort());
     for (const [name, takes, frames] of rows) expect([takes, frames], name).toEqual([MOVES[name as keyof typeof MOVES].takes, Math.round(MOVES[name as keyof typeof MOVES].seconds * 60)]);
+  });
+
+  test("the reference has every transition, with what stands behind its name, how long it takes and how it goes", () => {
+    const table = language.slice(language.indexOf("## From scene to scene"), language.indexOf("## Parts and copies"));
+    const rows = [...table.matchAll(/^\| `(\w+)(?: (.+?))?` \| .* \| `(\d+)f` \| `(\w+)` \|$/gm)].map(([, name, takes, frames, ease]) => ({ name: name!, takes, frames: Number(frames), ease }));
+    expect(rows.map(({ name }) => name)).toEqual([...TRANSITION_NAMES]);
+    const TAKES = { color: "COLOR", colors: "COLOR, …", angle: "[ANGLE]", length: "[R]" };
+    for (const { name, takes, frames, ease } of rows) {
+      const spec = TRANSITIONS[name as keyof typeof TRANSITIONS];
+      expect({ takes, frames, ease }, name).toEqual({ takes: spec.takes === null ? undefined : TAKES[spec.takes], frames: Math.round(spec.seconds * 60), ease: spec.ease });
+    }
   });
 
   test("the reference has everything that can be expected, as it is written and with the warning that comes of it", () => {

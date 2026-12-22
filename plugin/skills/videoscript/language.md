@@ -48,7 +48,7 @@ scene pour for 3s intent "the cup arrives":
 | `def NAME(…):`, `include "PATH"` | A part to draw many times, and a file of them (see [Parts and copies](#parts-and-copies)). |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
-| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
+| `scene NAME for D [origin X Y Z] [intent "…"] [transition …]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). With a `transition` it begins while the scene before it is still there (see [From scene to scene](#from-scene-to-scene)); without one there is a hard cut. |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
 | `expect …` | What the piece, or in a scene that scene, has to keep to (see [Expectations](#expectations)). |
 
@@ -408,6 +408,50 @@ rect 600 8:
 - An `out` is the `in` backwards, but `rise`, `drop`, `flip` and `wipe` go on in their direction, and the easing is mirrored, so that what lands softly leaves softly too.
 - When both have no room in the element they are made shorter alike (`W409`).
 - For the line after it, `>` is the end of a move, unless it goes letter by letter or word by word (`E308`).
+
+## From scene to scene
+
+`transition NAME [WHAT] [D] [ease NAME]` in the header of a scene: how the one before it goes over into this one. Without it there is a hard cut, which most cuts should be.
+
+| Name | The way from one to the other | Without `D` | Without `ease` |
+|---|---|---|---|
+| `fade` | one dissolves into the other | `12f` | `soft` |
+| `blur [R]` | the old one goes out of focus, by `40px` or `R`, and the new one comes into it | `16f` | `linear` |
+| `wipe [ANGLE]` | a sharp edge runs over the frame, to the right or at the angle: `90deg` is down | `12f` | `pro` |
+| `zoom` | a rush forward: the old one flies past, and the new one comes up behind it | `16f` | `pro` |
+| `glow COLOR` | a soft light grows from the middle until it has covered all, and clears | `6f` | `linear` |
+| `scramble` | the frame is cut into rows that jump to the side, with more and more of the new one among them, and comes to rest. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8 colours for the bars that fly through it | `32f` | `linear` |
+| `blocks COLOR, …` | bars, one for each of up to 8 colours, close over the old one and open on the new | `14f` | `linear` |
+
+```vs-top
+palette leaf #5f8f3a
+text "studio":  #sign
+  size 48px
+  color paper
+  pin bottom left 90px
+  fixed on
+scene one for 1s:
+  bg sea
+  ellipse 600 600:
+    fill sun
+    scale 90% -> 110% ease linear
+scene two for 1.5s transition glow sun 6f:
+  bg sun
+  text "h":
+    size 760px
+    color ink
+    in flip 8f at 3f
+scene three for 2s transition scramble 0.5s rows 6 bars sun, leaf, paper:
+  bg ink
+```
+
+- The new scene begins that much earlier, while the old one still runs, so the piece is that much shorter. Both go on moving all the while. Times in the new scene count from its earlier start: `at 0s` is the first frame of the transition. A mark that is written as a time stays where it is.
+- `glow` hides the new scene for the first three fifths of its time and `blocks` for the first half, and `scramble` tears it up for two thirds. What is to be seen coming in waits for that: `in flip 8f at 3f` under a glow of 6 frames.
+- Each scene keeps its own camera, palette, finish and effects. The colours of a transition are those of the new scene's palette.
+- What stands outside the scenes is in both of them, each time with that scene's camera and colours. A sign, a frame or a counter that is to stay untouched lies above everything in the two scenes and looks the same in both: give it `fixed on`, or a `zindex` higher than theirs. While one of the two scenes has a `blur` or an effect as a whole that the other has not, there is nothing above them. A grain and a flash are on the whole frame, once.
+- `scramble` and `blocks` go in steps, like something cut and put down by hand: 15 and 30 pictures a second, at any frame rate and length.
+- There has to be a scene before it, and both have to be there for as long as it takes. Two transitions may follow one another without a frame between, but not overlap (`E310`).
+- A text counts as readable only while its scene is the only one that is seen, and the storyboard has no panel from inside a transition: it is a word there and an arrow.
 
 ## Parts and copies
 

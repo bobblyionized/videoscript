@@ -49,6 +49,15 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 
 ## Through the cut
 
+**Cut hard, and let something cross it.** A shape, a colour, a word or a movement that is on both sides makes a cut feel like one thing. The ready-made transitions are in [language.md](language.md#from-scene-to-scene). One kind of them, used where the piece turns, says something; a different one at every cut says nothing.
+
+| For | Takes | At 60 fps |
+|---|---|---|
+| Quick beats, one word or thing each | `glow` in the next scene's background colour | 6 frames; what comes in waits 3 |
+| A hard change of subject | `scramble`, or `blocks` in the palette | 32 and 14 |
+| Going deeper into the same thing | `zoom` | 16 |
+| Time passing, a soft end | `fade` or `blur` | 12 to 24 |
+
 **Carry a shape.** Write it outside the scenes, and centre a `pro` move on the cut so that it is at its fastest there. The example in [SKILL.md](SKILL.md) does this.
 
 **Flood the frame.** A point of the next scene's colour grows until it is the background: slowly at first, then all at once. The circle has to be wider than the frame's diagonal, 2203 px for 1080x1920.
