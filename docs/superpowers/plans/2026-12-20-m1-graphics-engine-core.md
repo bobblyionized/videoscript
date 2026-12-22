@@ -1232,6 +1232,8 @@ test("a taken port falls through to the next one", async () => {});
 
 ### Task 16: Storyboard: panels, sketch look, sheets, `vs board`
 
+> **Built, then replaced on 2026-12-21** after two trials of the plugin. What is below describes the first version. Since then the panels of a scene stand together under one heading, `Panel.camera` holds words (`pushes in`, `pans left`) instead of `cameraMove`, arrows show only what a thing does itself, and names appear only where the script gives them. `packages/lang/src/board.ts` has the types as they are; the reasons are in `docs/decisions/milestone-0-1.md`.
+
 **Files:**
 - Create: `packages/lang/src/board.ts`, `packages/engine/src/board-sheet.ts`, `packages/editor/vite.config.ts` (multi-page), `packages/editor/board.html`, `packages/editor/src/board-runner.ts`, `packages/media/src/browser.ts`, `packages/media/src/board.ts`
 - Modify: `packages/engine/src/shaders/finish.frag.ts` and `renderer.ts` (the sketch look), `packages/engine/src/protocol.ts` (add `{ t: "board"; panels: Panel[] }` to `ToWorker` and `{ t: "boardPanel"; index: number; bitmap: ImageBitmap }` to `FromWorker`), `packages/engine/src/worker.ts`, `packages/engine/src/player.ts` (add `renderBoard(panels: Panel[]): Promise<ImageBitmap[]>`), `packages/media/src/cli.ts` (`board`), `packages/lang/src/index.ts`

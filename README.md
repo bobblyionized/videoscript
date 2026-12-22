@@ -4,7 +4,7 @@ A Claude Code plugin that lets Claude make **motion graphics** by writing **Vide
 
 You describe a piece, or point at a reference video. Claude writes a `.vs` script, renders a sketched storyboard for you to react to, animates it, designs the sound, reviews its own draft, and shows it in a localhost editor where you can watch it work and leave notes.
 
-> **Status: pre-release, first milestone.** The language, the GPU engine, the storyboard, the live editor and the MP4 export work. Text animation, masks, effects, designed sound, video clips and notes in the editor are still to come. See [Roadmap](#roadmap) and [docs/STATUS.md](docs/STATUS.md).
+> **Status: pre-release, second milestone.** The language, the GPU engine, the storyboard, the live editor and the MP4 export work. Text animation, masks, effects, designed sound, video clips and notes in the editor are still to come. See [Roadmap](#roadmap) and [docs/STATUS.md](docs/STATUS.md).
 
 ## What works today
 
@@ -56,8 +56,8 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 | Milestone | What it delivers | State |
 |---|---|---|
 | 0 | Repo, plugin skeleton, design, research | done |
-| 1 | Language core, graphics engine, storyboard, editor v0, export | in progress |
-| 2 | Motion toolkit: text animation, effects, layout helpers, transitions | planned |
+| 1 | Language core, graphics engine, storyboard, editor v0, export | done |
+| 2 | Motion toolkit: text animation, effects, layout helpers, transitions | in progress |
 | 3 | Sound environment | planned |
 | 4 | Video layers, cutouts, music sync | planned |
 | 5 | Oversight: notes, locks, pause, history | planned |
@@ -100,6 +100,7 @@ npm run build
 npm run demo           # the demo piece in the editor
 npm test               # unit and end-to-end tests
 npm run test:browser   # tests on the real GPU, in Edge
+npm run typecheck      # the types in the tests, which the build leaves out
 npm run bundle         # plugin/dist, which is committed: run it when a milestone is done
 ```
 

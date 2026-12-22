@@ -84,6 +84,25 @@ Two fresh agents each had only the packed plugin and a brief: an eight-second ve
 - **Into the storyboard:** its arrows showed every layer moving when the camera moved, a scene with much going on was one panel, and nothing on the sheet said which panels belong together.
 - **Into Milestone 2,** whose design answers each: copies and parts for what was written ten times, letters and words that arrive by themselves, a line that things stand on, clipping, colours and shadows that change, moves that belong to a scene, single frames without a render.
 
+## The storyboard, second version (2026-12-21)
+
+The trials showed that the first board said too much and the wrong things. It was rebuilt:
+
+- **By scene.** A scene's name, time and intent stand once over its panels. Scenes that fit in one row are never broken across two; an upright piece has at most three rows on a sheet.
+- **Poses.** A scene gets a panel for about every two and a half seconds, five at most, each at the calmest moment nearby, and its first and last frame. Panels that look alike are left out.
+- **Arrows are for things, words for the camera.** An arrow shows what a thing does itself until the next panel, a curved one a turn with its angle. The camera's move stands under the panel in at most two words of this kind: `pushes in`, `pans left`, `orbits right`, `sinks`.
+- **One arrow for what goes together.** A group that travels has one arrow, and so have unnamed neighbours that go the same way. A part that also moves by itself gets its own.
+- **Names.** Only names given in the script appear. What finds no room is listed as `also moving`.
+- **Words that can be seen.** `on screen` lists a text when at least a quarter of it is in the picture, or when it covers a tenth of the picture.
+- **Calmer pictures.** Strong colours get a pale wash, the grain is gone, and red is kept for motion.
+
+Not solved: a panel in which many small things move is still busy, and a striped floor seen from low down shows faint hairlines.
+
+## What the full run at the end found (2026-12-21)
+
+- Five browser tests still expected what two later changes had taken away: a line centred in the frame whatever its points say, and a frame size of 541x301 that reaches the exporter. The tests were wrong, the engine was not. The browser tests are now run in full after every change to the language's geometry, not only after changes to the engine.
+- An exported frame is not the same to the last bit from one start of the browser to the next. In 3 of 32 frames about 100 bytes differ by at most 2 of 255 levels. It was so from the beginning and cannot be seen, so no test compares two exports byte for byte.
+
 ## What the first real piece asks of Milestone 2
 
 From making `examples/m1-cards` ("Halo One"), ranked by how much better the piece would have been:

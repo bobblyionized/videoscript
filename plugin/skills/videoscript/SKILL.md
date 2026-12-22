@@ -51,6 +51,18 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 5. **Watch it.** Render, lay the frames out with `vs sheet`, and look. Write down what is wrong with frame numbers, fix it, render again. Stills hide timing, so go round at least twice, and more for a piece that matters.
 6. **Hand over.** Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
 
+**How to read a board**
+
+- Read it scene by scene. A scene's name, time and intent stand once, over its panels. The strip of a panel has its number, what it shows (start, pose or end) and its time twice, as `1.75s` and as `105f`: use either one in the script.
+- Red is motion, never part of the piece. An arrow goes from where a thing is on this panel to where it is on the next one. A curved one is a turn, with its angle.
+- What the camera does stands in words under the panel (`pushes in, pans left`). Arrows never show it.
+- A thing that should move and has no arrow does not travel between these two panels: look at its times.
+- Only names that you gave appear. Name what matters (`#knob`), and the board can tell you about it.
+- `also moving:` lists what there was no room for. A long list means that too much moves at once.
+- `on screen:` lists only words that can be seen. A line that is missing there is outside the picture or too faint.
+- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture and light on a rendered frame, not on the board.
+- A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes.
+
 **What to look for on a board**
 
 - One thing in each panel is seen first. Squint: is it the right one?

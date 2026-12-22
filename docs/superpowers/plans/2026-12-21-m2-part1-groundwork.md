@@ -49,6 +49,10 @@ Part 1 is this file. Part 2 is written when Tasks 1 and 2 are merged, against th
 | 2 | 19 Ranges, drafts, single frames, and the MCP server | after 2 |
 | 2 | 20 The four studies, finished, and the skill that teaches from them · 21 The two demos · 22 Speed, review, close | last |
 
+**Notes for Part 2, from building Part 1**
+
+- Task 17: the storyboard has to see a `fixed` layer with the camera at rest (`see`, `isSeen` and `groundOf` in `board/moves.ts`, `isSeen` in `board.ts`, `looksTheSame` in `board/frames.ts`). While two scenes overlap in a transition, `sceneAt` gives the first of them; the second's layers need the second's camera.
+
 Two streams never edit the same function. `timeline/recipe.ts` belongs to Task 2, then to the engine stream; the language stream only writes the timeline fields that Task 2 defines.
 
 ---
@@ -67,10 +71,12 @@ Both files have grown to where a change in one place is hard to judge (786 and 1
 - Produces: `testing.ts` with `compileOk(text: string, over?: Partial<CompileInput>): Timeline` (throws with the formatted diagnostics when there are errors) and `codesOf(text: string, over?: Partial<CompileInput>): string[]` (each as `"E110 3:12"`). Not exported from the package's index.
 - The public exports of `@videoscript/lang` do not change.
 
-- [ ] **Step 1:** Write down the timelines of `tests/fixtures/mini.vs` and `examples/m1-cards/cards.vs` and the full test count (`npx vitest run packages/lang tests/skill.test.ts`) before touching anything.
-- [ ] **Step 2:** Move the code. Classes may be layered (`Cursor` → `Values` → `Statements` → `Parser`) or composed; no method changes what it does.
-- [ ] **Step 3:** Run the same tests. Expected: the same count, all passing, no existing test file changed; both timelines byte-identical; `wc -l` shows no non-test file in `syntax/` or `compile/` above 600 lines.
-- [ ] **Step 4:** Commit.
+- [x] **Step 1:** Write down the timelines of `tests/fixtures/mini.vs` and `examples/m1-cards/cards.vs` and the full test count (`npx vitest run packages/lang tests/skill.test.ts`) before touching anything.
+- [x] **Step 2:** Move the code. Classes may be layered (`Cursor` → `Values` → `Statements` → `Parser`) or composed; no method changes what it does.
+- [x] **Step 3:** Run the same tests. Expected: the same count, all passing, no existing test file changed; both timelines byte-identical; `wc -l` shows no non-test file in `syntax/` or `compile/` above 600 lines.
+- [x] **Step 4:** Commit.
+
+**As built:** the classes are layered. Parser: `Cursor` → `Values` → `Elements` → `Statements` → `Parser`. Compiler: `Declarations` (in `scope.ts`) → `Values` → `Times` → `Motions` → `Elements` → `Piece` → `Compiler`. The largest file has 395 lines. Old and new compiler gave the same answer for about 67,000 scripts, good and broken.
 
 ### Task 2: Timeline 3 and what the recipe reads from it
 
@@ -88,7 +94,7 @@ Both files have grown to where a change in one place is hard to judge (786 and 1
 - `DrawLayer.fixed: boolean`: the engine draws it with the camera a piece has when nothing is set.
 - Draw order: `z` first, then (within a `z`) layers that are not fixed, then fixed ones, and inside each of those the plane rule. Layers with the same `of` are ordered as one item unless one of them leaves the others' plane.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 // scenes.test.ts
@@ -151,19 +157,40 @@ it("adds a wiggle that is smooth, bounded and seeded", () => {
 });
 ```
 
-- [ ] **Step 2:** Run them. Expected: they fail on `version` and on missing fields.
-- [ ] **Step 3:** Implement. A scene's tracks hold only what the scene writes; a value without motion is one key at the scene's first frame. The keys that Milestone 1 wrote to cut the camera between scenes go away, and with them the rule that a camera property is written either at the top level or in scenes (`E305` stays for two overlapping animations in one block). Moves are read at `max(0, f - from)`; the wiggle is value noise with a smooth fade at `1 / period`, mapped to `-amount … amount`.
-- [ ] **Step 4:** Run `npm run build`, the whole Vitest suite, and every browser spec. Expected: all pass, no golden changed. The `flash` and `finish` specs prove that finish values still cut at a scene's edge.
-- [ ] **Step 5:** Commit, and push once reviewed. Streams start from this commit.
+- [x] **Step 2:** Run them. Expected: they fail on `version` and on missing fields.
+- [x] **Step 3:** Implement. A scene's tracks hold only what the scene writes; a value without motion is one key at the scene's first frame. The keys that Milestone 1 wrote to cut the camera between scenes go away, and with them the rule that a camera property is written either at the top level or in scenes (`E305` stays for two overlapping animations in one block). Moves are read at `max(0, f - from)`; the wiggle is value noise with a smooth fade at `1 / period`, mapped to `-amount … amount`.
+- [x] **Step 4:** Run `npm run build`, the whole Vitest suite, and every browser spec. Expected: all pass, no golden changed. The `flash` and `finish` specs prove that finish values still cut at a scene's edge.
+- [x] **Step 5:** Commit, and push once reviewed. Streams start from this commit.
+
+**As built.** What later tasks use:
+
+- `timeline/camera.ts`: `sceneAt(tl, frame): SceneInfo | null` (the first scene that holds the frame), `cameraTracks(tl, scene)` and `finishTracks(tl, scene)` (the scene's own over the piece's), `cameraPose`, `cameraAtRest(tl)`, `cameraAt(tl, frame, scene?)`.
+- `timeline/placement.ts`: `layerIndex(tl)` is made once for a timeline and `layersAt(tl, frame, index, scene)` once for a frame. The second answers for any layer: `alive`, `opacity`, `stepped`, `clock(layer, t)` (the time it is read at, which moves in steps for a stepped one), `box`, `local`, `world`. `placement(tl, layer, at, from)` is the layer's own place, turn and size with the offsets, **without** its slot: the slot belongs to `layersAt`, because a ring needs its parent's tracks and may need the camera.
+- Track names for offsets: `dx dy dz dRotate dTiltX dTiltY` are added, `dScale dOpacity` multiply. A ring group has the tracks `radius` and `turn`.
+- The engine asks `cameraOf(recipe, layer)` (`packages/engine/src/math.ts`) which camera sees a layer, never `recipe.camera` itself. `FrameRecipe.camera.rest` is the one nobody has touched, for `fixed`.
+- `testing.ts` has `layerOf(id, over)`, `sceneOf(name, start, end, over)` and `timelineOf(layers, over)`. Every test that writes a timeline by hand uses them, so a new field is added there and in `tests/browser/helpers.ts` and nowhere else.
+
+Meanings settled while building:
+
+- A scene's step (`zoom 50% at 0.5s`) starts from the piece's value at the scene's first frame.
+- For `look`, whatever a scene leaves out counts from the scene's home: its origin plus the piece's still look, or the middle of the frame. If the piece's look is animated, a scene that writes no `look` stays on that flight, and one that writes its own starts from its home.
+- `E305` is left for two animations of one property in one block. A flash is the piece's, so it runs on into the next scene.
+- What moves keeps its exact times, also past the scene's last frame. (Milestone 1 pulled the last key of a scene's camera to the frame of the cut.)
+
+Compared with Milestone 1 over 14,000 compiled scripts and 417,000 frames: identical but for that last key.
 
 ### Task 3: Calculations
 
 Design, section 1.
 
+**Already there:** `expand/random.ts` (`new Random(seed, path)`, `next()`), with tests.
+
 **Files:**
 - Create: `packages/lang/src/syntax/parse/expressions.ts`, `packages/lang/src/expand/evaluate.ts` (values from expressions), `expand/functions.ts`, `expand/scope.ts` (names and their values), `expand/random.ts`
-- Modify: `syntax/lexer.ts` (`var` tokens, `*` `/` and comparisons), `syntax/ast.ts`, `parse/values.ts`, `compile/values.ts` and `compile/times.ts` (sums), `fmt.ts`, `explain.ts`, `diagnostics.ts`
+- Modify: `syntax/lexer.ts` (`var` tokens, `*` `/` and comparisons), `syntax/ast.ts`, `parse/values.ts`, `parse/statements.ts` and `compile/scope.ts` (`seed`), `compile/values.ts` and `compile/times.ts` (sums), `fmt.ts`, `explain.ts`, `diagnostics.ts`
 - Test: `packages/lang/src/expand/evaluate.test.ts`, additions to `lexer.test.ts`, `fmt.test.ts`
+
+Values and expressions call each other, and the parser's classes are layered. `Expressions` therefore goes below `Values` (`Cursor` → `Expressions` → `Values`), takes `hexColor` and `RESERVED` down with it, and declares the one method of `Values` it needs as `protected abstract`.
 
 **Interfaces:**
 - `ExprValue { kind: "expr"; node: ExprNode; span: Span }` is a `Value` and may stand for a `Scalar`, a `StrValue` and inside a `TimeExpr`; `ExprNode = { op: "+" | "-" | "*" | "/" | "<" | ">" | "<=" | ">=" | "==" | "!="; a: ExprNode; b: ExprNode } | { op: "neg"; a: ExprNode } | { op: "call"; name: string; args: ExprNode[] } | Value | VarValue`; `VarValue { kind: "var"; name: string; span: Span }`.
@@ -175,7 +202,7 @@ Design, section 1.
 - `E214` "a calculation without a result": units that cannot be added, a product of two lengths, a division by zero, a function with the wrong arguments.
 - Top-level `seed N`.
 
-- [ ] **Step 1: Write the failing tests.** `at(line)` compiles the text below and returns the layer's values at rest; `codesFor(line)` and `fixed(line)` use the same text, so the line is line 5 and starts at column 5:
+- [ ] **Step 1: Write the failing tests.** `at(line)` compiles the text below and returns the layer's values at rest; `codesFor(line)` and `fixed(line)` use the same text, so the line is line 5 and starts at column 5. `codesFor` returns errors only: most of these lines leave `lift` unused, which is the warning `W401 2:5`.
 
 ```ts
 const text = (line: string) => `project "t" 100x100 @10\nlet lift = 10px\nscene a for 1s:\n  rect 10 10:\n    ${line}\n`;
@@ -221,7 +248,7 @@ Design, section 2.
 
 **Files:**
 - Create: `packages/lang/src/expand/expand.ts` (the stage), `expand/parts.ts`, `expand/copies.ts`, `expand/include.ts`, `syntax/parse/parts.ts`
-- Modify: `syntax/ast.ts`, `compile/compile.ts` and `pipeline.ts` (the stage runs between parsing and compiling and is remembered like the others), `node/load.ts` (reads included files), `packages/media/src/session.ts` (watches them), `fmt.ts`, `explain.ts`
+- Modify: `syntax/ast.ts`, `parse/statements.ts` and `parser.ts` (`open`, which says what may hold a block), `compile/scope.ts` (`everyStatement`), `compile/compile.ts` and `pipeline.ts` (the stage runs between parsing and compiling and is remembered like the others), `node/load.ts` (reads included files), `packages/media/src/session.ts` (watches them), `fmt.ts`, `explain.ts`
 - Test: `packages/lang/src/expand/expand.test.ts`, `node/load.test.ts`, `pipeline.test.ts`
 
 **Interfaces:**
@@ -231,6 +258,7 @@ Design, section 2.
 - `RepeatStmt.at` and `duration`, and those of `each`, belong to each copy. The copies stand in the tree as siblings, without a group for the loop, so that a layout sees them as its children.
 - `CompileInput.includes?: Record<string, string>` (path to text); `collectRefs(ast).includes: string[]`.
 - `E306` a part that uses itself, `E307` a file that cannot be included (missing, or already being read).
+- The parser's limit of 32 groups inside each other does not see what a part brings with it, and the recipe follows a layer through 64 parents at most. So `expand` counts the depth itself and reports more than 32 as the parser does.
 
 - [ ] **Step 1: Write the failing tests.** `piece(top, body)` is `project "t" 100x100 @10`, then `top`, then `scene a for 1s:` with `body` indented by two.
 
@@ -291,15 +319,16 @@ it("names the included file in a diagnostic", () => {
 Design, section 3.
 
 **Files:**
-- Create: `packages/lang/src/expand/stagger.ts`, `packages/lang/src/timeline/spline.ts`
 - Modify: `syntax/lexer.ts` (`fps` unit, `<` `>`), `parse/values.ts`, `parse/elements.ts`, `compile/times.ts`, `compile/motion.ts`, `timeline/easing.ts` (`steps`), `fmt.ts`, `explain.ts`
-- Test: `packages/lang/src/compile/motion.test.ts`, `expand/stagger.test.ts`, `timeline/spline.test.ts`
+- Test: `packages/lang/src/compile/motion.test.ts`
+
+**Already there, with tests:** `expand/stagger.ts` (`delays`), `timeline/spline.ts` (`arcSpline`), `timeline/noise.ts`, and `evalTrack` reads `Track.curve` and `Track.moves`. The recipe reads `Layer.step`. What is missing is the syntax that writes them.
 
 **Interfaces:**
-- `delays(n: number, spec: { each: number } | { total: number }, from: "start" | "end" | "center" | "edges" | "random", random: Random): number[]` in frames.
+- `delays(n: number, spec: { each: number } | { total: number }, from: StaggerFrom, random: Random): number[]` in frames.
 - `EaseSpec` gains `{ kind: "steps"; n: number }`. `ease spring(Z)` compiles to `{ kind: "spring", mass: 1, stiffness: 100, damping: 20 * Z }`.
 - `ChainStep` may be `{ hold: Scalar; span }`; `Chain` gains `smooth?: boolean`, `every?: Scalar`, `loop?: boolean`, `times?: Scalar`.
-- `arcSpline(points: number[][]): { at: number[]; points: number[][] }`: centripetal Catmull-Rom through the points, `at` by arc length, 32 samples a span. Each track of a smooth move gets the same `at`.
+- `arcSpline(through: number[][]): { at: number[]; points: number[][] }`: centripetal Catmull-Rom through the points, `at` by arc length, 32 samples a span. Each track of a smooth move gets the same `at`.
 - Statement kinds `moveProp` for `wiggle PROP …` and `sway PROP …`; property `step N fps` on elements and groups (written `step 12fps`).
 - `E308` "nothing before this" for `<` and `>`, `E302` stays for what ends past its block. More than 10,000 keys from one `every` is `E209`.
 
@@ -350,12 +379,11 @@ it("moves smoothly through every point at an even speed", () => {
 Design, sections 1 (colours) and 6.
 
 **Files:**
-- Create: `packages/lang/src/timeline/color.ts`
-- Modify: `timeline/ir.ts`, `timeline/recipe.ts` (colours only), `compile/values.ts`, `compile/motion.ts`, `compile/piece.ts`, `parse/values.ts`, `fmt.ts`, `packages/engine/src/raster.ts` (radial centre and size)
-- Test: `timeline/color.test.ts`, `compile/color.test.ts`, `tests/browser/raster.spec.ts`
+- Modify: `timeline/ir.ts`, `timeline/recipe.ts` (colours only), `timeline/color.ts`, `compile/values.ts`, `compile/motion.ts`, `compile/piece.ts`, `parse/values.ts`, `parse/statements.ts` (`palette` inside a scene), `fmt.ts`, `packages/engine/src/raster.ts` (radial centre and size)
+- Test: `compile/color.test.ts`, `tests/browser/raster.spec.ts`
 
 **Interfaces:**
-- `mixColor(a: RGBA, b: RGBA, t: number): RGBA` in OKLab, alpha linear, exact at 0 and 1, result clipped to the sRGB range.
+- Already there, with tests: `mixColor(a: RGBA, b: RGBA, t: number): RGBA` in OKLab, alpha linear, exact at 0 and 1, result clipped to the sRGB range.
 - `resolveColor(tl: Timeline, scene: SceneInfo | null, color: Color, frame: number): RGBA`; `evalColor(tl, scene, track: ColorTrack | undefined, frame, fallback: Color): RGBA`.
 - `Stroke { color: Color; width: number; dash }`, `Shadow { color: Color; blur; x; y }`; tracks `strokeWidth`, `shadowBlur`, `shadowX`, `shadowY`; colour tracks `fill`, `stroke`, `shadow`, `fill.0`, `fill.1`…; tracks `fill.angle`, `fill.x`, `fill.y`, `fill.r`, `fill.at.0`….
 - `E215`: the two ends of a paint's move are not of the same kind.
@@ -422,21 +450,27 @@ it("puts stops where they are written", () => expect(fillOf("linear(white 0%, wh
 
 Design, section 4, "Drawn from outlines". Spike results: fontkit's widths are within 0.014% of Edge's; Clipper merges a glyph in 0.1 to 0.5 ms with no failures over 317 characters of the four fonts, where 14 of Anton's and 137 of Inter's need it.
 
+**The core is built and merged** (`2193374`): `packages/lang/src/fonts/` (its own entry `@videoscript/lang/fonts`), the layout in `compile/text.ts` and `node/fonts.ts`, each with tests against the four real fonts. Nothing uses them yet. What is left is to put them to work.
+
+- `openFonts(files)` makes a `FontBook`; `bundledFonts(folder)` opens the plugin's own (not exported from `@videoscript/lang/node` until something uses it); `boxFonts()` in `fonts/boxes.ts` has letters 0.6 em wide for tests. `fonts/types.ts` has the interfaces as they are; those below are corrected to them.
+- `layoutText(input: TextInput, fonts: FontBook): TextLayout` places every letter, wraps as evenly as it can, fits, aligns, sets `*marked*` words in another style and gives lines, words and letters with their boxes. It remembers what it has laid out.
+- Cost: importing the font code 165 ms, opening the four fonts 15 ms, laying out 60 texts 520 ms the first time, 2 to 6 ms unchanged, 81 to 126 ms with every text changed. The import is what a `vs check` feels: load it only when a script has a text, and consider `module.enableCompileCache()` in the command.
+
 **Files:**
-- Create: `packages/lang/src/fonts/index.ts` (the entry), `fonts/book.ts`, `fonts/outline.ts` (merging), `packages/lang/src/compile/text.ts` (layout), `packages/lang/src/fonts/types.ts` (interfaces only, imported by the compiler)
-- Modify: `packages/lang/package.json` (dependencies, the `./fonts` export), `timeline/ir.ts`, `timeline/recipe.ts` (text boxes), `timeline/outline.ts` (glyph shapes), `packages/engine/src/raster.ts`, `raster-cache.ts`; `packages/media/src/session.ts` and its callers; `scripts/bundle-plugin.mjs` (licences, the font files for the command line)
+- Modify: `timeline/ir.ts`, `timeline/recipe.ts` (text boxes), `timeline/outline.ts` (glyph shapes), `compile/elements.ts`, `compile/properties.ts`, `syntax/parse/elements.ts` (`em:`), `pipeline.ts`, `packages/engine/src/raster.ts`, `raster-cache.ts`; `packages/media/src/session.ts` and its callers; `scripts/bundle-plugin.mjs` (licences, the font files for the command line)
 - Delete: the parts of `packages/engine/src/text.ts` that lay out `TextSpec`; canvas text stays for the board's captions and the missing-image label
-- Test: `packages/lang/src/fonts/book.test.ts`, `compile/text.test.ts`, `tests/browser/text.spec.ts`
+- Test: `compile/glyphs.test.ts` (new), `tests/browser/text.spec.ts`
 
 **Interfaces:**
-- `interface FontFace { family: string; weight: number; ascent: number; descent: number; capHeight: number; has(char: string): boolean; shape(text: string, options: { tabular: boolean }): ShapedGlyph[]; outline(glyph: number): { key: string; d: string } }`, lengths in ems; `ShapedGlyph { glyph: number; at: number; length: number; advance: number; dx: number; dy: number }` (`at`, `length`: the characters it stands for).
-- `interface FontBook { families: readonly string[]; face(family: string, weight: number): FontFace | null }`; `CompileInput.fonts: FontBook`.
-- `@videoscript/lang/fonts`: `openFonts(files: { family?: string; bytes: Uint8Array }[]): FontBook`; `@videoscript/lang/node`: `bundledFonts(folder: string): FontBook` (read once for each process); `testing.ts`: `boxFonts(): FontBook`, where every letter is a box 0.6 em wide.
+- `interface FontFace { family; weight; ascent; descent; capHeight; has(char: string): boolean; shape(text: string, options?: { tabular?: boolean; spaced?: boolean }): ShapedGlyph[]; outline(glyph: number): { key: string; d: string } }`, lengths in ems; `ShapedGlyph { glyph: number; at: number; length: number; advance: number; dx: number; dy: number }` (`at`, `length`: the characters it stands for). `spaced` is for text with tracking: no letters are joined then, as in a browser.
+- `interface FontBook { families: readonly string[]; face(family: string, weight: number, size: number): FontFace | null }`; `CompileInput.fonts: FontBook`. The size matters below 32 px, where Inter has wider letters.
+- `FontBook.key: string`, new: names the font files by their content. The pipeline hashes what the compiler is given, and functions hash as nothing, so two books with the same family names would otherwise count as one.
 - `ShapeSpec` gains `{ kind: "glyphs"; size: number; w: number; h: number; glyphs: { g: string; x: number; y: number }[] }`; a text layer has `kind: "text"`, that shape, `words`, and its colour and stroke in `fill` and `stroke`. `Layer.text` and `TextSpec` go away.
 - `Timeline.glyphs: Record<string, string>`: 1000 units to the em, two decimals. Key: `family:weight:glyph:hash`, the hash being FNV-1a over the path. `FrameRecipe.glyphs` is the same object, and `segmentKey` leaves it out.
 - Properties `wrap`, `fit`, `leading`, `figures`, block `em:`. `W406` a character the font does not have (once for each text, naming up to five), `W407` right-to-left text, which is drawn left to right.
+- `font "assets/MyFace.ttf"` (design, section 4): `collectRefs` names the file, the session opens it like any other source and watches it, and the book has it under that path. TTF, OTF and WOFF2. `E208` stays for a file that is no font or cannot be read, and says which.
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing tests** (those of the first two groups that are about `fonts/` and `layoutText` exist already)
 
 ```ts
 // book.test.ts, with the four bundled fonts
@@ -447,7 +481,7 @@ it("merges what overlaps and keeps the curves of what does not", () => {
 });
 it("finds a weight between the named ones", () => expect(widthOf(book.face("Inter", 650)!, "H")).toBeGreaterThan(widthOf(book.face("Inter", 400)!, "H")));
 
-// compile/text.test.ts, with boxFonts() so that every number can be read: 0.6 em a letter
+// compile/glyphs.test.ts, with boxFonts() so that every number can be read: 0.6 em a letter
 it("knows a text's box", () => expect(shapeOf('text "abc":\n    size 100px')).toMatchObject({ kind: "glyphs", w: 180, h: 120 }));
 it("adds tracking between letters only", () => expect(shapeOf('text "abc":\n    size 100px\n    tracking 10px').w).toBe(200));
 it("wraps as evenly as it can", () => expect(linesOf('text "aa bb cc dd":\n    size 10px\n    wrap 50px')).toEqual(["aa bb", "cc dd"]));
@@ -481,14 +515,14 @@ Design, section 7 without the effects, and `panel` from section 5 (without `hug`
 
 **Files:**
 - Create: `packages/engine/src/picture.ts` (draws a `Picture`), `packages/engine/src/pool.ts` (targets to borrow), `packages/lang/src/timeline/picture.ts` (builds pictures from layers)
-- Modify: `timeline/recipe.ts`, `renderer.ts`, `raster-cache.ts`, `gl/targets.ts`, `shaders`, `syntax/parse/elements.ts`, `compile/elements.ts`, `compile/properties.ts`, `board.ts`, `fmt.ts`, `packages/lang/src/timeline/segments.ts` (ids are left out at every depth)
+- Modify: `timeline/recipe.ts`, `renderer.ts`, `raster-cache.ts`, `gl/targets.ts`, `shaders`, `syntax/parse/elements.ts`, `syntax/parser.ts` (`open` lets only a `group` hold elements), `compile/elements.ts`, `compile/properties.ts`, `board.ts`, `fmt.ts`, `packages/lang/src/timeline/segments.ts` (ids are left out at every depth)
 - Test: `timeline/picture.test.ts`, `compile/panel.test.ts`, `tests/browser/picture.spec.ts`
 
 **Interfaces:**
 - `Picture`, `FrameRecipe.picture`, `DrawLayer.picture` and `DrawLayer.mask` as in the design's section 12. `next`, `transition` and `effects` exist and are `null` or empty until their tasks.
 - Element `panel W H [radius R]`: a group with `shape` (a rect), `clip: true`, `flat: true`, `fill`, `stroke`, `shadow`, tracks `w h radius`. The stroke is drawn over the children, the fill under them. Properties `clip on|off` (panels), `flat on|off` (groups) and `mask NAME [invert]` (every element).
 - Inside a panel a percent in `pos` and `size` is a share of the panel's box at that time: tracks `posXShare posYShare wShare hShare`, added to the pixels, read by `placement` and wherever a layer's size is read.
-- Inside a picture the camera looks at the middle of its box from the front, with the piece's lens; a child's matrices are relative to the picture's plane.
+- Inside a picture the camera looks at the middle of its box from the front, with the piece's lens; a child's matrices are relative to the picture's plane. `camera.rest` moves into `Picture` with the rest of the camera; inside a picture it is that picture's own camera, because nothing in there can leave it.
 - `class TargetPool { borrow(width: number, height: number): Target; giveBack(t: Target): void; dispose(): void }`; targets are RGBA8 with premultiplied alpha, sizes rounded up to 64 px, freed when unused for 60 frames.
 - A picture's texture is reused when `contentKey(picture)` and its scale step are those of the frame before.
 

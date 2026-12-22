@@ -47,6 +47,7 @@ Notes:
 - `gl.finish()` returns early on ANGLE. Timings force completion by reading one pixel back.
 - The pixel pack buffer path is slower here only because the test polls with a timer. The synchronous read is fast enough for the fallback.
 - Three separately encoded two-second segments joined with `ffmpeg -f concat -c copy` into a file with exactly 360 frames, H.264, 1080x1920, 60 fps.
+- Measured again on 2026-12-21, headless and with other programs open: everything within 20%, but for the large text layer, which is a single measurement and came out between 2.4 and 8.5 ms. These figures are about the browser and the GPU, not about the engine.
 
 ## Decisions
 
@@ -59,6 +60,54 @@ Notes:
 - A frame with 30 layers, each redrawn and uploaded, costs about 12 ms of rasterizing. Static layers are cached, so typical frames cost far less.
 - The earlier estimate of 60 to 120 fps for export was for encoding alone and holds. Real export speed will be set by how many layers are redrawn per frame.
 - Preview at half scale has ample headroom.
+
+## The engine at the end of Milestone 1
+
+Measured 2026-12-21 on the same laptop, at 1080x1920. These are the figures to hold later work against.
+
+**Drawing a layer.** Every layer goes through a sampler that filters along the direction in which it is squeezed, so that what is tilted stays sharp. Median time for a frame with the motion blur of an export (12 samples) and without:
+
+| One frame with | 12 samples | 1 sample |
+|---|---|---|
+| a layer over the whole frame | 3.4 ms | 3.2 ms |
+| the same, tilted by 45 degrees | 3.8 ms | 3.7 ms |
+| the same as a floor, 82 degrees | 4.4 ms | 4.1 ms |
+| a tilted card | 3.4 ms | 3.4 ms |
+| three tilted cards | 4.1 ms | 4.5 ms |
+| a layer over the whole frame, moving camera | 4.7 ms | 3.3 ms |
+| a tilted card, moving camera | 8.0 ms | 3.3 ms |
+| a floor, moving camera | 15.1 ms | 3.8 ms |
+
+Three layers that each fill the frame and move take 6.8 ms. A floor seen by a moving camera is the dearest thing there is, because each of its 12 samples is filtered by itself.
+
+**The preview.** 180 of 180 frames shown, none skipped. A frame takes 1.3 to 2.1 ms while it plays, and 2.5 to 2.9 ms at final quality (mean 3.1, longest 11.8).
+
+**From a save to a picture.** About 0.2 s in the editor. Most of it is compiling the script and hashing every frame, to know which ones changed: 0.14 s for the ten-second example, 0.84 s for 60 seconds at 60 fps with 16 layers a scene. A save that changes no picture, a comment for example, takes 17 ms there. What is drawn on one frame is worked out in 0.07 ms.
+
+**An export.** 81 to 106 frames a second for a plain piece, 45 to 51 for one with 24 blurred cards, shadows, grain and a moving camera. A piece of 3 to 4 seconds is done in 5 to 15 s, the browser's start included, and the ten-second example in 12 to 14 s, or in 21 s by way of FFmpeg's encoder. The first real piece of a trial, 1080x1350 with moving cameras throughout, took 40 to 63 s.
+
+**A storyboard.** 2 to 3 s, and 3.8 s for 40 scenes.
+
+**Reading a track** (nanoseconds): 10 to 13 for one that stands still, 17 to 24 for one that moves, 58 to 120 with 64 keys. The second figure is for the ends of a frame's shutter, which must not look across a cut.
+
+## Measured ahead for Milestone 2
+
+**Soft focus**, a blur worked out while the layer is drawn, with samples on a disc from a smaller copy of the picture. For a whole frame, best and median time:
+
+| Samples, radius | Best | Median |
+|---|---|---|
+| 1, none | 1.2 ms | 1.7 ms |
+| 16, 12 px | 2.3 ms | 2.7 ms |
+| 24, 12 px | 3.1 ms | 3.5 ms |
+| 32, 12 px | 3.7 ms | 3.9 ms |
+| 24, 60 px | 2.8 ms | 3.1 ms |
+| 48, 60 px | 5.1 ms | 5.7 ms |
+| 32, 200 px | 3.7 ms | 4.0 ms |
+| 32, 30 px, with a move of 200 px | 3.6 ms | 4.2 ms |
+
+The smaller copies take 1.4 ms to make. For `n` samples in a radius of `r` pixels the copy to read is `max(0, log2(r * 1.7725 / sqrt(n)))`, sample `i` lies at a distance of `sqrt((i + 0.5) / n) * r` and at an angle of `2.39996323 * i`.
+
+**Text from outlines.** Loading the font code 165 ms, opening the four fonts 15 ms, 60 texts the first time 520 ms and again 2 to 6 ms, all 60 changed 81 to 126 ms. Merging the overlaps inside a letter takes 0.2 to 0.5 ms, once for a letter of a font.
 
 ## Regression rule
 
