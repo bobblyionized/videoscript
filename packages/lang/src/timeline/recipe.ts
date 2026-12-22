@@ -18,6 +18,7 @@ const NEAR = 1;
 const FAR = 1e6;
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
+/** The most groups a layer is looked for in: a loop of parents ends. */
 const MAX_PARENT_DEPTH = 64;
 /** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
 const THIN = 1e-6;
@@ -96,7 +97,7 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** About how large a text is, in its own pixels: letters are a little over half as wide as they are high. */
-function textExtent(text: TextSpec): { width: number; height: number } {
+export function textExtent(text: TextSpec): { width: number; height: number } {
   const lines = text.text.split("\n");
   const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
   const width = longest * (0.55 * text.size + text.tracking);
@@ -122,8 +123,23 @@ function reachOf(layer: Layer): number {
   return reach;
 }
 
+/** The camera at one time. */
+export interface CameraPose {
+  eye: Vec3;
+  /** The point it looks at, and how far that is from its eye. */
+  look: Vec3;
+  distance: number;
+  /** Degrees. */
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** The world as the camera has it: X right, Y down, Z ahead. */
+  view: Mat4;
+  viewProj: Mat4;
+}
+
 /** The camera at time `at`, as seen from frame `from`: a cut between the two is not crossed (see `evalTrackFrom`). */
-function camera(tl: Timeline, at: number, from = at): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
+export function cameraPose(tl: Timeline, at: number, from = at): CameraPose {
   const t = tl.camera.tracks;
   const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, at, from, fallback);
   const look: Vec3 = [value(t.lookX, tl.width / 2), value(t.lookY, tl.height / 2), value(t.lookZ, 0)];
@@ -147,12 +163,12 @@ function camera(tl: Timeline, at: number, from = at): { eye: Vec3; view: Mat4; v
   const c = Math.cos(roll);
   const up: Vec3 = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
   const view = lookAt(eye, look, up);
-  return { eye, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
+  return { eye, look, distance: d, yaw: yaw / RAD, pitch: pitch / RAD, roll: roll / RAD, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
 }
 
 /** Camera position and combined view-projection matrix at a (possibly fractional) frame. */
 export function cameraAt(tl: Timeline, frame: number): { eye: Vec3; viewProj: Mat4 } {
-  const { eye, viewProj } = camera(tl, frame);
+  const { eye, viewProj } = cameraPose(tl, frame);
   return { eye, viewProj };
 }
 
@@ -191,9 +207,35 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from = at): Resolved
   return { shape: null, width: 0, height: 0 };
 }
 
-export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
-  const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
-  const origins = new Map(tl.scenes.map((s) => [s.name, s.origin] as const));
+/** What is looked up in a timeline again and again. Whoever asks for many frames makes it once. */
+export interface LayerIndex {
+  byId: Map<string, Layer>;
+  /** Where the elements of each scene sit in the world. */
+  origins: Map<string, Vec3>;
+}
+export const layerIndex = (tl: Timeline): LayerIndex => ({
+  byId: new Map(tl.layers.map((l) => [l.id, l] as const)),
+  origins: new Map(tl.scenes.map((s) => [s.name, s.origin] as const)),
+});
+
+/** Where the layers are at one frame, and how much of them shows: for the recipe, and for the storyboard, which follows a layer from frame to frame. */
+export interface LayersAt {
+  /** Whether the frame lies in the layer's life, and in those of all the groups around it. */
+  alive(layer: Layer): boolean;
+  /** Its opacity with those of the groups around it, 0 to 1. */
+  opacity(layer: Layer): number;
+  /** Shape numbers and box size. */
+  box(layer: Layer): Resolved;
+  /** From the layer's own coordinates, before its anchor is taken off, to those of its parent, at time `t`. */
+  local(layer: Layer, t: number): Mat4;
+  /**
+   * World matrix of a layer's position frame (before its own anchor shift) at time `t`.
+   * Times other than the frame are the ends of its shutter, and are read from the frame's side of any cut.
+   */
+  world(layer: Layer, t: number): Mat4;
+}
+
+export function layersAt(tl: Timeline, frame: number, { byId, origins }: LayerIndex = layerIndex(tl)): LayersAt {
   const worldCache = new Map<string, Mat4>();
 
   const alive = (layer: Layer): boolean => {
@@ -205,14 +247,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     return true;
   };
 
-  /**
-   * World matrix of a layer's position frame (before its own anchor shift) at time t.
-   * Times other than the frame are the ends of its shutter, and are read from the frame's side of any cut.
-   */
-  const world = (layer: Layer, t: number, depth = 0): Mat4 => {
-    const cacheKey = layer.id + "@" + t;
-    const hit = worldCache.get(cacheKey);
-    if (hit) return hit;
+  const local = (layer: Layer, t: number): Mat4 => {
     const tr = layer.tracks;
     const root = layer.parent === null;
     const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, t, frame, fallback);
@@ -229,8 +264,14 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     if (tiltX !== 0) m = multiply(m, rotationX(tiltX));
     const sx = value(tr.scaleX, 1);
     const sy = value(tr.scaleY, 1);
-    if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
+    return sx !== 1 || sy !== 1 ? multiply(m, scaling(sx, sy, 1)) : m;
+  };
 
+  const world = (layer: Layer, t: number, depth = 0): Mat4 => {
+    const cacheKey = layer.id + "@" + t;
+    const hit = worldCache.get(cacheKey);
+    if (hit) return hit;
+    let m = local(layer, t);
     const parent = layer.parent ? byId.get(layer.parent) : undefined;
     if (parent && depth < MAX_PARENT_DEPTH) {
       m = multiply(world(parent, t, depth + 1), m);
@@ -242,7 +283,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     return m;
   };
 
-  const opacityOf = (layer: Layer): number => {
+  const opacity = (layer: Layer): number => {
     let o = 1;
     let cur: Layer | undefined = layer;
     for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
@@ -252,7 +293,13 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     return o;
   };
 
-  const cam = camera(tl, frame);
+  return { alive, opacity, box: (layer) => resolveBox(tl, layer, frame), local, world: (layer, t) => world(layer, t) };
+}
+
+export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
+  const { alive, opacity: opacityOf, world } = layersAt(tl, frame);
+
+  const cam = cameraPose(tl, frame);
   const view = cam.view;
   const backdrops: DrawLayer[] = [];
   const placed: { draw: DrawLayer; order: number; reach: number }[] = [];
@@ -345,8 +392,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     layers: [...backdrops, ...ordered],
     camera: {
       viewProj: cam.viewProj,
-      open: camera(tl, frame - SHUTTER, frame).viewProj,
-      close: camera(tl, frame + SHUTTER, frame).viewProj,
+      open: cameraPose(tl, frame - SHUTTER, frame).viewProj,
+      close: cameraPose(tl, frame + SHUTTER, frame).viewProj,
     },
     finish: {
       exposure: evalTrack(f.exposure, frame, 0),
