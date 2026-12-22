@@ -37,7 +37,7 @@ import { VsError, type Toolchain } from "./toolchain.js";
  * export passes the real one, so that segments drawn by an older engine are
  * not taken for current.
  */
-export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
+export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned", scale: 1 });
 
 /** How long the segments of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
 const LONGEST_TURN_MS = 20;
@@ -164,6 +164,7 @@ export class Session {
     if (settings.codec !== undefined) full.codec = settings.codec;
     if (settings.bitrate !== undefined) full.bitrate = settings.bitrate;
     if (settings.engine !== undefined) full.engine = settings.engine;
+    if (settings.scale !== undefined) full.scale = settings.scale;
     const session = new Session(resolve(entry), tc, full);
     try {
       await session.load();

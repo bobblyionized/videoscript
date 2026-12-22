@@ -260,7 +260,7 @@ const REASONS: Readonly<Record<number, string>> = {
 };
 
 /** The status of an answer that carries a code of this package. 409 is for what beginning again puts right; any other code is a fault on this machine: 500. */
-const STATUS: Readonly<Record<string, number>> = { X002: 409, X101: 409, X102: 422, X103: 409 };
+const STATUS: Readonly<Record<string, number>> = { X002: 409, X101: 409, X102: 422, X103: 409, X104: 400 };
 
 /** A request that a route will not act on. The client is told the status, the code and the message. */
 class Refusal extends Error {
@@ -867,20 +867,23 @@ class LocalServer {
   }
 
   /**
-   * `{ bitrate? }` → the job, with the timeline its segments are cut from. The
-   * page has to draw that one: its own copy may be of an earlier save, and a
+   * `{ bitrate?, from?, to?, scale? }` → the job, with the timeline its
+   * segments are cut from. The page has to draw that one: its own copy may be of an earlier save, and a
    * picture drawn from it would be kept under the name of another.
    */
   private async beginExport(call: Call): Promise<object> {
-    const { bitrate = this.session.settings.bitrate } = await readJson(call.req);
+    const { bitrate = this.session.settings.bitrate, from, to, scale = this.session.settings.scale } = await readJson(call.req);
     if (typeof bitrate !== "number" || !Number.isInteger(bitrate) || bitrate < MIN_BITRATE || bitrate > MAX_BITRATE) {
       throw new Refusal(400, "bad-request", `"bitrate" is a whole number of bits per second from ${MIN_BITRATE} to ${MAX_BITRATE}`);
     }
+    const isFrame = (frame: unknown): frame is number | undefined => frame === undefined || typeof frame === "number";
+    if (!isFrame(from) || !isFrame(to)) throw new Refusal(400, "bad-request", '"from" and "to" are numbers of frames');
+    if (scale !== 1 && scale !== 0.5) throw new Refusal(400, "bad-request", '"scale" is 1, or 0.5 for a draft');
     // One after the other with nothing awaited between them, so that both are of one refresh.
-    const { jobId, all, missing } = this.exports.begin(bitrate);
+    const { jobId, all, missing } = this.exports.begin(bitrate, { from, to, scale });
     const { revision, timeline } = this.session.state();
     this.announce({ type: "export", phase: "begun", jobId, total: all.length, missing: missing.length });
-    return { jobId, bitrate, revision, timeline, all, missing };
+    return { jobId, bitrate, scale, revision, timeline, all, missing };
   }
 
   /** The bytes of one encoded segment → `{ hash }`, once they have been checked and stored. */

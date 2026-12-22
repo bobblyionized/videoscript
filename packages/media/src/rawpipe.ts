@@ -24,9 +24,9 @@
  * frame is on its way into FFmpeg, so however fast a page sends and however
  * slow FFmpeg is, one frame is held here, and the rest wait where they come
  * from. A page of ours does not even send them: it has a few frames unanswered
- * and no more. The size of a frame is known from the project, and a message
- * that says it is longer is refused by its first bytes, before there is room
- * made for it.
+ * and no more. No frame is larger than the project's (a draft's are smaller),
+ * and a message that says it is longer is refused by its first bytes, before
+ * there is room made for it.
  *
  * What the cache is kept from. A segment that was encoded here cannot be joined
  * to one a browser has encoded, nor one of one FFmpeg encoder to one of
@@ -37,11 +37,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
-import type { Timeline } from "@videoscript/lang";
 import { WebSocket } from "ws";
 import { discard } from "./disk.js";
 import { ffFile } from "./ffpath.js";
-import { STDERR_KEPT, complaint, run, type AwaitedSegment, type ExportStore } from "./export.js";
+import { STDERR_KEPT, complaint, run, type AwaitedSegment, type ExportStore, type Format } from "./export.js";
 import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
@@ -70,12 +69,6 @@ const HEADER_BYTES = HASH_BYTES + 4;
 /** What the frames are and what the file is to say of them: the colours every player takes a video to have. */
 const BT709: readonly string[] = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"];
 
-interface Piece {
-  width: number;
-  height: number;
-  fps: number;
-}
-
 /**
  * How the pictures are encoded: at the bitrate, with half as much again where
  * there is need. No frame refers to a later one, as with a browser's encoder,
@@ -91,15 +84,15 @@ function encoding(encoder: RawEncoder, bitrate: number, frames: number): string[
 }
 
 /**
- * The encoder for a piece: the GPU's when this FFmpeg has it, it works and the
- * piece is not tiny; FFmpeg's own otherwise. That it is listed only says that it was built in. So
- * it is given a few black frames of the piece's size, which takes half a second.
+ * The encoder for a video: the GPU's when this FFmpeg has it, it works and the
+ * pictures are not tiny; FFmpeg's own otherwise. That it is listed only says that it was built in. So
+ * it is given a few black frames of their size, which takes half a second.
  *
  * @throws VsError `X001` when FFmpeg has no H.264 encoder, or cannot be started.
  */
-export async function chooseRawEncoder(tc: Toolchain, piece: Piece, bitrate: number, signal: AbortSignal = new AbortController().signal): Promise<RawEncoder> {
-  if (tc.encoders.h264_qsv === true && piece.width * piece.height >= GPU_PIXELS) {
-    const black = `color=c=black:s=${piece.width}x${piece.height}:r=${piece.fps},format=nv12`;
+export async function chooseRawEncoder(tc: Toolchain, format: Format, bitrate: number, signal: AbortSignal = new AbortController().signal): Promise<RawEncoder> {
+  if (tc.encoders.h264_qsv === true && format.width * format.height >= GPU_PIXELS) {
+    const black = `color=c=black:s=${format.width}x${format.height}:r=${format.fps},format=nv12`;
     const args = ["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", black, "-frames:v", "5", ...encoding("h264_qsv", bitrate, 5), "-f", "null", "-"];
     if ((await run("ffmpeg", tc.ffmpeg, args, { signal, timeout: TRIAL_MS })).code === 0) return "h264_qsv";
   }
@@ -110,7 +103,7 @@ export async function chooseRawEncoder(tc: Toolchain, piece: Piece, bitrate: num
 }
 
 /** The size of a frame in NV12. */
-const frameSize = ({ width, height }: Piece): number => width * height * 1.5;
+const frameSize = ({ width, height }: Pick<Format, "width" | "height">): number => width * height * 1.5;
 
 const refused = (why: string): VsError => new VsError("X102", `invalid segment: ${why}`);
 const unstarted = (code = "unknown error"): VsError => new VsError("X001", `toolchain missing: run setup again: ffmpeg cannot be started (${code})`);
@@ -132,11 +125,11 @@ class Encoding {
    *   started for another reason is noticed by the first frame.
    */
   constructor(tc: Toolchain, encoder: RawEncoder, readonly place: AwaitedSegment, private readonly file: string) {
-    const { segment, timeline, bitrate } = place;
+    const { segment, format, bitrate } = place;
     this.next = segment.start;
     const args = [
       "-hide_banner", "-nostdin", "-v", "error", "-y",
-      "-f", "rawvideo", "-pix_fmt", "nv12", "-video_size", `${timeline.width}x${timeline.height}`, "-framerate", String(timeline.fps), ...BT709, "-i", "pipe:0",
+      "-f", "rawvideo", "-pix_fmt", "nv12", "-video_size", `${format.width}x${format.height}`, "-framerate", String(format.fps), ...BT709, "-i", "pipe:0",
       ...encoding(encoder, bitrate, segment.end - segment.start), "-f", "mp4", ffFile(file),
     ];
     try {
@@ -199,7 +192,6 @@ interface Surroundings {
   store: ExportStore;
   tc: Toolchain;
   encoder: RawEncoder;
-  frameBytes: number;
   /** Told of every segment that has gone into the cache. */
   stored(hash: string): void;
 }
@@ -263,8 +255,9 @@ class Conversation {
     const hash = message.toString("hex", 0, HASH_BYTES);
     const frame = message.readUInt32LE(HASH_BYTES);
     const pixels = message.subarray(HEADER_BYTES);
-    if (pixels.length !== this.around.frameBytes) throw refused(`frame ${frame} is ${pixels.length} bytes, not ${this.around.frameBytes}`);
     const place = this.current?.place ?? this.around.store.awaited(hash);
+    const size = frameSize(place.format);
+    if (pixels.length !== size) throw refused(`frame ${frame} is ${pixels.length} bytes, not ${size}`);
     const due = this.current?.next ?? place.segment.start;
     if (frame !== due || hash !== place.segment.hash) throw refused(`frame ${frame} came where frame ${due} was due`);
     const current = (this.current ??= await this.start(place));
@@ -327,7 +320,7 @@ class Conversation {
  * is connected to. One client at a time.
  */
 export class RawPipe {
-  /** The length of a message, in bytes: there are no others than frames, and all are of one size. */
+  /** The length in bytes that no message goes beyond: there are no others than frames, and this is one of the piece at its full size. */
   readonly longest: number;
   private readonly around: Surroundings;
   private readonly conversations = new Set<Conversation>();
@@ -335,10 +328,9 @@ export class RawPipe {
   private talking: WebSocket | null = null;
   private closed = false;
 
-  constructor(store: ExportStore, tc: Toolchain, encoder: RawEncoder, timeline: Timeline, stored: (hash: string) => void) {
-    const frameBytes = frameSize(timeline);
-    this.longest = HEADER_BYTES + frameBytes;
-    this.around = { store, tc, encoder, frameBytes, stored };
+  constructor(store: ExportStore, tc: Toolchain, encoder: RawEncoder, piece: Pick<Format, "width" | "height">, stored: (hash: string) => void) {
+    this.longest = HEADER_BYTES + frameSize(piece);
+    this.around = { store, tc, encoder, stored };
   }
 
   connect(socket: WebSocket): void {

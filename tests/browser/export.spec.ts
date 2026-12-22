@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { frameRecipe, type Timeline } from "@videoscript/lang";
+import { frameRecipe, videoSize, type Timeline } from "@videoscript/lang";
 // By file, not by package: the packages' indexes load what only a browser has, or the command line.
 import { ENGINE_VERSION } from "../../packages/engine/src/version.js";
 import { segmentFile } from "../../packages/media/src/export.js";
@@ -61,6 +61,14 @@ interface Packed {
   data: string;
 }
 
+/** What of the piece is exported, and how. */
+interface Wanted {
+  bitrate?: number;
+  from?: number;
+  to?: number;
+  scale?: 1 | 0.5;
+}
+
 /** What the harness puts on `window.vsExport` (packages/engine/harness/export.ts). */
 interface Harness {
   mount(worker?: string): Promise<void>;
@@ -68,13 +76,13 @@ interface Harness {
   frames: { frame: number; at: number }[];
   errors: string[];
   show(): Promise<number>;
-  start(options?: { bitrate?: number }): void;
+  start(options?: Wanted): void;
   abort(): void;
   progress: Progress[];
   outcome(): Promise<Outcome>;
   problem(piece: { width: number; height: number; fps: number }): Promise<string | null>;
   snapshot(): Packed;
-  reference(recipe: unknown): Promise<Packed>;
+  reference(recipe: unknown, scale?: 1 | 0.5): Promise<Packed>;
   nv12(recipe: unknown): Promise<Packed & { stride: number }>;
   stats(): Promise<Stats>;
 }
@@ -132,7 +140,7 @@ async function open(page: Page, worker?: string): Promise<void> {
 const state = async (): Promise<StatePayload> => (await (await fetch(`${server!.url}/api/state`)).json()) as StatePayload;
 
 /** Runs an export to its end. */
-async function run(page: Page, options: { bitrate?: number } = {}): Promise<{ outcome: Outcome; progress: Progress[] }> {
+async function run(page: Page, options: Wanted = {}): Promise<{ outcome: Outcome; progress: Progress[] }> {
   await harness(page, (h, o) => h.start(o), options);
   return finished(page);
 }
@@ -161,10 +169,10 @@ function decode(file: string, frame: number): Buffer {
   return run.stdout;
 }
 
-/** A frame of the timeline as the page's own renderer draws it at final quality: RGBA, top row first. */
-async function reference(page: Page, tl: Timeline, frame: number): Promise<Buffer> {
-  const packed = await harness(page, (h, r) => h.reference(r), frameRecipe(tl, frame));
-  expect([packed.width, packed.height]).toEqual([tl.width, tl.height]);
+/** A frame of the timeline as the page's own renderer draws it at final quality, or as a draft: RGBA, top row first. */
+async function reference(page: Page, tl: Timeline, frame: number, scale: 1 | 0.5 = 1): Promise<Buffer> {
+  const packed = await harness(page, (h, [r, s]) => h.reference(r, s), [frameRecipe(tl, frame), scale] as const);
+  expect({ width: packed.width, height: packed.height }).toEqual(videoSize(tl, scale));
   return Buffer.from(packed.data, "base64");
 }
 
@@ -358,6 +366,31 @@ test("a size whose rows are no multiple of four comes out straight", async ({ pa
   const result = made((await run(page)).outcome);
   expect(result).toMatchObject({ output: ".videoscript/out/odd rows.mp4", frames: 25, seconds: 1 });
   expect(difference(decode(outputOf(result), 12), await reference(page, session.state().timeline!, 12))).toBeLessThan(3);
+});
+
+test("a draft is the same frames at half the size, and a half that is odd is made even", async ({ page }) => {
+  const text = 'project "half" 1082x1350 @30\nbg linear(#ff5b2e, #2030ff, 30deg)\nscene a for 4s:\n  rect 300 300:\n    fill white\n    pos 20% 50% -> 80% 50% over 4s ease linear\n  text "Half":\n    size 200px\n    pos 50% 20%\n';
+  const session = await serve({ text });
+  await open(page);
+  const { outcome, progress } = await run(page, { scale: 0.5, from: 15, to: 75 });
+  const result = made(outcome);
+  expect(result).toEqual({ output: ".videoscript/out/half-15-75-draft.mp4", frames: 60, seconds: 2, rendered: 2, reused: 0 });
+  expectSteady(progress, 2);
+  const [picture, ...more] = streamInfo(tc, outputOf(result));
+  expect(more).toEqual([]);
+  expect(picture).toMatchObject({ codec_name: "h264", width: 542, height: 676, avg_frame_rate: "30/1", nb_read_frames: "60", color_space: "bt709" });
+  const tl = session.state().timeline!;
+  for (const frame of [0, 30, 59]) {
+    const own = difference(decode(outputOf(result), frame), await reference(page, tl, 15 + frame, 0.5));
+    expect(own, `frame ${frame}`).toBeLessThan(2);
+    // The square moves 5 pixels of the piece in a frame: four frames on it is another picture.
+    expect(difference(decode(outputOf(result), frame), await reference(page, tl, 19 + frame, 0.5)), `frame ${frame} is not the fourth after it`).toBeGreaterThan(own + 0.5);
+  }
+
+  // What is drawn for a draft is not taken for the video, nor the other way round; and the rest of the draft is all that is left of it.
+  expect(made((await run(page, { from: 15, to: 75 })).outcome)).toMatchObject({ rendered: 2, reused: 0 });
+  expect(made((await run(page, { scale: 0.5 })).outcome)).toMatchObject({ output: ".videoscript/out/half-draft.mp4", frames: 120, rendered: 2, reused: 0 });
+  expect(made((await run(page, { scale: 0.5, from: 15 })).outcome)).toMatchObject({ output: ".videoscript/out/half-15-120-draft.mp4", rendered: 0, reused: 2 });
 });
 
 test("an image whose file the compiler could not find is drawn as its placeholder", async ({ page }) => {

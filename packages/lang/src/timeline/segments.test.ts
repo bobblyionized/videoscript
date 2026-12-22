@@ -4,7 +4,7 @@ import { sha256 } from "../node/hash.js";
 import { inputOf, layerOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline } from "./ir.js";
-import { SEGMENT_SECONDS, dirtySegments, frameKeys, segmentKey, segmentRanges, type ExportSettings } from "./segments.js";
+import { SEGMENT_SECONDS, dirtySegments, frameKeys, segmentKey, segmentRanges, videoSize, type ExportSettings } from "./segments.js";
 
 const settings: ExportSettings = { codec: "avc", bitrate: 12e6, engine: "test", scale: 1 };
 
@@ -41,6 +41,19 @@ describe("segments", () => {
   test("a half-sized draft has a key of its own", () => {
     const t = tl({}, [moving(80, 500)]);
     expect(keyOf(t, 0, 60, { ...settings, scale: 0.5 })).not.toBe(keyOf(t, 0, 60));
+  });
+
+  test("a draft is half as wide and half as high, in even numbers as a video needs them", () => {
+    const of = (width: number, height: number): [number, number] => {
+      const { width: w, height: h } = videoSize({ width, height }, 0.5);
+      return [w, h];
+    };
+    expect(of(1080, 1920)).toEqual([540, 960]);
+    expect(of(1080, 1350)).toEqual([540, 676]);
+    expect(of(1082, 1078)).toEqual([542, 540]);
+    expect([of(2, 2), of(4, 6)]).toEqual([[2, 2], [2, 4]]);
+    // The whole size is the piece's, whatever that is: one that no video can have is for others to say.
+    expect(videoSize({ width: 101, height: 57 }, 1)).toEqual({ width: 101, height: 57 });
   });
 
   test("a key is short, whatever is on the frames: each of them is in it by its hash", () => {

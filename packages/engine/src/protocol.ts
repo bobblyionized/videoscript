@@ -1,4 +1,4 @@
-import type { Panel, Segment, Timeline } from "@videoscript/lang";
+import type { ExportSettings, Panel, Segment, Timeline } from "@videoscript/lang";
 
 /**
  * What the page and the engine's Worker say to each other. Every message is
@@ -98,6 +98,8 @@ export interface ExportJob {
   segments: Segment[];
   /** Bits per second. */
   bitrate: number;
+  /** 1 draws the frames as large as the piece is, a half those of a draft: `videoSize` has their size. */
+  scale: ExportSettings["scale"];
   /** "encode" encodes in the Worker; "raw" hands frames back for FFmpeg to encode. */
   mode: "encode" | "raw";
 }

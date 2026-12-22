@@ -275,6 +275,101 @@ describe("the plan's tests", () => {
 });
 
 // ---------------------------------------------------------------------------
+// A part of the piece, and a draft
+// ---------------------------------------------------------------------------
+
+describe("a part, and a draft", () => {
+  /** Ten frames a second, twenty to a segment, and no two frames the same. */
+  const clock = (seconds: number) => `project "clock" 192x192 @10\nbg #204060\nmark half at ${seconds / 2}s\nscene one for ${seconds}s:\n  rect 24 24:\n    fill white\n    pos 10% 50% -> 90% 50% over ${seconds}s ease linear\n`;
+
+  test("--from 1s --to 2s of a 3 s piece at 10 fps are the frames 10 to 19 of the whole", async () => {
+    const file = await script("clock.vs", clock(3));
+    const whole = await run(["render", file]);
+    expect(whole.code, whole.text).toBe(0);
+    const part = await run(["render", file, "--from", "1s", "--to", "2s"]);
+    expect(part.code, part.text).toBe(0);
+    expect(part.lines[0]).toMatch(/^drawing 1 of 1 segment \(10 frames\) on /);
+    expect(part.lines.at(-2)).toMatch(/^rendered 10 frames \(1 s\) in /);
+    expect(part.lines.at(-1)).toBe(join(outDir(), "clock-10-20.mp4"));
+    expect(streamInfo(tc, part.lines.at(-1)!)[0]).toMatchObject({ width: 192, height: 192, nb_read_frames: "10" });
+    for (const frame of [0, 5, 9]) {
+      const [here, there, beside] = [decode(part.lines.at(-1)!, frame), decode(whole.lines.at(-1)!, 10 + frame), decode(whole.lines.at(-1)!, 11 + frame)];
+      expect(difference(here, there), `frame ${frame}`).toBeLessThan(0.5);
+      expect(difference(here, beside), `frame ${frame} is not the next one`).toBeGreaterThan(0.6);
+    }
+    expect(await names(outDir())).toEqual(["clock-10-20.mp4", "clock.mp4"]);
+  });
+
+  test("a render of a range that overlaps another draws only what is new, and the whole takes what there is", async () => {
+    const file = await script("clock.vs", clock(6));
+    const drawn = async (...args: string[]) => /: (\d+) segments? drawn, (\d+) reused/.exec((await run(["render", file, ...args])).text)?.slice(1).map(Number);
+    expect(await drawn("--from", "2s", "--to", "half+2s")).toEqual([2, 0]);
+    expect(await drawn("--from", "@1s", "--to", "4s")).toEqual([1, 1]);
+    expect(await drawn("--from", "one.start+2s", "--to", "end")).toEqual([1, 1]);
+    expect(await drawn()).toEqual([1, 2]);
+    opened.mockClear();
+    expect(await drawn("--from", "20f", "--to", "40f")).toEqual([0, 1]);
+    expect(opened).not.toHaveBeenCalled();
+    expect(await names(outDir())).toEqual(["clock-10-40.mp4", "clock-20-40.mp4", "clock-20-50.mp4", "clock-20-60.mp4", "clock.mp4"]);
+  });
+
+  test("--draft of 1080x1920 is 540x960, looks like the video, and has segments of its own", async () => {
+    const draft = await run(["render", entry, "--draft"]);
+    expect(draft.code, draft.text).toBe(0);
+    expect(draft.lines.at(-1)).toBe(join(outDir(), "mini-draft.mp4"));
+    expect(draft.lines.at(-2)).toMatch(/^rendered 180 frames \(6 s\) as a draft of 540x960 in .*: 3 segments drawn, 0 reused, encoded by the browser$/);
+    const [picture, sound] = streamInfo(tc, draft.lines.at(-1)!);
+    expect(picture).toMatchObject({ width: 540, height: 960, nb_read_frames: "180" });
+    expect(sound).toMatchObject({ codec_name: "aac" });
+    expect((await run(["render", entry, "--draft"])).lines[0]).toBe("nothing to draw: all 3 segments are in the cache");
+
+    const whole = await renderFile(entry, tc);
+    expect(whole).toMatchObject({ rendered: 3, reused: 0 });
+    /** A frame of the whole, made as small as the draft's. */
+    const smaller = (frame: number): Buffer => {
+      const large = decode(whole.output, frame);
+      const small = Buffer.alloc(540 * 960 * 3);
+      for (let i = 0; i < small.length; i++) {
+        const [x, y, c] = [Math.floor(i / 3) % 540, Math.floor(i / 3 / 540), i % 3];
+        const at = (y * 2 * 1080 + x * 2) * 3 + c;
+        small[i] = Math.round((large[at]! + large[at + 3]! + large[at + 3240]! + large[at + 3243]!) / 4);
+      }
+      return small;
+    };
+    for (const frame of [0, 45, 90, 179]) expect(difference(decode(draft.lines.at(-1)!, frame), smaller(frame)), `frame ${frame}`).toBeLessThan(3);
+
+    const both = await run(["render", entry, "--draft", "--from", "60f", "--to", "90f", "--raw"]);
+    expect(both.code, both.text).toBe(0);
+    expect(both.lines.at(-1)).toBe(join(outDir(), "mini-60-90-draft.mp4"));
+    expect(streamInfo(tc, both.lines.at(-1)!)[0]).toMatchObject({ width: 540, height: 960, nb_read_frames: "30" });
+    expect(difference(decode(both.lines.at(-1)!, 15), decode(draft.lines.at(-1)!, 75))).toBeLessThan(3);
+  });
+
+  test("an empty part, and one outside of the piece, is X104, and a time that is none is said to be; no browser is opened for either", async () => {
+    const file = await script("clock.vs", clock(3));
+    const cases: [string[], RegExp][] = [
+      [["--from", "2s", "--to", "1s"], /^X104 nothing to render: the part begins at frame 20 and ends before frame 10, so there is no frame in it$/],
+      [["--from", "1s", "--to", "1s"], /^X104 .* no frame in it$/],
+      [["--from", "end"], /^X104 .*the part begins at frame 30, and the piece has the frames 0 to 29$/],
+      [["--to", "3.1s"], /^X104 .*the part ends before frame 31, and the piece has the frames 0 to 29$/],
+      [["--from", "0s-1f"], /^X104 .*begins at frame -1/],
+      [["--from", "halff"], /^unknown mark "halff" → did you mean "half"\?/],
+      [["--to", "2"], /needs a unit/],
+    ];
+    for (const [args, said] of cases) {
+      const r = await run(["render", file, ...args]);
+      expect(r.code, args.join(" ")).toBe(2);
+      expect(r.lines, args.join(" ")).toEqual([expect.stringMatching(said)]);
+    }
+    expect((await run(["render", file, "--from"])).lines[0]).toBe('"--from" needs a value');
+    expect((await run(["render", file, "--draft=1"])).lines[0]).toBe('"--draft" takes no value');
+    expect(opened).not.toHaveBeenCalled();
+    expect(await names(outDir())).toEqual([]);
+    expect((await run(["explain", "X104"])).lines).toEqual([expect.stringMatching(/^X104 nothing to render\. .{100,}/)]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The segments it shares
 // ---------------------------------------------------------------------------
 
@@ -509,9 +604,9 @@ describe("vs render", () => {
 
   test("help names the command and its exit codes, and every code it can end with is explained", async () => {
     const { text } = await run(["--help"]);
-    expect(text).toContain("vs render FILE [-o OUT] [--headed] [--allow-software] [--browser NAME] [--raw]");
+    expect(text).toContain("vs render FILE [-o OUT] [--from TIME] [--to TIME] [--draft] [--headed] [--allow-software] [--browser NAME] [--raw]");
     expect(text).toMatch(/exit codes: 0 .*1 .*2 .*3 .*(browser|GPU)/);
-    for (const code of ["X003", "X101", "X103", "X201", "X202", "X203", "X204", "X205", "X206"]) {
+    for (const code of ["X003", "X101", "X103", "X104", "X201", "X202", "X203", "X204", "X205", "X206"]) {
       const r = await run(["explain", code]);
       expect(r.code, code).toBe(0);
       expect(r.lines, code).toHaveLength(1);

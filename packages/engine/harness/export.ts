@@ -16,14 +16,15 @@
 //   outcome()           how it ended
 //   problem(piece)      what `exportProblem` says
 //   snapshot()          what the Player's canvas shows
-//   reference(recipe)   the recipe as the page's own renderer draws it at final quality, its images from the server
+//   reference(recipe, scale?)   the recipe as the page's own renderer draws it at final quality, or with a scale of
+//                         a half as a draft; its images are from the server
 //   nv12(recipe)        the same picture, as the exporter's reader hands it to the encoder
 //   stats()             what the watched Worker has counted
 //
 // Pictures travel packed: their size, and their bytes in base64.
 import { exportFailure, exportProblem, exportProject, type ExportOptions, type ExportProgress, type ExportResult } from "../../editor/src/export.js";
-import { AssetPool, Nv12Reader, Player, QUALITY_FINAL, RasterCache, Renderer, loadFonts, sourceUrl } from "@videoscript/engine";
-import type { FrameRecipe, Timeline } from "@videoscript/lang";
+import { AssetPool, Nv12Reader, Player, QUALITY_DRAFT, QUALITY_FINAL, RasterCache, Renderer, loadFonts, sourceUrl } from "@videoscript/engine";
+import { videoSize, type ExportSettings, type FrameRecipe, type Timeline } from "@videoscript/lang";
 import workerUrl from "../src/worker.ts?worker&url";
 import type { ExportStats } from "./export-stubs.ts";
 import watchedUrl from "./export-worker.ts?worker&url";
@@ -46,13 +47,13 @@ interface Harness {
   frames: { frame: number; at: number }[];
   errors: string[];
   show(): Promise<number>;
-  start(options?: Pick<ExportOptions, "bitrate" | "mode">): void;
+  start(options?: Pick<ExportOptions, "bitrate" | "mode" | "from" | "to" | "scale">): void;
   abort(): void;
   progress: ExportProgress[];
   outcome(): Promise<Outcome>;
   problem(piece: { width: number; height: number; fps: number }): Promise<string | null>;
   snapshot(): Packed;
-  reference(recipe: FrameRecipe): Promise<Packed>;
+  reference(recipe: FrameRecipe, scale?: ExportSettings["scale"]): Promise<Packed>;
   nv12(recipe: FrameRecipe): Promise<Packed & { stride: number }>;
   stats(): Promise<ExportStats>;
 }
@@ -146,19 +147,20 @@ try {
   const renderer = new Renderer(new OffscreenCanvas(1, 1));
   const cache = new RasterCache(renderer.gl);
   await loadFonts(FONTS);
-  const drawn = async <T>(recipe: FrameRecipe, read: () => T): Promise<T> => {
+  const drawn = async <T>(recipe: FrameRecipe, scale: ExportSettings["scale"], read: () => T): Promise<T> => {
+    const quality = scale === 1 ? QUALITY_FINAL : QUALITY_DRAFT;
     const pool = new AssetPool({ urlFor: (id) => sourceUrl(MEDIA, id) });
     try {
       await pool.prepare(recipe);
-      renderer.render(recipe, cache.lookupFor(recipe, QUALITY_FINAL, (id) => pool.image(id)), QUALITY_FINAL);
+      renderer.render(recipe, cache.lookupFor(recipe, quality, (id) => pool.image(id)), quality, videoSize(recipe, scale));
       // In the same task as the draw: after the frame is presented the buffer is gone.
       return read();
     } finally {
       pool.dispose();
     }
   };
-  harness.reference = (recipe) => drawn(recipe, () => ({ width: renderer.gl.drawingBufferWidth, height: renderer.gl.drawingBufferHeight, data: base64(renderer.readPixels()) }));
-  harness.nv12 = (recipe) => drawn(recipe, () => {
+  harness.reference = (recipe, scale = 1) => drawn(recipe, scale, () => ({ width: renderer.gl.drawingBufferWidth, height: renderer.gl.drawingBufferHeight, data: base64(renderer.readPixels()) }));
+  harness.nv12 = (recipe) => drawn(recipe, 1, () => {
     const reader = new Nv12Reader(renderer.gl, recipe.width, recipe.height);
     try {
       return { width: recipe.width, height: recipe.height, stride: reader.stride, data: base64(reader.read()) };

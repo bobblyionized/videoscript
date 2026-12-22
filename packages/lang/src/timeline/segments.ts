@@ -17,6 +17,16 @@ export interface ExportSettings {
   scale: 1 | 0.5;
 }
 
+/**
+ * The size of a piece's video: that of the piece, or for a draft half of each side. A video has an even number of pixels
+ * both ways, so the half is rounded to one; the whole is left as it is, for whoever encodes it to refuse.
+ */
+export function videoSize({ width, height }: Pick<Timeline, "width" | "height">, scale: ExportSettings["scale"]): { width: number; height: number } {
+  if (scale === 1) return { width, height };
+  const even = (side: number): number => 2 * Math.max(1, Math.round((side * scale) / 2));
+  return { width: even(width), height: even(height) };
+}
+
 export interface Segment {
   index: number;
   /** Frames, [start, end). */

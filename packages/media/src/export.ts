@@ -7,8 +7,9 @@
  * pieces in the project's cache, says which are still to be drawn, and joins
  * them, with the music, into the output:
  *
- *   begin       takes a copy of the project as it is now, a "job", and lists
- *               its segments and those of them that are not in the cache
+ *   begin       takes a copy of the project as it is now, a "job", of all of
+ *               it or of a part, at its full size or as a draft, and lists its
+ *               segments and those of them that are not in the cache
  *   putSegment  checks one encoded segment and puts it in the cache
  *   finish      joins a job's segments and writes the file
  *
@@ -22,9 +23,10 @@
  * before it as it was.
  *
  * What a hash stands for. It covers everything that decides how a segment
- * looks, the bitrate too. A session's own hashes are for the session's
- * bitrate; for any other, `begin` works the hashes out again, so segments made
- * at two bitrates have two names and are never taken for each other.
+ * looks, its size and the bitrate too, so segments made at two bitrates have
+ * two names and a draft's are never taken for the video's. It does not cover
+ * where the segment is: the piece is cut at the same frames whatever part of it
+ * is wanted, so a part and the whole share what they have in common.
  *
  * Joining copies the encoded picture as it is, which is only right when every
  * segment was encoded the same way. FFmpeg does not check that: segments of
@@ -39,7 +41,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
-import { segmentKey, type Segment, type Timeline } from "@videoscript/lang";
+import { segmentKey, segmentRanges, videoSize, type ExportSettings, type Segment, type Timeline } from "@videoscript/lang";
 import { sha256 } from "@videoscript/lang/node";
 import { clearAway, discard, inUse, patiently, remove, sameFile, temporaryIn, writeThrough } from "./disk.js";
 import { ffFile } from "./ffpath.js";
@@ -105,18 +107,20 @@ const MAX_NAME_BYTES = 200;
  * spaces at either end go; the name of a device gets a `_` in front; a name
  * with nothing left is `video`. A name that is already fit comes back as it
  * is, so a name is fit exactly when this changes nothing.
+ *
+ * `what` goes after the name and says which video of the piece it is. It is
+ * there in full however long the name is.
  */
-export function exportFileName(name: string): string {
+export function exportFileName(name: string, what = ""): string {
   const tidy = name.replace(/[<>:"/\\|?*]|\p{Cc}|\p{Cs}/gu, "_").replace(/^[. ]+/, "");
   let stem = "";
-  let bytes = Buffer.byteLength("_.mp4");
+  let bytes = Buffer.byteLength(`_${what}.mp4`);
   for (const letter of tidy) {
     bytes += Buffer.byteLength(letter);
     if (bytes > MAX_NAME_BYTES) break;
     stem += letter;
   }
-  stem = stem.replace(/[. ]+$/, "");
-  if (stem === "") stem = "video";
+  stem = `${stem.replace(/[. ]+$/, "") || "video"}${what}`;
   return `${DEVICE.test(stem) ? "_" : ""}${stem}.mp4`;
 }
 
@@ -233,6 +237,13 @@ interface Seen {
   clean: boolean;
 }
 
+/** What the pictures of a video are like. */
+export interface Format {
+  width: number;
+  height: number;
+  fps: number;
+}
+
 /** What two segments must have in common to be joined without encoding them again. */
 const wayEncoded = (s: Stream): string => JSON.stringify([s.time_base, s.profile, s.level, s.pix_fmt, s.color_range, s.color_space, s.color_transfer, s.color_primaries]);
 
@@ -245,12 +256,12 @@ const secondsOf = (n: number): string => `${Math.round(n * 1000) / 1000} s`;
  * null when it is. Without `decoded`, only what the file says of itself is
  * looked at: enough for a file that was decoded before it got its name.
  */
-function unfit(seen: Seen | null, segment: Segment, timeline: Timeline, decoded: boolean): string | null {
+function unfit(seen: Seen | null, segment: Segment, format: Format, decoded: boolean): string | null {
   const stream = seen?.streams[0];
   if (seen === null || stream === undefined) return "it cannot be read as a video";
   if (seen.streams.length !== 1) return `it has ${seen.streams.length} streams, and a segment is one stream of pictures`;
   if (stream.codec_type !== "video" || stream.codec_name !== "h264") return `it is ${stream.codec_name ?? "of an unknown kind"}, not h264`;
-  if (stream.width !== timeline.width || stream.height !== timeline.height) return `it is ${stream.width}x${stream.height}, not ${timeline.width}x${timeline.height}`;
+  if (stream.width !== format.width || stream.height !== format.height) return `it is ${stream.width}x${stream.height}, not ${format.width}x${format.height}`;
   if (stream.pix_fmt === undefined || !PIXELS.includes(stream.pix_fmt)) return `its pixels are ${stream.pix_fmt ?? "unknown"}, not yuv420p`;
 
   const wanted = segment.end - segment.start;
@@ -262,8 +273,8 @@ function unfit(seen: Seen | null, segment: Segment, timeline: Timeline, decoded:
   if (!seen.clean) return "it does not decode without errors";
 
   const lasts = Number(stream.duration);
-  const should = wanted / timeline.fps;
-  if (!(Math.abs(lasts - should) <= 0.5 / timeline.fps)) return `it lasts ${secondsOf(lasts)}, not ${secondsOf(should)}`;
+  const should = wanted / format.fps;
+  if (!(Math.abs(lasts - should) <= 0.5 / format.fps)) return `it lasts ${secondsOf(lasts)}, not ${secondsOf(should)}`;
   return null;
 }
 
@@ -306,9 +317,10 @@ function concatList(files: readonly string[], segments: readonly Segment[], fps:
  * The music of the piece as one filter graph, from the inputs after the first
  * to `[music]`: each clip from its own place in its file, at its own loudness,
  * at its own frame; and all of it cut, or filled up with silence, to exactly
- * the length of the picture.
+ * the length of the picture. The music of a part is cut out of that of the
+ * whole piece when it is mixed, so it is the same to the sample.
  */
-function musicGraph(timeline: Timeline): string {
+function musicGraph({ timeline, from, to }: Job): string {
   const samples = (frames: number) => Math.round((frames * SAMPLE_RATE) / timeline.fps);
   const clips = timeline.audio.map((clip, i) => {
     const delay = samples(clip.start) > 0 ? `,adelay=delays=${samples(clip.start)}S:all=1` : "";
@@ -317,8 +329,9 @@ function musicGraph(timeline: Timeline): string {
   });
   const all = timeline.audio.map((_, i) => `[clip${i}]`).join("");
   const mixed = timeline.audio.length > 1 ? `amix=inputs=${timeline.audio.length}:duration=longest:normalize=0,` : "";
-  const length = samples(timeline.duration);
-  return [...clips, `${all}${mixed}apad=whole_len=${length},atrim=end_sample=${length}[music]`].join(";");
+  const [first, end] = [samples(from), samples(to)];
+  const cut = first === 0 ? `atrim=end_sample=${end}` : `atrim=start_sample=${first}:end_sample=${end},asetpts=PTS-STARTPTS`;
+  return [...clips, `${all}${mixed}apad=whole_len=${end},${cut}[music]`].join(";");
 }
 
 /**
@@ -356,9 +369,33 @@ async function each<T, R>(items: readonly T[], atOnce: number, work: (item: T, i
 // The store
 // ---------------------------------------------------------------------------
 
-/** The project as it was when an export of it began. Nothing saved later changes it. */
+/** What an export is to have of the piece: all of it, as large as it is, unless this says otherwise. */
+export interface Part {
+  /** The frame it begins with. */
+  from?: number;
+  /** The frame after its last one. */
+  to?: number;
+  /** A half gives a draft: half as wide and half as high, with less motion blur. */
+  scale?: ExportSettings["scale"];
+}
+
+/** Why there is nothing to see from one frame up to another, in words that go after "nothing to render:"; null when there is. */
+function nothingIn(from: number, to: number, duration: number): string | null {
+  const has = `the piece has the frames 0 to ${duration - 1}`;
+  if (!Number.isInteger(from) || from < 0 || from >= duration) return `the part begins at frame ${from}, and ${has}`;
+  if (!Number.isInteger(to) || to > duration) return `the part ends before frame ${to}, and ${has}`;
+  return from < to ? null : `the part begins at frame ${from} and ends before frame ${to}, so there is no frame in it`;
+}
+
+/** The project as it was when an export of it began, and what the export has of it. Nothing saved later changes it. */
 interface Job {
   timeline: Timeline;
+  /** The frames of the timeline that it has, [from, to). */
+  from: number;
+  to: number;
+  format: Format;
+  /** What tells its file from those of the piece's other videos (see `exportFileName`). */
+  what: string;
   segments: readonly Segment[];
   /** What the segments' hashes are for, in bits per second. */
   bitrate: number;
@@ -366,10 +403,10 @@ interface Job {
   sources: ReadonlyMap<string, SourceFile>;
 }
 
-/** A segment that an open job has, and the job it is of. */
+/** A segment that an open job has, and what its pictures are to be like. */
 export interface AwaitedSegment {
   segment: Segment;
-  timeline: Timeline;
+  format: Format;
   bitrate: number;
 }
 
@@ -402,30 +439,34 @@ export class ExportStore {
 
   /**
    * Begins an export of the project as the session has it now: the last
-   * timeline that compiled. `missing` are the segments of `all` that have to
-   * be drawn, from that same timeline, and handed to `putSegment` before
-   * `finish` is called with the job's id.
+   * timeline that compiled, or the `part` of it that is wanted. `missing` are
+   * the segments of `all` that have to be drawn, from that same timeline, and
+   * handed to `putSegment` before `finish` is called with the job's id.
    *
-   * The hashes are for `bitrate`, in bits per second. When it is the session's
-   * own they are those of the session's state; for another they are what a
-   * session opened with that bitrate would have.
+   * The hashes are for `bitrate`, in bits per second. For the whole piece at
+   * the session's own bitrate they are those of the session's state.
    *
    * @throws VsError `X103` when there is no timeline or it has no length;
+   *   `X104` when there is no frame in the part, or one that the piece has not;
    *   `X002` when the music is no longer the file the timeline was made with.
    * @throws RangeError when the bitrate is not a whole number from
    *   `MIN_BITRATE` to `MAX_BITRATE`.
    */
-  begin(bitrate: number): { jobId: string; all: Segment[]; missing: Segment[] } {
+  begin(bitrate: number, part: Part = {}): { jobId: string; all: Segment[]; missing: Segment[] } {
     this.stopping.signal.throwIfAborted();
     if (!Number.isInteger(bitrate) || bitrate < MIN_BITRATE || bitrate > MAX_BITRATE) {
       throw new RangeError(`the bitrate is a whole number of bits per second from ${MIN_BITRATE} to ${MAX_BITRATE}, not ${String(bitrate)}`);
     }
-    const { timeline, segments: own } = this.session.state();
+    const { timeline, frames } = this.session.state();
     if (timeline === null) throw new VsError("X103", "nothing to export: the project has errors and has not compiled yet");
-    if (!(timeline.duration > 0) || own.length === 0) throw new VsError("X103", "nothing to export: the piece has no length, because it has no scenes");
+    const { duration } = timeline;
+    if (!(duration > 0)) throw new VsError("X103", "nothing to export: the piece has no length, because it has no scenes");
 
-    const { settings } = this.session;
-    const segments = own.map((s): Segment => (bitrate === settings.bitrate ? { ...s } : { ...s, hash: sha256(segmentKey(timeline, s.start, s.end, { ...settings, bitrate })) }));
+    const { from = 0, to = duration, scale = this.session.settings.scale } = part;
+    const why = nothingIn(from, to, duration);
+    if (why !== null) throw new VsError("X104", `nothing to render: ${why}`);
+    const settings: ExportSettings = { ...this.session.settings, bitrate, scale };
+    const segments = segmentRanges(timeline, from, to).map((range): Segment => ({ ...range, hash: sha256(segmentKey(timeline, frames.slice(range.start, range.end), settings)) }));
 
     const sources = new Map<string, SourceFile>();
     for (const id of Object.keys(timeline.sources)) {
@@ -439,7 +480,8 @@ export class ExportStore {
     }
 
     const jobId = randomUUID();
-    this.jobs.set(jobId, { timeline, segments, bitrate, sources });
+    const what = `${from === 0 && to === duration ? "" : `-${from}-${to}`}${scale === 1 ? "" : "-draft"}`;
+    this.jobs.set(jobId, { timeline, from, to, format: { ...videoSize(timeline, scale), fps: timeline.fps }, what, segments, bitrate, sources });
     for (const oldest of this.jobs.keys()) {
       if (this.jobs.size <= MAX_JOBS) break;
       this.jobs.delete(oldest);
@@ -450,7 +492,7 @@ export class ExportStore {
 
   /**
    * Takes the encoded file of one segment: an MP4 with one H.264 stream of the
-   * project's frame size and rate, 8-bit 4:2:0, and exactly the segment's
+   * export's frame size and rate, 8-bit 4:2:0, and exactly the segment's
    * frames, the first of them a key frame. It is decoded in full to see that
    * it is. Only then does it get the name under which it is trusted; whatever
    * happens before that, nothing of it is left.
@@ -460,7 +502,7 @@ export class ExportStore {
    */
   putSegment(hash: string, data: Buffer): Promise<void> {
     return this.track(async (signal) => {
-      const { segment, timeline } = this.awaited(hash);
+      const { segment, format } = this.awaited(hash);
       const invalid = (why: string) => new VsError("X102", `invalid segment (frames ${segment.start} to ${segment.end - 1}): ${why}`);
       const broken = incomplete(data);
       if (broken !== null) throw invalid(broken);
@@ -473,7 +515,7 @@ export class ExportStore {
           await writeThrough(temporary, data);
         });
         const seen = await this.probe(temporary, "frames", signal);
-        const why = unfit(seen, segment, timeline, true);
+        const why = unfit(seen, segment, format, true);
         if (why !== null) throw invalid(why);
 
         const { size, mtimeMs } = await stat(temporary);
@@ -483,7 +525,7 @@ export class ExportStore {
           if (!inUse(error)) throw error;
           // The file of that name is being read, or another upload of the segment is just taking the name. What is there
           // does as well, if it is good.
-          if (unfit(await this.probe(file, "frames", signal), segment, timeline, true) === null) return;
+          if (unfit(await this.probe(file, "frames", signal), segment, format, true) === null) return;
           await this.writing(this.segmentsDir, () => patiently(() => rename(temporary, file), signal));
         }
         this.known.set(hash, { size, mtimeMs, stream: seen!.streams[0]! });
@@ -500,9 +542,9 @@ export class ExportStore {
    */
   awaited(hash: string): AwaitedSegment {
     if (HASH.test(hash)) {
-      for (const { segments, timeline, bitrate } of this.jobs.values()) {
+      for (const { segments, format, bitrate } of this.jobs.values()) {
         const segment = segments.find((s) => s.hash === hash);
-        if (segment !== undefined) return { segment, timeline, bitrate };
+        if (segment !== undefined) return { segment, format, bitrate };
       }
     }
     throw new VsError("X102", "invalid segment: no export that is open here is waiting for a segment of this name");
@@ -542,7 +584,8 @@ export class ExportStore {
    * music gives a file without sound.
    *
    * `out` is where to, a path that ends in `.mp4`;
-   * `.videoscript/out/<project name>.mp4` when left out. A file that is there
+   * `.videoscript/out/<project name>.mp4` when left out, where a part has its
+   * frames in the name and a draft the word. A file that is there
    * is replaced once the new one is complete and has been checked, and not
    * before. The job stays open: it can be finished again.
    *
@@ -575,7 +618,7 @@ export class ExportStore {
         const problem = await this.join(job, picture, temporary, signal);
         const seen = problem === null ? await this.probe(temporary, "packets", signal) : null;
         const made = { frames: Number(seen?.streams[0]?.nb_read_packets), seconds: Number(seen?.streams[0]?.duration) };
-        if (problem !== null || !isWhole(seen, made, timeline)) {
+        if (problem !== null || !isWhole(seen, made, job)) {
           // A segment that was good when it was stored may not be any more. If one is to blame, it can be drawn again.
           const damaged = await this.weed(job, signal);
           if (damaged > 0) throw this.missing(damaged, job, "damaged in the cache");
@@ -626,8 +669,8 @@ export class ExportStore {
   }
 
   /** Where the video of a job goes, in full. */
-  private outputOf({ timeline }: Job, out: string | undefined): string {
-    return out === undefined ? join(this.outDir, exportFileName(timeline.name)) : resolve(out);
+  private outputOf({ timeline, what }: Job, out: string | undefined): string {
+    return out === undefined ? join(this.outDir, exportFileName(timeline.name, what)) : resolve(out);
   }
 
   /** Makes the folders of an output, and makes sure that a file can be written there under its name. */
@@ -717,7 +760,7 @@ export class ExportStore {
       if (known !== undefined && known.size === size && known.mtimeMs === mtimeMs) return { file, mtimeMs, stream: known.stream };
       // Stored by another program, or before this one was started.
       const seen = await this.probe(file, "nothing", signal);
-      if (unfit(seen, segment, job.timeline, false) !== null) {
+      if (unfit(seen, segment, job.format, false) !== null) {
         await this.drop(file);
         return null;
       }
@@ -742,7 +785,7 @@ export class ExportStore {
   private async weed(job: Job, signal: AbortSignal): Promise<number> {
     const damaged = await each(job.segments, LOOKS_AT_ONCE, async (segment) => {
       const file = segmentFile(this.session.cacheDir, segment.hash);
-      if (unfit(await this.probe(file, "frames", signal), segment, job.timeline, true) === null) return false;
+      if (unfit(await this.probe(file, "frames", signal), segment, job.format, true) === null) return false;
       await this.drop(file);
       this.known.delete(segment.hash);
       return true;
@@ -765,7 +808,7 @@ export class ExportStore {
     const colour = RELABELLED.includes(picture.color_space)
       ? ["-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
       : [];
-    const sound = music.length > 0 ? ["-filter_complex", musicGraph(timeline), "-map", "[music]", "-c:a", "aac", "-b:a", AUDIO_BITRATE] : [];
+    const sound = music.length > 0 ? ["-filter_complex", musicGraph(job), "-map", "[music]", "-c:a", "aac", "-b:a", AUDIO_BITRATE] : [];
     const args = [
       "-hide_banner", "-nostdin", "-v", "error", "-y",
       // The list comes in on standard input: there is no file of it to write, to name or to leave behind.
@@ -782,12 +825,11 @@ export class ExportStore {
   }
 }
 
-/** True when the file FFmpeg made is the whole piece: every frame, at the right length, with sound only if there is music and none after the picture. */
-function isWhole(seen: Seen | null, made: { frames: number; seconds: number }, timeline: Timeline): boolean {
+/** True when the file FFmpeg made is all of what was wanted: every frame, at the right length, with sound only if there is music and none after the picture. */
+function isWhole(seen: Seen | null, made: { frames: number; seconds: number }, { timeline, from, to, format: { fps } }: Job): boolean {
   if (seen === null || seen.streams[0]?.codec_type !== "video") return false;
-  const { fps, duration, audio } = timeline;
-  if (made.frames !== duration || !(Math.abs(made.seconds - duration / fps) <= 0.5 / fps)) return false;
+  if (made.frames !== to - from || !(Math.abs(made.seconds - (to - from) / fps) <= 0.5 / fps)) return false;
   const sound = seen.streams.slice(1);
-  if (sound.length !== (audio.length > 0 ? 1 : 0)) return false;
+  if (sound.length !== (timeline.audio.length > 0 ? 1 : 0)) return false;
   return sound.every((s) => s.codec_type === "audio" && Number(s.duration) <= made.seconds + 0.001);
 }

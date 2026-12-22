@@ -1,4 +1,4 @@
-import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang";
+import { frameRecipe, layerIndex, videoSize, type FrameRecipe, type LayerIndex, type Timeline } from "@videoscript/lang";
 import { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 import { EncoderFailure, runExport } from "./exporter.js";
 import { loadFonts } from "./fonts.js";
@@ -48,7 +48,8 @@ const RAW_FRAMES_AHEAD = 4;
 const RAW_BYTES_AHEAD = 64 * 1024 * 1024;
 
 /** How much of a job may be with the page at once: segments, or frames. */
-function mostAhead({ mode, timeline: { width, height } }: ExportJob): number {
+function mostAhead({ mode, timeline, scale }: ExportJob): number {
+  const { width, height } = videoSize(timeline, scale);
   return mode === "raw" ? Math.max(1, Math.min(RAW_FRAMES_AHEAD, Math.floor(RAW_BYTES_AHEAD / (width * height * 1.5)))) : SEGMENTS_AHEAD;
 }
 
@@ -108,6 +109,8 @@ function run(scope: Scope): void {
   let env: { mediaBase: string; fontsBase: string } | null = null;
 
   let timeline: Timeline | null = null;
+  /** What every frame of the timeline is found by; made with the first one that is drawn. */
+  let index: LayerIndex | null = null;
   /** Counts the timelines given: a frame that waited for its images checks that it is still a frame of the same one. */
   let revision = 0;
 
@@ -220,6 +223,7 @@ function run(scope: Scope): void {
 
   function setTimeline(next: Timeline): void {
     timeline = next;
+    index = null;
     revision++;
     // A storyboard half of the old piece and half of the new is of neither.
     board = null;
@@ -235,6 +239,9 @@ function run(scope: Scope): void {
     if (started && sources !== "") void warm(next, images());
   }
 
+  /** What is on a frame of the timeline that the Worker has now. */
+  const recipeOf = (tl: Timeline, frame: number): FrameRecipe => frameRecipe(tl, frame, (index ??= layerIndex(tl)));
+
   /** Draws one seek. Resolves without drawing when the page has moved on meanwhile. */
   async function draw(stage: Stage, seek: Seek): Promise<void> {
     const tl = timeline;
@@ -243,7 +250,7 @@ function run(scope: Scope): void {
     const began = performance.now();
     const drawingRevision = revision;
     const frame = clampFrame(seek.frame, tl.duration);
-    const recipe: FrameRecipe = frameRecipe(tl, frame);
+    const recipe = recipeOf(tl, frame);
     const from = images();
     await from.prepare(recipe, "preview");
     // While the images loaded, messages were handled. A new timeline: this picture is of the old one, and the
@@ -325,7 +332,7 @@ function run(scope: Scope): void {
         // A turn for whatever has come in meanwhile: a seek is drawn between two panels.
         await queueHandled();
         if (board !== message) return;
-        const recipe = frameRecipe(tl, clampFrame(panel.frame, tl.duration));
+        const recipe = recipeOf(tl, clampFrame(panel.frame, tl.duration));
         const from = images();
         await from.prepare(recipe, "board");
         if (board !== message) return;

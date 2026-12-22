@@ -1,7 +1,7 @@
 import { type FinishDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import {
-  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, finishUniforms, outputSize, sketchReach,
+  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_DRAFT, QUALITY_FINAL, QUALITY_PLAY, finishUniforms, outputSize, sketchReach,
 } from "./renderer.js";
 
 // Only the parts of the renderer that need no GPU are tested here. Everything that
@@ -14,6 +14,7 @@ const neutral: FinishDraw = {
 describe("quality", () => {
   test("presets", () => {
     expect(QUALITY_FINAL).toEqual({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
+    expect(QUALITY_DRAFT).toEqual({ scale: 0.5, blurTaps: 4, grain: true, look: "normal" });
     expect(QUALITY_PLAY).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
     expect(QUALITY_BOARD).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
     expect(ENGINE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);

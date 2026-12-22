@@ -1312,18 +1312,19 @@ describe("Session", () => {
   });
 
   test("the export settings are part of every segment's hash, and have defaults", async () => {
-    expect(DEFAULT_EXPORT_SETTINGS).toEqual({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
+    expect(DEFAULT_EXPORT_SETTINGS).toEqual({ codec: "avc", bitrate: 12_000_000, engine: "unversioned", scale: 1 });
     const usual = await Session.open(entry, tc);
     const same = await Session.open(entry, tc, {});
     const explicit = await Session.open(entry, tc, { ...DEFAULT_EXPORT_SETTINGS });
     const undefinedParts = await Session.open(entry, tc, { bitrate: undefined, engine: undefined });
     const slower = await Session.open(entry, tc, { bitrate: 4_000_000 });
     const newer = await Session.open(entry, tc, { engine: "9.9.9" });
+    const smaller = await Session.open(entry, tc, { scale: 0.5 });
     const hashes = (s: Session) => s.state().segments.map((seg) => seg.hash);
     expect(hashes(same)).toEqual(hashes(usual));
     expect(hashes(explicit)).toEqual(hashes(usual));
     expect(hashes(undefinedParts)).toEqual(hashes(usual));
-    for (const other of [slower, newer]) {
+    for (const other of [slower, newer, smaller]) {
       hashes(other).forEach((hash, i) => expect(hash).not.toBe(hashes(usual)[i]));
     }
     expect(hashes(slower)).not.toEqual(hashes(newer));

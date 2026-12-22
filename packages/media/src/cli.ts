@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
+  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse, videoSize,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
@@ -55,11 +55,13 @@ const USAGE: readonly string[] = [
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
   "                                     board-01.png, board-02.png, … in .videoscript/out beside the file, or in DIR, and print",
   "                                     their paths; NAME is msedge (the default) or chrome, and --headed shows its window",
-  "  vs render FILE [-o OUT] [--headed] [--allow-software] [--browser NAME] [--raw]",
+  "  vs render FILE [-o OUT] [--from TIME] [--to TIME] [--draft] [--headed] [--allow-software] [--browser NAME] [--raw]",
   "                                     make the video: an MP4 with the music, in .videoscript/out beside the file, or at OUT, a",
-  "                                     path that ends in .mp4; its path is the last line printed. Parts that an earlier render or",
-  "                                     the editor has drawn are used again. A CPU instead of a GPU is refused unless",
-  "                                     --allow-software; --raw has FFmpeg encode in place of the browser; Ctrl+C stops it",
+  "                                     path that ends in .mp4; its path is the last line printed. What an earlier render or the",
+  "                                     editor has drawn is used again. --from and --to make only what is between two times, with",
+  "                                     its frames in the name; --draft makes it half as wide and high, in less time, as",
+  "                                     NAME-draft.mp4. A CPU instead of a GPU is refused unless --allow-software; --raw has FFmpeg",
+  "                                     encode in place of the browser; Ctrl+C stops it",
   "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
   "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
   "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
@@ -89,6 +91,7 @@ const OPTIONS = {
   browser: { type: "string" },
   "allow-software": { type: "boolean" },
   raw: { type: "boolean" },
+  draft: { type: "boolean" },
   every: { type: "string" },
   from: { type: "string" },
   to: { type: "string" },
@@ -315,6 +318,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X103",
     "X103 nothing to export. The file has never compiled since it was opened, or it has no scenes and so no length: \"vs check\" lists what is wrong. The code is also given when an export is to be finished that the server does not know, because it was started again since the export began, or because many others were begun after it. Export again: the pieces that were already drawn are kept and used.",
+  ],
+  [
+    "X104",
+    'X104 nothing to render. The part of the piece that was asked for has no frame in it: it ends where it begins or before, or it reaches out of the piece. With "vs render", --from is the time of its first frame and --to the time where it stops, so the frame at that time is not in it any more: --from 1s --to 2s is one second long. Without --from it begins with the piece, without --to it ends with it. The message has the frames that were asked for and those the piece has; a scene is written as --from NAME.start --to NAME.end.',
   ],
   [
     "X201",
@@ -649,15 +656,22 @@ function render(args: string[], flags: Flags, out: Out, run: RunOptions): Promis
       // The warnings too, when it does compile: a picture that was not found is a crossed box in the video.
       printDiagnostics(diagnostics, out);
       if (timeline === null) return 1;
+      const frameOf = (written: string | undefined): number | undefined => (written === undefined ? undefined : frameAt(timeline, written));
       const made = await renderProject(session, {
-        out: flags.out, headed: flags.headed, browser, allowSoftware: flags["allow-software"], mode: flags.raw ? "raw" : undefined, signal, onProgress: teller(out),
+        out: flags.out, from: frameOf(flags.from), to: frameOf(flags.to), draft: flags.draft, headed: flags.headed, browser, allowSoftware: flags["allow-software"], mode: flags.raw ? "raw" : undefined, signal, onProgress: teller(out),
       });
       const by = made.rendered === 0 ? "" : `, encoded by ${made.encoder === null ? "the browser" : `FFmpeg (${made.encoder})`}`;
-      out(`rendered ${count(made.frames, "frame")} (${oneDecimal(made.seconds)} s) in ${oneDecimal((performance.now() - began) / 1000)} s: ${count(made.rendered, "segment")} drawn, ${made.reused} reused${by}`);
+      const size = videoSize(timeline, 0.5);
+      const as = flags.draft ? ` as a draft of ${size.width}x${size.height}` : "";
+      out(`rendered ${count(made.frames, "frame")} (${oneDecimal(made.seconds)} s)${as} in ${oneDecimal((performance.now() - began) / 1000)} s: ${count(made.rendered, "segment")} drawn, ${made.reused} reused${by}`);
       // Last and alone, so that a program finds it.
       out(made.output);
       return 0;
     } catch (error) {
+      if (error instanceof TimeProblem) {
+        out(error.message);
+        return 2;
+      }
       if (!signal.aborted) throw error;
       out("stopped: there is no new video; the segments that were done are kept, and the next render goes on from them");
       return 2;
@@ -793,7 +807,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
-  render: { options: ["out", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
+  render: { options: ["out", "from", "to", "draft", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
   sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
