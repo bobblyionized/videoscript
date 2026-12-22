@@ -1,4 +1,4 @@
-import { BUNDLED_FONTS, type BundledFont } from "@videoscript/lang";
+import { BUNDLED_FONTS, FONT_FILES, type BundledFont } from "@videoscript/lang";
 
 /**
  * The fonts the engine ships and draws text in. The files are in
@@ -11,35 +11,27 @@ import { BUNDLED_FONTS, type BundledFont } from "@videoscript/lang";
  * the browser picks the nearest weight inside it and draws that, as it is.
  */
 
-interface Face {
-  file: string;
-  /**
-   * The range of the file's weight axis ("wght" in its "fvar" table), or null
-   * for a static font, which has one weight and is registered as every weight
-   * so that it is the answer to any of them.
-   */
-  weights: readonly [number, number] | null;
-}
-
-const FACES: Record<BundledFont, Face> = {
-  "Inter": { file: "Inter-Variable.ttf", weights: [100, 900] },
-  "Anton": { file: "Anton-Regular.ttf", weights: null },
-  "Instrument Serif": { file: "InstrumentSerif-Regular.ttf", weights: null },
-  "JetBrains Mono": { file: "JetBrainsMono-Variable.ttf", weights: [100, 800] },
+/**
+ * The range of a file's weight axis ("wght" in its "fvar" table), or null for
+ * a static font, which has one weight and is registered as every weight so
+ * that it is the answer to any of them.
+ */
+const AXES: Record<BundledFont, readonly [number, number] | null> = {
+  "Inter": [100, 900],
+  "Anton": null,
+  "Instrument Serif": null,
+  "JetBrains Mono": [100, 800],
 };
 
 /** Every weight CSS has: what a static font is registered for. */
 const ANY_WEIGHT: readonly [number, number] = [1, 1000];
-
-/** Family to file name, one entry for every name in `BUNDLED_FONTS`. */
-export const FONT_FILES: Record<string, string> = Object.fromEntries(BUNDLED_FONTS.map((family) => [family, FACES[family].file]));
 
 /**
  * Family to the weights it is registered for, lowest and highest: the range a
  * variable font really has, and 1 to 1000 for a static one.
  */
 export const FONT_WEIGHTS: Record<string, readonly [number, number]> = Object.fromEntries(
-  BUNDLED_FONTS.map((family) => [family, FACES[family].weights ?? ANY_WEIGHT]),
+  BUNDLED_FONTS.map((family) => [family, AXES[family] ?? ANY_WEIGHT]),
 );
 
 /** What has been registered in each font set, by family. A failed load is forgotten, so it can be tried again. */
@@ -71,9 +63,8 @@ function directory(baseUrl: string): URL {
 }
 
 async function register(family: BundledFont, base: URL, target: FontFaceSet): Promise<void> {
-  const face = FACES[family];
-  const url = new URL(encodeURIComponent(face.file), base).href;
-  const [lightest, heaviest] = face.weights ?? ANY_WEIGHT;
+  const url = new URL(encodeURIComponent(FONT_FILES[family]), base).href;
+  const [lightest, heaviest] = AXES[family] ?? ANY_WEIGHT;
   try {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

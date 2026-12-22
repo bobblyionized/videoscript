@@ -1,0 +1,167 @@
+/**
+ * Fonts opened with fontkit: which letters a text is drawn with, how far apart
+ * they stand, and their outlines.
+ *
+ * What comes out agrees with a browser: `tests/browser/letters.spec.ts` holds
+ * it against Edge.
+ */
+import { create, type Font } from "fontkit";
+import { outlineData } from "./outline.js";
+import type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./types.js";
+
+/** A file with a font: TTF, OTF, WOFF or WOFF2. */
+export interface FontFile {
+  /** The name it is asked for by. Without one it goes by the name in the file. */
+  family?: string;
+  bytes: Uint8Array;
+}
+
+/** Characters that change how others are drawn or break, and are never drawn themselves. */
+const UNSEEN = /^\p{Default_Ignorable_Code_Point}$/u;
+
+/** How many shaped lines a face remembers. Past it they are all forgotten: a piece has far fewer texts than this. */
+const MAX_SHAPED = 4096;
+
+/** FNV-1a: short, quick, and the same on every machine. The glyph's number stands beside it, so only outlines of one glyph could ever be confused. */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+class Face implements FontFace {
+  readonly ascent: number;
+  readonly descent: number;
+  readonly capHeight: number;
+  private readonly outlines = new Map<number, GlyphOutline>();
+  /** A piece is laid out again on every save, and most of its texts are what they were. */
+  private readonly shaped = new Map<string, ShapedGlyph[]>();
+
+  constructor(readonly family: string, readonly weight: number, private readonly font: Font) {
+    const em = font.unitsPerEm;
+    this.ascent = font.ascent / em;
+    this.descent = -font.descent / em;
+    this.capHeight = (font.capHeight || font.glyphForCodePoint(72).bbox.maxY || 0.7 * em) / em;
+  }
+
+  has(char: string): boolean {
+    return UNSEEN.test(char) || this.font.hasGlyphForCodePoint(char.codePointAt(0) ?? 0);
+  }
+
+  shape(text: string, { tabular = false, spaced = false }: ShapeOptions = {}): ShapedGlyph[] {
+    if (text === "") return [];
+    const key = `${tabular ? "t" : "-"}${spaced ? "s" : "-"}${text}`;
+    let glyphs = this.shaped.get(key);
+    if (glyphs === undefined) {
+      if (this.shaped.size >= MAX_SHAPED) this.shaped.clear();
+      this.shaped.set(key, (glyphs = this.shapeAnew(text, tabular, spaced)));
+    }
+    return glyphs;
+  }
+
+  private shapeAnew(text: string, tabular: boolean, spaced: boolean): ShapedGlyph[] {
+    const features = { ...(tabular ? { tnum: true } : {}), ...(spaced ? { liga: false, clig: false, calt: false } : {}) };
+    const { glyphs, positions } = this.font.layout(text, features, null, null, "ltr");
+    const em = this.font.unitsPerEm;
+    const out: ShapedGlyph[] = [];
+    let at = 0;
+    glyphs.forEach(({ id, codePoints }, i) => {
+      const length = standsFor(text, at, codePoints);
+      const { xAdvance, xOffset, yOffset } = positions[i]!;
+      // Glyph 0 is the box that says a character is missing.
+      if (id !== 0) out.push({ glyph: id, at, length, advance: xAdvance / em, dx: xOffset / em, dy: -yOffset / em });
+      at += length;
+    });
+    return out;
+  }
+
+  outline(glyph: number): GlyphOutline {
+    let outline = this.outlines.get(glyph);
+    if (outline === undefined) {
+      const d = outlineData(this.font.getGlyph(glyph).path.commands, this.font.unitsPerEm);
+      this.outlines.set(glyph, (outline = { key: `${this.family}:${this.weight}:${glyph}:${hash(d)}`, d }));
+    }
+    return outline;
+  }
+}
+
+/** How many characters of a text from `at` on a glyph with those code points stands for. */
+function standsFor(text: string, at: number, codePoints: number[]): number {
+  let length = 0;
+  for (const code of codePoints) {
+    const next = text.codePointAt(at + length);
+    if (next === undefined) break;
+    const char = String.fromCodePoint(next);
+    // A font without a letter's accented form is given the letter and its accent: the first of them takes the character.
+    if (next === code || char.normalize("NFD").codePointAt(0) === code) length += char.length;
+  }
+  return length;
+}
+
+/** Lowest and highest. */
+type Span = readonly [number, number];
+
+interface OpenedFont {
+  family: string;
+  font: Font;
+  /** The weights it can be drawn in: one number twice for a font that does not vary. */
+  weights: Span;
+  /** The sizes, in pixels, over which it changes its letters to suit them. Null for a font that does not. */
+  sizes: Span | null;
+}
+
+const within = ([low, high]: Span, value: number): number => Math.min(high, Math.max(low, value));
+
+/** What is read past fontkit's own types: the tables of a file, by name. */
+interface Tables {
+  "OS/2"?: { usWeightClass?: number };
+  directory: { tables: Record<string, { offset: number; length: number }> };
+}
+
+/** Opens one file. An error names the font: whoever reads it may have several. */
+function open({ family, bytes }: FontFile): OpenedFont {
+  const name = family ?? "a font without a name";
+  try {
+    const font = create(bytes);
+    if ("fonts" in font) throw new Error("it is a collection of several fonts, and a file with one is needed");
+    const tables = font as unknown as Tables;
+    // Opening a file reads what is where in it, not what is there. (The tables of the packed formats are found once they are unpacked, which fails by itself.)
+    if (font.type === "TTF" && Object.values(tables.directory.tables).some(({ offset, length }) => offset + length > bytes.length)) throw new Error("the file is cut short");
+    const axes = font.variationAxes as Record<string, { min: number; max: number } | undefined>;
+    const span = (tag: string): Span | null => (axes[tag] ? [axes[tag].min, axes[tag].max] : null);
+    const weight = tables["OS/2"]?.usWeightClass || 400;
+    return { family: family ?? font.familyName ?? name, font, weights: span("wght") ?? [weight, weight], sizes: span("opsz") };
+  } catch (err) {
+    const reason = err instanceof Error && err.message !== "" ? err.message : String(err);
+    throw new Error(`cannot read the font ${name}: ${reason}`);
+  }
+}
+
+/**
+ * Fonts to lay text out with, by name. Several files may have one name, a
+ * regular and a bold for example. Throws when a file is not a font.
+ */
+export function openFonts(files: FontFile[]): FontBook {
+  const fonts = files.map(open);
+  const faces = new Map<string, FontFace>();
+  return {
+    families: [...new Set(fonts.map((f) => f.family))],
+    face(family, weight, size) {
+      const wanted = Number.isFinite(weight) ? Math.round(weight) : 400;
+      const off = (f: OpenedFont): number => Math.abs(within(f.weights, wanted) - wanted);
+      const [first, ...others] = fonts.filter((f) => f.family === family);
+      if (first === undefined) return null;
+      const font = others.reduce((best, f) => (off(f) < off(best) ? f : best), first);
+      const drawn = within(font.weights, wanted);
+      // Whole sizes only: a text that is fitted to a width would otherwise have letters of its own.
+      const optical = font.sizes && Math.round(within(font.sizes, Number.isFinite(size) ? size : 0));
+      const key = `${fonts.indexOf(font)} ${drawn} ${optical ?? ""}`;
+      let face = faces.get(key);
+      if (face === undefined) {
+        const settings = { ...(font.weights[0] < font.weights[1] ? { wght: drawn } : {}), ...(optical === null ? {} : { opsz: optical }) };
+        faces.set(key, (face = new Face(family, drawn, Object.keys(settings).length > 0 ? font.font.getVariation(settings) : font.font)));
+      }
+      return face;
+    },
+  };
+}

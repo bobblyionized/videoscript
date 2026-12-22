@@ -24,7 +24,7 @@ export { avcLevel, encoderConfig, encoderProblem, sizeProblem, type Piece } from
 export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rasterizeLayer, scaleStep, spill } from "./raster.js";
 export { RasterCache } from "./raster-cache.js";
 export { Lru } from "./lru.js";
-export { FONT_FILES, FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
+export { FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
 export {
   LINE_HEIGHT, drawText, fontOf, layoutText, textBox, textInks, textLayout, textSpill,
   type LineMeasure, type TextLayout, type TextLine, type TextMeasurer,

@@ -13,7 +13,15 @@
     "./node": {
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
+    },
+    "./fonts": {
+      "types": "./dist/fonts/index.d.ts",
+      "default": "./dist/fonts/index.js"
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "clipper-lib": "6.4.2",
+    "fontkit": "3.1.1"
+  }
 }
