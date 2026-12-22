@@ -61,9 +61,11 @@ describe("svg", () => {
     expect([layer(tl, "l").wobble, layer(tl, "l").tracks.trimEnd]).toEqual([null, undefined]);
   });
 
-  it("draws the lines of a drawing that has only fills, and fills one that has only lines", () => {
+  it("draws the lines of a drawing that has only fills, or whose fills are taken away, and fills one that has only lines", () => {
+    // What was only filled would not be seen at all.
     const outlined = logo("svg logo:  #l", "  fill none", "  stroke white 3px").layers.filter((l) => l.of === "l");
-    expect(outlined.map((l) => [l.fill, l.stroke?.width ?? null])).toEqual([[null, null], [null, 3]]);
+    expect(outlined.map((l) => [l.fill, l.stroke?.width ?? null])).toEqual([[null, 3], [null, 3]]);
+    expect(partsOf(logo("svg logo:  #l", "  fill none"), "l").map((l) => [l.fill, l.stroke?.width ?? null])).toEqual([[null, null], [null, 2]]);
     const solid = '<svg viewBox="0 0 10 10"><rect width="4" height="4"/><circle r="2" cx="7" cy="7"/></svg>';
     expect(partsOf(withDrawing(solid, "svg logo:  #l", "  fill none", "  stroke white 3px"), "l").map((l) => [l.fill, l.stroke!.width])).toEqual([[null, 3], [null, 3]]);
     const lines = '<svg viewBox="0 0 10 10" fill="none" stroke="black"><rect width="4" height="4"/></svg>';

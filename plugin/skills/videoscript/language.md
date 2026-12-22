@@ -270,7 +270,7 @@ pixels 24px:
   scale 0% -> 100% ease spring.stiff over 14f
 ```
 
-**Drawings.** An `svg` is one element, and everything in it is a shape: it takes what a shape takes. A `fill` on it is for the parts that are filled in the file and a `stroke` for those that are lines, or for all of them when there is no such part; `trim`, `cap`, `join`, `dash`, `taper` and `wobble` are for all. A line keeps the ends, corners and dashes it has in the file until you write others. So `fill none` with a `stroke` and a `trim` draws a logo as if by hand. `logo.2` is its second part, for `around`. Texts, masks and filters in the file are left out (`W410`); turn them into paths first. What sticks out over the edge of the drawing is drawn too: a `panel` around it cuts that off.
+**Drawings.** An `svg` is one element, and everything in it is a shape: it takes what a shape takes. A `fill` on it is for the parts that are filled in the file and a `stroke` for those that are lines, or for all of them when there is no such part; `trim`, `cap`, `join`, `dash`, `taper` and `wobble` are for all. A line keeps the ends, corners and dashes it has in the file until you write others. With `fill none` a `stroke` is for every part, so that and a `trim` draw a logo as if by hand. `logo.2` is its second part, for `around`. Texts, masks and filters in the file are left out (`W410`); turn them into paths first. What sticks out over the edge of the drawing is drawn too: a `panel` around it cuts that off.
 
 ```vs-scene
 svg logo 480:  #mark

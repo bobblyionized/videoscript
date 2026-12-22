@@ -162,8 +162,8 @@ export class Drawings extends Layouts {
 
   /**
    * Makes the layer of an `svg` a group, and gives back a layer to put in it for each part of the drawing. What is written on
-   * the element holds for the parts that have such a thing: a `fill` is for those that are filled, unless none is. With a
-   * file that is not there the layer is a placeholder.
+   * the element holds for the parts that have such a thing: a `fill` is for those that are filled, unless none is, and with
+   * `fill none` those are lines as well. With a file that is not there the layer is a placeholder.
    */
   protected inParts(stmt: ElementStmt, layer: Layer, block: Block, line: LineLook): Layer[] {
     const shown = this.shows.get(layer);
@@ -192,7 +192,9 @@ export class Drawings extends Layouts {
       if (!says(paint)) return () => false;
       return parts.some((part) => part[paint] !== null) ? (part) => part[paint] !== null : () => true;
     };
-    const [filled, stroked] = [taking("fill"), taking("stroke")];
+    const [filled, lined] = [taking("fill"), taking("stroke")];
+    // A part whose fill is taken away would not be seen at all without a line.
+    const stroked = (part: SvgPart): boolean => lined(part) || (says("stroke") && fill === null && filled(part));
     return parts.map((part, i): Layer => {
       const { box, shape, opacity } = part;
       const own = [...(filled(part) ? [painted.fill] : []), ...(stroked(part) ? [painted.stroke] : [])];
