@@ -9,7 +9,7 @@
  */
 import type { FontBook } from "../fonts/types.js";
 import type { Layer, ShapeSpec } from "../timeline/ir.js";
-import { tracksOfPaint, type Painting } from "./paints.js";
+import { tracksOfPaint, type LineLook, type Painting } from "./paints.js";
 import { layoutText, type Letter, type TextInput, type TextLayout, type TextStyle } from "./text.js";
 import { tidy } from "./units.js";
 
@@ -41,6 +41,8 @@ export interface Text {
   leading: number;
   wrap: number | null;
   fit: number | null;
+  /** How the outlines of its letters are drawn, those of the marked words too. */
+  line: LineLook;
   /** What is another way for the words between stars; null when the text has no `em`, and its stars are stars. */
   em: Emphasis | null;
 }
@@ -97,7 +99,7 @@ const glyphsOf = (letters: readonly Letter[], size: number, { x0, y0, x1, y1 }: 
 });
 
 /** Lays a text out, and says how it has to be cut: into the stretches of letters that look the same, and those into parts that are not too large, between words. */
-export function setText(text: Text, fonts: FontBook): SetText {
+export function setText(text: Omit<Text, "line">, fonts: FontBook): SetText {
   const { look, em, align, leading, wrap, fit } = text;
   const runs = runsOf(text.words, em !== null);
   const marked = runs.map((run) => run.marked);

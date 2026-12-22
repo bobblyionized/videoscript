@@ -164,6 +164,7 @@ export class Palettes extends Focusing {
       if (color === undefined) return undefined;
       // No name keeps its name yet.
       colors.set(name, color as RGBA);
+      if ((color as RGBA)[3] < 1) this.sheer = true;
     }
     return colors;
   }

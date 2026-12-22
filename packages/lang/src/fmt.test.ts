@@ -406,7 +406,7 @@ describe("properties", () => {
   };
   const place = (spec: PropertySpec): PropertyPlace => spec.elements[0] ?? "scene";
   const header = (kind: ElementKind): string =>
-    ({ group: "group", panel: "panel 1 1", row: "row", stack: "stack", grid: "grid 2", ring: "ring 9", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", path: 'path "M0 0"', text: 'text "x"', image: "image a" })[kind];
+    ({ group: "group", panel: "panel 1 1", row: "row", stack: "stack", grid: "grid 2", ring: "ring 9", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", burst: "burst 3 1 2", path: 'path "M0 0"', pixels: "pixels 2", text: 'text "x"', image: "image a" })[kind];
 
   test.each(PROPERTIES.map((spec) => [`${spec.name} (${place(spec)})`, spec] as const))("the table of properties decides the units: %s", (_, spec) => {
     const where = place(spec);
@@ -1019,7 +1019,7 @@ function generate(seed: number): string {
       case "lengthX":
       case "lengthY": {
         // A size is more than nothing.
-        const least = lo > 0 ? 1 : 0;
+        const least = lo > 0 || (spec.name === "wobble" && slot === 1) ? 1 : 0;
         if ((kind !== "length" || (inPanel && spec.name === "size")) && chance(0.3)) return `${int(least, 100)}%`;
         const n = int(lo >= 0 ? least : -300, Math.min(600, hi));
         return chance(0.5) ? `${n}` : `${n}px`;
@@ -1061,6 +1061,7 @@ function generate(seed: number): string {
     const distances = (least: number): string[] => Array.from({ length: int(least, edges) }, (_, i) => value(spec, i === 0 ? "lengthX" : "lengthY", i + 1));
     const tuple = (): string => (pin ? words(...distances(1)) : words(...slots.map((k, i) => value(spec, k, i))));
     let text = pin ? words("pin", ...point, ...distances(0)) : words(spec.name, tuple());
+    if (spec.name === "wobble" && chance(0.5)) text = words(text, "every", pick(["6f", "(2f*2)", "100ms"]));
     if (!moving) return text;
     const steps = int(1, 3);
     /** So that it is over in eighteen frames. */
@@ -1085,8 +1086,8 @@ function generate(seed: number): string {
     return text;
   };
   /** A motion on top of a property. */
-  const added = (place: PropertyPlace): string => {
-    const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && !isEffect(p.name) && p.name !== "pin" && findProperty(p.name, place) === p));
+  const added = (place: PropertyPlace, sized = true): string => {
+    const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && !isEffect(p.name) && p.name !== "pin" && (sized || p.name !== "size") && findProperty(p.name, place) === p));
     const amounts = spec.slots.slice(0, int(spec.min, spec.slots.length)).flatMap((k, i) => (k === "word" || k === "element" ? [] : [value(spec, k, i)]));
     const move = pick(["wiggle", "sway"]);
     const clauses = [words("every", pick(["1s", "20f", "(2 * .5b)"])), ...(move === "wiggle" && chance(0.3) ? [words("seed", pick(["4", "(1+2)"]))] : [])];
@@ -1130,7 +1131,7 @@ function generate(seed: number): string {
 
   const element = (indent: number, depth: number): void => {
     if (depth < 2 && chance(0.25)) return copies(indent, depth);
-    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "row", "stack", "grid", "ring", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
+    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "row", "stack", "grid", "ring", "rect", "ellipse", "poly", "star", "line", "burst", "path", "pixels", "text", "image"] : ["rect", "ellipse", "text"]);
     /** Whether its size is that of something else, or of what is in it. */
     const by = chance(0.2) ? { panel: "hug", rect: "around", ellipse: "around", line: "under" }[kind as string] : undefined;
     const holds = kind === "group" || kind === "panel" || isLayout(kind);
@@ -1147,6 +1148,8 @@ function generate(seed: number): string {
       poly: () => [String(int(3, 8)), size()],
       star: () => [String(int(3, 8)), size(), size()],
       line: () => [String(int(-100, 0)), "0", size(), size()],
+      burst: () => [String(int(1, 9)), size(), size()],
+      pixels: () => [size()],
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
       text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
@@ -1158,15 +1161,18 @@ function generate(seed: number): string {
       if (chance(0.3)) clauses.push(kind === "grid" ? words("cell", size(), size()) : words("align", pick(["start", "center", "end", ...(kind === "row" ? ["baseline"] : [])])));
     }
     if (kind === "ring") for (const option of [words("start", pick(["-90", "0deg", "(3*30deg)"])), words("arc", pick(["180", "90deg"])), words("face", pick(["up", "out", "camera"]))]) if (chance(0.3)) clauses.push(option);
-    if (isLayout(kind) && depth === 0 && chance(0.4)) clauses.push(words(pick(["stagger", "spread"]), pick(["1f", "20ms", "(1f*2)"]), ...(chance(0.5) ? ["from", pick(["start", "end", "center", "edges", "random"])] : [])));
+    const staggered = isLayout(kind) && depth === 0 && chance(0.4);
+    if (staggered) clauses.push(words(pick(["stagger", "spread"]), pick(["1f", "20ms", "(1f*2)"]), ...(chance(0.5) ? ["from", pick(["start", "end", "center", "edges", "random"])] : [])));
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
-    if (depth === 0 && chance(0.3)) clauses.push(pick(["for 20f", "for  1s", "for 40f", "until 45f", "until  end-5f"]));
+    // What comes later than its layout and ends with it is there for less time.
+    if (depth === 0 && chance(0.3)) clauses.push(pick([...(staggered ? [] : ["for 20f"]), "for  1s", "for 40f", "until 45f", "until  end-5f"]));
     // A point that it is pinned by is its anchor, and what has its size from something else is given none.
     const specs = propertiesOf(kind).filter((spec, _, all) => (spec.name !== "anchor" || !all.some((other) => other.name === "pin")) && (by === undefined || (spec.name !== "size" && (by === "hug" || spec.name !== "pin"))));
     const children = holds ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
-    const hasBody = specs.length + children + em.length > 0;
+    const rows = kind === "pixels" ? [pick(["key a red ,b mix( c1,c2,50% )", "key   a none,b #abc"]), ...shuffle(['row "#. a"', 'row   "b"', 'row ("#"+"..#")']).slice(0, int(1, 3))] : [];
+    const hasBody = specs.length + children + em.length + rows.length > 0;
     const beside = by === undefined || by === "hug" ? undefined : `beside${++names}`;
     const header = by === undefined ? args[kind]() : [by, ...(beside === undefined ? [] : [beside]), ...Array.from({ length: int(by === "hug" ? 1 : 0, by === "under" ? 1 : 2) }, size)];
     emit(indent, words(kind, ...header, ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
@@ -1174,11 +1180,12 @@ function generate(seed: number): string {
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    for (const row of rows) emit(inner, row + tail());
     if (em.length > 0) {
       emit(inner, pick(["em:", "em :"]) + tail());
       for (const spec of em) emit(inner + 2, property(spec) + tail());
     }
-    if (specs.length > 0 && chance(0.15)) emit(inner, added(kind) + tail());
+    if (specs.length > 0 && chance(0.15)) emit(inner, added(kind, by === undefined) + tail());
     if (!holds && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
     const mine = named.splice(0);
     const outside = inPanel;

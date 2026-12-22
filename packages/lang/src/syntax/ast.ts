@@ -21,7 +21,7 @@
  *     `panel` or a layout (`holdsOthers`); so has a `def`, a `repeat` and an
  *     `each`, and they count as elements here.
  *   - `em` appears only directly in the body of a text, or of a `def` that is
- *     used in one.
+ *     used in one, and `cells` and `key` only directly in that of a `pixels`.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
  *     `use` and of an `em` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
@@ -431,7 +431,7 @@ export interface Stagger {
 
 /** The groups that give each child a place. */
 export type LayoutKind = "row" | "stack" | "grid" | "ring";
-export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "burst" | "path" | "pixels" | "text" | "image";
 
 export const isLayout = (kind: string): kind is LayoutKind => kind === "row" || kind === "stack" || kind === "grid" || kind === "ring";
 /** Whether other elements can stand in it. */
@@ -462,7 +462,7 @@ export type SizedBy =
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
  *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
- *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME ·
+ *   line X1 Y1 X2 Y2 · burst COUNT INNER OUTER · path "data" · pixels SIZE · text "…" · image NAME ·
  *   row (none) · stack (none) · grid COLUMNS · ring R
  * With `by` they are the distances that go with that, as many as are written.
  * Numbers may be names or calculations (`Scalar`), and so may the string of
@@ -491,6 +491,8 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
+  /** What is no part of its steps: for how long each drawing of a `wobble` is there. */
+  every?: Scalar;
 }
 
 /**
@@ -507,6 +509,18 @@ export interface MovePropStmt extends StmtBase {
   every: Scalar;
   seed?: Scalar;
   at?: TimeExpr;
+}
+
+/** `row "…"` under a `pixels`: one line of its picture, a character for each cell. */
+export interface CellsStmt extends StmtBase {
+  kind: "cells";
+  text: StrValue | IdentValue | ExprValue;
+}
+
+/** `key LETTER COLOR, …` under a `pixels`: what the letters in its rows stand for. */
+export interface KeyStmt extends StmtBase {
+  kind: "key";
+  entries: PaletteEntry[];
 }
 
 /** `em:` under a text: how the words between stars in it look. */
@@ -601,7 +615,7 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | CellsStmt | KeyStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

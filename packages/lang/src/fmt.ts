@@ -343,6 +343,10 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `palette${moving(s)}${clause("every", s.every)}${clause("times", s.times)}${timeClause("at", s.at)}`;
     case "paletteLine":
       return colours(s.entries);
+    case "key":
+      return `key ${colours(s.entries)}`;
+    case "cells":
+      return `row ${value(s.text)}`;
     case "tempo":
       return `tempo ${value(s.bpm)}${s.offset === undefined ? "" : ` offset ${time(s.offset)}`}`;
     case "music":
@@ -382,7 +386,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     case "em":
       return "em";
     case "prop":
-      return `${s.name} ${chain(s.chain)}`;
+      return `${s.name} ${chain(s.chain)}${clause("every", s.every)}`;
     case "moveProp":
       return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
     case "include":

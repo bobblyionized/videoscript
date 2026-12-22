@@ -62,6 +62,8 @@ export class Values extends Declarations {
   private readonly circular = new Set<string>();
   /** The palette names that do not mean the same all the time where a colour is read now. A colour made of one of them keeps the name. */
   protected changing: ReadonlySet<string> = new Set();
+  /** Whether a scene gives one of them a colour that lets light through. */
+  protected sheer = false;
 
   // ---- values ----
 
@@ -204,6 +206,14 @@ export class Values extends Declarations {
       rec.state = "done";
     }
     return rec.color;
+  }
+
+  /** Whether a colour lets nothing show through it, whatever its names stand for in a scene. */
+  protected isOpaque(color: Color): boolean {
+    if (Array.isArray(color)) return color[3] === 1;
+    if (color.alpha < 1) return false;
+    if ("mix" in color) return color.mix.every((part) => this.isOpaque(part));
+    return !this.sheer && this.palette.get(color.name)?.color?.[3] === 1;
   }
 
   /** The piece's palette as the timeline has it. */

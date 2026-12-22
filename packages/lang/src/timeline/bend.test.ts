@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bend } from "./bend.js";
+import { bend, bendsAt } from "./bend.js";
 import { shapeOutline } from "./outline.js";
 import type { Polyline } from "./path.js";
 
@@ -99,8 +99,50 @@ describe("bend", () => {
     expect(JSON.stringify(bend([{ points: [[4, 4], [4, 4]], closed: true }], 5, 60, 1))).not.toMatch(/null|NaN/);
   });
 
+  it("bends a part of something as it would in the whole, when it is told where that part begins", () => {
+    const moved = (dx: number, dy: number): Polyline[] => [{ points: [[100 - dx, 50 - dy], [300 - dx, 90 - dy]], closed: false }];
+    const whole = bend(moved(0, 0), 9, 80, 5)[0]!.points;
+    const part = bend(moved(100, 50), 9, 80, 5, undefined, [100, 50])[0]!.points;
+    expect(part).toHaveLength(whole.length);
+    part.forEach(([x, y], i) => {
+      expect(x + 100).toBeCloseTo(whole[i]![0], 9);
+      expect(y + 50).toBeCloseTo(whole[i]![1], 9);
+    });
+  });
+
+  it("remembers how far along the line each point was, so that nothing on it slides when it is bent another way", () => {
+    const [bent] = bend(straight(900), 12, 120, 5);
+    expect(bent!.along).toHaveLength(bent!.points.length);
+    expect([bent!.along![0], bent!.along!.at(-1)]).toEqual([0, 900]);
+    bent!.points.forEach(([x], i) => expect(Math.abs(x - bent!.along![i]!)).toBeLessThanOrEqual(12));
+    // A closed one also says how long the way back to its start is.
+    const [round] = bend([{ points: [[0, 0], [100, 0], [100, 50], [0, 50]], closed: true }], 4, 60, 5);
+    expect(round!.along).toHaveLength(round!.points.length + 1);
+    expect(round!.along!.at(-1)).toBeCloseTo(300, 9);
+  });
+
   it("does not drown in points", () => {
     const n = bend(straight(16_384), 400, 1, 1, 0.01)[0]!.points.length;
     expect(n).toBeLessThan(70_000);
+    // Nor when there are many lines, each of them short enough by itself.
+    const grass = Array.from({ length: 2000 }, (_, i): Polyline => ({ points: [[i, 0], [i, 4000]], closed: false }));
+    const started = performance.now();
+    const all = bend(grass, 40, 2, 1).reduce((sum, line) => sum + line.points.length, 0);
+    expect(all).toBeLessThan(110_000);
+    expect(performance.now() - started).toBeLessThan(1500);
   });
+});
+
+describe("bendsAt", () => {
+  const wobble = { amount: 4, size: 90, every: 6, seed: 11 };
+  it("goes through its drawings one after the other, each for its time", () => {
+    const seeds = Array.from({ length: 60 }, (_, f) => bendsAt(wobble, f).seed);
+    for (let f = 0; f < 60; f++) expect(seeds[f]).toBe(seeds[Math.floor(f / 6) * 6 % 48]);
+    expect(new Set(seeds).size).toBe(8);
+  });
+  it("is one drawing without a time, and also before it begins", () => {
+    expect(bendsAt({ ...wobble, every: 0 }, 500)).toEqual({ amount: 4, size: 90, seed: 11 });
+    expect(bendsAt(wobble, -3).seed).toBe(bendsAt(wobble, 45).seed);
+  });
+  it("does not go on to the next one too late for the last digit", () => expect(bendsAt({ ...wobble, every: 0.1 * 3 }, 0.9).seed).toBe(bendsAt({ ...wobble, every: 1 }, 3).seed));
 });

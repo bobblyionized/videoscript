@@ -42,7 +42,7 @@ const compare = (page: Page, svg: string, drawing: Drawing) =>
         c.fill(path, part.rule);
       }
       if (part.stroke) {
-        Object.assign(c, { strokeStyle: part.stroke, lineWidth: part.strokeWidth, lineCap: part.cap, lineJoin: part.join, miterLimit: 10 });
+        Object.assign(c, { strokeStyle: part.stroke, lineWidth: part.strokeWidth, lineCap: part.cap, lineJoin: part.join, miterLimit: 4 });
         c.setLineDash(part.dash ?? []);
         c.stroke(path);
       }

@@ -27,7 +27,9 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
     ["poly", ["a number of sides", "a radius"]],
     ["star", ["a number of points", "an outer radius", "an inner radius"]],
     ["line", ["x1", "y1", "x2", "y2"]],
+    ["burst", ["the number of lines", "how far from the middle they begin", "how far from the middle they end"]],
     ["path", ["the path data in quotes"]],
+    ["pixels", ["the size of a cell"]],
     ["text", ["the text in quotes"]],
     ["image", ["the name of an image"]],
   ] as const).map(([kind, args]) => [kind, { kind, args }]),
@@ -41,7 +43,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  * property, and the compiler decides whether it exists (E202).
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
-  "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "glow",
+  "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "cap", "join", "dash", "taper", "wobble", "trim", "size", "radius", "shadow", "glow",
   "turn", "clip", "flat", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll", "dof",
@@ -165,6 +167,23 @@ export class Elements extends Values {
     const chain = this.steps(`a value for "${first.name}"`, LAST_COLORS.get(first.name));
     this.startsAt(chain);
     return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+  }
+
+  /** `wobble AMOUNT [SIZE] [every D]`. Its `every` says how often the same is drawn again, and starts no steps over. */
+  protected wobble(first: IdentToken): PropStmt {
+    const from = this.pos++;
+    const start = this.tuple('how far a "wobble" bends the outline to either side', AFTER_VALUES);
+    if (!isWord(this.tok, "every")) {
+      this.pos = from;
+      return this.prop(first);
+    }
+    const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start, steps: [] }, span: first.span };
+    while (isWord(this.tok, "every")) {
+      this.once(this.tok, stmt.every);
+      this.pos++;
+      stmt.every = this.scalar('after "every", for how long each drawing is there');
+    }
+    return this.finish(stmt, first);
   }
 
   /** The values of a chain, its steps and how it starts again: all but its `at`. */

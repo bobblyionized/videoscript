@@ -97,12 +97,22 @@ export type Paint<C = Color> =
   | { kind: "solid"; color: C }
   | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> };
 
+export type CellRun = [x: number, y: number, w: number];
+
 export type ShapeSpec =
   | { kind: "rect"; w: number; h: number; radius: number }
   | { kind: "ellipse"; w: number; h: number }
   | { kind: "poly"; sides: number; r: number }
   | { kind: "star"; points: number; r: number; inner: number }
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
+  /** So many lines around a middle, the first of them upwards: from the one distance to the other. */
+  | { kind: "burst"; count: number; inner: number; outer: number }
+  /**
+   * What a picture in rows has of one colour: from which column of which row on, and how many cells to the right. Its box is
+   * that of the whole picture. `under` are cells of other colours around these that are drawn over them later: the edge that
+   * both have is no gap when this one goes on a little below it.
+   */
+  | { kind: "cells"; size: number; cols: number; rows: number; runs: CellRun[]; under?: CellRun[] }
   /** `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline goes round it. */
   | { kind: "path"; d: string; evenodd?: true }
   /**

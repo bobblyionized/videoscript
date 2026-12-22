@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and "em" to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; a group or a layout takes none of these. A property of an element cannot stand directly in a scene, nor one of the camera or the finish under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated; when a colour that changes over time is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" does next to a "pin", or a "size" on what hugs its content or goes round something; and under "em" for what is about a whole text. The message says which it is. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some belong to certain elements only: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and "em" to a text; "fill" to shapes, panels and "pixels", "trim" to shapes, "cap", "join", "dash", "taper" and "wobble" to shapes and texts, "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand directly in a scene, nor one of the camera or the finish under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated; when a colour that changes over time is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" does next to a "pin", or a "size" on what hugs its content or goes round something; and under "em" for what is about a whole text. The message says which it is. The colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -384,6 +384,10 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
       return `poly ${show(shape.sides)} ${show(shape.r)}`;
     case "star":
       return `star ${show(shape.points)} ${show(shape.r)} ${show(shape.inner)}`;
+    case "burst":
+      return `burst ${show(shape.count)} ${show(shape.inner)} ${show(shape.outer)}`;
+    case "cells":
+      return `pixels ${show(shape.cols)}x${show(shape.rows)} of ${px(shape.size)}`;
     case "line":
       return `line ${show(shape.x1)} ${show(shape.y1)} ${show(shape.x2)} ${show(shape.y2)}`;
     case "path":
@@ -461,11 +465,20 @@ function filled(as: "fill" | "color", { fill, tracks, colors }: Layer, now: Pain
   );
 }
 
-/** The stroke of a layer that has one, as it is `now`. */
-function edged({ stroke, tracks, colors }: Layer, now: Stroke<RGBA>, painted: Painted): string {
-  const dash = now.dash === null ? "" : ` dash ${now.dash.map(px).join(" ")}`;
-  return painted(`stroke ${hex(now.color)} ${px(now.width)}${dash}`, [[colors.stroke, stroke!.color]], [tracks.strokeWidth]);
+/** The stroke of a layer that has one, as it is `now`, with what is said of its lines when that is not what they are without it. */
+function edged({ kind, stroke, tracks, colors }: Layer, now: Stroke<RGBA>, painted: Painted): string {
+  const rest = kind === "text" ? { cap: "round", join: "round" } : { cap: "butt", join: "miter" };
+  const parts = [`stroke ${hex(now.color)} ${px(now.width)}`];
+  if (now.cap !== rest.cap) parts.push(`cap ${now.cap}`);
+  if (now.join !== rest.join) parts.push(`join ${now.join}`);
+  if (now.dash !== null) parts.push(`dash ${now.dash.map(px).join(" ")}`);
+  if (now.taper !== null) parts.push(`taper ${now.taper.map(percent).join(" ")}`);
+  return painted(parts.join(" "), [[colors.stroke, stroke!.color]], [tracks.strokeWidth]);
 }
+
+/** How the outline of a layer is bent; nothing for most. */
+const bent = ({ wobble }: Layer): string[] =>
+  wobble === null ? [] : [`wobble ${px(wobble.amount)} ${px(wobble.size)}${wobble.every > 0 ? ` every ${show(wobble.every)}f` : ""}`];
 
 /** An effect as it would be written with what it has `now`. */
 function effect({ effects }: Layer, { kind, values, colors }: EffectDraw, painted: Painted): string {
@@ -490,6 +503,7 @@ function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
   if (weight !== undefined) out.push(`weight ${weight}`);
   out.push(filled("color", layer, draw.fill, painted));
   if (draw.stroke !== null) out.push(edged(layer, draw.stroke, painted));
+  out.push(...bent(layer));
   return out;
 }
 
@@ -517,6 +531,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   if (own !== undefined && (own.kind === "shape" || own.kind === "backdrop")) out.push(filled("fill", layer, own.fill, painted));
   const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
   if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
+  if (draw.kind !== "text") out.push(...bent(layer));
   for (const e of draw.effects) out.push(effect(layer, e, painted));
   if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur, t.dBlur], frame));
   if (draw.kind !== "backdrop") {
@@ -650,6 +665,21 @@ export function explainAt(tl: Timeline, frame: number): string {
     ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
   };
 
+  /** The same for a picture in rows: one thing, with all of its colours. */
+  const describeRows = (whole: Layer, drawing: DrawLayer | null, among: readonly DrawLayer[]): void => {
+    const pieces = tl.layers.filter((l) => l.of === whole.id);
+    const drawn = pieces.flatMap((piece) => among.filter((l) => l.id === piece.id).map((draw) => ({ piece, draw })));
+    const one = drawn[0]!.draw;
+    const now = clock(whole, frame);
+    // The first is the fill, unless there is no cell that has it: the pieces are numbered then as well.
+    const colors = drawn.map(({ piece, draw }) => filled("fill", piece, draw.fill, paints(piece)));
+    describe(whole, what(tl, whole, one), [
+      ...placement(tl, whole, frame, now, (drawing?.opacity ?? 1) * one.opacity, panel(whole, frame)),
+      ...colors.map((color, i) => (i === 0 ? color : color.replace(/^fill/, "key"))),
+      ...appearance(whole, { ...one, kind: "picture", picture: null, fill: null, stroke: null, ax: whole.anchorX, ay: whole.anchorY, ...(drawing && { effects: drawing.effects, blur: drawing.blur, blend: drawing.blend, mask: drawing.mask }) }, frame, now, paints(whole)),
+    ]);
+  };
+
   const masks = new Map<string, DrawLayer>();
   /** The layers of one picture. What is in a picture among them comes after it. */
   const tell = (layers: readonly DrawLayer[]): void => {
@@ -659,11 +689,15 @@ export function explainAt(tl: Timeline, frame: number): string {
       if (draw.mask !== null) masks.set(draw.mask.layer.id, draw.mask.layer);
       const whole = layer.of === null ? undefined : byId.get(layer.of);
       if (whole !== undefined) {
-        describeText(whole, null, layers);
+        (whole.words === null ? describeRows : describeText)(whole, null, layers);
         continue;
       }
       if (draw.picture !== null && layer.words !== null) {
         describeText(layer, draw, draw.picture.layers);
+        continue;
+      }
+      if (draw.picture !== null && draw.picture.layers.some(({ id }) => byId.get(id)?.of === layer.id)) {
+        describeRows(layer, draw, draw.picture.layers);
         continue;
       }
       const [now, painted] = [clock(layer, frame), paints(layer)];

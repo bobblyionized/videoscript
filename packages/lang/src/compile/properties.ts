@@ -46,12 +46,14 @@ export interface PropertySpec {
   words?: readonly string[];
 }
 
-export const SHAPE_KINDS: readonly ElementKind[] = ["rect", "ellipse", "poly", "star", "line", "path"];
+export const SHAPE_KINDS: readonly ElementKind[] = ["rect", "ellipse", "poly", "star", "line", "burst", "path"];
 export const LAYOUT_KINDS: readonly LayoutKind[] = ["row", "stack", "grid", "ring"];
+/** What has an outline that a line can run along: the shapes, and a text, whose letters are outlines. */
+const LINED: readonly ElementKind[] = [...SHAPE_KINDS, "text"];
 /** What is as large as what is in it. */
 const GROUPS: readonly ElementKind[] = ["group", ...LAYOUT_KINDS];
 /** Everything that has a box of its own: every element but those. */
-const BOXED: readonly ElementKind[] = ["panel", ...SHAPE_KINDS, "text", "image"];
+const BOXED: readonly ElementKind[] = ["panel", ...SHAPE_KINDS, "pixels", "text", "image"];
 const EVERY: readonly ElementKind[] = [...GROUPS, ...BOXED];
 /** The points of a frame or a panel that an element can be pinned to, by the words for them: where they are to the sides and up and down, from -1 to 1. */
 export const PIN_POINTS: Readonly<Record<string, readonly [x: number, y: number]>> = {
@@ -61,6 +63,8 @@ export const PIN_POINTS: Readonly<Record<string, readonly [x: number, y: number]
 export const BLEND_MODES: readonly BlendMode[] = ["normal", "add", "screen", "multiply"];
 export const ALIGNMENTS = ["left", "center", "right"] as const;
 export const FIGURES = ["normal", "tabular"] as const;
+export const CAPS = ["round", "butt", "square"] as const;
+export const JOINS = ["round", "miter"] as const;
 /** What can be written under `em`, for the marked words of a text alone. The rest of what a text takes is about all of it. */
 export const EM_PROPERTIES: readonly string[] = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
 
@@ -100,9 +104,13 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("blend", EVERY, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
   element("blur", EVERY, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
   element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fill", ["panel", ...SHAPE_KINDS], "PAINT", ["paint"], { painted: true }),
+  element("fill", ["panel", ...SHAPE_KINDS, "pixels"], "PAINT", ["paint"], { painted: true }),
   element("stroke", ["panel", ...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE }),
-  element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
+  element("cap", LINED, "round, butt or square", ["word"], { words: CAPS }),
+  element("join", LINED, "round or miter", ["word"], { words: JOINS }),
+  element("dash", LINED, "ON OFF", ["length", "length"], NOT_NEGATIVE),
+  element("taper", LINED, "START END", ["percent", "percent"], { min: 1, ...WHOLE }),
+  element("wobble", LINED, "AMOUNT [SIZE] [every D]", ["length", "length"], { min: 1, ...NOT_NEGATIVE }),
   element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
   element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),

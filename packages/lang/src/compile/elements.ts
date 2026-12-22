@@ -2,7 +2,7 @@
  * The elements: from the header of a thing that is drawn, and the properties
  * under it, to a layer of the timeline.
  *
- * Built on layouts.ts, as one of the classes that make up the compiler
+ * Built on drawings.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
@@ -10,19 +10,23 @@ import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, 
 import type { Layer } from "../timeline/ir.js";
 import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
+import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { isEffect } from "./effects.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
-import { Layouts, pointName, type PinPoint } from "./layouts.js";
+import { pointName, type PinPoint } from "./layouts.js";
 import type { Added, Motion } from "./motion.js";
-import { LETTER_LINE, PAINTED, type Painted } from "./paints.js";
+import { PAINTED, type LineLook, type Painted } from "./paints.js";
 import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { changesIn } from "./texts.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
 import { describeValue } from "./values.js";
+
+/** With more lines than this a burst is a disc. */
+const MOST_RAYS = 512;
 
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
@@ -37,7 +41,7 @@ export interface Beside {
 
 const isPinLine = (s: { kind: string }): boolean => s.kind === "prop" && (s as PropStmt).name === "pin";
 
-export class Elements extends Layouts {
+export class Elements extends Drawings {
   private readonly unnamed = new Numbers();
   /** How many backdrops the top level has had. */
   private readonly counter: Counter = { backdrops: 0 };
@@ -104,6 +108,7 @@ export class Elements extends Layouts {
     const point = this.properties(stmt, layer, block, text);
     if (point !== null && Object.hasOwn(this.statements, id)) this.statements[id]!.pin = pointName(point);
     if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
+    if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
     if (!holdsOthers(stmt.element)) return;
     const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
     for (const child of stmt.body) {
@@ -303,6 +308,20 @@ export class Elements extends Layouts {
         layer.shape = { kind: "line", x1, y1, x2, y2: num(args[3], "length", "y2") };
         break;
       }
+      case "burst": {
+        const lines = num(args[0], "number", "the number of lines");
+        if (!failed && !(Number.isInteger(lines) && lines >= 1 && lines <= MOST_RAYS)) {
+          this.report("E209", args[0]!.span, `a burst has a whole number of lines, from 1 to ${MOST_RAYS}`);
+          failed = true;
+        }
+        const inner = size(args[1], "where the lines of a burst begin");
+        layer.shape = { kind: "burst", count: failed ? 1 : lines, inner, outer: size(args[2], "where the lines of a burst end") };
+        break;
+      }
+      case "pixels":
+        // Its rows are read when its fill is known.
+        layer.shape = { kind: "cells", size: size(args[0], "the size of a cell"), cols: 0, rows: 0, runs: [] };
+        break;
       case "path":
         layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.pathData(args[0])) ?? "" };
         break;
@@ -340,7 +359,7 @@ export class Elements extends Layouts {
     /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
     const painted = new Map<string, Painted[]>();
     const effects: EffectLines = new Map();
-    let dash: number[] | null = null;
+    const line: LineLook = text === null ? {} : text.line;
     let pinned: PinPoint | null = null;
     const isPinned = stmt.body.some(isPinLine);
 
@@ -439,8 +458,14 @@ export class Elements extends Layouts {
           if (rate !== undefined) layer.step = Math.max(1, tidy(this.fps / rate[0]!));
           break;
         }
+        case "cap":
+        case "join":
         case "dash":
-          dash = this.numbers(spec, values) ?? null;
+        case "taper":
+          this.lined(spec, values, line);
+          break;
+        case "wobble":
+          layer.wobble = this.wobbling(p, spec, layer.id);
           break;
         case "clip":
         case "flat": {
@@ -485,7 +510,7 @@ export class Elements extends Layouts {
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned), added);
     if (stmt.element === "ring") layer.tracks.radius ??= { keys: [{ f: block.start, v: this.laidAtRest(layer, "radius", null, block)! }] };
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
-    if (layer.stroke !== null) Object.assign(layer.stroke, { dash }, text !== null && LETTER_LINE);
+    if (layer.stroke !== null) Object.assign(layer.stroke, line);
     layer.effects = this.effects(effects, block);
     return pinned;
   }

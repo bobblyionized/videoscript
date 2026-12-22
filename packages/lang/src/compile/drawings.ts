@@ -1,0 +1,184 @@
+/**
+ * Drawings: how their lines are drawn, their ends and corners, their taper and
+ * the bends of a hand; and the pictures that are written in rows.
+ *
+ * Built on layouts.ts, as one of the classes that make up the compiler
+ * (compile.ts lists them). What a taper and a wobble do to an outline is worked
+ * out in timeline/brush.ts and timeline/bend.ts, when it is drawn.
+ */
+import { Random } from "../expand/random.js";
+import type { ElementStmt, PropStmt, Span, Value } from "../syntax/ast.js";
+import type { CellRun, Layer, Paint, ShapeSpec } from "../timeline/ir.js";
+import { lineOf } from "./findings.js";
+import { Layouts } from "./layouts.js";
+import { isPaintTrack, tracksOfPaint, type LineLook } from "./paints.js";
+import { CAPS, JOINS, type PropertySpec } from "./properties.js";
+import type { Block } from "./times.js";
+import { tidy } from "./units.js";
+import { isNone } from "./values.js";
+
+/** How long the bends of a wobble are when that is not written, and the least that they can be: in anything shorter nobody would see a bend. */
+const BENDS = 120;
+const LEAST_BEND = 1;
+
+/** The most rows that a picture has, and the most cells in one of them: a larger one is an image. */
+const MOST_CELLS = 512;
+/** The cells of a row that are empty, and the one that has the fill. */
+const EMPTY: ReadonlySet<string> = new Set([".", " "]);
+const FILLED = "#";
+
+type Cells = Extract<ShapeSpec, { kind: "cells" }>;
+
+/** The cells of a picture that `has` picks, neighbours in a row as one. */
+function runsOf(rows: readonly string[][], has: (cell: string, x: number, y: number) => boolean): CellRun[] {
+  const runs: CellRun[] = [];
+  rows.forEach((row, y) => row.forEach((cell, x) => {
+    if (!has(cell, x, y)) return;
+    const last = runs.at(-1);
+    if (last !== undefined && last[1] === y && last[0] + last[2] === x) last[2]++;
+    else runs.push([x, y, 1]);
+  }));
+  return runs;
+}
+
+/** One of the layers that `whole` is drawn with, over all of its box. The place of it, its opacity and what is done to its picture are those of the whole. */
+const pieceOf = (whole: Layer, id: string, shape: ShapeSpec, own: Pick<Layer, "fill" | "stroke" | "tracks" | "colors">, middle: readonly [x: number, y: number]): Layer => ({
+  ...whole, id, kind: "shape", parent: whole.id, of: whole.id, shape, ...own, paintBox: null,
+  anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null, wipe: null, film: null, echo: null, slot: { x: tidy(middle[0]), y: tidy(middle[1]), z: 0, rotate: 0 },
+});
+
+export class Drawings extends Layouts {
+  /** Reads one of the properties that say how a line is drawn into `line`. */
+  protected lined(spec: PropertySpec, values: readonly Value[], line: LineLook): void {
+    switch (spec.name) {
+      case "cap": {
+        const cap = this.count(spec, values) ? this.word(values[0]!, CAPS, "cap") : undefined;
+        if (cap !== undefined) line.cap = cap;
+        break;
+      }
+      case "join": {
+        const join = this.count(spec, values) ? this.word(values[0]!, JOINS, "join") : undefined;
+        if (join !== undefined) line.join = join;
+        break;
+      }
+      case "dash": {
+        const dash = this.numbers(spec, values);
+        if (dash !== undefined) line.dash = dash;
+        break;
+      }
+      case "taper": {
+        const [start, end = start] = this.numbers(spec, values) ?? [];
+        // A line that is thin at neither end is an ordinary one.
+        if (start !== undefined) line.taper = start > 0 || end! > 0 ? [start, end!] : null;
+        break;
+      }
+    }
+  }
+
+  /**
+   * Reads the rows of a `pixels` and gives its layer their cells; or, when they have several colours, makes the layer a
+   * group, and gives back a layer to put in it for each of them.
+   */
+  protected inRows(stmt: ElementStmt, layer: Layer, block: Block): Layer[] {
+    const colors = this.keys(stmt);
+    const rows: string[][] = [];
+    const unknown = new Set<string>();
+    let sound = true;
+    for (const s of stmt.body) {
+      if (s.kind !== "cells") continue;
+      this.findings.at(s.span, s.copy);
+      if (rows.length === MOST_CELLS) {
+        this.report("E209", s.span, `a picture in rows has at most ${MOST_CELLS} of them: a larger one is an image`);
+        sound = false;
+        break;
+      }
+      const row = [...(this.string(s.text, "a row") ?? "")];
+      if (row.length > MOST_CELLS) {
+        this.report("E209", s.text.span, `a row has at most ${MOST_CELLS} cells, and this one has ${row.length}: a larger picture is an image`);
+        sound = false;
+      }
+      const strange = row.find((cell) => !EMPTY.has(cell) && !colors.has(cell) && !unknown.has(cell));
+      if (strange !== undefined) {
+        unknown.add(strange);
+        this.report("E201", s.text.span, `"${strange}" has no colour: write "key ${/^[a-z0-9]$/i.test(strange) ? strange : "a"} COLOR" above the rows; "." and a space are empty, and "#" is the fill`);
+      }
+      rows.push(row);
+    }
+    this.findings.back(stmt.span, stmt.copy);
+    if (rows.length === 0 && sound) this.report("E110", stmt.span, '"pixels" has no rows: write them under it, one to a line, as in row "..##.."');
+    const { size } = layer.shape as Cells;
+    const cols = Math.max(0, ...rows.map((row) => row.length));
+    const used = new Set(rows.flat());
+    const shown = [...colors].filter(([letter, fill]) => used.has(letter) && fill !== null);
+    const cellsOf = (index: number): Cells => {
+      const [letter] = shown[index]!;
+      const over = new Set(shown.slice(index + 1).filter(([, fill]) => fill?.kind === "solid" && this.isOpaque(fill.color)).map(([later]) => later));
+      const beside = (x: number, y: number): boolean => [y - 1, y, y + 1].some((j) => [x - 1, x, x + 1].some((i) => rows[j]?.[i] === letter));
+      const under = over.size === 0 ? [] : runsOf(rows, (cell, x, y) => over.has(cell) && beside(x, y));
+      return { kind: "cells", size, cols, rows: rows.length, runs: runsOf(rows, (cell) => cell === letter), ...(under.length > 0 && { under }) };
+    };
+    if (shown.length <= 1) {
+      layer.shape = shown.length === 0 ? { kind: "cells", size, cols, rows: rows.length, runs: [] } : cellsOf(0);
+      if (shown.length === 1 && shown[0]![0] !== FILLED) this.repaint(layer, shown[0]![1]!);
+      return [];
+    }
+    const { w, h } = { w: cols * size, h: rows.length * size };
+    const pieces = shown.map(([letter, fill], i) => {
+      const own = letter === FILLED ? { fill: layer.fill, tracks: tracksOfPaint(layer, "fill").tracks, colors: layer.colors } : { fill: fill!, tracks: {}, colors: {} };
+      return pieceOf(layer, `${layer.id}:${i + 1}`, cellsOf(i), { ...own, stroke: null }, [(0.5 - layer.anchorX) * w, (0.5 - layer.anchorY) * h]);
+    });
+    for (const piece of pieces) this.statement(piece.id, stmt, block.start, block.end);
+    this.inPieces(layer, { w, h });
+    return pieces;
+  }
+
+  /** What the letters in the rows of a picture stand for: the fill, which is the element's own, and after it the keys. Null is a letter without a colour of its own accord. */
+  private keys(stmt: ElementStmt): Map<string, Paint | null> {
+    const colors = new Map<string, Paint | null>([[FILLED, { kind: "solid", color: [1, 1, 1, 1] }]]);
+    const written = new Map<string, Span>();
+    for (const s of stmt.body) {
+      if (s.kind !== "key") continue;
+      this.findings.at(s.span, s.copy);
+      for (const { name, nameSpan, color: value } of s.entries) {
+        const before = written.get(name);
+        if (before !== undefined) {
+          this.report("E305", nameSpan, `"${name}" already has a colour on ${lineOf(before, nameSpan)}`);
+          continue;
+        }
+        written.set(name, nameSpan);
+        const color = isNone(value) ? null : this.color(value, `the colour of "${name}"`);
+        // With one that is wrong, and has been reported, the letter is known all the same.
+        colors.set(name, color === null || color === undefined ? null : { kind: "solid", color });
+      }
+    }
+    return colors;
+  }
+
+  /** Paints a layer that has only one colour in that one. */
+  private repaint(layer: Layer, fill: Paint): void {
+    layer.fill = fill;
+    layer.colors = {};
+    layer.tracks = Object.fromEntries(Object.entries(layer.tracks).filter(([name]) => !isPaintTrack(name)));
+  }
+
+  /** Makes the layer of an element the group that its pieces are in. What it is painted with is on those. */
+  private inPieces(layer: Layer, size: { w: number; h: number }): void {
+    this.tree.drawings.set(layer.id, size);
+    Object.assign(layer, { kind: "group", shape: null, fill: null, stroke: null, colors: {}, wobble: null });
+    layer.tracks = Object.fromEntries(Object.entries(layer.tracks).filter(([name]) => !isPaintTrack(name)));
+  }
+
+  /** What a `wobble` comes to; null for one that bends nothing, or that is wrong. `place` is what it belongs to, whose drawing it stays wherever that is moved to in the script. */
+  protected wobbling(p: PropStmt, spec: PropertySpec, place: string): Layer["wobble"] {
+    const [amount, size = BENDS] = this.numbers(spec, p.chain.start) ?? [];
+    if (amount === undefined) return null;
+    if (size < LEAST_BEND) {
+      this.report("E209", p.chain.start[1]!.span, `the bends of a "wobble" are at least ${LEAST_BEND}px long`);
+      return null;
+    }
+    const every = p.every && this.period(p.every, 'each drawing of a "wobble" is there for longer than zero');
+    if (p.every !== undefined && every === undefined) return null;
+    if (amount === 0) return null;
+    return { amount, size, every: tidy(every ?? 0), seed: Math.floor(2 ** 31 * new Random(this.seed, `${place} wobble`).next()) };
+  }
+}

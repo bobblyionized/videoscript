@@ -30,6 +30,12 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
     case "poly":
     case "star":
       return { w: 2 * shape.r, h: 2 * shape.r };
+    case "burst": {
+      const far = 2 * Math.max(shape.inner, shape.outer);
+      return { w: far, h: far };
+    }
+    case "cells":
+      return { w: shape.cols * shape.size, h: shape.rows * shape.size };
     case "line":
       return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
     case "path": {

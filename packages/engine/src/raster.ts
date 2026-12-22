@@ -1,9 +1,10 @@
 import {
-  canonicalJson, shapeOutline, trimPolylines,
+  canonicalJson,
   type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type Stroke,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
 import { lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
+import { brushed, isRedrawn, linesOf, tucked } from "./outlines.js";
 
 /**
  * The rasterizer: draws one layer's content with a 2D canvas, ready to be
@@ -87,6 +88,8 @@ export function contentKey(layer: DrawLayer): string {
   return canonicalJson({
     kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape, fill, stroke: layer.stroke, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
+    // What bends does so by its place in the whole of what it is a piece of.
+    wobble: layer.wobble, at: layer.wobble !== null && shape?.kind === "glyphs" ? shape.at ?? null : null,
     // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once, when it falls on the pixels alike (`gridShift`).
     over: fill && fill.kind !== "solid" ? layer.paintBox : null,
   });
@@ -177,19 +180,21 @@ const SHARP: ReadonlySet<ShapeSpec["kind"]> = new Set<ShapeSpec["kind"]>(["poly"
 /**
  * How far a layer's stroke can reach past the outline it is on, in layer
  * pixels: half its width, or four times that where a sharp corner may be
- * mitred, or as far as the corner of a square end that lies askew.
+ * mitred, or as far as the corner of a square end that lies askew. Where an
+ * outline is bent, a corner that was not sharp may be.
  *
  * A stroke that cannot be seen, or is not made of numbers, takes no room.
  */
-function strokeReach({ shape, stroke }: DrawLayer, width: number): number {
+function strokeReach({ shape, stroke, wobble }: DrawLayer, width: number): number {
   if (stroke === null || width === 0) return 0;
-  if (stroke.join === "miter" && shape !== null && SHARP.has(shape.kind)) return (width / 2) * MITER_LIMIT;
+  if (stroke.join === "miter" && shape !== null && (wobble !== null || SHARP.has(shape.kind))) return (width / 2) * MITER_LIMIT;
   return (width / 2) * (stroke.cap === "square" ? Math.SQRT2 : 1);
 }
 
 /**
  * How far past its box a layer's drawing can reach, in layer pixels: as far as
- * its stroke does. The margin of the texture is this, at the texture's scale.
+ * its stroke does, and its bends. The margin of the texture is this, at the
+ * texture's scale.
  *
  * A text reaches as far as its letters hang out of its box, and its stroke past
  * those; `glyphs` is the recipe's table of outlines. An image stays inside its
@@ -197,7 +202,7 @@ function strokeReach({ shape, stroke }: DrawLayer, width: number): number {
  * and never spills.
  */
 export function spill(layer: DrawLayer, glyphs: Outlines = {}): number {
-  const reach = strokeReach(layer, strokeWidth(layer));
+  const reach = strokeReach(layer, strokeWidth(layer)) + positive(layer.wobble?.amount ?? 0);
   if (layer.kind === "text") return (layer.shape?.kind === "glyphs" ? overhang(layer.shape, glyphs) : 0) + reach;
   return layer.kind === "shape" ? reach : 0;
 }
@@ -342,11 +347,17 @@ function takeStroke(ctx: Context, { cap, join, dash }: Stroke<RGBA>, width: numb
   ctx.setLineDash(dash ?? []);
 }
 
-function tracePolylines(ctx: Context, lines: Polyline[]): void {
+function tracePolylines(ctx: Context | Path2D, lines: Polyline[]): void {
   for (const line of lines) {
     line.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
     if (line.closed) ctx.closePath();
   }
+}
+
+function traced(lines: Polyline[]): Path2D {
+  const path = new Path2D();
+  tracePolylines(path, lines);
+  return path;
 }
 
 /**
@@ -365,30 +376,43 @@ function tracePolylines(ctx: Context, lines: Polyline[]): void {
  *
  * A trimmed shape is the part of its outline the trim keeps: that part is
  * stroked, and filled as if a straight line closed it, the way a trimmed path
- * fills in other motion tools.
+ * fills in other motion tools. A stroke with a taper is no stroke for the
+ * canvas, which has only one width: it is the areas that a brush covers.
  */
 function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: number, pad: number): void {
   ctx.setTransform(scale, 0, 0, scale, pad, pad);
-  const whole = shapeOutline(shape, FLATNESS / scale);
+  const lines = linesOf(layer, shape, FLATNESS / scale);
+  if (shape.kind === "cells") lines.push(...tucked(shape, 1 / scale));
   ctx.beginPath();
-  tracePolylines(ctx, layer.trim ? trimPolylines(whole, layer.trim[0], layer.trim[1]) : whole);
+  tracePolylines(ctx, lines);
 
   if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, paintedBox(layer), undefined, shape.kind === "path" && shape.evenodd ? "evenodd" : "nonzero");
   const width = strokeWidth(layer);
-  if (layer.stroke && width > 0) {
-    takeStroke(ctx, layer.stroke, width);
-    ctx.strokeStyle = css(layer.stroke.color);
-    ctx.stroke();
+  if (!layer.stroke || width === 0) return;
+  const color = css(layer.stroke.color);
+  const areas = brushed(lines, layer.stroke, width, FLATNESS / scale);
+  if (areas) {
+    ctx.beginPath();
+    tracePolylines(ctx, areas);
+    ctx.fillStyle = color;
+    ctx.fill();
+    return;
   }
+  takeStroke(ctx, layer.stroke, width);
+  ctx.strokeStyle = color;
+  ctx.stroke();
 }
 
 /**
  * Draws a text: its stroke for all the letters, and the fill over it. The
  * stroke is centred on the outline of the letters, so that its outer half shows
- * round them and its inner half lies under the fill.
+ * round them and its inner half lies under the fill. Letters that are bent or
+ * trimmed, or that have a taper, are drawn along lines of their own, as a shape
+ * is; the outlines of all others are kept from one text to the next.
  */
 function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
-  const path = lettersPath(letters, glyphs, scale, FLATNESS);
+  const lines = isRedrawn(layer) ? linesOf(layer, letters, FLATNESS / scale, glyphs) : null;
+  const path = lines ? traced(lines) : lettersPath(letters, glyphs, scale, FLATNESS);
   const [dx, dy] = gridShift(layer, scale);
   const place = new DOMMatrix([scale, 0, 0, scale, pad + dx, pad + dy]);
   const box = paintedBox(layer);
@@ -396,7 +420,14 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
   const { stroke } = layer;
   if (stroke && width > 0) {
     const { color } = stroke;
+    const areas = lines && brushed(lines, stroke, width, FLATNESS / scale);
+    const brush = areas && traced(areas);
     layInk(ctx, { kind: "solid", color }, box, letters.size * scale, place, (on, style) => {
+      if (brush) {
+        on.fillStyle = style ?? css(color);
+        on.fill(brush);
+        return;
+      }
       takeStroke(on, stroke, width);
       on.strokeStyle = style ?? css(color);
       on.stroke(path);

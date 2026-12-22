@@ -175,7 +175,9 @@ rect 300 300:
 | `poly SIDES R` | a square of twice R, first corner at the top |
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside. Without a `pos` it lies where its points say, counted from the frame's top left or, in a group, from the group |
+| `burst COUNT INNER OUTER` | a square of twice the larger radius: so many lines around a middle, the first one up, from INNER to OUTER. Stroke it |
 | `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
+| `pixels SIZE` | a picture in rows, in square cells of SIZE px (see below) |
 | `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |
@@ -251,6 +253,19 @@ rect 900 500:
   mask word
 text "COFFEE":  #word
   size 200px
+```
+
+**Pictures in rows.** Under `pixels SIZE`, each `row "…"` is a line of cells, one to a character. A dot or a space is empty, `#` has the `fill`, and `key LETTER COLOR, …` says what other letters and digits stand for. It is one element: it moves, scales and fades as a whole. Only the `fill` can change; a key takes a palette name, so it can change with the `palette`.
+
+```vs-scene
+pixels 24px:
+  fill ink
+  key a sun, b white
+  row "..####.."
+  row ".#aaaa#."
+  row "#ab##ba#"
+  row ".######."
+  scale 0% -> 100% ease spring.stiff over 14f
 ```
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
@@ -336,8 +351,12 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `motionblur` | `on` or `off`. Not on a group | `on` | no |
 | `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
 | `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | yes |
-| `dash` | `ON OFF` in px; shapes | none | no |
-| `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
+| `cap` | `butt`, `round` or `square`: the ends of a line and of its dashes; shapes and text | `butt`; `round` on text | no |
+| `join` | `miter` or `round`: the corners of a stroke; shapes and text | `miter`; `round` on text | no |
+| `dash` | `ON OFF` in px; shapes and text | none | no |
+| `taper` | `START END` percent of the line's length, over which its stroke grows from nothing and goes back to it: `taper 10% 35%` is the stroke of a brush. A closed outline has no ends to taper; shapes and text | `0% 0%` | no |
+| `wobble` | `AMOUNT [SIZE] [every D]`: the outline bent by up to `AMOUNT` px, in bends about `SIZE` px long, `120px` when left out. With an `every` it is drawn again that often, as by hand: `wobble 4px 90px every 6f`; shapes and text | none | no |
+| `trim` | `START END` percent of the outline, or of each line of a `burst`; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect, panel and ring | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |

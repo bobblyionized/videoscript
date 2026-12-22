@@ -126,9 +126,12 @@ describe("brushOutline", () => {
     const turned = (join: Brush["join"]) => brushOutline([corner], { ...plain, join });
     expect([covers(turned("miter"), 109.9, -9.9), covers(turned("round"), 109.9, -9.9)]).toEqual([true, false]);
     expect(covers(turned("round"), 106.9, -6.9)).toBe(true);
-    // A point sharper than ten times the width is cut off, as a stroke of the canvas is.
-    const needle = brushOutline([line([0, 0], [200, 0], [0, 8])], plain);
-    expect(covers(needle, 230, 4)).toBe(false);
+    // A point whose tip would be longer than four times the width is cut off, as in a drawing of the web. This one would be five times as long.
+    const needle = brushOutline([line([0, 0], [200, 0], [0, 80])], plain);
+    expect([covers(needle, 201, -1), covers(needle, 225, -5)]).toEqual([true, false]);
+    // And this one is a little over three times.
+    const point = brushOutline([line([0, 0], [200, 0], [0, 138])], plain);
+    expect(covers(point, 225, -8.5)).toBe(true);
   });
 
   it("closes what is closed, unless it is tapered", () => {
@@ -136,6 +139,15 @@ describe("brushOutline", () => {
     const closed = brushOutline(square, plain);
     expect([covers(closed, -9.9, -9.9), covers(closed, 50, 50), covers(closed, 109.9, 109.9)]).toEqual([true, false, true]);
     expect(covers(brushOutline(square, { ...plain, taper: [0.2, 0.2] }), -9.9, -9.9)).toBe(false);
+  });
+
+  it("measures tapers and dashes along the line as it was, where that is said", () => {
+    // Its first half has been drawn out to three quarters of it.
+    const drawnOut: Polyline = { ...straight, points: [[0, 0], [75, 0], [100, 0]], along: [0, 50, 100] };
+    const dashed = brushOutline([drawnOut], { ...plain, dash: [10] });
+    expect([10, 20, 40, 77, 82, 87].map((x) => covers(dashed, x, 0))).toEqual([true, false, true, false, true, false]);
+    const thin = brushOutline([drawnOut], { ...plain, taper: [0.5, 0] });
+    expect([covers(thin, 25, 5.2), covers(thin, 25, 4.8), covers(thin, 74, 9.9)]).toEqual([false, true, true]);
   });
 
   it("cuts dashes out of the whole, so that a taper goes on over the gaps", () => {

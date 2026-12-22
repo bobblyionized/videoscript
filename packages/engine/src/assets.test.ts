@@ -27,7 +27,7 @@ function bitmap(width: number, height: number, from: unknown): FakeBitmap {
 function layerOf(id: string, source: string | null, kind: DrawLayer["kind"] = "image"): DrawLayer {
   const m = identity();
   return {
-    id, kind, opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, trim: null, paintBox: null, source, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+    id, kind, opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, trim: null, wobble: null, paintBox: null, source, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
   };
 }

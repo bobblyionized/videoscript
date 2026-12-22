@@ -560,7 +560,8 @@ class Expansion {
     switch (s.kind) {
       case "prop": {
         const chain = this.chain(s.chain, at);
-        return chain === s.chain ? s : { ...s, chain };
+        const every = this.optional(s.every, at);
+        return chain === s.chain && every === s.every ? s : { ...s, chain, ...(every && { every }) };
       }
       case "moveProp": {
         const amounts = mapped(s.amounts, (v) => this.value(v, at));
@@ -592,6 +593,11 @@ class Expansion {
         const body = this.block(s.body, place) as BlockStmt[];
         return arrival === null && every === s.every && times === s.times && body === s.body ? s : { ...s, ...arrival, every, ...(times && { times }), body };
       }
+      case "cells": {
+        const text = this.value(s.text, at) as typeof s.text;
+        return text === s.text ? s : { ...s, text };
+      }
+      case "key":
       case "paletteLine": {
         const entries = this.entries(s.entries, at);
         return entries === s.entries ? s : { ...s, entries };

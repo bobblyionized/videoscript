@@ -19,6 +19,7 @@
  *   effect-lines.ts  what is done to its picture, still or changing
  *   texts.ts      texts and their marked words to the layers their letters are in
  *   layouts.ts    rows, stacks, grids and rings, what hugs its content, and `pin`
+ *   drawings.ts   how lines are drawn
  *   elements.ts   elements to layers
  *   places.ts     where something is that is named, and what goes round it
  *   focus.ts      what the camera is focused on

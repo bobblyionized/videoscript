@@ -49,6 +49,8 @@ export class LayerTree {
   readonly texts = new Map<string, TextLayout>();
   /** How large the layouts are, by their IDs: as their slots make them, wherever in those the children stand. */
   readonly laid = new Map<string, Box>();
+  /** How large the drawings are that are drawn in several layers, by the IDs of their elements. */
+  readonly drawings = new Map<string, { w: number; h: number }>();
   private readonly inside = new Map<string, Layer[]>();
 
   /** `sources` has the sizes of the pictures. It may grow, as the layers do. */
@@ -71,6 +73,8 @@ export class LayerTree {
   sizeOf(layer: Layer): { w: number; h: number } | null {
     const text = this.texts.get(layer.id);
     if (text !== undefined) return { w: text.width, h: text.height };
+    const drawing = this.drawings.get(layer.id);
+    if (drawing !== undefined) return drawing;
     const { shape, source, tracks: { w, h, wShare, hShare } } = layer;
     if (shape === null && layer.kind !== "image") return null;
     const file = source === null ? undefined : this.sources[source];
