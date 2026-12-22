@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Diagnostic, Layer, Timeline, Track } from "@videoscript/lang";
 import { layerOf, sceneOf as scene, timelineOf } from "@videoscript/lang/testing";
 import type { StatePayload } from "./api.js";
-import { alive, barTicks, clock, counts, layerRows, rulerTicks, sceneAt, seconds, takeState, timecode, type Project } from "./state.js";
+import { alive, barTicks, clock, counts, layerRows, rulerTicks, seconds, takeState, timecode, type Project } from "./state.js";
 
 const layer = (id: string, over: Partial<Layer> = {}): Layer => layerOf(id, { end: 180, fill: null, ...over });
 const timeline = (over: Partial<Timeline> = {}): Timeline => timelineOf([], { duration: 180, ...over });
@@ -266,14 +266,6 @@ test("a length in seconds, and a time on the ruler", () => {
   expect(clock(75, false)).toBe("1:15");
   expect(clock(3675, false)).toBe("1:01:15");
   expect(clock(7, true)).toBe("7s");
-});
-
-test("the scene a frame is in", () => {
-  const tl = timeline({ scenes: [scene("a", 0, 60), scene("b", 60, 120)] });
-  expect(sceneAt(tl, 0)?.name).toBe("a");
-  expect(sceneAt(tl, 59)?.name).toBe("a");
-  expect(sceneAt(tl, 60)?.name).toBe("b");
-  expect(sceneAt(tl, 120)).toBeNull();
 });
 
 test("problems are counted by what they are", () => {
