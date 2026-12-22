@@ -201,7 +201,7 @@ vec4 calmed(mat3 m, vec2 pixel, vec4 found) {
 
 `, "outColor = calmed(uInverse[taps / 2], pixel.xy, sharp(pixel, taps)) * uOpacity;");
 
-/** A pixel is never read more often than this when it is out of focus. */
+/** A pixel is never read more often than this when it is out of focus. An even number. */
 const MOST_READS = 48;
 
 /**
@@ -215,15 +215,21 @@ const MOST_READS = 48;
  * The reads lie in rows across the disc, one read to a row, and each counts for
  * as much as its row is long. The rows are evenly spaced along the way that the
  * layer is squeezed on the screen, for that is where a line on a floor is thin
- * and a gap would show. In its row a read lies where the golden ratio puts it,
- * which spreads any number of them evenly. There are more on a larger disc, and
- * on a layer that is squeezed more. Their number is no whole one: the last of
- * them counts in part, so none appears at once while a disc grows. Each is as
- * wide as its share of the disc, from a coarser level of the texture, and leaves
- * no gap to the next.
+ * and a gap would show. There are more on a larger disc, and on a layer that is
+ * squeezed more. Their number is no whole one: the outermost count in part, so
+ * none appears at once while a disc grows. Each is as wide as its share of the
+ * disc, from a coarser level of the texture, and leaves no gap to the next.
  *
- * When the layer moves as well, every read is taken at another time of the
- * shutter, in an order that has as little as possible to do with where it lies.
+ * They come in pairs, one straight across the pixel from the other. The way
+ * that a layer is squeezed has no front and no back; reads that are not the same
+ * turned by half a turn would have to be given one, and where that changes over
+ * there would be a line in the picture.
+ *
+ * When the layer moves as well, every pair is taken at another time of the
+ * shutter. Where a read lies in its row and when it is taken go on by a fixed
+ * part from one pair to the next, and start at another. Those four numbers are
+ * the ones, of many thousands tried, with which the edge of a disc is nearest to
+ * what it should be, whichever way it lies and moves.
  */
 export const SOFT_LAYER_FRAG = layerFrag(`uniform vec3 uNear;
 /** How far a point infinitely far away is spread, the distance that is in focus, and the most that anything is spread, in output pixels. */
@@ -231,9 +237,9 @@ uniform vec3 uFocus;
 ${DITHER}
 
 const float PI = 3.141592653589793;
-/** Which part of its row a read lies at, and which part of the shutter it is taken at: so much on from the one before. */
-const float ALONG = 0.6180339887;
-const float LATER = 0.2725;
+/** Which part of its row the first read lies at and how much farther along that of the next pair does; and the same for the part of the shutter it is taken at. */
+const vec2 ALONG = vec2(0.715, 0.599);
+const vec2 LATER = vec2(0.29, 0.16);
 
 /** How many reads a disc takes that is so large, in output pixels. */
 float readsFor(float radius) { return 16.0 + 16.0 * clamp((radius - 6.0) / 34.0, 0.0, 1.0) + 16.0 * clamp((radius - 40.0) / 60.0, 0.0, 1.0); }
@@ -254,7 +260,10 @@ vec4 patchAt(mat3 m, vec3 q, vec2 scale) {
   float root = sqrt(skew * skew + xy * xy);
   float longest = sqrt(0.5 * (xx + yy) + root);
   if (!(longest > 0.0 && longest < 1e9)) return vec4(0.0);
-  vec2 way = skew >= 0.0 ? vec2(skew + root, xy) : vec2(xy, root - skew);
+  // One that is as wide as it is long is longest no way, and the last bits of these numbers would choose one. So level counts for a little more.
+  float lean = skew + 0.01 * (xx + yy);
+  float most = sqrt(lean * lean + xy * xy);
+  vec2 way = lean >= 0.0 ? vec2(lean + most, xy) : vec2(xy, most - lean);
   return vec4(longest, abs(right.x * down.y - right.y * down.x) / longest, dot(way, way) > 0.0 ? normalize(way) : vec2(1.0, 0.0));
 }
 
@@ -284,6 +293,17 @@ float travel(vec3 pixel, int taps) {
   return far < 1e5 ? far : 0.0;
 }
 
+/** What the layer has at a place of the output, through the inverse m: over as many pixels as \`share\`, and over so many of the way that it is squeezed. */
+vec4 readAt(mat3 m, vec2 at, vec2 size, vec2 scale, vec2 origin, float share, float row) {
+  vec3 q = m * vec3(at, 1.0);
+  vec4 under = patchAt(m, q, scale);
+  if (!(under.x > 0.0)) return vec4(0.0);
+  float width = max(1.0, max(under.y * max(share, 1.0 / PLAIN), under.x * row));
+  vec2 texel = q.xy / q.z * scale + origin;
+  float weight = overlap(texel, size, width);
+  return weight > 0.0 ? weight * textureLod(uTexture, texel / size, log2(width)) : vec4(0.0);
+}
+
 /** The average over a disc round a pixel, and over the time that the shutter is open. */
 vec4 disc(vec3 pixel, int taps, float radius) {
   vec2 size = vec2(textureSize(uTexture, 0));
@@ -300,24 +320,20 @@ vec4 disc(vec3 pixel, int taps, float radius) {
   float share = sqrt(swept / reads);
   // The rows go over the pixel itself as well, which on a layer that is squeezed covers more of the texture than a read.
   float across = sqrt(radius * radius + 0.25);
+  float pairs = 0.5 * reads;
   vec4 sum = vec4(0.0);
   float total = 0.0;
-  for (int i = 0; i < ${MOST_READS}; i++) {
-    float left = min(1.0, reads - float(i));
+  for (int i = 0; i < ${MOST_READS / 2}; i++) {
+    float left = min(1.0, pairs - float(i));
     if (left <= 0.0) break;
-    float row = 2.0 * (float(i) + 0.5 * left) / reads - 1.0;
+    float row = (float(i) + 0.5 * left) / pairs;
     float chord = sqrt(1.0 - row * row);
-    total += left * chord;
-    float along = chord * (2.0 * fract(float(i) * ALONG + 0.5) - 1.0);
-    vec2 at = pixel.xy + across * row * way + radius * along * vec2(-way.y, way.x);
-    mat3 m = inverseAt(fract(float(i) * LATER + 0.5), taps);
-    vec3 q = m * vec3(at, 1.0);
-    vec4 under = patchAt(m, q, scale);
-    if (!(under.x > 0.0)) continue;
-    float width = max(1.0, max(under.y * max(share, 1.0 / PLAIN), under.x * 2.0 * across / reads));
-    vec2 texel = q.xy / q.z * scale + origin;
-    float weight = left * chord * overlap(texel, size, width);
-    if (weight > 0.0) sum += weight * textureLod(uTexture, texel / size, log2(width));
+    total += 2.0 * left * chord;
+    float along = chord * (2.0 * fract(ALONG.x + float(i) * ALONG.y) - 1.0);
+    vec2 away = across * row * way + radius * along * vec2(-way.y, way.x);
+    mat3 m = inverseAt(fract(LATER.x + float(i) * LATER.y), taps);
+    sum += left * chord * readAt(m, pixel.xy + away, size, scale, origin, share, across / pairs);
+    sum += left * chord * readAt(m, pixel.xy - away, size, scale, origin, share, across / pairs);
   }
   return sum / total;
 }

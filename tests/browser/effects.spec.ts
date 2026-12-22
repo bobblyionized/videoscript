@@ -431,6 +431,21 @@ test.describe("focus", () => {
     }
   });
 
+  test("is the same upside down: there is no line in it where a layer that turns is squeezed another way", async () => {
+    // A wide ring that spins and tips over. How it is squeezed is another matter at each pixel, and goes all the way round about one of them.
+    const ring = shape("r", { kind: "ellipse", w: 150, h: 110 }, { stroke: { color: WHITE, width: 14, dash: null }, fill: { kind: "solid", color: BLUE } }, {
+      posX: ramp(90, 130), posY: 105, posZ: ramp(-60, -90), rotate: ramp(0, 720), tiltX: ramp(-60, 40), tiltY: ramp(-40, 30),
+    });
+    for (const [frame, dof] of [[6, 24], [12, 4], [18, 12], [24, 60]] as const) {
+      const [up, down] = [0, 180].map((roll) => render(page, dark([ring], 200, focused(dof, null, { roll })), frame));
+      const turned = Uint8Array.from((await down)!);
+      // The last pixel first, and in each of them the red first.
+      turned.reverse();
+      for (let i = 0; i < turned.length; i += 4) turned.subarray(i, i + 4).reverse();
+      expect(most((await up)!, turned), `frame ${frame}, dof ${dof}`).toBeLessThanOrEqual(2);
+    }
+  });
+
   test("a floor is sharp along the line of focus and soft before and behind it", async () => {
     // Lines across a floor, 20 px wide and 20 apart. The focus is on the point the camera looks at, the middle of the floor.
     const lines = Array.from({ length: 60 }, (_, i) => rect(`l${i}`, 3000, 20, WHITE, { posY: (i - 30) * 40 }, { parent: "f" }));
