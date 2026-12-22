@@ -184,7 +184,7 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
-**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look like the rest. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
+**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
 
 ```vs-scene
 text "Brewed *slowly*,\nby hand.":
