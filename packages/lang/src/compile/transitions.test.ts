@@ -98,7 +98,7 @@ describe("what it is made of", () => {
     expect(of("transition wipe")).toEqual(["wipe", 12, [0], [], EASINGS.pro]);
     expect(of("transition zoom")).toEqual(["zoom", 16, [], [], EASINGS.pro]);
     expect(of("transition glow sun")).toEqual(["glow", 6, [], [color], EASINGS.linear]);
-    expect(of("transition scramble")).toEqual(["scramble", 32, [8], [], EASINGS.linear]);
+    expect(of("transition scramble")).toEqual(["scramble", 36, [8], [], EASINGS.linear]);
     expect(of("transition blocks sun")).toEqual(["blocks", 14, [], [color], EASINGS.linear]);
   });
 
@@ -116,7 +116,7 @@ describe("what it is made of", () => {
     expect(into("transition wipe 90deg")).toMatchObject({ length: 12, values: [90] });
     expect(into("transition wipe -45deg 10f")).toMatchObject({ length: 10, values: [-45] });
     expect(into("transition scramble 20f rows 5 bars sun, #0000ff, white")).toMatchObject({ length: 20, values: [5], colors: [[1, 0.8, 0, 1], [0, 0, 1, 1], [1, 1, 1, 1]] });
-    expect(into("transition scramble bars sun rows 5")).toMatchObject({ length: 32, values: [5], colors: [[1, 0.8, 0, 1]] });
+    expect(into("transition scramble bars sun rows 5")).toMatchObject({ length: 36, values: [5], colors: [[1, 0.8, 0, 1]] });
     expect(into("transition blocks sun, ink 20f")).toMatchObject({ length: 20, colors: [[1, 0.8, 0, 1], [17 / 255, 17 / 255, 17 / 255, 1]] });
     expect(into("transition zoom ease arrive").ease).toEqual(EASINGS.arrive);
     expect(into("transition zoom 10f ease bezier(0.2, 0.8, 0.2, 1)").ease).toEqual({ kind: "bezier", p: [0.2, 0.8, 0.2, 1] });

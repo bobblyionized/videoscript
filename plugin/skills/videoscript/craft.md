@@ -54,7 +54,7 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 | For | Takes | At 60 fps |
 |---|---|---|
 | Quick beats, one word or thing each | `glow` in the next scene's background colour | 6 frames; what comes in waits 3 |
-| A hard change of subject | `scramble`, or `blocks` in the palette | 32 and 14 |
+| A hard change of subject | `scramble`, or `blocks` in the palette | 36 and 14 |
 | Going deeper into the same thing | `zoom` | 16 |
 | Time passing, a soft end | `fade` or `blur` | 12 to 24 |
 

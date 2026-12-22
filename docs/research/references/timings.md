@@ -1,6 +1,6 @@
 # Baseline references: how the moves are timed
 
-A second, closer pass over the five references on 2026-12-21, read frame by frame from the 1080p streams. `README.md` says what each piece is; this file says how its moves are built, with numbers, so a technique can be rebuilt with original content. Times are seconds into the post, read to the nearest frame (1/30 s for R5 and R1, 1/24 s for R2). Distances and angles are estimates from the picture.
+A second, closer pass over the five references on 2026-12-21, read frame by frame from the 1080p streams. `README.md` says what each piece is; this file says how its moves are built, with numbers, so a technique can be rebuilt with original content. Times are seconds into the post, read to the nearest frame (1/30 s for R5, 1/24 s for R1 and R2). Distances and angles are estimates from the picture.
 
 ## What all of them share
 
@@ -56,15 +56,41 @@ A second, closer pass over the five references on 2026-12-21, read frame by fram
 
 **What it needs:** text by word and by letter; block and cursor reveals; strokes whose tail follows their head, with a tapering width and a boil; depth of field and animated blur; grainy gradients; gradient maps; rings in space that face the camera; trails; bursts; single-frame inserts; pictures written as pixels; a paper texture; glows that become backgrounds.
 
-## R1, the block scramble (0.43 to 0.97, 16 frames)
+## R1, the collage and its block scramble (24 fps)
 
-1. **0.43 to 0.57:** bars in the palette's four colours come in from the right as a stack about a third of the frame wide. The picture is already cut into 3 rows, each shifted sideways by its own amount.
-2. **0.60 to 0.73:** the frame is cut into 6 to 9 rows of uneven height, each shifted by up to half the frame's width, with bars, the old picture and the first of the new one mixed. The pattern is **held for two frames, then drawn again**: it moves at 15 pictures a second inside a 30 fps video.
-3. **0.77:** one frame in which the edges break into very thin rows, like torn paper.
-4. **0.80 to 0.93:** the new picture is in place in 3 rows, then 2; the last row to arrive is the lowest. Bars are left only at the left edge.
-5. **0.97 to 1.10:** a small settle, and the details come back one by one: dots over the figure, lines of the grid, letters of the word behind.
+The piece in the middle of the reel is two pairs of scenes: a wall of panels, then one large figure on white. The first pair takes 28 frames (0.000 to 1.168) and is shown twice, the second, in other colours, 37 (2.34 to 3.88). One frame is 0.0417 s.
 
-Between transitions, the camera pulls back from one panel to a wall of three over 0.3 s, soft at first and sharp when it lands.
+**One panel becomes a wall of three (0.00 to 0.29).** One frame of the panel close and sharp, then the camera pulls back over 6 frames, soft from the second on, and is sharp again on the seventh. Nothing in the new panels is there from the start:
+
+- wide diagonal stripes in two tones turn through them like light, for the whole of the way;
+- an object turns in from edge on (0.08) and faces us after 4 frames, large, over the edge of its panel;
+- a number comes digit by digit from the left, each as a dark box first; a word comes letter by letter (0.17 to 0.33);
+- the figure's head stands out over the top edge of its panel, and so does the object. The frame is what they come out of.
+
+Then the picture is held for 3 frames.
+
+**The scramble (0.417 to 0.959, 14 frames).** What moves is one long strip: the old picture, three bars in the palette's colours, the new picture. It runs to the left through the frame, and each row of it is at another place on its way, the upper ones ahead.
+
+| Frame | What stands there |
+|---|---|
+| 1 | One bar's edge at the right side, over the whole height, 4% wide |
+| 2 | Three rows (about 7, 70 and 23% high). Two bars are in, 5 to 9% |
+| 3 | Three rows (20, 47, 33%). The picture has gone 25, 13 and 9% to the left, soft from its own speed |
+| 4 | Three rows (28, 34, 38%), gone 45, 28 and 17%. The bars are 20% wide each |
+| 5, 6 | Eight to twelve rows, and blocks in them that are shifted again by themselves: the old picture on the left, bars and the new picture's white between. **Held for two frames** |
+| 7 | Drawn anew, further on. The top of it is the new picture already |
+| 8 | A third of the height is the new picture, the rest bars |
+| 9 | **One frame in which every edge is torn**: rows a pixel or two high, each shifted by up to 8%, in a smooth noise |
+| 10 | Three rows (25, 38, 37%) of the new picture, 25 to 50% too far right. To the left of it the bars, and between them a last piece of the old one |
+| 11, 12 | Three rows (17, 50, 33%), 0 to 13% off. Held for two frames |
+| 13 | Two rows. The upper 77% are in place, the lowest 10% off |
+| 14 | In place, still soft |
+
+**After it (0.96 to 1.13).** The picture gets sharp over 3 frames, and only then come the details: the word behind the figure letter by letter from the left, a second word in outlines line by line, the lines of the grid, dots of a print on the face (from 1.04). All of it drifts.
+
+**The second scramble (3.05 to 3.71)** is the same at 17 frames. In its middle one colour fills the whole frame for 3 of them, with only a few small blocks at its edges: a rest before the new picture.
+
+The captions of the tutorial say how it was made: three plain layers side by side with their position animated, a block scramble over them that cuts the picture into about four clean parts and whose rows get lower over time, digital damage from one frame on, and "a nice little touch", a wave with smooth noise, for a single frame.
 
 **What it needs:** a scramble on the whole picture and on a group, with the number of rows, the shift, a seed and a redraw rate; bars; palettes; clipped panels; a word behind a figure; halftone.
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, evalEase, type RGBA, type TransitionKind } from "@videoscript/lang";
+import { OPEN, SLIVER, edgesAt, edgesOf, stripAt } from "../../packages/engine/src/strip.js";
 import { shows } from "../../packages/engine/src/transitions.js";
 import { at, between as passBetween, flat, hex, mean, openPasses, type Pixels, type TransitionDraw } from "./pass-pictures.js";
 
@@ -40,6 +41,7 @@ function count({ w, h, bytes }: Pixels, is: (r: number, g: number, b: number, a:
 }
 const red = (r: number, g: number, b: number): boolean => r === 255 && g === 0 && b === 0;
 const blue = (r: number, g: number, b: number): boolean => r === 0 && g === 0 && b === 255;
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const same = (a: Pixels, b: Pixels): boolean => Buffer.compare(a.bytes, b.bytes) === 0;
 
 test.beforeEach(({ page }) => openPasses(page));
@@ -74,7 +76,7 @@ for (const [kind, how] of EVERY) {
       if (!next) expect(same(frames[i]!, noNext[i]!), `frame ${i} shows the new one`).toBe(true);
     }
     // On as many frames as this there is only one of them.
-    expect(shown.filter(({ old, next }) => old !== next).length).toBeGreaterThanOrEqual({ fade: 0, wipe: 0, blur: 18, zoom: 24, glow: 32, scramble: 16, blocks: 32 }[kind]);
+    expect(shown.filter(({ old, next }) => old !== next).length).toBeGreaterThanOrEqual({ fade: 0, wipe: 0, blur: 18, zoom: 24, glow: 32, scramble: how.colors ? 12 : 0, blocks: 32 }[kind]);
   });
 }
 
@@ -106,52 +108,87 @@ test("swallows everything under a glow, and hides it at its height", async ({ pa
   expect(Math.abs(at(after, 2, 2)[2]! - at(after, 135, 470)[2]!)).toBeLessThanOrEqual(1);
 });
 
-test("scrambles in steps of its own, by as many rows as it is told", async ({ page }) => {
-  // 32 frames at 60 a second have eight steps, of four frames each.
-  const frames = await through(page, "scramble", 32, { values: [8], colors: BARS, steps: 8 });
-  for (let step = 0; step < 8; step++) {
-    // One of them is torn up half way, and the last one comes to rest.
-    if (step < 7) expect([1, 2, 3].map((d) => same(frames[4 * step]!, frames[4 * step + d]!)), `step ${step}`).toEqual(step === 5 ? [true, false, false] : [true, true, true]);
-    if (step > 0) expect(same(frames[4 * step - 1]!, frames[4 * step]!)).toBe(false);
+test("scrambles in steps of its own, and comes to rest in the last of them", async ({ page }) => {
+  // 36 frames at 60 a second have twelve steps, of three frames each.
+  const frames = await through(page, "scramble", 36, { values: [8], colors: BARS, steps: 12 });
+  for (let step = 0; step < 12; step++) {
+    const [first, second, third] = frames.slice(3 * step) as [Pixels, Pixels, Pixels];
+    expect([same(first, second), same(second, third)], `step ${step}`).toEqual(step < 11 ? [true, true] : [false, false]);
+    if (step > 0) expect(same(frames[3 * step - 1]!, first), `step ${step}`).toBe(false);
   }
-  for (const rows of [3, 8, 13]) {
-    const list = Array.from({ length: 12 }, (_, i) => draws("scramble", 32, { values: [rows], steps: 8, only: [16], seed: i + 1 })[0]!);
-    const runs = (await between(page, list, [RULER, RULER])).map((p) => {
-      let n = 1;
-      for (let y = 1; y < H; y++) if (at(p, 100, y).join() !== at(p, 100, y - 1).join()) n++;
-      return n;
-    });
-    // Two neighbours never go the same way as far, so every row shows.
-    expect(runs, `${rows} rows`).toEqual(runs.map(() => rows));
+});
+
+/** What is seen of a strip whose edges are not torn: the same as in the shader, but read off the numbers. Both pictures are rulers; the old one has no blue in it, the new one all. */
+function seenAt(draw: TransitionDraw, x: number, y: number): RGBA {
+  const edges = edgesOf(draw.colors.length, draw.seed), { rows, pieces } = stripAt(draw, draw.values[0]!, edges);
+  const [u, v] = [(x + 0.5) / W, (y + 0.5) / H];
+  let { at, gap } = rows.find(({ to }) => v < to)!, [from, to] = [0, 1];
+  for (const p of pieces) if (u >= p.x && u < p.x + p.w && v >= p.y && v < p.y + p.h) [at, gap, from, to] = [p.at, 0, Math.max(0, p.x), Math.min(1, p.x + p.w)];
+  const places = edgesAt(at, edges), last = places.length;
+  const parts = [...Array(last + 1).keys()].filter((i) => Math.min(places[i] ?? 9, to) - Math.max(places[i - 1] ?? -9, from) > SLIVER);
+  // The first of them there is, or the last that has begun. 0 is the old picture, and after the bars comes the new one.
+  const part = parts.filter((i) => u >= (places[i - 1] ?? -9)).at(-1) ?? parts[0]!;
+  if (part > 0 && part < last) return draw.colors[part - 1]!;
+  const home = places[last - 1]!, stays = Math.min(1, home + Math.min(gap, 1.25 * home));
+  const next = part === last && (u >= stays || stays - home <= SLIVER);
+  // Each picture goes with the strip, blurred by what it goes while the shutter is open. What is left of the old one behind the bars stands where it was.
+  const middle = x + Math.round(W * (next ? -stays : part === 0 ? 1 - places[0]! : 0));
+  const [before, after] = [-1, 1].map((d) => edgesAt(at + (d * OPEN) / draw.steps / 2, edges)[0]!);
+  const soft = next || part === 0 ? W * (before! - after!) : 0;
+  const read = mean(Array.from({ length: 24 }, (_, i) => clamp(middle + (soft < 1 ? 0 : soft * ((i + 0.5) / 24 - 0.5)), 0, W - 1)));
+  return [read / (W - 1), 0, next ? 1 : 0, 1];
+}
+
+test("draws the strip it is told to: every row, every bar, every piece where it belongs", async ({ page }) => {
+  const ruler = (blue: number): string => `for (let x = 0; x < w; x++) { c.fillStyle = "rgb(" + Math.round(x * 255 / (w - 1)) + ",0,${blue})"; c.fillRect(x, 0, 1, h); }`;
+  const cases = [{ bars: 3, rows: 8 }, { bars: 0, rows: 8 }, { bars: 8, rows: 13 }, { bars: 1, rows: 2 }, { bars: 2, rows: 100 }];
+  for (const { bars, rows } of cases) {
+    const colors = Array.from({ length: bars }, (_, i): RGBA => [0.2, (i + 2) / 12, 0.4, 1]);
+    // The eighth of twelve steps is torn: there every edge is ragged.
+    const list = [0, 1, 3, 4, 5, 6, 8, 9, 10, 11].map((step, i) => draws("scramble", 12, { values: [rows], colors, steps: 12, seed: 5 + i, only: [step] })[0]!);
+    const pictures = await between(page, list, [ruler(0), ruler(255)]);
+    for (const [i, picture] of pictures.entries()) {
+      let off = 0;
+      for (let y = 0; y < H; y += 3) for (let x = 0; x < W; x += 2) {
+        const seen = at(picture, x, y);
+        // An edge may be a pixel off, and so may what is behind it.
+        if (![0, -1, 1].some((d) => seenAt(list[i]!, x + d, y).every((v, c) => Math.abs(v * 255 - seen[c]!) <= 2.5))) off++;
+      }
+      expect(off, `${bars} bars, ${rows} rows, picture ${i}`).toBeLessThanOrEqual(W / 4);
+    }
   }
-  // The new picture is all there from the seventh step on, and the last row to come home is the lowest.
-  for (const p of await through(page, "scramble", 32, { values: [8], steps: 8, only: [24, 28] }, [FLATS[0]!, RULER])) {
-    expect(at(p, 100, 0)).toEqual([100, 0, 0, 255]);
-    expect(at(p, 100, H - 1)).not.toEqual([100, 0, 0, 255]);
-  }
+});
+
+test("tears every edge of a scramble on one picture", async ({ page }) => {
+  // Where the old picture ends, down the frame: on the sixth picture in as many places as there are rows and pieces, and on the eighth nearly everywhere.
+  const [cut, torn] = await through(page, "scramble", 12, { values: [8], steps: 12, only: [5, 7] }, FLATS) as [Pixels, Pixels];
+  const edges = (p: Pixels): number => new Set(Array.from({ length: H }, (_, y) => { let x = 0; while (x < W && red(...(at(p, x, y).slice(0, 3) as [number, number, number]))) x++; return x; })).size;
+  expect(edges(cut)).toBeLessThanOrEqual(8 + 6);
+  expect(edges(torn)).toBeGreaterThan(40);
 });
 
 test("comes to rest at the end of a scramble, and does not just stop", async ({ page }) => {
   // The last row to come home slides there: fast, slower, and at the end as good as not at all. The bars leave with it.
   for (const seed of [1, 2, 3, 4, 5]) {
     const frames = await through(page, "scramble", 32, { values: [8], colors: BARS, steps: 8, seed, only: [27, 28, 29, 30, 31] }, [FLATS[0]!, RULER]);
-    const off = frames.map((p) => { const d = Math.abs(at(p, 200, H - 1)[0]! - 200); return Math.min(d, W - d); });
+    const off = frames.map((p) => 200 - at(p, 200, H - 1)[0]!);
     const steps = off.slice(1).map((d, i) => off[i]! - d);
-    expect(off[1]!, `${off}`).toBeGreaterThan(4);
-    expect(off[4]!, `${off}`).toBeLessThanOrEqual(1);
+    expect(off[0]!, `${off}`).toBeGreaterThan(40);
+    expect(off[4]!, `${off}`).toBeLessThanOrEqual(3);
+    // The first of these ways is only half as long as the others: a step begins between two frames.
     expect(steps.slice(1), `${off}`).toEqual([...steps.slice(1)].sort((a, b) => b - a));
-    expect(Math.min(...steps.slice(1)), `${off}`).toBeGreaterThanOrEqual(0);
+    expect(Math.min(...steps), `${off}`).toBeGreaterThanOrEqual(0);
     const bars = frames.map((p) => W * H - count(p, (_r, g, b) => b === 0 && g <= 1));
     expect(bars, `${bars}`).toEqual([...bars].sort((a, b) => b - a));
-    expect(bars[4]!).toBeLessThan(H);
+    expect(bars[4]!).toBe(0);
   }
 });
 
 test("puts no sliver of a bar among the rows of a scramble", async ({ page }) => {
-  const green = "#00ff00";
+  const green = hex("#00ff00");
   for (let seed = 1; seed <= 12; seed++) {
-    // The torn frames are left out: there all edges are ragged.
-    const frames = await through(page, "scramble", 32, { values: [8], colors: [hex(green), hex(green), hex(green), hex(green)], steps: 8, seed, only: [0, 4, 8, 12, 16, 20, 24, 28, 29, 30, 31] }, FLATS);
+    // The torn picture is left out: there all edges are ragged.
+    const frames = await through(page, "scramble", 36, { values: [8], colors: [green, green, green, green], steps: 12, seed, only: [0, 3, 6, 9, 12, 15, 18, 24, 27, 30, 33, 34, 35] }, FLATS);
     for (const [i, p] of frames.entries()) {
       let thinnest = W;
       for (let y = 0; y < H; y += 3) for (let x = 0, run = 0; x <= W; x++) {
@@ -164,15 +201,16 @@ test("puts no sliver of a bar among the rows of a scramble", async ({ page }) =>
 });
 
 test("has as much of the new picture as it has gone", async ({ page }) => {
-  const shares: number[] = [];
-  for (const frame of [0, 4, 8, 12, 16, 20, 24]) {
-    const list = Array.from({ length: 20 }, (_, i) => draws("scramble", 32, { values: [8], steps: 8, only: [frame], seed: i + 1 })[0]!);
-    shares.push(mean((await between(page, list, FLATS)).map((p) => count(p, blue) / (W * H))));
+  for (const [colors, first, middle] of [[[], 0.04, 0.45], [BARS, 0, 0.13]] as const) {
+    const shares: number[] = [];
+    for (const step of Array(12).keys()) {
+      const list = Array.from({ length: 20 }, (_, i) => draws("scramble", 12, { values: [8], colors: [...colors], steps: 12, only: [step], seed: i + 1 })[0]!);
+      shares.push(mean((await between(page, list, FLATS)).map((p) => count(p, blue) / (W * H))));
+    }
+    expect(shares).toEqual([...shares].sort((a, b) => a - b));
+    expect(Math.abs(shares[0]! - first)).toBeLessThan(0.02);
+    expect(Math.abs(shares[5]! - middle)).toBeLessThan(0.05);
   }
-  expect(shares.slice(0, 2)).toEqual([0, 0]);
-  expect(shares.at(-1)).toBe(1);
-  expect(shares).toEqual([...shares].sort((a, b) => a - b));
-  expect(Math.abs(shares[4]! - 0.69)).toBeLessThan(0.08);
 });
 
 test("hides the change behind its blocks", async ({ page }) => {

@@ -12,6 +12,7 @@ import type { Lent, Passes, Stage } from "./passes.js";
 import { GATHER_FRAG } from "./shaders/blur.frag.js";
 import { zoomFrag } from "./shaders/effects/moves.frag.js";
 import { BLOCKS_FRAG, DISSOLVE_FRAG, FADE_FRAG, GLOW_THROUGH_FRAG, MOST_BARS, SCRAMBLE_THROUGH_FRAG, WIPE_FRAG } from "./shaders/transitions.frag.js";
+import { SLIVER, OPEN as STEP_OPEN, edgesOf, seenIn, stripAt } from "./strip.js";
 
 /** The two pictures, and what onto. All three are as large as the frame. */
 export interface Between {
@@ -66,21 +67,6 @@ function rushing(passes: Passes, frame: Stage, onto: Lent, times: number, pace: 
   return out;
 }
 
-/** The share of its rows that show the new picture. */
-const changed = (q: number): number => clamp((q - 0.25) / 0.45);
-
-/** What a scramble does at a share `q` of its steps, and `left` to go in the last one, which comes to rest. The numbers are read off the reference: see R1 in docs/research/references/timings.md. */
-function scrambled(q: number, rows: number, torn: boolean, left: number): Record<string, number | number[]> {
-  const still = { uTorn: 0, uSettled: 0, uPlenty: 1 };
-  // Bars come in from the right as a stack, and the old picture begins to slip.
-  if (q < 0.25) return { ...still, uRows: 3, uShift: 0.15, uChanged: 0, uBands: 0, uFrom: [1.02 - 1.6 * q, 0.86 - 1.1 * q], uTo: [9, 9] };
-  // Everything at once, and more and more of the new picture in it.
-  if (q < 0.7) return { ...still, uRows: rows, uShift: 0.5, uChanged: changed(q), uBands: rows, uFrom: [-0.15, 0.85], uTo: [0.15, 1.15], uPlenty: 0.7, uTorn: torn ? 0.05 : 0 };
-  // The new one is there, but for the last row, and the bars leave to the left.
-  if (q < 0.85) return { ...still, uRows: 3, uShift: 0.2 * left, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [0.02, 0.22].map((to) => to - 0.25 * (1 - left)), uSettled: 1 };
-  return { ...still, uRows: 2, uShift: 0.08 * left, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [-0.02, 0.07].map((to) => to - 0.1 * (1 - left)), uSettled: 1, uPlenty: 0.6 };
-}
-
 /** How far one picture has gone over into the other, where they do that only for a part of the time. */
 const blurred = (eased: number): number => smooth(0.3, 0.7, eased);
 const zoomed = (eased: number): number => smooth(0.35, 0.65, eased);
@@ -107,9 +93,6 @@ export const BEHIND: { readonly [kind in TransitionKind]?: (passes: Passes, draw
 
 /** Which of its steps a transition is in, counted from 0. */
 const stepOf = ({ eased, steps }: TransitionDraw): number => clamp(Math.floor(eased * steps), 0, steps - 1);
-
-/** A bar as narrow as this, in widths of the frame, or a gap beside one, looks like a mistake. */
-const SLIVER = 0.03;
 
 /** Where a bar begins and ends at a step: it comes in from the right, covers the whole width in the middle, and leaves to the left. */
 export function barAt(step: number, steps: number, bar: number): [from: number, to: number] {
@@ -139,7 +122,10 @@ export function shows(draw: TransitionDraw): { old: boolean; next: boolean } {
     case "zoom": return by(zoomed(eased));
     case "glow": return by(eased > COVERED ? 1 : 0);
     case "blocks": return by(opened(stepOf(draw), steps) ? 1 : 0);
-    case "scramble": return by(changed((stepOf(draw) + 0.5) / steps));
+    case "scramble": {
+      const edges = edgesOf(Math.min(draw.colors.length, MOST_BARS), draw.seed);
+      return seenIn(stripAt(draw, draw.values[0] ?? 8, edges), edges);
+    }
     case "fade": return by(clamp(eased));
     // Where its edge is at the very first or the very last is a matter of a pixel.
     case "wipe": return { old: true, next: true };
@@ -177,17 +163,14 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
   // Slowly at first: what stands in the light is whole for as long as that comes up behind it.
   glow: (passes, draw, { old, next, onto }) => shine(passes, draw, [old, next], onto, clamp((draw.eased - SWALLOWS) / (COVERED - SWALLOWS)) ** 2, EDGE, smooth(COVERED, 1, draw.eased)),
   scramble: (passes, draw, { old, next, onto }) => {
-    const { values: [rows = 8], colors, seed, eased, steps } = draw;
-    const step = stepOf(draw);
-    const q = (step + 0.5) / steps;
-    // The second half of the last step before the new picture has come: for that long the edges are torn.
-    const torn = q < 0.7 && (step + 1.5) / steps >= 0.7 && eased * steps - step >= 0.5;
-    const left = step < steps - 1 ? 1 : (1 - clamp(eased * steps - step)) ** 3;
-    const how = scrambled(q, rows, torn, left);
+    const { values: [rows = 8], seed, steps } = draw;
+    const colors = draw.colors.slice(0, MOST_BARS);
+    const edges = edgesOf(colors.length, seed);
+    const { rows: cut, pieces, torn } = stripAt(draw, rows, edges);
     passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
-      ...how, uSeed: (seed + Math.imul(step + 1, 0x9e3779b1)) >>> 0, uCount: Math.min(colors.length, MOST_BARS), ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
-      // A stack has one bar of each colour, or of each colour twice when there are few.
-      ...(how.uBands === 0 ? { uBands: Math.max(1, colors.length < 3 ? 2 * colors.length : Math.min(colors.length, MOST_BARS)) } : {}),
+      uSeed: seed >>> 0, uRows: cut.length, uRow: cut.flatMap(({ to, at, gap }) => [to, at, gap]), uTorn: torn, uOpen: STEP_OPEN / steps, uSliver: SLIVER,
+      uPieces: pieces.length, ...(pieces.length > 0 ? { uPiece: pieces.flatMap(({ x, y, w, h }) => [x, y, w, h]), uPieceAt: pieces.map(({ at }) => at) } : {}),
+      uCount: colors.length, uEdge: edges, ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
     });
   },
   blocks: (passes, draw, { old, next, onto }) => {

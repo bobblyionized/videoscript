@@ -420,7 +420,7 @@ rect 600 8:
 | `wipe [ANGLE]` | a sharp edge runs over the frame, to the right or at the angle: `90deg` is down | `12f` | `pro` |
 | `zoom` | a rush forward: the old one flies past, and the new one comes up behind it | `16f` | `pro` |
 | `glow COLOR` | a soft light comes up on the `bg` of the old one, behind all that stands there, swallows that too, and clears | `6f` | `linear` |
-| `scramble` | the frame is cut into rows that jump to the side, with more and more of the new one among them, and comes to rest. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8 colours for the bars that fly through it | `32f` | `linear` |
+| `scramble` | one strip runs to the left: the old one, bars, the new one. It is cut into rows, the upper ones ahead, is torn for one picture, and lands row by row. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8, each a fifth of the frame wide. One colour several times is one wide bar | `36f` | `linear` |
 | `blocks COLOR, …` | bars, one for each of up to 8 colours, close over the old one and open on the new | `14f` | `linear` |
 
 ```vs-top
@@ -446,10 +446,10 @@ scene three for 2s transition scramble 0.5s rows 6 bars sun, leaf, paper:
 ```
 
 - The new scene begins that much earlier, while the old one still runs, so the piece is that much shorter. Both go on moving all the while. Times in the new scene count from its earlier start: `at 0s` is the first frame of the transition. A mark that is written as a time stays where it is.
-- `glow` hides the new scene for the first three fifths of its time and `blocks` for the first half, and `scramble` tears it up for two thirds. What is to be seen coming in waits for that: `in flip 8f at 3f` under a glow of 6 frames.
+- `glow` hides the new scene for the first three fifths of its time and `blocks` for the first half, and in a `scramble` it comes in pieces and is whole only at the end. What is to be seen coming in waits for that: `in flip 8f at 3f` under a glow of 6 frames.
 - Each scene keeps its own camera, palette, finish and effects. The colours of a transition are those of the new scene's palette.
 - What stands outside the scenes is in both of them, each time with that scene's camera and colours. A sign, a frame or a counter that is to stay untouched lies above everything in the two scenes and looks the same in both: give it `fixed on`, or a `zindex` higher than theirs. While one of the two scenes has a `blur` or an effect as a whole that the other has not, there is nothing above them. A grain and a flash are on the whole frame, once.
-- `scramble` and `blocks` go in steps, like something cut and put down by hand: 15 and 30 pictures a second, at any frame rate and length.
+- `scramble` and `blocks` go in steps, like something cut and put down by hand: 20 and 30 pictures a second, at any frame rate and length.
 - There has to be a scene before it, and both have to be there for as long as it takes. Two transitions may follow one another without a frame between, but not overlap (`E310`).
 - A text counts as readable only while its scene is the only one that is seen, and the storyboard has no panel from inside a transition: it is a word there and an arrow.
 

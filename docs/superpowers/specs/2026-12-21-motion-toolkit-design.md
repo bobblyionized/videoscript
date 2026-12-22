@@ -256,7 +256,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
   | `wipe [ANGLE]` | an edge uncovers the new scene | 0deg, 12f, `pro` |
   | `zoom` | through the old scene into the new one | 16f, `pro` |
   | `glow COLOR` | a light in that colour grows from the middle and swallows the frame | 6f |
-  | `scramble` | both pictures cut into uneven rows that slide, drawn again every 67 ms, the rows fewer towards the end; `rows N` says how many, `bars C1, C2, …` puts bars of colour among them | 32f, 8 rows |
+  | `scramble` | one strip runs to the left, the old picture, bars of colour, the new picture, drawn again every 50 ms and cut into uneven rows that are each at another place on the way; `rows N` says how many, `bars C1, C2, …` the colours | 36f, 8 rows |
   | `blocks C1, C2, …` | only the bars, in steps, which hide the change | 14f |
 - Each scene has its own camera, finish and palette, so two scenes on screen keep theirs.
 - What stands outside the scenes and is drawn over everything in them (`fixed on`, or a higher `zindex`) takes no part in a transition, so a frame around the picture stays still. A transition needs a scene before it, and the time in both (`E310`).

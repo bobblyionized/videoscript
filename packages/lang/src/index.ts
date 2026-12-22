@@ -2,7 +2,7 @@
  * Videoscript language. Everything exported here is pure and runs in Node and in
  * a browser; Node-only helpers are in "@videoscript/lang/node".
  */
-export const LANG_VERSION = "0.0.8";
+export const LANG_VERSION = "0.0.9";
 
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";
@@ -18,6 +18,7 @@ export { shapeOutline, trimPolylines } from "./timeline/outline.js";
 export { bend, type Bends } from "./timeline/bend.js";
 export { brushOutline, type Brush } from "./timeline/brush.js";
 export { SHUTTER, cameraAt, sceneAt, scenesAt } from "./timeline/camera.js";
+export { chance } from "./timeline/noise.js";
 export { layerIndex, shapeBox, type LayerIndex } from "./timeline/placement.js";
 export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";
 export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";

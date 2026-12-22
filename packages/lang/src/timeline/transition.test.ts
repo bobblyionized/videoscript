@@ -214,10 +214,10 @@ describe("how far a transition is", () => {
 
   it("goes in steps when it is cut by hand: so many a second, whatever the frame rate", () => {
     const steps = (header: string, fps: number): number => drawn(header, `project "t" 100x100 @${fps}\n`)[0]!.steps;
-    expect([60, 30, 24].map((fps) => steps("scramble", fps))).toEqual([8, 8, 8]);
+    expect([60, 30, 24].map((fps) => steps("scramble", fps))).toEqual([12, 12, 12]);
     expect([60, 30].map((fps) => steps("blocks red", fps))).toEqual([7, 7]);
     // Two at least, and never more than there are frames.
-    expect([steps("scramble 2f", 60), steps("scramble 16f", 60), steps("blocks red 5f", 30), steps("scramble 1f", 60)]).toEqual([2, 4, 5, 1]);
+    expect([steps("scramble 2f", 60), steps("scramble 16f", 60), steps("blocks red 5f", 30), steps("scramble 1f", 60)]).toEqual([2, 5, 5, 1]);
   });
 
   it("covers everything in the middle of its blocks, whatever the easing", () => {

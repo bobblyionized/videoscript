@@ -110,12 +110,12 @@ test("a glow comes up behind what stands in the old scene, and swallows that a l
   expect(count(covered, ([r, g, b]) => r < 5 && g > 250 && b < 5)).toBe(W * H);
 });
 
-test("a scramble holds each of its pictures for four frames of sixty", async ({ page }) => {
-  const frames = await shots(page, two({ transition: "scramble 32f" }), Array.from({ length: 32 }, (_, i) => 28 + i));
-  for (let step = 0; step < 8; step++) {
-    // The sixth is torn half way, and the last one comes to rest.
-    if (step !== 5 && step !== 7) expect([1, 2, 3].map((d) => same(frames[4 * step]!, frames[4 * step + d]!)), `step ${step}`).toEqual([true, true, true]);
-    if (step > 0) expect(same(frames[4 * step - 1]!, frames[4 * step]!), `step ${step}`).toBe(false);
+test("a scramble holds each of its pictures for three frames of sixty", async ({ page }) => {
+  const frames = await shots(page, two({ transition: "scramble 36f" }), Array.from({ length: 36 }, (_, i) => 24 + i));
+  for (let step = 0; step < 12; step++) {
+    // The last one comes to rest.
+    if (step < 11) expect([1, 2].map((d) => same(frames[3 * step]!, frames[3 * step + d]!)), `step ${step}`).toEqual([true, true]);
+    if (step > 0) expect(same(frames[3 * step - 1]!, frames[3 * step]!), `step ${step}`).toBe(false);
   }
 });
 

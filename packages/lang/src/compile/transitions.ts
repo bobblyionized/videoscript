@@ -25,7 +25,7 @@ export const TRANSITIONS: Record<TransitionKind, TransitionSpec> = {
   wipe: { takes: "angle", seconds: 12 / 60, ease: "pro", value: 0 },
   zoom: { takes: null, seconds: 16 / 60, ease: "pro" },
   glow: { takes: "color", seconds: 6 / 60, ease: "linear" },
-  scramble: { takes: null, seconds: 32 / 60, ease: "linear", step: 4 / 60, value: 8 },
+  scramble: { takes: null, seconds: 36 / 60, ease: "linear", step: 3 / 60, value: 8 },
   blocks: { takes: "colors", seconds: 14 / 60, ease: "linear", step: 2 / 60 },
 };
 
