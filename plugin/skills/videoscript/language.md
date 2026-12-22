@@ -134,21 +134,25 @@ text "COFFEE":  #word
 | `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
 | `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |
 | `flat` | `on` or `off`; group: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
-| `blur` | `on` or `off`: motion blur | `on` | no |
+| `blur` | px, up to `200px`: soft focus. An edge fades over that far on both sides, and is gone at twice as far. It comes after the effects below; a mask stays sharp | `0px` | yes |
+| `motionblur` | `on` or `off`. Not on a group | `on` | no |
 | `fill` | paint; shapes and panels | `white`; on a panel, none | plain colours |
 | `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | no |
 | `dash` | `ON OFF` in px; shapes | none | no |
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect and panel | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
+| `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | its numbers |
+| `glow` | `R [STRENGTH] [COLOR]`: light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given. `STRENGTH` is `100%` when left out | none | its numbers |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | colour; text | `white` | no |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `mask` and `flat`.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask` and `flat`.
+
+`shadow` and `glow` are effects. They act in the order they are written, each on what the one before it left: a glow after a shadow lights the shadow's edge too. With one value and an `at`, as in `glow 40px at hit`, an effect begins then. A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
@@ -164,6 +168,7 @@ In a scene or at the top level. What a scene sets holds for that scene, whatever
 | `zoom` | percent: moves the camera nearer | `100%` |
 | `orbit` | `YAW PITCH` degrees about that point. Positive yaw takes the camera to the right of it, positive pitch above it, up to 89 degrees | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
+| `dof` | `R [focus NAME]`, depth of field: things infinitely far away are blurred by `R` px, up to `200px`, things in focus not at all, things nearer than that again. In focus is the point the camera looks at, or an element: `dof 40px focus a -> 40px focus b` pulls the focus | `0px` |
 
 A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own.
 

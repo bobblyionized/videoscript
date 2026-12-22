@@ -12,7 +12,8 @@
 import { correction } from "../diagnostics.js";
 import type { ChainStep, PropStmt, Value } from "../syntax/ast.js";
 import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
-import type { EaseSpec, Key, Tracks } from "../timeline/ir.js";
+import type { EaseSpec, EffectKind, Key, RGBA, Tracks } from "../timeline/ir.js";
+import { EFFECTS, isEffect } from "./effects.js";
 import type { PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, round, type Block } from "./times.js";
 import { hundredth, tidy } from "./units.js";
@@ -124,6 +125,43 @@ export class Motions extends Times {
     return [...pixels, ...shares.map((share) => share ?? 0)];
   }
 
+  /**
+   * One tuple of an effect: its numbers, with those that are not written as they are at rest, and its colour. What may
+   * be left out is told from the next thing by what it is: `glow 40px red` has no strength.
+   */
+  protected effectTuple(spec: PropertySpec, kind: EffectKind, values: readonly Value[]): { numbers: number[]; color: RGBA | null } | undefined {
+    if (!this.count(spec, values)) return undefined;
+    const numbers: number[] = [];
+    let color: RGBA | null = null;
+    let next = 0;
+    for (const slot of EFFECTS[kind].slots) {
+      const value = values[next];
+      if (slot.kind === "color") {
+        if (value === undefined && slot.free === true) continue;
+        const found = this.color(value!, slot.what);
+        if (found === undefined) return undefined;
+        color = found;
+      } else {
+        const isNumber = value !== undefined && this.deref(value)?.kind === "num";
+        if (slot.rest !== undefined && !isNumber) {
+          numbers.push(slot.rest);
+          continue;
+        }
+        const n = this.number(value!, slot.kind, slot.what);
+        if (n === undefined) return undefined;
+        if (slot.range !== undefined && (n < slot.range[0] || n > slot.range[1])) {
+          this.report("E209", value!.span, `${slot.what} ${slot.rangeText}`);
+          return undefined;
+        }
+        numbers.push(n);
+      }
+      next++;
+    }
+    if (next === values.length) return { numbers, color };
+    this.report("E110", values[next]!.span, `"${kind}" takes ${spec.usage}, in this order: this value is one too many`);
+    return undefined;
+  }
+
   /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`, and `shares` says that a percent can be one of a panel. */
   private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined, shares: boolean): number[] | undefined {
     if (spec.name === "fill") {
@@ -135,6 +173,16 @@ export class Motions extends Times {
         return undefined;
       }
       return this.colorOf(v, values[0]!.span, '"fill"');
+    }
+    if (isEffect(spec.name)) return this.effectTuple(spec, spec.name, values)?.numbers;
+    // What the camera is focused on is no number: see focus.ts.
+    if (spec.name === "dof") {
+      const [first] = values;
+      if (first?.kind === "ident" && first.name === "focus") {
+        this.report("E110", first.span, 'before "focus", "dof" takes how soft things far away are, as in "dof 40px focus card"');
+        return undefined;
+      }
+      return this.count(spec, values) ? this.numbers(spec, values.slice(0, 1)) : undefined;
     }
     if (spec.shares !== undefined && shares) return this.withShares(spec, spec.shares.length, values);
     const lost = spec.shares === undefined ? -1 : values.findIndex((v, i) => spec.slots[i] === "length" && i < spec.shares!.length && this.ratio(v) !== undefined);

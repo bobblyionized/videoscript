@@ -74,6 +74,7 @@ const TITLES: Record<string, string> = {
   W401: "unused `let`, `image` or palette colour",
   W404: "no scenes",
   W405: "file not found (an image draws as a placeholder; music is silent)",
+  W408: "motion blur has a switch of its own",
 };
 
 describe("the plan's tests", () => {
@@ -282,6 +283,22 @@ scene s for 1s:
     expect(text).toMatch(/^ {4}fill radial\(#ff0000, #0000ff\)$/m);
   });
 
+  test("the camera's depth of field, and what it is focused on", () => {
+    const tl = timeline(`project "t" 1080x1920 @30
+scene s for 3s:
+  dof 40px focus near -> 20px focus far ease linear over 1s at 1s
+  rect 10 10  #near
+  rect 10 10  #far
+scene plain for 1s:
+  dof 12px
+`);
+    const camera = (frame: number): string => explainAt(tl, frame).split("\n").find((line) => line.startsWith("camera: "))!.replace(/.*roll 0deg/, "");
+    expect(camera(0)).toBe(", dof 40px focus #near");
+    expect(camera(45)).toBe(", dof 30px focus between #near and #far (moving until frame 60)");
+    expect(camera(80)).toBe(", dof 20px focus #far");
+    expect(camera(100)).toBe(", dof 12px");
+  });
+
   test("the values of a layer are those written for it, at this frame, in the units of the language", () => {
     const moving = timeline(`project "t" 1080x1920 @30
 scene s for 2s:
@@ -300,7 +317,9 @@ scene s for 2s:
     shadow #00000080 10px 2px 4px
     anchor 0% 100%
     blend add
-    blur off
+    motionblur off
+    blur 0px -> 8px ease linear over 2s
+    glow 40px 60% #ffcc00
   text "x":
     font "Anton"
     size 100px
@@ -316,7 +335,7 @@ scene s for 2s:
     expect(at("  s/1 ")).toBe([
       "    pos 540px 960px 100px (moving until frame 60)", "scale 100% 50%", "rotate 45deg (moving until frame 60)", "tilt 10deg 20deg", "opacity 100%",
       "size 200px 100px (moving until frame 60)", "radius 14px (moving until frame 60)", "trim 0% 50% (moving until frame 60)",
-      "fill #20002060 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
+      "fill #20002060 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "glow 40px 60% #ffcc00", "blur 4px (moving until frame 60)", "anchor 0% 100%", "blend add", "motionblur off",
     ].join(", "));
     expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, align left, tracking 5px, stroke #000000 2px');
     // Half way through the fade.

@@ -94,7 +94,7 @@ class Compiler extends Piece {
     this.walk(body);
     this.readMasks();
     this.readMusic();
-    const { camera, finish } = this.pieceTracks();
+    const { camera, finish, focus } = this.pieceTracks();
     if (this.scenes.length === 0) {
       this.report("W404", this.project?.span ?? FIRST, 'the piece has no scenes, so it has no length: add one, such as "scene one for 2s:"');
     }
@@ -115,7 +115,7 @@ class Compiler extends Piece {
       palette,
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
-      camera: { lens: this.lens, tracks: camera },
+      camera: { lens: this.lens, tracks: camera, ...(focus.length === 0 ? {} : { focus }) },
       finish,
       audio: this.audio,
       marks,

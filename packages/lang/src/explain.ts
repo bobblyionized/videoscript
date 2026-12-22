@@ -4,6 +4,7 @@
  * Both answers are plain text for a terminal, and both are pure: the same
  * question always gets the same answer.
  */
+import { EFFECTS } from "./compile/effects.js";
 import { PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
@@ -12,8 +13,10 @@ import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { DEFAULT_EASE, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
+import type { EffectDraw } from "./timeline/picture.js";
 import { layerIndex, layersAt, restPosition, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
+import { focusOf } from "./timeline/soft.js";
 import { evalTrack } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
@@ -98,7 +101,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align" and "tracking" to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "flat" and "mask". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align" and "tracking" to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat" and "mask". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when a fill that changes over time is a gradient or "none", and when a shadow or a glow would change its colour: only their numbers can. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -135,6 +138,10 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "W405", "file not found",
         "A file named by an image or a music line is not where the path says, or is there and cannot be used; the message says which. A picture is a PNG, a JPEG, a WebP, an AVIF, a GIF, a BMP or an ICO, and one that moves is drawn as its first frame. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case.",
+      ],
+      [
+        "W408", "motion blur has a switch of its own",
+        '"blur on" and "blur off" were the switch for motion blur. "blur" is a soft focus now and takes pixels, as in "blur 12px", and the switch is "motionblur on" or "motionblur off". It is a warning: the old line still means what it did. "vs fmt" and "vs check --fix" write it the new way.',
       ],
     ] as const
   ).map(([code, title, body]): [string, string] => [code, `${code} ${title}. ${body}`]),
@@ -286,6 +293,17 @@ function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: numb
   return out;
 }
 
+/** An effect as it would be written with the numbers it has. */
+function effect({ kind, values, colors }: EffectDraw): string {
+  let number = 0;
+  const parts = EFFECTS[kind].slots.map((slot) => {
+    if (slot.kind === "color") return colors[0] === undefined ? "" : hex(colors[0]);
+    const v = values[number++] ?? 0;
+    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : show(v);
+  });
+  return [kind, ...parts].filter((part) => part !== "").join(" ");
+}
+
 /** Everything else written for a drawn layer: its size, its paint, its text. */
 function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
   const t = layer.tracks;
@@ -305,7 +323,8 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
     const dash = stroke.dash === null ? "" : ` dash ${stroke.dash.map(px).join(" ")}`;
     out.push(`stroke ${hex(stroke.color)} ${px(stroke.width)}${dash}`);
   }
-  if (draw.shadow !== null) out.push(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`);
+  for (const e of draw.effects) out.push(entry(effect(e), Object.values(layer.effects.find((other) => other.kind === e.kind)?.tracks ?? {}), frame));
+  if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur], frame));
   const text = draw.text;
   if (text !== null) {
     out.push(`font ${quoteString(text.font)}`, `size ${px(text.size)}`, `weight ${show(text.weight)}`, `color ${hex(text.color)}`);
@@ -319,7 +338,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
     if (layer.kind === "group" && layer.shape !== null && !layer.clip) out.push("clip off");
     if (layer.kind === "group" && layer.shape === null && layer.flat) out.push("flat on");
     if (draw.mask !== null) out.push(`mask ${draw.mask.layer.id}${draw.mask.invert ? " invert" : ""}`);
-    if (!layer.motionBlur) out.push("blur off");
+    if (!layer.motionBlur) out.push("motionblur off");
   }
   return out;
 }
@@ -369,11 +388,18 @@ export function explainAt(tl: Timeline, frame: number): string {
   // The defaults are those of `camera.ts` and `recipe.ts`.
   const cam = cameraTracks(tl, scene);
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
+  /** `dof` with the thing in focus, or with the two that the focus is on its way between. */
+  const focus = (): string => {
+    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
+    const names = things.map(({ of }) => (of === null ? "the point it looks at" : name(of)));
+    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
+  };
   lines.push(`camera: ${[
     entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
     entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
     entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
     entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
+    ...(at(cam.dof, 0) === 0 ? [] : [focus()]),
   ].join(", ")}`);
 
   const recipe = frameRecipe(tl, frame);

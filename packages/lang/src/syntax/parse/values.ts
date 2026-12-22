@@ -19,14 +19,19 @@ const num = (t: NumToken): NumValue => ({ kind: "num", value: t.value, unit: t.u
 const ident = (t: IdentToken): IdentValue => ({ kind: "ident", name: t.name, span: t.span });
 
 export class Values extends Cursor {
-  /** One or more values in a row: `50% 42%`. Stops at the first token that cannot be a value. */
-  protected tuple(what: string): Value[] {
+  /**
+   * One or more values in a row: `50% 42%`. Stops at the first token that cannot be a value. `colors` is how many
+   * colours may stand at the end of them, for a property whose last values are colours.
+   */
+  protected tuple(what: string, colors = 0): Value[] {
     const values: Value[] = [];
     for (;;) {
       const t = this.tok;
       if (t.kind === "hash" && values.length > 0) {
-        // After a complete value, a `#word` that ends the line is the statement's ID, not one more colour.
-        if (this.endsLine(1)) break;
+        // After a complete value, a `#word` that ends the line is the statement's ID, not one more colour: unless a
+        // colour is what is still to come, as in `glow 40px #ffcc00`.
+        const awaited = isHexColor(t.name) && values.filter((v) => v.kind !== "num").length < colors;
+        if (this.endsLine(1) && !awaited) break;
         if (!isHexColor(t.name)) this.strayHash(t, false);
       }
       if (!this.startsValue(t)) break;

@@ -35,12 +35,15 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  * property, and the compiler decides whether it exists (E202).
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
-  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow",
+  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "glow",
   "clip", "flat", "mask",
   "font", "weight", "color", "align", "tracking",
-  "look", "zoom", "orbit", "roll",
+  "look", "zoom", "orbit", "roll", "dof",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
 ]);
+
+/** The properties whose last values are colours that may be left out, and how many of them. In these a `#` and digits at the end of the line are a colour, and not an ID. */
+const LAST_COLORS: ReadonlyMap<string, number> = new Map([["glow", 1]]);
 
 export class Elements extends Values {
   protected element(first: Token, kind: ElementKind, args: readonly string[]): ElementStmt {
@@ -79,12 +82,13 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
-    const chain: Chain = { start: this.tuple(`a value for "${first.name}"`), steps: [] };
+    const colors = LAST_COLORS.get(first.name) ?? 0;
+    const chain: Chain = { start: this.tuple(`a value for "${first.name}"`, colors), steps: [] };
     for (;;) {
       const arrow = this.tok;
       if (!isPunct(arrow, "->")) break;
       this.pos++;
-      const step: ChainStep = { values: this.tuple('a value after "->"'), span: arrow.span };
+      const step: ChainStep = { values: this.tuple('a value after "->"', colors), span: arrow.span };
       for (;;) {
         const t = this.tok;
         if (isWord(t, "ease")) {

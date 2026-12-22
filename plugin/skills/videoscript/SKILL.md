@@ -60,7 +60,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - Only names that you gave appear. Name what matters (`#knob`), and the board can tell you about it.
 - `also moving:` lists what there was no room for. A long list means that too much moves at once.
 - `on screen:` lists only words that can be seen. A line that is missing there is outside the picture or too faint.
-- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture and light on a rendered frame, not on the board.
+- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a rendered frame, not on the board, where nothing is blurred.
 - A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes.
 
 **What to look for on a board**
@@ -161,7 +161,7 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 - **What lies in one plane is drawn in the order it is written.** Elements above the scenes in the file lie under them; elements below the scenes lie over them. A negative Z brings a layer nearer.
 - **`at` is the last thing on a line and moves the whole chain,** not its last step. A step that has to wait is a statement of its own.
 - **Two animations of one property must not overlap** (`E305`). Put the steps in one chain, or let the second begin where the first has ended.
-- **Only a plain colour can animate in `fill`.** Gradients, strokes, shadows and text styles are fixed. To change one, lay a second copy over the first and animate its `opacity`.
+- **Only a plain colour can animate in `fill`.** Gradients, strokes and text styles are fixed, and so is the colour of a shadow or a glow. To change one, lay a second copy over the first and animate its `opacity`.
 - **A group's `opacity` goes to each child.** While it fades, children that overlap show through each other.
 - **An ID is letters, digits and `_`,** after two spaces at the end of a line: `#my_card`. With a space after the `#`, it is a comment.
 - **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`. To stand words of different sizes on one line, use `anchor 0% 80%`.
@@ -172,8 +172,6 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 This is version 0.0.2, the first milestone. Say so plainly when the user asks for one of these, and offer the nearest thing that works.
 
 - **Text moves as one block.** For words that arrive one by one, write one `text` for each word.
-- **No masks or clipping.** A line can rise from behind a plate in the colour of a flat background: see [craft.md](craft.md).
-- **No blur or glow effects.** A `radial(…)` fill that fades to a transparent colour passes for a glow.
 - **No layout helpers.** Rings, grids and staggers are placed and timed by hand.
 - **Four typefaces,** named in [language.md](language.md): no italics, and no font files of the user's.
 - **No designed sound.** `music` plays one audio file of the user's. Do not promise sound effects.

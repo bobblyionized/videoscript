@@ -23,7 +23,7 @@ export function roomFor(side: number): number {
   return Math.max(step, Math.ceil(side / step) * step);
 }
 
-const bytesOf = (target: Target): number => target.width * target.height * 4;
+const bytesOf = (target: Target): number => target.width * target.height * (target.fine ? 8 : 4);
 
 export class TargetPool {
   /** What lies there, with the frame it was given back on. The one that has lain there longest comes first. */
@@ -34,17 +34,17 @@ export class TargetPool {
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
-  /** A target at least this large. What was drawn into it before is still there. */
-  borrow(width: number, height: number): Target {
+  /** A target at least this large, of bytes or of half floats. What was drawn into it before is still there. */
+  borrow(width: number, height: number, fine = false): Target {
     const most = Math.max(SMALL, ROOMY * width * height);
     let best = -1;
     this.idle.forEach(({ target }, i) => {
       const area = target.width * target.height;
-      if (target.width < width || target.height < height || area > most) return;
+      if (target.fine !== fine || target.width < width || target.height < height || area > most) return;
       const other = this.idle[best]?.target;
       if (other === undefined || area < other.width * other.height) best = i;
     });
-    const target = best >= 0 ? this.idle.splice(best, 1)[0]!.target : createTarget(this.gl, roomFor(width), roomFor(height));
+    const target = best >= 0 ? this.idle.splice(best, 1)[0]!.target : createTarget(this.gl, roomFor(width), roomFor(height), fine);
     this.lent.add(target);
     this.largest = Math.max(this.largest, target.width, target.height);
     return target;

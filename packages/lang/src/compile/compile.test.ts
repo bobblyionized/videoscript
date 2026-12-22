@@ -297,7 +297,7 @@ describe("top-level statements", () => {
   test("an image layer takes its size from the file", () => {
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic\n`);
     expect(tl.sources).toEqual({ aaaaaaaaaaaaaaaa: { id: "aaaaaaaaaaaaaaaa", kind: "image", path: "a.png", duration: 0, width: 1920, height: 1080 } });
-    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, text: null, fill: null, stroke: null, shadow: null });
+    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, text: null, fill: null, stroke: null, effects: [] });
     expect(tl.layers[0]!.tracks).toEqual({});
     expect(frameRecipe(tl, 0).picture.layers[0]).toMatchObject({ kind: "image", width: 1920, height: 1080 });
   });
@@ -463,7 +463,7 @@ describe("elements", () => {
     expect(element("rect 200 100")).toEqual({
       id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, slot: null,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, tracks: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     });
@@ -572,12 +572,12 @@ describe("element properties", () => {
     expect(element("rect 1 1", "opacity 0.25").tracks).toEqual({ opacity: { keys: [{ f: 0, v: 0.25 }] } });
   });
 
-  test("anchor, blend and blur are fixed for the element", () => {
+  test("anchor, blend and motionblur are fixed for the element", () => {
     expect(element("rect 1 1", "anchor 0% 100%")).toMatchObject({ anchorX: 0, anchorY: 1, tracks: {} });
     expect(element("rect 1 1", "anchor 0.25 150%")).toMatchObject({ anchorX: 0.25, anchorY: 1.5 });
     for (const mode of ["normal", "add", "screen", "multiply"]) expect(element("rect 1 1", `blend ${mode}`).blend).toBe(mode);
-    expect(element("rect 1 1", "blur off").motionBlur).toBe(false);
-    expect(element("rect 1 1", "blur on").motionBlur).toBe(true);
+    expect(element("rect 1 1", "motionblur off").motionBlur).toBe(false);
+    expect(element("rect 1 1", "motionblur on").motionBlur).toBe(true);
   });
 
   test("fill: every kind of paint", () => {
@@ -624,12 +624,12 @@ describe("element properties", () => {
   });
 
   test("shadow on shapes, text and images", () => {
-    const shadow = { color: [0, 0, 0, 0.2], blur: 60, x: 0, y: 24 };
-    expect(element("rect 1 1", "shadow #00000033 60px 0px 24px").shadow).toEqual(shadow);
-    expect(element('text "x"', "shadow #00000033 60 0 24").shadow).toEqual(shadow);
+    const shadow = [{ kind: "shadow", values: [60, 0, 24], tracks: {}, colors: [[0, 0, 0, 0.2]], every: 0, seed: 0, from: 0 }];
+    expect(element("rect 1 1", "shadow #00000033 60px 0px 24px").effects).toEqual(shadow);
+    expect(element('text "x"', "shadow #00000033 60 0 24").effects).toEqual(shadow);
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    shadow black 10 -4 4\n`);
-    expect(tl.layers[0]!.shadow).toEqual({ color: [0, 0, 0, 1], blur: 10, x: -4, y: 4 });
-    expect(element("rect 1 1", "shadow none").shadow).toBeNull();
+    expect(tl.layers[0]!.effects).toEqual([{ ...shadow[0], values: [10, -4, 4], colors: [[0, 0, 0, 1]] }]);
+    expect(element("rect 1 1", "shadow none").effects).toEqual([]);
   });
 
   test("text properties", () => {
@@ -1320,7 +1320,7 @@ describe("diagnostics", () => {
       expect(offered(diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intro1.start\n`, "E205"))).toEqual(["intro.start", undefined]);
     });
     test("not between two words that are as likely", () => {
-      expect(offered(diag(scene("rect 1 1:", "  blur of"), "E209"))).toEqual(["off", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  motionblur of"), "E209"))).toEqual(["off", undefined]);
     });
     test("not for a number whose name differs in a digit", () => {
       expect(offered(diag(`${P30}\nlet gap1 = 200\nscene s for 1s:\n  rect gap2 10\n`, "E201"))).toEqual(["gap1", undefined]);
@@ -1464,7 +1464,7 @@ describe("diagnostics", () => {
     test("properties", () => {
       expect(diag(scene("group:", "  scale 1000001"), "E209").message).toBe('"scale" is between -100000000% and 100000000%');
       expect(codes(scene("rect 1 1:", "  scale -1000000"))).toEqual([]);
-      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
+      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "motionblur maybe", "blur 201", "blur -1", "glow -1", "glow 4 -10%",
         "opacity 0% -> 150% over 5f"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E209"]);
       }
@@ -1526,7 +1526,7 @@ describe("diagnostics", () => {
     test("to this kind of element", () => {
       expect(diag(scene("ellipse 1 1:", "  radius 4"), "E212")).toMatchObject({ line: 4, col: 5, endCol: 11 });
       const wrong: [string, string[]][] = [
-        ["group", ["anchor 0% 0%", "radius 2", "clip off", "blur off", "fill red", "stroke red 1", "shadow red 1 0 0", "size 1 1", "font \"Inter\""]],
+        ["group", ["anchor 0% 0%", "radius 2", "clip off", "motionblur off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
         ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1"]],
         ["ellipse 1 1", ["radius 2"]],
         ["poly 5 10", ["size 1 1", "radius 2"]],
@@ -1544,14 +1544,14 @@ describe("diagnostics", () => {
       }
     });
     test("element properties do not belong in a scene or at the top level", () => {
-      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "blur off", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
+      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "blur 1", "glow 1", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
         "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);
       }
     });
     test("a property that cannot change over time", () => {
-      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "blur on at 10f", "stroke red 1 -> blue 2", "dash 1 1 -> 2 2", "shadow red 1 0 0 -> red 9 0 0"]) {
+      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "motionblur on at 10f", "stroke red 1 -> blue 2", "dash 1 1 -> 2 2", "shadow red 1 0 0 -> blue 1 0 0", "glow 1 red -> 1 blue"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
       for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "color red -> blue", "align left -> right", "tracking 0 -> 4 over 5f"]) {
@@ -1997,7 +1997,7 @@ describe("the example of the language reference", () => {
       tiltX: { keys: [{ f: 120, v: 0 }, { f: 156, v: 0, ease: EASINGS["spring.default"] }] },
       tiltY: { keys: [{ f: 120, v: 28 }, { f: 156, v: 0, ease: EASINGS["spring.default"] }] },
     });
-    expect(face).toMatchObject({ shape: { kind: "rect", w: 760, h: 940, radius: 72 }, fill: { kind: "solid", color: WHITE }, shadow: { color: [0, 0, 0, 0.2], blur: 60, x: 0, y: 24 }, tracks: {} });
+    expect(face).toMatchObject({ shape: { kind: "rect", w: 760, h: 940, radius: 72 }, fill: { kind: "solid", color: WHITE }, effects: [{ kind: "shadow", values: [60, 0, 24], colors: [[0, 0, 0, 0.2]] }], tracks: {} });
     expect(badge).toMatchObject({ source: "2222222222222222", tracks: { posX: { keys: [{ f: 120, v: 0 }] }, posY: { keys: [{ f: 120, v: -90 }] } } });
     expect(title.text).toEqual({ text: "Halo One", font: "Inter", size: 65.28, weight: 700, color: ink, align: "center", tracking: 0, stroke: null });
     expect(title.tracks).toEqual({
@@ -2056,7 +2056,7 @@ describe("determinism", () => {
       "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "camera", "finish", "audio", "marks", "scenes", "statements",
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
-      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "slot",
+      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "tracks", "slot",
       "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
     ]);
     expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "effects", "transition"]);

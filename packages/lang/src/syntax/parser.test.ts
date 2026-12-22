@@ -447,6 +447,16 @@ describe("ids, colours and comments at the end of a line", () => {
   });
   test("a hash where the grammar needs a value is a colour", () => {
     expect(top<PropStmt>("fill #fff\n").id).toBeUndefined();
+    // A glow ends in a colour, if it has one, and only what is no colour, or comes after it, is an ID.
+    expect(top<PropStmt>("glow 40px #ffcc00\n")).toMatchObject({ chain: { start: [{ kind: "num" }, { kind: "color", hex: "ffcc00" }] } });
+    expect(top<PropStmt>("glow 40px #ffcc00\n").id).toBeUndefined();
+    expect(top<PropStmt>("glow 40px 60% #fc0  # warm\n")).toMatchObject({ comment: "warm", chain: { start: [{}, {}, { hex: "fc0" }] } });
+    expect(top<PropStmt>("glow 40px  #light\n")).toMatchObject({ id: "light", chain: { start: [{ kind: "num" }] } });
+    expect(top<PropStmt>("glow 40px #fc0  #abc\n")).toMatchObject({ id: "abc", chain: { start: [{ kind: "num" }, { hex: "fc0" }] } });
+    expect(top<PropStmt>("glow 40px sun  #abc\n")).toMatchObject({ id: "abc", chain: { start: [{ kind: "num" }, { name: "sun" }] } });
+    expect(top<PropStmt>("glow 10px #fc0 -> 40px #fc0  #abc\n")).toMatchObject({ id: "abc", chain: { steps: [{ values: [{ kind: "num" }, { hex: "fc0" }] }] } });
+    // Where no colour is awaited, nothing has changed.
+    expect(top<PropStmt>("pos 1 2  #abc\n")).toMatchObject({ id: "abc" });
     expect(top<PropStmt>("color #bed\n")).toMatchObject({ chain: { start: [{ kind: "color", hex: "bed" }] } });
     const fade = top<PropStmt>("fill #f00 -> #00f\n");
     expect(fade.id).toBeUndefined();

@@ -34,7 +34,7 @@ describe("panel", () => {
   test("is a group with a box, one picture, cut to the box", () => {
     const tl = pieceOf("panel 300 200 radius 20:  #card", "  rect 10 10  #dot");
     expect(named(tl, "card")).toMatchObject({
-      kind: "group", shape: { kind: "rect", w: 300, h: 200, radius: 20 }, clip: true, flat: true, fill: null, stroke: null, shadow: null, mask: null, tracks: {},
+      kind: "group", shape: { kind: "rect", w: 300, h: 200, radius: 20 }, clip: true, flat: true, fill: null, stroke: null, effects: [], mask: null, tracks: {},
     });
     expect(named(tl, "dot").parent).toBe("card");
   });
@@ -46,7 +46,7 @@ describe("panel", () => {
   test("takes a fill, a stroke and a shadow, and can let its children out", () => {
     const tl = pieceOf("panel 300 200:  #card", "  fill white", "  stroke black 4px", "  shadow #00000080 30px 0px 10px", "  clip off");
     expect(named(tl, "card")).toMatchObject({
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: { color: [0, 0, 0, 1], width: 4, dash: null }, shadow: { blur: 30, x: 0, y: 10 }, clip: false, flat: true,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: { color: [0, 0, 0, 1], width: 4, dash: null }, effects: [{ kind: "shadow", values: [30, 0, 10] }], clip: false, flat: true,
     });
     expect(named(pieceOf("panel 300 200:  #card", "  clip on"), "card").clip).toBe(true);
   });

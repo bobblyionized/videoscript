@@ -1,12 +1,12 @@
 // The page the browser tests drive (tests/browser). It owns one Renderer on one
 // canvas, with one RasterCache for its textures, and exposes them on `window`:
 //
-//   vsRender(recipe, quality?)           draw a recipe, return the canvas as RGBA bytes, top row first
-//   vsRenderFlat(recipe, quality?, tex?) the same, with the flat textures below in place of the rasterizer
-//   vsRenderOffscreen(recipe, quality?)  the same as vsRender on a renderer and a cache of their own, made and disposed of for the call
+//   vsRender(recipe, quality?)           draw a recipe, return the canvas packed: its RGBA bytes, top row first, as base64
+//   vsRenderFlat(recipe, quality?, tex?) draw with the flat textures below in place of the rasterizer, return the bytes
+//   vsRenderOffscreen(recipe, quality?)  draw on a renderer and a cache of their own, made and disposed of for the call
 //   vsRenderWithAssets(recipe, assets, quality?)
 //                                        draw a recipe after loading its images from `assets` (source ID to URL) with an
-//                                        asset pool made and disposed of for the call; return the canvas packed (below)
+//                                        asset pool made and disposed of for the call; return the canvas packed
 //   vsAssets(recipe, assets, disposeEarly?)
 //                                        run an asset pool through its life for a recipe and report what it did
 //   vsTextBox(spec)                      the box the engine measures for a text
@@ -27,9 +27,10 @@
 // fill colour instead, with a density and a margin the caller picks, so the
 // compositor can be tested apart from whatever makes the textures.
 //
-// vsRenderWithAssets shares the page's raster cache with vsRender, and returns
-// its picture as base64 of the RGBA bytes: a full-size frame as an array of
-// numbers takes longer to hand to a test than the test may run.
+// vsRenderWithAssets shares the page's raster cache with vsRender. Both return
+// the picture packed: a full-size frame as an array of numbers takes longer to
+// hand to a test than the test may run, and a small one takes most of the time
+// of a test that looks at many.
 //
 // The bundled fonts are loaded from /fonts/ before the page says it is ready.
 
@@ -54,7 +55,7 @@ declare global {
     vsReady?: boolean;
     /** Set instead when it could not start. */
     vsError?: string;
-    vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
+    vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
     vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
@@ -191,16 +192,14 @@ function drawBytes(
   return renderer.readPixels();
 }
 
-function draw(renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, quality: Partial<Quality> | undefined): number[] {
-  return Array.from(drawBytes(renderer, cache, recipe, quality, noImages));
-}
-
 function base64(bytes: Uint8Array): string {
   let binary = "";
   // In pieces: a call cannot take millions of arguments.
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
+
+const packed = ({ gl }: Renderer, bytes: Uint8Array): PackedPicture => ({ width: gl.drawingBufferWidth, height: gl.drawingBufferHeight, rgba: base64(bytes) });
 
 /** A pool whose sources are the entries of `assets`. A source with no entry has no address, and is missing. */
 function poolOf(assets: Record<string, string>): AssetPool {
@@ -219,8 +218,7 @@ async function drawWithAssets(
   const pool = poolOf(assets);
   try {
     await pool.prepare(recipe);
-    const bytes = drawBytes(renderer, cache, recipe, quality, (id) => pool.image(id));
-    return { width: renderer.gl.drawingBufferWidth, height: renderer.gl.drawingBufferHeight, rgba: base64(bytes) };
+    return packed(renderer, drawBytes(renderer, cache, recipe, quality, (id) => pool.image(id)));
   } finally {
     pool.dispose();
   }
@@ -316,7 +314,7 @@ function drawOffscreen(recipe: FrameRecipe, quality: Partial<Quality> | undefine
   // The cache's textures live in the renderer's context and are the cache's to free, before the renderer goes.
   const cache = new RasterCache(renderer.gl);
   try {
-    const bytes = draw(renderer, cache, recipe, quality);
+    const bytes = Array.from(drawBytes(renderer, cache, recipe, quality, noImages));
     cache.dispose();
     cache.dispose();
     renderer.dispose();
@@ -341,7 +339,7 @@ try {
   let cache = new RasterCache(renderer.gl);
   // Before anything is measured or drawn: a text rasterized in a fallback font would stay in the cache.
   await loadFonts(FONTS);
-  window.vsRender = async (recipe, quality) => draw(renderer, cache, recipe, quality);
+  window.vsRender = async (recipe, quality) => packed(renderer, drawBytes(renderer, cache, recipe, quality, noImages));
   window.vsRenderFlat = async (recipe, quality, texture) => drawFlat(renderer, recipe, quality, texture ?? {});
   window.vsRenderOffscreen = async (recipe, quality) => drawOffscreen(recipe, quality);
   window.vsRenderWithAssets = (recipe, assets, quality) => drawWithAssets(renderer, cache, recipe, assets, quality);

@@ -478,7 +478,7 @@ describe("tapHomographies", () => {
   /** A 400x300 layer: `model` at the frame, and at shutter open and close unless `over` says otherwise. */
   const layerOf = (model: Mat4, over: Partial<DrawLayer> = {}): DrawLayer => ({
     id: "l", kind: "shape", opacity: 1, blend: "normal", shape: { kind: "rect", w: 400, h: 300, radius: 0 },
-    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, trim: null, text: null, source: null, picture: null, mask: null,
+    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, trim: null, text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: 400, height: 300, ax: 0.5, ay: 0.5, model, open: model, close: model, fixed: false, depth: 1500, ...over,
   });
   /** A picture of one layer under the default camera, still unless `ends` says otherwise. */

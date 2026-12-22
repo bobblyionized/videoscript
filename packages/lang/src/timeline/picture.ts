@@ -10,7 +10,7 @@
  *   - `flat`: a panel, `flat on`, and whatever has a mask. The plane is the
  *     group's own, and the camera stands straight before its middle. The
  *     picture tilts with the group like a sheet of paper.
- *   - `seen`: a group that is one picture only because of an effect or a blend.
+ *   - `seen`: a group that is one picture only because of an effect, a blur or a blend.
  *     The plane faces the scene's camera, and the picture's camera stands where
  *     that one does, so everything in it is seen as it would be without: its
  *     depth and every tilt stay inside the picture, and a thick thing that
@@ -19,7 +19,7 @@
  * recipe.ts puts a frame together from this; placement.ts asks where a picture
  * begins.
  */
-import type { Layer, Mat4, Paint, Stroke } from "./ir.js";
+import type { EffectKind, Layer, Mat4, Paint, RGBA, Stroke } from "./ir.js";
 import { multiply, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
 import type { OrderItem } from "./order.js";
 import type { DrawLayer } from "./recipe.js";
@@ -43,9 +43,10 @@ export type MovingBox = Over<RoundBox>;
 
 /** An effect with its numbers as they are at a frame. */
 export interface EffectDraw {
-  kind: "shadow" | "glow";
+  kind: EffectKind;
   values: number[];
-  colors: [number, number, number, number][];
+  colors: RGBA[];
+  /** For what is random about it: another one in every step, for an effect that is drawn again and again. */
   seed: number;
 }
 
@@ -65,7 +66,7 @@ export interface Picture {
   clip: MovingBox | null;
   /** The line along the edge of a panel, over all that is in it and not cut. */
   edge: (MovingBox & { stroke: Stroke }) | null;
-  /** Done to the finished picture, in this order. */
+  /** Done to the finished picture of a whole frame, in this order. Those of a group are its layer's: a shadow that moves leaves the picture of the group as it is. */
   effects: EffectDraw[];
 }
 
@@ -76,7 +77,7 @@ export const isPanel = (layer: Layer): boolean => layer.kind === "group" && laye
 export function pictureKind(layer: Layer, masks: ReadonlySet<string>): "flat" | "seen" | null {
   if (layer.kind !== "group") return null;
   if (isPanel(layer) || layer.flat || layer.mask !== null) return "flat";
-  return layer.effects.length > 0 || layer.blend !== "normal" || masks.has(layer.id) ? "seen" : null;
+  return layer.effects.length > 0 || layer.tracks.blur !== undefined || layer.blend !== "normal" || masks.has(layer.id) ? "seen" : null;
 }
 
 /** The most groups a layer is looked for in: a loop of parents ends. */
@@ -192,7 +193,7 @@ export function pictureWith(group: Layer, fill: Paint | null, size: { width: num
     // One that is cut to the box is filled to all sides, for an edge that is cut twice shows what is behind it.
     id: group.id, kind: group.clip ? "backdrop" : "shape", opacity: 1, blend: "normal",
     shape: group.clip ? null : { kind: "rect", w: at.w, h: at.h, radius: at.radius }, fill,
-    stroke: null, shadow: null, trim: null, text: null, source: null, picture: null, mask: null,
+    stroke: null, trim: null, text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: at.w, height: at.h, ax: group.anchorX, ay: group.anchorY,
     model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9,
   });

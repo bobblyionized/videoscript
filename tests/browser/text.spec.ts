@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { BUNDLED_FONTS, type Layer, type RGBA, type Shadow, type TextSpec, type Timeline } from "@videoscript/lang";
+import { BUNDLED_FONTS, type Layer, type RGBA, type TextSpec, type Timeline } from "@videoscript/lang";
 import {
-  backdrop, bounds, boundsIn, camera, centreOfLight, count, differing, expectGolden, openHarness, px, rasterStats, rect, renderPicture, rgb,
+  backdrop, bounds, boundsIn, camera, centreOfLight, count, differing, expectGolden, openHarness, px, rasterStats, rect, renderPicture, rgb, shadowOf,
   text, textBox, tlOf, type Picture,
 } from "./helpers.js";
 
@@ -129,10 +129,10 @@ test("the faces are the bundled ones, measured as their files say", async ({ pag
 
 test("stroke and shadow", async ({ page }) => {
   const stroke = { color: BLACK, width: 6 };
-  const shadow: Shadow = { color: rgb(0, 0, 0, 153), blur: 30, x: 0, y: 18 };
+  const shadow = shadowOf(rgb(0, 0, 0, 153), 30, 0, 18);
   const plain = await draw(page, [text("t", "Halo One", { size: SIZE })], {}, GREY);
   const stroked = await draw(page, [text("t", "Halo One", { size: SIZE, stroke })], {}, GREY);
-  const both = await draw(page, [text("t", "Halo One", { size: SIZE, stroke }, {}, { shadow })], {}, GREY);
+  const both = await draw(page, [text("t", "Halo One", { size: SIZE, stroke }, {}, { effects: [shadow] })], {}, GREY);
   expectGolden("text-stroke.png", both.bytes, W, H);
 
   // The stroke lies under the fill: the letters keep the white they had. (Not to the pixel: at an
@@ -542,14 +542,14 @@ test("a very long line is drawn from a texture that fits", async ({ page }) => {
 test("ink that reaches past the line box is not cut off", async ({ page }) => {
   // Rings above capitals, descenders, a hook that starts left of its letter, and Anton, whose letters
   // are taller than a 1.2 line: all of it can lie outside the text's box, in the margin of the
-  // texture. A black shadow on a black backdrop changes nothing that can be seen but widens that
-  // margin by 150 px: if the two pictures differ, the narrower margin was cutting ink off.
-  const far: Shadow = { color: BLACK, blur: 100, x: 0, y: 0 };
+  // texture. A black stroke under the letters on a black backdrop changes nothing that can be seen but
+  // widens that margin by 150 px: if the two pictures differ, the narrower margin was cutting ink off.
+  const far = { color: BLACK, width: 300 };
   const small = (layers: Layer[]) => renderPicture(page, tlOf(900, 700, [backdrop(BLACK), ...layers]), 0);
   for (const font of BUNDLED_FONTS) {
     for (const value of ["Ågjpqy", "fjÅ\nÇyg", "j"]) {
       const plain = await small([text("t", value, { font, size: 150 })]);
-      const roomy = await small([text("t", value, { font, size: 150 }, {}, { shadow: far })]);
+      const roomy = await small([text("t", value, { font, size: 150, stroke: far })]);
       expect(count(plain.bytes, full), `${font} ${JSON.stringify(value)}`).toBeGreaterThan(800);
       expect(differing(roomy.bytes, plain.bytes, 1), `${font} ${JSON.stringify(value)}`).toBe(0);
     }
@@ -593,7 +593,7 @@ test("colour, alpha and opacity", async ({ page }) => {
 test("a shadow falls where its offset puts it", async ({ page }) => {
   // A hard white shadow of a black H on black: the H itself cannot be seen, its shadow can.
   const plain = inkOf(await draw(page, [text("t", "H", { size: SIZE })]));
-  const cast = (x: number, y: number) => draw(page, [text("t", "H", { size: SIZE, color: BLACK }, {}, { shadow: { color: WHITE, blur: 0, x, y } })]);
+  const cast = (x: number, y: number) => draw(page, [text("t", "H", { size: SIZE, color: BLACK }, {}, { effects: [shadowOf(WHITE, 0, x, y)] })]);
   const right = inkOf(await cast(300, 0));
   expect(right.x1 - plain.x1).toBe(300);
   expect(right.y0).toBe(plain.y0);
@@ -602,7 +602,7 @@ test("a shadow falls where its offset puts it", async ({ page }) => {
   expect(down.y1 - plain.y1).toBe(400);
   expect(down.x0 - plain.x0).toBe(-120);
   // The letters lie over their shadow.
-  const over = await draw(page, [text("t", "H", { size: SIZE, color: RED }, {}, { shadow: { color: WHITE, blur: 0, x: 20, y: 20 } })]);
+  const over = await draw(page, [text("t", "H", { size: SIZE, color: RED }, {}, { effects: [shadowOf(WHITE, 0, 20, 20)] })]);
   expect(at(over, CX - 60, CY)).toEqual([255, 0, 0, 255]);
   expect(count(over.bytes, isWhite)).toBeGreaterThan(2000);
 });

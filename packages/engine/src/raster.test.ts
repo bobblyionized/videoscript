@@ -1,4 +1,4 @@
-import { identity, translation, type DrawLayer, type RGBA, type TextSpec } from "@videoscript/lang";
+import { identity, translation, type DrawLayer, type EffectDraw, type RGBA, type TextSpec } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
 
@@ -14,8 +14,8 @@ function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
   const m = identity();
   return {
     id: "a", kind: "shape", opacity: 1, blend: "normal",
-    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, shadow: null, trim: null,
-    text: null, source: null, picture: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
+    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null,
+    text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
     ...over,
   };
 }
@@ -110,7 +110,6 @@ describe("contentKey", () => {
       "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } },
       "no fill": { fill: null },
       stroke: { stroke: { color: BLACK, width: 4, dash: null } },
-      shadow: { shadow: { color: BLACK, blur: 10, x: 0, y: 4 } },
       trim: { trim: [0, 0.5] },
       text: { text: { text: "hi", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null } },
       source: { source: "badge" },
@@ -213,11 +212,10 @@ describe("contentBox of images and text", () => {
     for (const [name, layer] of Object.entries(none)) expect(contentBox(layer), name).toBeNull();
   });
 
-  test("an image spills only by its shadow, and its texture is its box and a margin", () => {
+  test("an image never spills, and its texture is its box and a margin", () => {
     expect(spill(image())).toBe(0);
     // A stroke means nothing on an image.
     expect(spill(image({ stroke: { color: BLACK, width: 10, dash: null } }))).toBe(0);
-    expect(spill(image({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(50);
     expect(rasterSize(image(), 1)).toEqual({ width: 642, height: 482, pad: 1 });
     expect(rasterSize(image(), 0.5)).toEqual({ width: 322, height: 242, pad: 1 });
     // Shown one to one, an 8000x6000 image is rasterized at half size: 4000x3000 and a margin.
@@ -267,20 +265,17 @@ describe("spill", () => {
     expect(spill(layerOf({ stroke: stroke(Number.NaN) }))).toBe(0);
   });
 
-  test("a shadow reaches its offset plus one and a half times its blur", () => {
-    expect(spill(layerOf({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(50);
-    expect(spill(layerOf({ shadow: { color: BLACK, blur: 0, x: -30, y: 4 } }))).toBe(30);
-    // Past the stroke, where there is one.
-    expect(spill(layerOf({ stroke: stroke(10), shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(55);
-    // A shadow with no alpha, or one that is not made of numbers, is no shadow.
-    expect(spill(layerOf({ shadow: { color: [0, 0, 0, 0], blur: 20, x: 0, y: 20 } }))).toBe(0);
-    expect(spill(layerOf({ shadow: { color: BLACK, blur: Number.NaN, x: 0, y: 20 } }))).toBe(0);
-    // A negative blur is no blur.
-    expect(spill(layerOf({ shadow: { color: BLACK, blur: -8, x: 3, y: 0 } }))).toBe(3);
+  test("what is done to a layer afterwards is not in its texture, and takes no room there", () => {
+    const shadow: EffectDraw = { kind: "shadow", values: [20, 0, 20], colors: [BLACK], seed: 0 };
+    const treated = layerOf({ effects: [shadow], blur: 12, defocus: { strength: 40, focus: 1500 } });
+    expect(spill(treated)).toBe(0);
+    expect(rasterSize(treated, 1)).toEqual(rasterSize(layerOf(), 1));
+    // So a shadow that moves, and a blur that comes and goes, leave the texture as it is.
+    expect(contentKey(treated)).toBe(contentKey(layerOf()));
   });
 
   test("a backdrop never spills", () => {
-    expect(spill(layerOf({ kind: "backdrop", shape: null, stroke: stroke(10), shadow: { color: BLACK, blur: 20, x: 0, y: 20 } }))).toBe(0);
+    expect(spill(layerOf({ kind: "backdrop", shape: null, stroke: stroke(10) }))).toBe(0);
   });
 });
 
@@ -299,8 +294,8 @@ describe("rasterSize", () => {
     expect(rasterSize(stroked, 1)).toEqual({ width: 112, height: 112, pad: 6 });
     expect(rasterSize(stroked, 2)).toEqual({ width: 222, height: 222, pad: 11 });
     expect(rasterSize(stroked, 0.5)).toEqual({ width: 58, height: 58, pad: 4 });
-    const shadowed = layerOf({ shadow: { color: BLACK, blur: 20, x: 0, y: 20 } });
-    expect(rasterSize(shadowed, 1)).toEqual({ width: 202, height: 202, pad: 51 });
+    // Mitred corners reach four times as far.
+    expect(rasterSize({ ...stroked, ...star() }, 1)).toEqual({ width: 142, height: 142, pad: 21 });
   });
 
   test("a backdrop has no margin: it is the frame", () => {
@@ -342,8 +337,8 @@ describe("rasterScale", () => {
     const big = layerOf({ width: 1000, height: 1000 });
     expect(rasterScale(big, 8)).toBe(4);
     // With a 150 px margin each side the texture would be 5200 texels at 4.
-    const shadowed = { ...big, shadow: { color: BLACK, blur: 100, x: 0, y: 0 } };
-    expect(rasterScale(shadowed, 8)).toBeCloseTo(2 * Math.SQRT2, 9);
+    const stroked = { ...big, stroke: { color: BLACK, width: 300, dash: null } };
+    expect(rasterScale(stroked, 8)).toBeCloseTo(2 * Math.SQRT2, 9);
   });
 
   test("no texture is ever larger than the limit on a side", () => {
@@ -352,7 +347,7 @@ describe("rasterScale", () => {
       layerOf({ width: 4095.5, height: 10 }),
       layerOf({ width: 4000, height: 4000 }),
       layerOf({ width: 2048, height: 2047, stroke: { color: BLACK, width: 3, dash: null } }),
-      layerOf({ width: 1e6, height: 3, shadow: { color: BLACK, blur: 40, x: 12, y: -7 } }),
+      layerOf({ width: 1e6, height: 3, stroke: { color: BLACK, width: 120, dash: null } }),
       layerOf({ ...star(), width: 100, height: 100, stroke: { color: BLACK, width: 500, dash: null } }),
       layerOf({ kind: "backdrop", shape: null, width: 8000, height: 6000 }),
       layerOf({ width: 0.001, height: 0.001 }),

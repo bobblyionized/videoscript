@@ -27,7 +27,7 @@ export function layerOf(id: string, over: Partial<Layer> = {}): Layer {
   return {
     id, kind: "shape", parent: null, scene: null, start: 0, end: 90, of: null, words: null,
     shape: { kind: "rect", w: 100, h: 100, radius: 0 }, text: null, source: null,
-    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null,
+    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null,
     tracks: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,

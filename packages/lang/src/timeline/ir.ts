@@ -77,13 +77,6 @@ export interface Stroke {
   dash: number[] | null;
 }
 
-export interface Shadow {
-  color: RGBA;
-  blur: number;
-  x: number;
-  y: number;
-}
-
 export interface TextSpec {
   text: string;
   font: string;
@@ -133,11 +126,13 @@ export interface Effect {
   /** After how many frames what is random about it is drawn again; 0 for never. */
   every: number;
   seed: number;
+  /** It acts from this frame on; 0 for all along. */
+  from: number;
 }
 
 /**
  * Track names on a layer:
- *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity
+ *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity blur
  *   inside a panel also: posXShare posYShare wShare hShare, shares of the panel's box, added to posX posY w h
  *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
  *   a panel, which is a group with a shape, also: w h radius fillR fillG fillB fillA
@@ -164,7 +159,6 @@ export interface Layer {
   source: string | null;
   fill: Paint | null;
   stroke: Stroke | null;
-  shadow: Shadow | null;
   tracks: Tracks;
   /** Null for a layer whose place is all its own. */
   slot: Slot | null;
@@ -226,6 +220,8 @@ export interface SceneInfo {
    */
   camera: Tracks;
   finish: Tracks;
+  /** What its camera is focused on, for a scene that has a `dof` of its own. */
+  focus?: Focus[];
   /** Effects on its whole picture. */
   effects: Effect[];
   transition: Transition | null;
@@ -239,10 +235,19 @@ export interface StatementInfo {
   end: number;
 }
 
-/** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */
+/** One of the things the camera is focused on, and how much it counts among them at a time. */
+export interface Focus {
+  /** ID of an element; null for the point the camera looks at. */
+  of: string | null;
+  weight: Track;
+}
+
+/** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll dof. */
 export interface CameraSpec {
   lens: number;
   tracks: Tracks;
+  /** Left out when it is always the point the camera looks at. */
+  focus?: Focus[];
 }
 
 export interface Timeline {

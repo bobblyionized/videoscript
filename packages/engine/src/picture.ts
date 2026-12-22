@@ -13,13 +13,20 @@
  * but its place, nothing in it is even looked at: a card that flies through the
  * picture costs one draw.
  *
+ * What is done to a finished picture, of a group or of anything else, comes
+ * between the two: a shadow, a glow, a blur is drawn into a target of its own
+ * (effects.ts), which is kept in the same way. Only what the camera has out of
+ * focus is made soft where it is drawn, for how soft changes from pixel to pixel.
+ *
  * Sheets are premultiplied and clear where nothing is, and their texels are
  * counted from a point that stays where it is on the group, so what is in a
  * panel that grows lies on the same texels on every frame. Which point that is
  * decides how sharp the group is, for a texture that is read between its texels
  * loses some of its finest detail: see `gridOf`.
  */
-import type { BlendMode, DrawLayer, MovingBox, Picture, RoundBox } from "@videoscript/lang";
+import { MAX_BLUR, type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
+import { common, isEmpty } from "./blur.js";
+import { isSound, isUntouched, neededFor, planEffects, runEffects, treatmentReach, type Plan, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { makeLevels, type Target } from "./gl/targets.js";
 import { textureBox, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
@@ -27,11 +34,12 @@ import {
   MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, tapBounds, tapHomographies,
   type Rect,
 } from "./math.js";
+import { Passes } from "./passes.js";
 import { TargetPool } from "./pool.js";
 import { MAX_TEXTURE_SIDE, contentBox, rasterSize, scaleStep, spill } from "./raster.js";
 import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
-import { CALM_LAYER_FRAG } from "./shaders/layer.frag.js";
+import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 
 type BlendFactor = "ZERO" | "ONE" | "DST_COLOR" | "SRC_ALPHA" | "ONE_MINUS_SRC_ALPHA" | "ONE_MINUS_SRC_COLOR" | "ONE_MINUS_DST_ALPHA";
@@ -92,6 +100,12 @@ const SMALL = 512 * 512;
 const FAR_OUT = 1e5;
 /** Lengths within this of a whole texel count as that many texels. */
 const SNAP = 1e-6;
+/** What is spread by less than this many pixels is in focus. */
+const IN_FOCUS = 0.25;
+/** Nothing is spread farther than this by the camera's focus, in the pixels of the picture it is in. */
+const MOST_SPREAD = MAX_BLUR;
+/** This near to the camera a distance says nothing any more. */
+const TOO_NEAR = 1e-3;
 
 interface Size {
   width: number;
@@ -125,6 +139,17 @@ export function anchored(homography: number[], layer: DrawLayer, texture: LayerT
   return shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height);
 }
 
+/** How soft the camera's focus leaves a layer: at each pixel of the target by `min(most, strength * |1 - focus * near|)` pixels. */
+interface Soft {
+  strength: number;
+  focus: number;
+  most: number;
+  /** One over the distance from the camera, as it changes over the target: so much for each pixel to the right and down, and what it is at the corner. */
+  near: [number, number, number];
+  /** The most that anything of the layer is spread. */
+  reach: number;
+}
+
 /** What a layer is drawn from, and the ways from there to the view: one for every tap of its blur. */
 interface Found {
   texture: LayerTexture;
@@ -132,6 +157,8 @@ interface Found {
   opacity: number;
   blend: BlendMode;
   calm: number;
+  /** null for one that is in focus everywhere. */
+  soft: Soft | null;
   /** `by` is null for a mask that covers nothing. */
   mask: { by: Found | null; invert: boolean } | null;
 }
@@ -150,14 +177,19 @@ interface Drawn {
   /** Whether the texture is read from its coarser levels. */
   levels: boolean;
   calm: number;
+  soft: Soft | null;
   /** Target pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
   inverses: Float32Array;
 }
 /** A layer under a mask: it is drawn apart, on the part of the target it covers, and cut there. */
 interface Masked {
+  /** That part. One that is out of focus is cut before it is made soft, and then it reaches past the target. */
+  apart: Rect;
+  /** The part of the target it covers in the end. */
   rect: Rect;
   opacity: number;
   blend: BlendMode;
+  soft: Soft | null;
   own: Drawn;
   by: Placed;
   invert: boolean;
@@ -182,14 +214,33 @@ interface Sheet {
   used: number;
 }
 
+/** A texture with something done to it. */
+interface Treated {
+  from: LayerTexture;
+  treatment: Treatment;
+  /** Which part of it that is. */
+  key: string;
+  plan: Plan;
+  /** What it is drawn in, once it is. */
+  target: Target | null;
+  texture: LayerTexture;
+  /** Where that begins, in the layer's pixels. */
+  corner: { x: number; y: number };
+  used: number;
+}
+
 export class Painter {
   private readonly pool: TargetPool;
+  private readonly passes: Passes;
   private readonly boxes: Program;
   /** Draws the photographs of a storyboard. Made when the first of them is: an export never needs it. */
   private calmLayers: Program | null = null;
+  /** Draws what is out of focus. */
+  private softLayers: Program | null = null;
   private sheets: Sheet[] = [];
-  /** The sheets of this frame that have still to be drawn, the innermost first. */
-  private due: Sheet[] = [];
+  private treated: Treated[] = [];
+  /** What has still to be drawn before this frame, in this order: what is in something else comes before it. */
+  private due: (Sheet | Treated)[] = [];
   private frame = 0;
   private pictures = 0;
   /** How many stand-ins have been placed. */
@@ -201,6 +252,7 @@ export class Painter {
   /** `layers` is the program that draws a layer. Whoever draws has the unit square bound. */
   constructor(private readonly gl: WebGL2RenderingContext, private readonly layers: Program) {
     this.pool = new TargetPool(gl);
+    this.passes = new Passes(gl, this.pool);
     this.boxes = createProgram(gl, "box", QUAD_VERT, BOX_FRAG, QUAD_ATTRIBUTES);
   }
 
@@ -221,6 +273,7 @@ export class Painter {
     this.extents.clear();
     this.textures = textures;
     this.taps = blurTaps;
+    this.passes.even = view.calm > 0;
     return this.placeOn(view, layers);
   }
 
@@ -233,15 +286,17 @@ export class Painter {
 
   private find(layer: DrawLayer, view: View): Found | null {
     const opacity = Math.min(1, layer.opacity);
-    if (!(opacity > 0)) return null;
+    if (!(opacity > 0) || !isSound(layer)) return null;
     // One homography for a layer that is still, for a backdrop, and at one tap; one for every tap otherwise.
     const seen = tapHomographies(view.picture, layer, this.taps, view.full);
     if (!seen) return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
+    // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
+    const treatment: Treatment = { effects: layer.effects, blur: view.calm > 0 ? 0 : layer.blur };
 
     let texture: LayerTexture | null;
     if (layer.picture !== null) {
-      const sheet = this.sheetOf(layer, layer.picture, homographies, view);
+      const sheet = this.sheetOf(layer, layer.picture, homographies, view, treatment);
       if (!sheet) return null;
       texture = sheet.texture;
       homographies = homographies.map((h) => shiftHomography(h, sheet.corner.x, sheet.corner.y));
@@ -252,16 +307,24 @@ export class Painter {
       // The anchor of a text is a shift within its own plane: the same shift at every tap.
       if (layer.kind === "text") homographies = homographies.map((h) => anchored(h, layer, texture!));
     }
+    if (!isUntouched(treatment, texture.scale)) {
+      const treated = this.treat(texture, treatment, layer.defocus, homographies, view);
+      if (!treated) return null;
+      texture = treated.texture;
+      homographies = homographies.map((h) => shiftHomography(h, treated.corner.x, treated.corner.y));
+    }
+    const soft = softOn(layer.defocus, homographies, boxOf(texture), view);
     const mask = layer.mask === null ? null : { by: this.find(layer.mask.layer, view), invert: layer.mask.invert };
-    return { texture, homographies, opacity, blend: layer.blend, calm: texture.picture === true ? view.calm : 0, mask };
+    return { texture, homographies, opacity, blend: layer.blend, calm: texture.picture === true ? view.calm : 0, soft, mask };
   }
 
   /** Where something is drawn on a target of this size; `null` when nothing of it shows. */
   private put(found: Found, size: Size): Placed | null {
-    const { texture, homographies, opacity, blend, calm, mask } = found;
-    const cover = this.cover(homographies, texture, size);
+    const { texture, homographies, opacity, blend, calm, soft, mask } = found;
+    if (mask !== null && soft !== null) return this.putSoft(found, soft, size);
+    const cover = this.cover(homographies, texture, size, soft);
     if (!cover) return null;
-    const plain: Drawn = { texture, opacity, blend, calm, ...cover };
+    const plain: Drawn = { texture, opacity, blend, calm, soft, ...cover };
     if (mask === null) return plain;
     const by = mask.by === null ? null : this.put(mask.by, size);
     if (by === null) return mask.invert ? plain : null;
@@ -273,7 +336,27 @@ export class Painter {
     if (own === null) return null;
     const over = this.put(aimed(mask.by!, rect.x0, rect.y0), part);
     if (over === null) return mask.invert ? plain : null;
-    return { rect, opacity, blend, own, by: over, invert: mask.invert };
+    return { apart: rect, rect, opacity, blend, soft: null, own, by: over, invert: mask.invert };
+  }
+
+  /**
+   * The same for a layer under a mask that is out of focus. The two of them are
+   * one thing, so they are put together as if they were in focus, and what comes
+   * out is made soft. For that it has to be there as far past the target as the
+   * softness reaches in from outside.
+   */
+  private putSoft(found: Found, soft: Soft, size: Size): Placed | null {
+    const past = Math.ceil(soft.reach);
+    const around = { width: size.width + 2 * past, height: size.height + 2 * past };
+    const inFocus = (one: Found): Found => ({ ...one, soft: null, mask: one.mask && { ...one.mask, by: one.mask.by && inFocus(one.mask.by) } });
+    const put = this.put(aimed(inFocus(found), -past, -past), around);
+    if (put === null) return null;
+    // A mask that covers nothing, and leaves the layer as it is.
+    if (!("own" in put)) return this.put({ ...found, mask: null }, size);
+    const { x0, y0, x1, y1 } = put.apart;
+    const apart: Rect = { x0: x0 - past, y0: y0 - past, x1: x1 - past, y1: y1 - past };
+    const rect: Rect = { x0: Math.max(0, apart.x0 - past), y0: Math.max(0, apart.y0 - past), x1: Math.min(size.width, apart.x1 + past), y1: Math.min(size.height, apart.y1 + past) };
+    return rect.x1 > rect.x0 && rect.y1 > rect.y0 ? { ...put, apart, rect, soft } : null;
   }
 
   /**
@@ -284,13 +367,16 @@ export class Painter {
    * The layer's box is taken from the texture, not from the recipe: the
    * texture is what is drawn, and for text only the rasterizer knows the box.
    */
-  private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<Drawn, "rect" | "taps" | "reads" | "levels" | "inverses"> | null {
+  private cover(homographies: number[][], texture: LayerTexture, size: Size, soft: Soft | null): Pick<Drawn, "rect" | "taps" | "reads" | "levels" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
     // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
     // every texel that may have ink in it is covered.
     const boxWidth = (texture.width - 2 * texture.pad) / texture.scale;
     const boxHeight = (texture.height - 2 * texture.pad) / texture.scale;
-    const bounds = tapBounds(homographies, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);
+    // What is out of focus shows as far beside where it is as it is spread.
+    const past = soft === null ? 0 : Math.ceil(soft.reach);
+    const around = { width: size.width + 2 * past, height: size.height + 2 * past };
+    const bounds = tapBounds(past === 0 ? homographies : homographies.map((h) => aimHomography(h, -past, -past)), boxWidth, boxHeight, around.width, around.height, texture.pad / texture.scale);
     if (!bounds) return null;
     const taps = Math.min(homographies.length, MAX_BLUR_TAPS);
     const inverses = new Float32Array(taps * 9);
@@ -301,27 +387,27 @@ export class Painter {
       writeNormalized(inverses, i * 9, inverse);
     }
     const { reads, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
-    // A pixel whose middle lies just outside a squeezed layer still covers a part of it.
+    // A pixel whose middle lies just outside a squeezed layer still covers a part of it. The bounds are counted from outside the target: a spread layer covers `past` to each side of them.
     const spare = reads > 0 ? 1 : 0;
-    return {
-      rect: bounds === "full" ? { x0: 0, y0: 0, x1: size.width, y1: size.height } : {
-        x0: Math.max(0, bounds.x0 - spare), y0: Math.max(0, bounds.y0 - spare), x1: Math.min(size.width, bounds.x1 + spare), y1: Math.min(size.height, bounds.y1 + spare),
-      },
-      taps, reads, levels, inverses,
+    const rect: Rect = bounds === "full" ? { x0: 0, y0: 0, x1: size.width, y1: size.height } : {
+      x0: Math.max(0, bounds.x0 - 2 * past - spare), y0: Math.max(0, bounds.y0 - 2 * past - spare), x1: Math.min(size.width, bounds.x1 + spare), y1: Math.min(size.height, bounds.y1 + spare),
     };
+    return rect.x1 > rect.x0 && rect.y1 > rect.y0 ? { rect, taps, reads, levels: levels || soft !== null, inverses } : null;
   }
 
   // -------------------------------------------------------------------------
   // Sheets
   // -------------------------------------------------------------------------
 
-  /** The sheet of a group that is a picture: one that is there already, or a new one, with everything on it placed. */
-  private sheetOf(layer: DrawLayer, picture: Picture, homographies: number[][], view: View): Sheet | null {
+  /**
+   * The sheet of a group that is a picture: one that is there already, or a new
+   * one, with everything on it placed. What is done to it afterwards can bring in
+   * what lies out of sight: the shadow of a card that is off the screen.
+   */
+  private sheetOf(layer: DrawLayer, picture: Picture, homographies: number[][], view: View, treatment: Treatment): Sheet | null {
     const all = this.extentOf(picture);
     if (!all) return null;
     const [width, height] = [all.x1 - all.x0, all.y1 - all.y0];
-    const onto = homographies.map((h) => shiftHomography(h, all.x0, all.y0));
-    if (!tapBounds(onto, width, height, view.width, view.height, 0)) return null;
 
     // As large as it is shown at the frame, wherever the shutter finds it.
     const { full } = view;
@@ -329,12 +415,10 @@ export class Painter {
     if (!still) return null;
     const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view);
 
-    // All of it, unless that is much more than can be seen of it.
-    const wanted = scaleStep(shown, 0, 0);
-    const [w, h] = [width * wanted, height * wanted];
-    const whole = Math.max(w, h) <= MAX_TEXTURE_SIDE - 2 * MARGIN && w * h <= Math.max(SMALL, WORTH_IT * view.width * view.height);
-    const part = whole ? all : showing(all, onto, view);
-    if (!part) return null;
+    const reach = treatmentReach(treatment);
+    const wanted = worthDrawing(reaching(all, reach), homographies, view, scaleStep(shown, 0, 0), layer.defocus);
+    const part = wanted && common(all, neededFor(wanted, reach));
+    if (!part || isEmpty(part)) return null;
 
     let scale = scaleStep(shown, part.x1 - part.x0, part.y1 - part.y0);
     const { x: px, y: py, column, row } = this.gridOf(layer, picture, homographies[0]!, view, scale);
@@ -373,6 +457,33 @@ export class Painter {
     this.sheets.push(sheet);
     this.due.push(sheet);
     return sheet;
+  }
+
+  /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies. */
+  private treat(texture: LayerTexture, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View): Treated | null {
+    const { scale, pad } = texture;
+    const plan = planEffects(texture, treatment, (all) => {
+      const box: Rect = { x0: (all.x0 - pad) / scale, y0: (all.y0 - pad) / scale, x1: (all.x1 - pad) / scale, y1: (all.y1 - pad) / scale };
+      const part = worthDrawing(box, homographies, view, scale, defocus);
+      return part === box ? all : part && { x0: part.x0 * scale + pad, y0: part.y0 * scale + pad, x1: part.x1 * scale + pad, y1: part.y1 * scale + pad };
+    });
+    if (!plan) return null;
+    const { x0, y0, x1, y1 } = plan.steps.at(-1)!.part;
+    const key = [x0, y0, x1, y1, plan.smaller, treatment.blur, view.calm > 0].join(" ");
+    const there = this.treated.find((one) => one.from === texture && one.key === key && sameDrawing(one.treatment.effects, treatment.effects));
+    if (there) {
+      there.used = this.frame;
+      return there;
+    }
+    const treated: Treated = {
+      from: texture, treatment, key, plan, target: null, used: this.frame,
+      // The texture itself is put in when it has been drawn: what it is drawn in is only known then.
+      texture: { ...texture, width: x1 - x0, height: y1 - y0, scale: plan.scale, pad: 0, levels: false },
+      corner: { x: (x0 * plan.smaller - pad) / scale, y: (y0 * plan.smaller - pad) / scale },
+    };
+    this.treated.push(treated);
+    this.due.push(treated);
+    return treated;
   }
 
   /**
@@ -419,7 +530,7 @@ export class Painter {
     const all = this.boxesOf(picture.clip);
     const [x0, y0, x1, y1] = [all.x0 * view.scale - 0.5, all.y0 * view.scale - 0.5, all.x1 * view.scale + 0.5, all.y1 * view.scale + 0.5];
     const homography = aimHomography([(x1 - x0) / ground.width, 0, x0, 0, (y1 - y0) / ground.height, y0, 0, 0, 1], view.x, view.y);
-    return this.put({ texture, homographies: [homography], opacity: 1, blend: "normal", calm: 0, mask: null }, view);
+    return this.put({ texture, homographies: [homography], opacity: 1, blend: "normal", calm: 0, soft: null, mask: null }, view);
   }
 
   /** The least box around a box that may move while the shutter is open. */
@@ -433,7 +544,7 @@ export class Painter {
     const known = this.extents.get(picture);
     if (known !== undefined) return known;
     const { clip, edge } = picture;
-    const parts: Rect[] = clip !== null ? [this.boxesOf(clip)] : picture.layers.flatMap((layer) => this.reachOf(layer, picture) ?? []);
+    const parts: Rect[] = clip !== null ? [this.boxesOf(clip)] : picture.layers.flatMap((layer) => this.touchedBy(layer, picture) ?? []);
     if (edge !== null) parts.push(grown(this.boxesOf(edge), edge.stroke.width / 2));
     const all = parts.length === 0 ? null : parts.reduce(union);
     const kept: Rect | null = all && {
@@ -445,8 +556,8 @@ export class Painter {
   }
 
   /** What a layer can touch of the picture it is in. */
-  private reachOf(layer: DrawLayer, picture: Picture): Rect | null {
-    if (!(layer.opacity > 0)) return null;
+  private touchedBy(layer: DrawLayer, picture: Picture): Rect | null {
+    if (!(layer.opacity > 0) || !isSound(layer)) return null;
     let own: Rect | null;
     if (layer.picture !== null) own = this.extentOf(layer.picture);
     else {
@@ -455,11 +566,13 @@ export class Painter {
       if (own && box && layer.kind === "text") own = { x0: own.x0 - layer.ax * box.width, y0: own.y0 - layer.ay * box.height, x1: own.x1 - layer.ax * box.width, y1: own.y1 - layer.ay * box.height };
     }
     if (!own) return null;
+    const all = reaching(own, treatmentReach(layer));
     const { viewProj, open, close } = cameraOf(picture, layer);
     const times = this.taps > 1 ? ([[viewProj, layer.model], [open, layer.open], [close, layer.close]] as const) : ([[viewProj, layer.model]] as const);
     const reached = times.flatMap(([camera, model]) => {
       const h = layerHomography(camera, model, picture.width, picture.height);
-      return h === null ? [] : [reachedBy(h, own)];
+      if (h === null) return [];
+      return [grown(reachedBy(h, all), layer.defocus === null ? 0 : spreadOf(layer.defocus, h, all))];
     });
     return reached.length === 0 ? null : reached.reduce(union);
   }
@@ -468,10 +581,17 @@ export class Painter {
   // Drawing
   // -------------------------------------------------------------------------
 
-  /** Draws the sheets that the frame has placed and that are not there yet. */
+  /** Draws the sheets that the frame has placed and that are not there yet, and what is done to textures. */
   drawSheets(): void {
     const { gl } = this;
     for (const sheet of this.due) {
+      if ("plan" in sheet) {
+        const { target } = runEffects(this.passes, sheet.from, sheet.plan);
+        sheet.target = target;
+        sheet.texture.tex = target.texture;
+        sheet.texture.drawn = { width: target.width, height: target.height };
+        continue;
+      }
       const { picture, view, target } = sheet;
       this.into(target.framebuffer, view);
       gl.clearColor(0, 0, 0, 0);
@@ -518,9 +638,9 @@ export class Painter {
   }
 
   /** A layer under a mask, as a texture that lies on the part of the target it covers. Who asked for it gives the target back. */
-  private cut({ rect, opacity, blend, own, by, invert }: Masked): { drawn: Drawn; target: Target } {
+  private cut({ apart, rect, opacity, blend, soft, own, by, invert }: Masked): { drawn: Drawn; target: Target } {
     const { gl } = this;
-    const size = { width: rect.x1 - rect.x0, height: rect.y1 - rect.y0 };
+    const size = { width: apart.x1 - apart.x0, height: apart.y1 - apart.y0 };
     const deeper = "own" in by ? this.cut(by) : null;
     const target = this.pool.borrow(size.width, size.height);
     this.into(target.framebuffer, size);
@@ -533,9 +653,9 @@ export class Painter {
     if (deeper) this.pool.giveBack(deeper.target);
 
     const inverses = new Float32Array(9);
-    writeNormalized(inverses, 0, [1, 0, -rect.x0, 0, 1, -rect.y0, 0, 0, 1]);
+    writeNormalized(inverses, 0, [1, 0, -apart.x0, 0, 1, -apart.y0, 0, 0, 1]);
     const texture: LayerTexture = { tex: target.texture, ...size, scale: 1, pad: 0, drawn: { width: target.width, height: target.height } };
-    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, levels: false, calm: 0, inverses } };
+    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, levels: soft !== null, calm: 0, soft, inverses } };
   }
 
   private into(framebuffer: WebGLFramebuffer, { width, height }: Size): void {
@@ -543,13 +663,16 @@ export class Painter {
     this.gl.viewport(0, 0, width, height);
   }
 
-  private drawOne({ texture, opacity, rect, taps, reads, levels, calm, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
+  private drawOne({ texture, opacity, rect, taps, reads, levels, calm, soft, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
     const { gl } = this;
     if ((levels || calm > 0) && !texture.levels) {
       makeLevels(gl, texture.tex);
       texture.levels = true;
     }
-    const program = calm > 0 ? (this.calmLayers ??= createProgram(gl, "calm layers", QUAD_VERT, CALM_LAYER_FRAG, QUAD_ATTRIBUTES)) : this.layers;
+    // A photograph on a storyboard is as soft as that already.
+    const program = calm > 0 ? (this.calmLayers ??= createProgram(gl, "calm layers", QUAD_VERT, CALM_LAYER_FRAG, QUAD_ATTRIBUTES))
+      : soft !== null ? (this.softLayers ??= createProgram(gl, "soft layers", QUAD_VERT, SOFT_LAYER_FRAG, QUAD_ATTRIBUTES))
+      : this.layers;
     gl.useProgram(program.handle);
     gl.uniform1i(uniform(program, "uTexture"), 0);
     gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
@@ -560,6 +683,10 @@ export class Painter {
     gl.uniform1i(uniform(program, "uTaps"), taps);
     gl.uniform1i(uniform(program, "uReads"), reads);
     if (calm > 0) gl.uniform1f(uniform(program, "uCalm"), calm);
+    else if (soft !== null) {
+      gl.uniform3f(uniform(program, "uNear"), ...soft.near);
+      gl.uniform3f(uniform(program, "uFocus"), soft.strength, soft.focus, soft.most);
+    }
     const { scale, pad, drawn } = texture;
     // A drawn one lies in the lower left corner of its texture, upside down.
     if (drawn) gl.uniform4f(uniform(program, "uTexel"), scale / drawn.width, -scale / drawn.height, pad / drawn.width, (texture.height - pad) / drawn.height);
@@ -600,13 +727,19 @@ export class Painter {
       this.pool.giveBack(sheet.target);
       return false;
     });
+    this.treated = this.treated.filter(({ used, target }) => {
+      if (used === this.frame) return true;
+      if (target) this.pool.giveBack(target);
+      return false;
+    });
     this.pool.tick();
   }
 
   /** Lets go of all pictures. For when what they were drawn from can no longer be trusted. */
   forget(): void {
-    for (const sheet of this.sheets) this.pool.giveBack(sheet.target);
+    for (const { target } of [...this.sheets, ...this.treated]) if (target) this.pool.giveBack(target);
     this.sheets = [];
+    this.treated = [];
     this.due = [];
   }
 
@@ -617,20 +750,22 @@ export class Painter {
 
   dispose(): void {
     this.forget();
+    this.passes.dispose();
     this.pool.dispose();
-    deleteProgram(this.gl, this.boxes);
-    if (this.calmLayers) deleteProgram(this.gl, this.calmLayers);
+    for (const program of [this.boxes, this.calmLayers, this.softLayers]) if (program) deleteProgram(this.gl, program);
   }
 }
 
 /** Something as it lies on a part of what it lay on. */
 const aimed = (found: Found, x: number, y: number): Found => ({
   ...found, homographies: found.homographies.map((h) => aimHomography(h, x, y)),
+  soft: found.soft && { ...found.soft, near: [found.soft.near[0], found.soft.near[1], found.soft.near[2] + found.soft.near[0] * x + found.soft.near[1] * y] },
   mask: found.mask && { ...found.mask, by: found.mask.by && aimed(found.mask.by, x, y) },
 });
 
 const rectOf = ({ x, y, w, h }: RoundBox): Rect => ({ x0: x, y0: y, x1: x + w, y1: y + h });
 const grown = ({ x0, y0, x1, y1 }: Rect, by: number): Rect => ({ x0: x0 - by, y0: y0 - by, x1: x1 + by, y1: y1 + by });
+const reaching = ({ x0, y0, x1, y1 }: Rect, [left, top, right, bottom]: readonly [number, number, number, number]): Rect => ({ x0: x0 - left, y0: y0 - top, x1: x1 + right, y1: y1 + bottom });
 const union = (a: Rect, b: Rect): Rect => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
 
 /** `n`, or one more, so that it is odd when `like` is odd and even when that is even. */
@@ -648,6 +783,39 @@ function spotOf(h: number[], x: number, y: number, scale: number): [number, numb
   const flat = [h[0]! / w - scale, h[4]! / w - scale, h[1]! / w, h[3]! / w, (h[6]! / w) * MAX_TEXTURE_SIDE, (h[7]! / w) * MAX_TEXTURE_SIDE];
   // Over the whole of the largest sheet, less than a hundredth of a texel out of place.
   return flat.every((v) => Math.abs(v) * MAX_TEXTURE_SIDE < 0.01 * scale) ? [(h[0]! * x + h[2]!) / w, (h[4]! * y + h[5]!) / w] : null;
+}
+
+/** What a texture covers of its layer, in the layer's pixels, with its margin. */
+const boxOf = ({ width, height, pad, scale }: LayerTexture): Rect => ({ x0: -pad / scale, y0: -pad / scale, x1: (width - pad) / scale, y1: (height - pad) / scale });
+
+/** The most that a part of a layer's plane is spread by, in pixels of what the camera sees. `h` puts it before the camera. */
+function spreadOf({ strength, focus }: Defocus, h: number[], { x0, y0, x1, y1 }: Rect): number {
+  // One over the distance is nowhere on a plane more or less than at the corners, unless it reaches to the camera.
+  const spreads = ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const).map(([x, y]) => strength * Math.abs(1 - focus / Math.max(TOO_NEAR, h[6]! * x + h[7]! * y + h[8]!)));
+  return Math.min(MOST_SPREAD, Math.max(...spreads));
+}
+
+/** How soft a layer is on a view that it is put on by `homographies`; null where that would not show. */
+function softOn(defocus: Defocus | null, homographies: number[][], box: Rect, { scale, calm }: View): Soft | null {
+  if (defocus === null || calm > 0) return null;
+  const h = homographies[homographies.length >> 1]!;
+  const inverse = invert3(h);
+  if (!inverse) return null;
+  const most = MOST_SPREAD * scale;
+  const reach = Math.min(most, spreadOf(defocus, h, box) * scale);
+  return reach > IN_FOCUS ? { strength: defocus.strength * scale, focus: defocus.focus, most, near: [inverse[6]!, inverse[7]!, inverse[8]!], reach } : null;
+}
+
+/** The part of something that is drawn for a view that it is put on by `homographies`: all of it, unless that is much more than can be seen of it; `null` when none of it shows. */
+function worthDrawing(all: Rect, homographies: number[][], view: View, scale: number, defocus: Defocus | null): Rect | null {
+  const [width, height] = [all.x1 - all.x0, all.y1 - all.y0];
+  // What is out of focus shows from as far outside of the view as it is spread.
+  const past = Math.ceil(softOn(defocus, homographies, all, view)?.reach ?? 0);
+  const around = { width: view.width + 2 * past, height: view.height + 2 * past };
+  const onto = homographies.map((h) => shiftHomography(aimHomography(h, -past, -past), all.x0, all.y0));
+  if (!tapBounds(onto, width, height, around.width, around.height, 0)) return null;
+  const [w, h] = [width * scale, height * scale];
+  return Math.max(w, h) <= MAX_TEXTURE_SIDE - 2 * MARGIN && w * h <= Math.max(SMALL, WORTH_IT * view.width * view.height) ? all : showing(all, onto, around);
 }
 
 /** What can be seen on a target of a part of a picture's plane, over all the taps, and a little more. `onto` maps the part, from its corner. */

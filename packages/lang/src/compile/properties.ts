@@ -6,8 +6,9 @@
  * reads the same table to know that a bare number after `scale` is a ratio and
  * one after `pos` is pixels, so the two can never disagree about a property.
  */
-import type { ElementKind } from "../syntax/ast.js";
-import type { BlendMode } from "../timeline/ir.js";
+import type { ElementKind, Value } from "../syntax/ast.js";
+import type { BlendMode, EffectKind } from "../timeline/ir.js";
+import { EFFECTS, EFFECT_KINDS, effectTracks } from "./effects.js";
 import type { NumberKind } from "./units.js";
 
 /**
@@ -53,11 +54,18 @@ export const ALIGNMENTS = ["left", "center", "right"] as const;
 
 const NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" } as const;
 const WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" } as const;
+/** How far out of focus something can be. */
+const SOFT = { range: [0, 200], rangeText: "between 0px and 200px" } as const;
 /** Scales multiply all the way down a nest of groups. With no more than this at each step, what comes out at the bottom is still a number. */
 const SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" } as const;
 
 function element(name: string, elements: readonly ElementKind[], usage: string, slots: readonly SlotKind[], extra: Partial<PropertySpec> = {}): PropertySpec {
   return { name, scope: "element", elements, usage, slots, min: slots.length, tracks: null, ...extra };
+}
+/** An effect, which can be on everything that is drawn, and all of whose numbers can change. Its ranges are in its own table. */
+function effect(kind: EffectKind): PropertySpec {
+  const { usage, slots } = EFFECTS[kind];
+  return element(kind, EVERY, usage, slots.map((slot) => slot.kind), { min: slots.filter((slot) => slot.rest === undefined && slot.free !== true).length, tracks: effectTracks(kind) });
 }
 function piece(scope: "camera" | "finish", name: string, usage: string, slots: readonly SlotKind[], tracks: readonly string[], extra: Partial<PropertySpec> = {}): PropertySpec {
   return { name, scope, elements: [], usage, slots, min: slots.length, tracks, ...extra };
@@ -76,7 +84,8 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
   element("anchor", BOXED, "X Y", ["percent", "percent"]),
   element("blend", EVERY, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
-  element("blur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
+  element("blur", EVERY, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
+  element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
   element("fill", ["panel", ...SHAPE_KINDS], "PAINT", ["paint"], { tracks: ["fillR", "fillG", "fillB", "fillA"], defaults: [1, 1, 1, 1] }),
   element("stroke", ["panel", ...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], NOT_NEGATIVE),
   element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
@@ -84,7 +93,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("radius", ["panel", "rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
-  element("shadow", BOXED, "COLOR BLUR X Y", ["color", "length", "length", "length"]),
+  ...EFFECT_KINDS.map(effect),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", ["group"], "on or off", ["word"], { words: ["on", "off"] }),
   element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
@@ -97,6 +106,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE }),
   piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),
   piece("camera", "roll", "DEGREES", ["angle"], ["roll"], { defaults: [0] }),
+  piece("camera", "dof", "R [focus NAME]", ["length", "word", "element"], ["dof"], { min: 1, defaults: [0], words: ["focus"], ...SOFT }),
   piece("finish", "exposure", "STOPS", ["number"], ["exposure"], { defaults: [0] }),
   piece("finish", "contrast", "PERCENT", ["percent"], ["contrast"], { defaults: [1], ...NOT_NEGATIVE }),
   piece("finish", "saturation", "PERCENT", ["percent"], ["saturation"], { defaults: [1], ...NOT_NEGATIVE }),
@@ -108,6 +118,15 @@ export const PROPERTIES: readonly PropertySpec[] = [
 
 /** Every property name once, in the order of the table. */
 export const PROPERTY_NAMES: readonly string[] = [...new Set(PROPERTIES.map((p) => p.name))];
+
+/**
+ * True for `blur on` and `blur off`, as the switch for motion blur was written before `blur` was a soft focus. They
+ * mean `motionblur on` and `motionblur off`.
+ */
+export function isOldSwitch(name: string, values: readonly Value[]): boolean {
+  const [value] = values;
+  return name === "blur" && values.length === 1 && value?.kind === "ident" && (value.name === "on" || value.name === "off");
+}
 
 /** Where a property is being written: under an element of some kind, or at the scene or top level. */
 export type PropertyPlace = ElementKind | "scene";
@@ -138,7 +157,7 @@ export function propertiesOf(place: PropertyPlace): string[] {
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
+  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
 ];
-export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"];
+export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];

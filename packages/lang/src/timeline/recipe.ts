@@ -1,9 +1,11 @@
+import { reachOfEffects } from "../compile/effects.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline, TransitionKind } from "./ir.js";
+import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, TextSpec, Timeline, TransitionKind } from "./ir.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
-import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, viewBefore, type Picture, type RoundBox } from "./picture.js";
+import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, textExtent, type LayerIndex } from "./placement.js";
+import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
 
 /** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
@@ -23,13 +25,18 @@ export interface DrawLayer {
   shape: ShapeSpec | null;
   fill: Paint | null;
   stroke: Stroke | null;
-  shadow: Shadow | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
   text: TextSpec | null;
   source: string | null;
   /** What is in it, for a `picture`. */
   picture: Picture | null;
+  /** Done to the layer when it is drawn, or to the finished picture, in this order: before the blur, and before its mask covers it. */
+  effects: EffectDraw[];
+  /** How far it is blurred, in its own pixels: it has faded out at twice this far past its edge. */
+  blur: number;
+  /** How the camera's focus leaves it soft, after everything else; null for what is sharp wherever it is. */
+  defocus: Defocus | null;
   /** Only what the other layer covers of this one is seen, or only what that one leaves free. The other one is not in the list of layers. */
   mask: { layer: DrawLayer; invert: boolean } | null;
   /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
@@ -97,11 +104,11 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
  * so its whole size is guessed from its letters.
  */
-function reachOf(layer: Layer): number {
+function reachOf(layer: Layer, { effects, blur }: DrawLayer): number {
   let reach = 0;
   const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
   if (stroke) reach += 2 * Math.abs(stroke.width);
-  if (layer.shadow) reach += 1.5 * Math.abs(layer.shadow.blur) + Math.max(Math.abs(layer.shadow.x), Math.abs(layer.shadow.y));
+  reach += Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur;
   if (layer.kind === "text" && layer.text) {
     const lines = layer.text.text.split("\n");
     const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
@@ -113,7 +120,8 @@ function reachOf(layer: Layer): number {
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
 export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = layerIndex(tl)): FrameRecipe {
   const scene = sceneAt(tl, frame);
-  const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = layersAt(tl, frame, index, scene);
+  const places = layersAt(tl, frame, index, scene);
+  const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = places;
   const opacityOf = (layer: Layer): number => opacity(layer, true);
 
   const cam = cameraPose(tl, frame, frame, scene);
@@ -152,7 +160,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null, picture: null, mask: null,
+        shape: null, fill, stroke: null, trim: null, text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -191,47 +199,47 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
 
-    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of };
+    const draw: DrawLayer = {
+      id: layer.id,
+      kind: isPicture ? "picture" : (layer.kind as "shape" | "text" | "image"),
+      opacity: opacityOf(layer),
+      blend: layer.blend,
+      // A panel's shape, fill and line are in its picture.
+      shape: isPicture ? null : box.shape,
+      fill: isPicture ? null : fill,
+      stroke: isPicture ? null : layer.stroke,
+      trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
+      text: layer.text,
+      source: layer.source,
+      picture: null,
+      effects: effectsAt(layer, now),
+      blur: blurAt(layer, now),
+      defocus: null,
+      mask: null,
+      width,
+      height,
+      ax,
+      ay,
+      model,
+      open: blurred ? withAnchor(frame - SHUTTER) : model,
+      close: blurred ? withAnchor(frame + SHUTTER) : model,
+      fixed,
+      depth,
+    };
+    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, draw), depth, order, z, fixed, of };
     if (layer.text) {
       // A text's model stands at its position, and its box is not known here. Taken for a point, a text that runs through
       // a tilted layer would be wholly behind it, or wholly in front: it is given the box it has, near enough.
       const extent = textExtent(layer.text);
       Object.assign(item, extent, { model: multiply(model, translation(-ax * extent.width, -ay * extent.height, 0)) });
     }
-    const placed: Placed = {
-      layer, item,
-      draw: {
-        id: layer.id,
-        kind: isPicture ? "picture" : (layer.kind as "shape" | "text" | "image"),
-        opacity: opacityOf(layer),
-        blend: layer.blend,
-        // A panel's shape, fill and line are in its picture.
-        shape: isPicture ? null : box.shape,
-        fill: isPicture ? null : fill,
-        stroke: isPicture ? null : layer.stroke,
-        shadow: layer.shadow,
-        trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
-        text: layer.text,
-        source: layer.source,
-        picture: null,
-        mask: null,
-        width,
-        height,
-        ax,
-        ay,
-        model,
-        open: blurred ? withAnchor(frame - SHUTTER) : model,
-        close: blurred ? withAnchor(frame + SHUTTER) : model,
-        fixed,
-        depth,
-      },
-    };
+    const placed: Placed = { layer, item, draw };
     if (isPicture) {
       const over = <T>(of: (t: number) => T): { at: T; open: T; close: T } => {
         const at = of(frame);
         return { at, open: blurred ? of(frame - SHUTTER) : at, close: blurred ? of(frame + SHUTTER) : at };
       };
-      placed.draw.picture = pictureWith(layer, fill, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t)) : null);
+      draw.picture = pictureWith(layer, fill, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t)) : null);
     }
     byId.set(layer.id, placed);
     if (index.masks.has(layer.id)) return;
@@ -240,11 +248,24 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     else others.push(placed);
   });
 
+  const soft = defocusAt(tl, frame, scene, cam, index, places);
+  /** How the camera leaves soft what is drawn in a picture; null in the frame's own for the camera itself. */
+  const softIn = (picture: Layer | null): Defocus | null => {
+    if (picture === null || soft === null) return soft;
+    // What is flat is out of focus as the sheet it is, and what ignores the camera ignores its focus.
+    if (picture.fixed || pictureKind(picture, index.masks) === "flat") return null;
+    const around = softIn(index.home(picture));
+    return around && defocusInside(around, inPicture(picture, frame));
+  };
+
   const finished = new Set<Placed>();
   /** Fills in what a layer is drawn from besides itself: what is in its picture, and its mask. False when nothing is left of it to be seen. */
   const finish = (placed: Placed, masked: readonly Layer[] = []): boolean => {
     const { layer, draw, item } = placed;
     const { picture } = draw;
+    // What keeps its depth inside its picture is soft there, each thing by itself.
+    const keepsDepth = picture !== null && pictureKind(layer, index.masks) === "seen";
+    if (soft !== null && !draw.fixed && !keepsDepth) draw.defocus = softIn(index.home(layer));
     if (picture !== null) {
       if (!finished.has(placed)) {
         finished.add(placed);

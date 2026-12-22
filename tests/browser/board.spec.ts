@@ -12,7 +12,7 @@ import { findToolchain } from "../../packages/media/src/toolchain.js";
 import { builtEditor } from "../helpers/editor.js";
 import { tempProject } from "../helpers/project.js";
 import {
-  backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, openHarness, pngOf, px, rect, renderPicture, rgb, source, sources, text, tlOf, image,
+  backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, glowOf, key, openHarness, pngOf, px, rect, renderPicture, rgb, shadowOf, source, sources, text, tlOf, tracksOf, image,
   type GpuInfo, type PackedPicture, type Picture,
 } from "./helpers.js";
 
@@ -202,7 +202,7 @@ test.describe("the sketch look", () => {
   test("what is smooth gets no lines: a gradient, a soft shadow, a vignette, the frame's own border", async ({ page }) => {
     const gradient = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(255, 255, 255) }, { at: 1, color: rgb(143, 168, 255) }], angle: 90 } });
     const dark = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(8, 8, 10) }, { at: 1, color: rgb(40, 40, 48) }], angle: 0 } });
-    const card = rect("card", 600, 600, rgb(255, 255, 255), {}, { shadow: { color: [0, 0, 0, 0.35], blur: 60, x: 0, y: 24 } });
+    const card = rect("card", 600, 600, rgb(255, 255, 255), {}, { effects: [shadowOf([0, 0, 0, 0.35], 60, 0, 24)] });
     // At both reaches of the line: a panel 540 px wide, and one 960.
     for (const [w, h] of [[1080, 1920], [1920, 1080]] as const) {
       for (const [name, back] of [["light", gradient], ["dark", dark]] as const) {
@@ -216,6 +216,26 @@ test.describe("the sketch look", () => {
       const edge = { x0: w / 4 - 150, y0: h / 4 - 150, x1: w / 4 + 149, y1: h / 4 + 149 };
       expect(box, `shadow, ${w}x${h}`).toEqual({ x0: edge.x0 - reach, y0: edge.y0 - reach, x1: edge.x1 + reach, y1: edge.y1 + reach });
     }
+  });
+
+  test("a soft shadow leaves no dots round a card, nor does a glow", async ({ page }) => {
+    for (const [name, effects] of [["shadow", shadowOf([0, 0, 0, 0.35], 40, 0, 16)], ["wide shadow", shadowOf([0, 0, 0, 0.5], 120, 0, 30)], ["glow", glowOf(100)]] as const) {
+      const out = await sketch(page, tlOf(1080, 1080, [backdrop(rgb(150, 148, 140)), rect("card", 400, 400, rgb(255, 255, 255), {}, { effects: [effects] })]));
+      // From three widths of a line outside the card there are only fills.
+      let marks = 0;
+      for (let y = 0; y < 540; y++) for (let x = 0; x < 540; x++) if (Math.max(Math.abs(x - 269.5), Math.abs(y - 269.5)) > 106 && fillOf(px(out, 540, x, y)) < 0) marks++;
+      expect(marks, name).toBe(0);
+    }
+  });
+
+  test("shows what is blurred or out of focus as it is without that", async ({ page }) => {
+    const word = (blur: number): Timeline => tlOf(1080, 540, [backdrop(rgb(240, 238, 232)), text("t", "Soft", { size: 300, color: rgb(24, 24, 32) }, { blur })]);
+    const plain = await sketch(page, word(0));
+    expect(count(plain, isLine)).toBeGreaterThan(1000);
+    expect(await sketch(page, word(60))).toEqual(plain);
+    const floor = (dof: number): Timeline => tlOf(1080, 1080, [backdrop(rgb(240, 238, 232)), rect("near", 300, 300, rgb(200, 40, 30), { posX: 300, posZ: -300 }), rect("far", 300, 300, rgb(24, 24, 32), { posX: 900, posZ: 900 })],
+      { camera: { lens: 50, tracks: tracksOf({ dof }), focus: [{ of: null, weight: key(1) }] } });
+    expect(await sketch(page, floor(80))).toEqual(await sketch(page, floor(0)));
   });
 
   test("the line keeps its weight on a sheet, whatever the size of the frame", async ({ page }) => {

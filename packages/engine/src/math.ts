@@ -203,7 +203,7 @@ export function invert3(m: number[]): number[] | null {
  *
  * `h` is the layer's homography, `w` x `hgt` its box in layer pixels, and
  * `pad` a margin in layer pixels added on every side (a texture is larger than
- * the box by its transparent margin, where shadows and strokes spill).
+ * the box by its transparent margin, where strokes spill).
  *
  * Returns whole-pixel bounds clipped to the frame, `x0`/`y0` inclusive and
  * `x1`/`y1` exclusive; `"full"` when the layer crosses the plane of the camera

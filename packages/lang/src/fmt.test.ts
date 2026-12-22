@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
+import { EFFECTS, isEffect } from "./compile/effects.js";
 import { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
@@ -319,11 +320,11 @@ describe("statements inside a scene", () => {
 describe("properties", () => {
   test("a shape: bare numbers take the unit of the place they are in", () => {
     expect(under("rect 10 10",
-      "pos 5 6", "pos 5 6 7", "scale 1.05", "scale 1.05 0.5", "rotate 15", "tilt 0 28", "opacity 0.5", "anchor 0 1", "blend add", "blur off",
-      "fill #fff", "stroke red 4", "dash 4 2", "trim 0 0.5", "size 40 30", "radius 8", "shadow #00000033 60 0 24",
+      "pos 5 6", "pos 5 6 7", "scale 1.05", "scale 1.05 0.5", "rotate 15", "tilt 0 28", "opacity 0.5", "anchor 0 1", "blend add", "blur 12", "motionblur off",
+      "fill #fff", "stroke red 4", "dash 4 2", "trim 0 0.5", "size 40 30", "radius 8", "shadow #00000033 60 0 24", "glow 40 0.6 red",
     )).toEqual([
-      "pos 5px 6px", "pos 5px 6px 7px", "scale 105%", "scale 105% 50%", "rotate 15deg", "tilt 0deg 28deg", "opacity 50%", "anchor 0% 100%", "blend add", "blur off",
-      "fill #fff", "stroke red 4px", "dash 4px 2px", "trim 0% 50%", "size 40px 30px", "radius 8px", "shadow #00000033 60px 0px 24px",
+      "pos 5px 6px", "pos 5px 6px 7px", "scale 105%", "scale 105% 50%", "rotate 15deg", "tilt 0deg 28deg", "opacity 50%", "anchor 0% 100%", "blend add", "blur 12px", "motionblur off",
+      "fill #fff", "stroke red 4px", "dash 4px 2px", "trim 0% 50%", "size 40px 30px", "radius 8px", "shadow #00000033 60px 0px 24px", "glow 40px 60% red",
     ]);
   });
 
@@ -898,18 +899,19 @@ function generate(seed: number): string {
   /** The masks that have been named and are yet to be written, beside what they are for. */
   const masks: string[] = [];
   let cuts = 0;
+  let kept: string | undefined;
   const value = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
-    const [lo, hi] = spec.range ?? [-Infinity, Infinity];
+    const [lo, hi] = (isEffect(spec.name) ? EFFECTS[spec.name].slots[slot]!.range : spec.range) ?? [-Infinity, Infinity];
     switch (kind) {
       case "percent":
         return percent(Math.max(0, lo * 100), Math.min(200, hi * 100));
       case "length":
       case "lengthX":
       case "lengthY": {
-        // A size is more than nothing, and the blur of a shadow is not negative.
+        // A size is more than nothing.
         const least = spec.name === "size" ? 1 : 0;
         if (kind !== "length" && chance(0.3)) return `${int(least, 100)}%`;
-        const n = int(lo >= 0 || (spec.name === "shadow" && slot === 1) ? least : -300, 600);
+        const n = int(lo >= 0 ? least : -300, Math.min(600, hi));
         return chance(0.5) ? `${n}` : `${n}px`;
       }
       case "angle":
@@ -919,7 +921,8 @@ function generate(seed: number): string {
       case "gain":
         return `${int(-12, 0)}${chance(0.5) ? "db" : ""}`;
       case "color":
-        return colour();
+        // One that moves keeps its colour.
+        return isEffect(spec.name) ? (kept ??= colour()) : colour();
       case "paint":
         if (moving || chance(0.6)) return colour();
         return chance(0.5) ? `linear(${colour()},${gap()}${colour()}${chance(0.5) ? `, ${int(0, 90)}${chance(0.5) ? "deg" : ""}` : ""})` : `radial( ${colour()} , ${colour()} )`;
@@ -934,7 +937,10 @@ function generate(seed: number): string {
   };
   /** One property line: a still value, or an animation that fits in twenty frames. */
   const property = (spec: PropertySpec): string => {
-    const count = int(spec.min, spec.slots.length);
+    kept = undefined;
+    const some = int(spec.min, spec.slots.length);
+    // The word that a name comes after does not stand without it.
+    const count = some > 0 && spec.slots[some] === "element" ? some + 1 : some;
     const moving = spec.tracks !== null && chance(0.4);
     const tuple = (): string => words(...spec.slots.slice(0, count).map((k, i) => value(spec, k, i, moving)));
     let text = words(spec.name, tuple());
@@ -1010,6 +1016,7 @@ function generate(seed: number): string {
     if (chance(0.3)) emit(inner, words("bg", colour()) + tail());
     for (let k = int(1, 3); k > 0; k--) element(inner, 0);
     for (const spec of propertiesOf("scene").slice(0, 3)) emit(inner, property(spec) + tail());
+    for (const id of masks.splice(0)) emit(inner, words("ellipse 10 10", `#${id}`));
     if (chance(0.3)) emit(inner, words("flash", colour(), pick(["2f", "0.1s"]), ...(chance(0.5) ? ["at", pick(["5f", "end-10f"])] : [])) + tail());
   }
   if (chance(0.3)) out.push("", "   ", "# the end");

@@ -2,7 +2,7 @@
  * The piece as a whole: its scenes, laid end to end, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
- * Built on elements.ts, as one of the classes that make up the compiler
+ * Built on focus.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
  * calls in this order: `readScenes` says when each scene is, `walk` goes
  * through everything written in the piece, and `pieceTracks` makes tracks of
@@ -11,9 +11,10 @@
 import type { FlashStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import { EASINGS } from "../timeline/easing.js";
-import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
+import type { AudioClip, Focus, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
-import { Elements, TOP } from "./elements.js";
+import { TOP } from "./elements.js";
+import { Focusing } from "./focus.js";
 import { copyEase, hold, jump, type Motion } from "./motion.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
@@ -42,7 +43,7 @@ const AT_REST: ReadonlyMap<string, number> = new Map(
 /** The camera's `look`, axis by axis. */
 const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
 
-export class Piece extends Elements {
+export class Piece extends Focusing {
   protected lens = DEFAULT_LENS;
   protected readonly scenes: SceneRec[] = [];
   private readonly sceneOf = new Map<SceneStmt, SceneRec>();
@@ -222,6 +223,7 @@ export class Piece extends Elements {
     if (spec !== undefined) {
       // A scene's `look` is measured from the scene's origin, like everything else in the scene.
       m = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
+      if (m !== undefined && spec.name === "dof" && !this.readFocus(p, m)) m = undefined;
       if (m !== undefined && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
         const moved = p.chain.at !== undefined && p.chain.steps.length > 1 ? ' (its "at" moves every step, not the last one alone)' : "";
         this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts${moved}: shorten it, or write it at the top level`);
@@ -275,8 +277,9 @@ export class Piece extends Elements {
    * its own is there too. A `look` that the piece animates is a way through
    * the world: a scene either leaves the camera on it or looks by itself.
    */
-  private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks): void {
-    const { info, motions } = rec;
+  private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks, focus: readonly Focus[]): void {
+    const { info } = rec;
+    const { motions, added, things } = this.withFocus(rec.motions, info, focus);
     const block = this.sceneBlock(rec);
     /** Where the scene's camera looks, on one axis, for as long as the scene does not say so. */
     const home = (axis: number): number => {
@@ -286,9 +289,10 @@ export class Piece extends Elements {
     };
     const atRest = (track: string): number => {
       const axis = LOOK.indexOf(track);
-      return axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis);
+      return added.get(track) ?? (axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis));
     };
-    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest);
+    const { camera: own, focus: ownFocus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...added.keys()], block, atRest), things);
+    if (ownFocus.length > 0) info.focus = ownFocus;
     info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest);
 
     const look: Tracks = {};
@@ -337,13 +341,14 @@ export class Piece extends Elements {
   }
 
   /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
-  protected pieceTracks(): { camera: Tracks; finish: Tracks } {
-    const atRest = (track: string): number => this.untouched(track);
-    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest);
-    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest);
+  protected pieceTracks(): { camera: Tracks; finish: Tracks; focus: Focus[] } {
+    const { motions, added, things } = this.withFocus(this.pieceMotions, null, []);
+    const atRest = (track: string): number => added.get(track) ?? this.untouched(track);
+    const { camera, focus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...added.keys()], this.piece(), atRest), things);
+    const finish = this.tracksOf(motions, FINISH_TRACKS, this.piece(), atRest);
     this.pieceLooksAround = LOOK.some((name) => (camera[name]?.keys.length ?? 0) > 1);
-    for (const rec of this.scenes) this.sceneTracks(rec, camera, finish);
+    for (const rec of this.scenes) this.sceneTracks(rec, camera, finish, focus);
     // Every flash is the piece's, wherever it is written: one at the end of a scene goes on in the next.
-    return { camera, finish: { ...finish, ...this.flashTracks() } };
+    return { camera, finish: { ...finish, ...this.flashTracks() }, focus };
   }
 }

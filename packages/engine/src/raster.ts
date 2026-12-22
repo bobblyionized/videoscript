@@ -1,6 +1,6 @@
 import {
   canonicalJson, shapeOutline, trimPolylines,
-  type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type Shadow, type ShapeSpec, type TextSpec,
+  type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type TextSpec,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
 import { drawText, textBox, textInks, textSpill } from "./text.js";
@@ -11,7 +11,7 @@ import { drawText, textBox, textInks, textSpill } from "./text.js";
  *
  * A texture holds the layer's box at some number of texels per layer pixel
  * (its scale), inside a transparent margin (its pad) that takes whatever the
- * drawing puts outside the box: half a stroke, a shadow. The compositor places
+ * drawing puts outside the box: half a stroke. The compositor places
  * the box; the rasterizer never sees where the layer is, only what it is, so a
  * layer that moves, turns or fades keeps its texture.
  *
@@ -71,9 +71,6 @@ const TEXT_FIT = 1;
  */
 const MITER_LIMIT = 4;
 
-/** A canvas shadow is a Gaussian of deviation blur / 2, drawn out to three deviations. */
-const SHADOW_REACH = 1.5;
-
 /**
  * The tolerance, in texels, that curves are flattened to when an outline is
  * laid down as polylines. (`flattenPath` splits finer than it is asked: on a
@@ -97,7 +94,7 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
  */
 export function contentKey(layer: DrawLayer): string {
   return canonicalJson({
-    kind: layer.kind, shape: layer.shape, fill: layer.fill, stroke: layer.stroke, shadow: layer.shadow, trim: layer.trim,
+    kind: layer.kind, shape: layer.shape, fill: layer.fill, stroke: layer.stroke, trim: layer.trim,
     text: layer.text, source: layer.source, width: layer.width, height: layer.height,
   });
 }
@@ -199,34 +196,20 @@ function hasSharpCorners(shape: ShapeSpec | null): boolean {
 }
 
 /**
- * How far a shadow reaches past what casts it, in layer pixels: its offset and
- * the reach of its blur. 0 for a shadow that would not show: no alpha, no
- * offset and no blur, or numbers that are not numbers.
- */
-function shadowReach(shadow: Shadow | null): number {
-  if (!shadow || !(shadow.color[3] > 0) || !Number.isFinite(shadow.blur) || !Number.isFinite(shadow.x) || !Number.isFinite(shadow.y)) return 0;
-  return Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + SHADOW_REACH * Math.max(0, shadow.blur);
-}
-
-/**
  * How far past its box a layer's drawing can reach, in layer pixels: half the
- * stroke (four times that where a sharp corner may be mitred), and beyond it
- * the shadow's offset and the reach of its blur. The margin of the texture is
- * this, at the texture's scale.
+ * stroke (four times that where a sharp corner may be mitred). The margin of
+ * the texture is this, at the texture's scale.
  *
  * A text reaches as far as its letters overhang its box and half its own
  * stroke (which is the text's, not the layer's, and has round joins); an image
  * stays inside its box, and so does the placeholder of a missing one.
  *
- * A stroke or a shadow that cannot be seen, or is not made of numbers, takes
- * no room. A backdrop is the frame and never spills.
+ * A stroke that cannot be seen, or is not made of numbers, takes no room. A backdrop is the frame and never spills.
  */
 export function spill(layer: DrawLayer): number {
-  if (layer.kind === "backdrop") return 0;
-  if (layer.kind === "text") return (layer.text ? textSpill(layer.text) : 0) + shadowReach(layer.shadow);
-  if (layer.kind === "image") return shadowReach(layer.shadow);
-  const stroke = (strokeWidth(layer) / 2) * (hasSharpCorners(layer.shape) ? MITER_LIMIT : 1);
-  return stroke + shadowReach(layer.shadow);
+  if (layer.kind === "text") return layer.text ? textSpill(layer.text) : 0;
+  if (layer.kind !== "shape") return 0;
+  return (strokeWidth(layer) / 2) * (hasSharpCorners(layer.shape) ? MITER_LIMIT : 1);
 }
 
 /** A length in texels as a whole number of them, at least one. */
@@ -468,50 +451,11 @@ function drawImage(ctx: Context, layer: DrawLayer, bitmap: ImageBitmap, scale: n
 }
 
 /**
- * What a layer puts down on its canvas, before any shadow.
- *
- * `atOnce` says the drawing is a single canvas operation, which casts a single
- * shadow by itself. Anything drawn in several steps (a fill and its stroke,
- * the lines of a text) would cast a shadow at every step, the later ones
- * falling on the ink of the earlier, and has to be drawn apart first.
- */
-interface Ink {
-  draw(ctx: Context): void;
-  atOnce: boolean;
-}
-
-function inkOf(layer: DrawLayer, scale: number, pad: number, images: (id: string) => ImageBitmap | null): Ink | null {
-  switch (layer.kind) {
-    case "shape": {
-      const shape = layer.shape;
-      return shape ? { draw: (ctx) => drawShape(ctx, layer, shape, scale, pad), atOnce: false } : null;
-    }
-    case "text": {
-      const text = layer.text;
-      return text ? { draw: (ctx) => drawText(ctx, text, scale, pad, pad), atOnce: false } : null;
-    }
-    case "image": {
-      const source = layer.source;
-      if (source === null) return null;
-      const bitmap = images(source);
-      // A bitmap that has been closed has no size and cannot be drawn.
-      if (bitmap && bitmap.width > 0 && bitmap.height > 0) return { draw: (ctx) => drawImage(ctx, layer, bitmap, scale, pad), atOnce: true };
-      return { draw: (ctx) => drawMissing(ctx, layer, source, scale, pad), atOnce: false };
-    }
-    default:
-      return null;
-  }
-}
-
-/**
  * Draws a layer's content at `scale` texels per layer pixel.
  *
  * The canvas is the size `rasterSize` gives: the layer's box starts `pad`
  * texels in from the left and the top. Its pixels have premultiplied alpha, as
  * every 2D canvas does, which is what the compositor's textures hold.
- *
- * A shadow is cast by the whole of what is drawn, fill and stroke together,
- * and lies under both.
  *
  * `images` finds a decoded image by its source ID, or `null` when it is
  * missing: an image layer whose image is missing is drawn as a placeholder, a
@@ -524,34 +468,15 @@ export function rasterizeLayer(layer: DrawLayer, scale: number, images: (id: str
   const canvas = new OffscreenCanvas(width, height);
   const ctx = context(canvas);
 
-  if (layer.kind === "backdrop") {
-    drawBackdrop(ctx, layer, s, width, height);
-    return { canvas, pad };
-  }
-  const ink = inkOf(layer, s, pad, images);
-  if (!ink) return { canvas, pad };
-
-  const shadow = layer.shadow;
-  if (!shadow || !(shadowReach(shadow) > 0)) {
-    ink.draw(ctx);
-    return { canvas, pad };
-  }
-  // Shadow lengths are in canvas pixels whatever the transform, so they are scaled by hand.
-  ctx.shadowColor = css(shadow.color);
-  ctx.shadowBlur = Math.max(0, shadow.blur) * s;
-  ctx.shadowOffsetX = shadow.x * s;
-  ctx.shadowOffsetY = shadow.y * s;
-  if (ink.atOnce) {
-    ink.draw(ctx);
-  } else {
-    // Drawn straight onto the canvas, the fill and the stroke would each cast a shadow, and the
-    // stroke's would fall on the fill. So the ink is drawn apart, and laid down once with its shadow.
-    const apart = new OffscreenCanvas(width, height);
-    ink.draw(context(apart));
-    ctx.drawImage(apart, 0, 0);
-    // Its pixels have been copied: give its memory back at once rather than when it is collected.
-    apart.width = 0;
-    apart.height = 0;
+  const { shape, text, source } = layer;
+  if (layer.kind === "backdrop") drawBackdrop(ctx, layer, s, width, height);
+  else if (layer.kind === "shape" && shape) drawShape(ctx, layer, shape, s, pad);
+  else if (layer.kind === "text" && text) drawText(ctx, text, s, pad, pad);
+  else if (layer.kind === "image" && source !== null) {
+    const bitmap = images(source);
+    // A bitmap that has been closed has no size and cannot be drawn.
+    if (bitmap && bitmap.width > 0 && bitmap.height > 0) drawImage(ctx, layer, bitmap, s, pad);
+    else drawMissing(ctx, layer, source, s, pad);
   }
   return { canvas, pad };
 }

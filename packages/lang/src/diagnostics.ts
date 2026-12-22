@@ -51,6 +51,7 @@ export const ALL_CODES: string[] = [
   "W401", // unused let, image or palette colour
   "W404", // no scenes
   "W405", // file not found
+  "W408", // `blur on` or `blur off`
 ];
 
 /** The severity a code stands for: its first letter says it, so no stage can label a code differently from another. */

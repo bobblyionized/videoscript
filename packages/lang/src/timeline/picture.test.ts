@@ -214,7 +214,7 @@ describe("a group that is one picture because of a blend or an effect", () => {
     const g = picture.layers.find((l) => l.id === "g" && l.kind === "picture");
     return ["a", "b"].map((id) => (g === undefined ? seen(picture, named(picture, id), 0.5, 0.5) : seenThrough(picture, g, named(g.picture!, id), 0.5, 0.5)));
   };
-  const shadow = { effects: [{ kind: "shadow" as const, values: [10, 0, 0], tracks: {}, colors: [[0, 0, 0, 1] as [number, number, number, number]], every: 0, seed: 0 }] };
+  const shadow = { effects: [{ kind: "shadow" as const, values: [10, 0, 0], tracks: {}, colors: [[0, 0, 0, 1] as [number, number, number, number]], every: 0, seed: 0, from: 0 }] };
 
   test("is pictured as it is seen: tilted by 60 degrees, the squares stand far apart", () => {
     const [a, b] = places(thick(shadow)) as [[number, number], [number, number]];

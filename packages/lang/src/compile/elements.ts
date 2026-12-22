@@ -9,13 +9,14 @@
 import { correction } from "../diagnostics.js";
 import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
-import type { Layer, RGBA } from "../timeline/ir.js";
+import type { Effect, EffectKind, Layer, RGBA } from "../timeline/ir.js";
 import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
+import { effectTracks, isEffect } from "./effects.js";
 import { Motions, type Motion } from "./motion.js";
 import { suggest } from "./names.js";
 import { isFontFile } from "./paths.js";
-import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS } from "./properties.js";
+import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { SLACK, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
@@ -28,6 +29,13 @@ const DEFAULT_WEIGHT = 700;
 /** The first part of the ID of an element outside every scene, as a scene's name is for the elements inside it. */
 export const TOP = "top";
 
+/** The lines about one effect on an element. */
+interface EffectLines {
+  motions: Motion[];
+  /** The line that says there is none. */
+  none: PropStmt | null;
+}
+
 export class Elements extends Motions {
   private readonly counter: Counter = { elements: 0, backdrops: 0 };
   /** Top-level backdrops come first in the timeline, so that a scene's own backdrop is always drawn over them. */
@@ -37,7 +45,7 @@ export class Elements extends Motions {
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
-      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {}, slot: null,
+      shape: null, text: null, source: null, fill: null, stroke: null, tracks: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     };
@@ -268,16 +276,24 @@ export class Elements extends Motions {
 
   /** The properties written under an element: the fixed ones go on the layer, the rest become tracks. */
   private properties(stmt: ElementStmt, layer: Layer, block: Block): void {
-    const props = stmt.body.filter((s): s is PropStmt => s.kind === "prop");
+    // `blur on` is what `motionblur on` was called before `blur` was a soft focus.
+    const props = stmt.body.filter((s): s is PropStmt => s.kind === "prop").map((p) => (isOldSwitch(p.name, p.chain.start) ? { ...p, name: "motionblur", old: true } : p));
     // A fill that is only ever one paint is a fact about the layer. One that steps or moves is four tracks, and then every fill statement is.
     const movingFill = props.some((p) => p.name === "fill" && (p.chain.steps.length > 0 || p.chain.at !== undefined));
     const motions: Motion[] = [];
     const fixed = new Map<string, PropStmt>();
+    /** The lines about each effect, in the order in which the first of each is written: that in which they act. */
+    const effects = new Map<EffectKind, EffectLines>();
     let stroke: { color: RGBA; width: number } | null = null;
     let dash: number[] | null = null;
 
     for (const p of props) {
       const spec = this.property(p, stmt.element);
+      if (spec !== undefined && isEffect(spec.name)) {
+        const m = this.effectLine(p, spec, spec.name, block, effects);
+        if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
+        continue;
+      }
       if (spec !== undefined && spec.tracks !== null && (spec.name !== "fill" || movingFill)) {
         const m = this.motion(p, spec, block);
         if (m !== undefined) motions.push(m);
@@ -308,9 +324,15 @@ export class Elements extends Motions {
           if (mode !== undefined) layer.blend = mode;
           break;
         }
-        case "blur": {
-          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "blur") : undefined;
-          if (on !== undefined) layer.motionBlur = on === "on";
+        case "motionblur": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "motionblur") : undefined;
+          if (on === undefined) break;
+          layer.motionBlur = on === "on";
+          if (!("old" in p)) break;
+          const { line, col, endLine, endCol } = p.nameSpan;
+          this.report("W408", p.nameSpan, `the switch for motion blur is "motionblur ${on}": "blur" is a soft focus now, and takes pixels`, {
+            suggestion: "motionblur", fix: { line, col, endLine, endCol, text: "motionblur" },
+          });
           break;
         }
         case "fill": {
@@ -331,20 +353,6 @@ export class Elements extends Motions {
         case "dash":
           dash = this.numbers(spec, values) ?? null;
           break;
-        case "shadow": {
-          if (values.length === 1 && isNone(values[0])) break;
-          if (!this.count(spec, values)) break;
-          const color = this.color(values[0]!, 'the colour of "shadow"');
-          const blur = color === undefined ? undefined : this.number(values[1]!, "length", 'the blur of "shadow"');
-          if (blur !== undefined && blur < 0) {
-            this.report("E209", values[1]!.span, "the blur of a shadow cannot be negative");
-            break;
-          }
-          const x = blur === undefined ? undefined : this.number(values[2]!, "length", 'the X of "shadow"');
-          const y = x === undefined ? undefined : this.number(values[3]!, "length", 'the Y of "shadow"');
-          if (color !== undefined && blur !== undefined && x !== undefined && y !== undefined) layer.shadow = { color, blur, x, y };
-          break;
-        }
         case "clip":
         case "flat": {
           const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, spec.name) : undefined;
@@ -407,12 +415,59 @@ export class Elements extends Motions {
     if (stroke !== null && layer.text !== null) layer.text.stroke = stroke;
     else if (stroke !== null) layer.stroke = { color: stroke.color, width: stroke.width, dash };
 
+    layer.effects = [...effects].flatMap(([kind, { motions: lines }]) => this.effect(kind, lines, block));
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track));
     const { fillR, fillG, fillB, fillA } = layer.tracks;
     if (fillR !== undefined && fillG !== undefined && fillB !== undefined && fillA !== undefined) {
       // The colour the tracks start from, so that the layer reads the same with and without them.
       layer.fill = { kind: "solid", color: [fillR.keys[0]!.v, fillG.keys[0]!.v, fillB.keys[0]!.v, fillA.keys[0]!.v] };
     }
+  }
+
+  /** One line about an effect, put with the others about it. `none` is for an element that is to have none, and stands alone. */
+  private effectLine(p: PropStmt, spec: PropertySpec, kind: EffectKind, block: Block, effects: Map<EffectKind, EffectLines>): Motion | undefined {
+    let lines = effects.get(kind);
+    if (lines === undefined) effects.set(kind, (lines = { motions: [], none: null }));
+    const { start, steps, at } = p.chain;
+    if ([start, ...steps.map((step) => step.values)].some((values) => values.length === 1 && isNone(values[0]))) {
+      const [first] = lines.motions;
+      const before = lines.none ?? first?.stmt;
+      if (steps.length > 0 || at !== undefined) this.report("E212", p.nameSpan, `"${kind} none" is for the whole element: for ${kind === "glow" ? "a glow" : `a ${kind}`} that comes in later, let its numbers grow from 0px, or give the line that has it an "at"`);
+      else if (before !== undefined) this.report("E305", p.span, `"${kind}" is already set on line ${before.span.line}`);
+      else lines.none = p;
+      return undefined;
+    }
+    if (lines.none !== null) {
+      this.report("E305", p.span, `"${kind}" is already set on line ${lines.none.span.line}`);
+      return undefined;
+    }
+    const m = this.motion(p, spec, block);
+    if (m !== undefined) lines.motions.push(m);
+    return m;
+  }
+
+  /** The effect that some lines make together: its numbers, those of them that change as tracks, and the colour that all the lines have to agree on. */
+  private effect(kind: EffectKind, lines: readonly Motion[], block: Block): Effect[] {
+    const motions = this.inOrder(lines);
+    const [first] = motions;
+    if (first === undefined) return [];
+    const colorOf = (values: readonly Value[]): RGBA | null => this.effectTuple(this.property(first.stmt, "group")!, kind, values)?.color ?? null;
+    const color = colorOf(first.stmt.chain.start);
+    for (const { stmt } of motions) {
+      const other = [stmt.chain.start, ...stmt.chain.steps.map((step) => step.values)].find((values) => JSON.stringify(colorOf(values)) !== JSON.stringify(color));
+      if (other === undefined) continue;
+      this.report("E212", other.find((value) => this.deref(value)?.kind !== "num")?.span ?? stmt.span, `the colour of a ${kind} stays the same: what can change over time is its numbers`);
+      return [];
+    }
+    const values = first.keys[0]!.v;
+    const names = effectTracks(kind);
+    const tracks: Effect["tracks"] = {};
+    for (const [name, track] of Object.entries(this.tracksOf(motions, names, block, (name) => values[names.indexOf(name)]!))) {
+      if (track.keys.some((key) => key.v !== track.keys[0]!.v)) tracks[names.indexOf(name)] = track;
+    }
+    // One value and a time: until then there is nothing. A line that moves has its first value from the start, as every property has.
+    const from = first.step && round(first.t0) > block.start ? round(first.t0) : 0;
+    return [{ kind, values: [...values], tracks, colors: color === null ? [] : [color], every: 0, seed: 0, from }];
   }
 
   /** A font family, which has to be one the caller offers. */
