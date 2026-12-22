@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Drawn by hand in the way of Inkscape: styles as attributes, layers with a transform, names of its own. -->
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   width="80mm"
+   height="60mm"
+   viewBox="0 0 80 60"
+   version="1.1"
+   id="svg8"
+   sodipodi:docname="boat.svg">
+  <sodipodi:namedview id="base" pagecolor="#ffffff" inkscape:zoom="0.98" />
+  <defs id="defs2" />
+  <g inkscape:label="Sky" inkscape:groupmode="layer" id="layer1" style="display:inline">
+    <rect style="fill:#9fc9d9;fill-opacity:1;stroke:none" id="rect10" width="80" height="60" x="0" y="0" />
+    <circle style="opacity:0.9;fill:#f6c453;stroke:none;stroke-width:0.264583" id="path12" cx="62" cy="14" r="7" />
+  </g>
+  <g inkscape:label="Boat" inkscape:groupmode="layer" id="layer2" transform="translate(-20,-10)">
+    <path style="fill:#ffffff;stroke:#1d2b3a;stroke-width:0.8;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1"
+       d="m 56.5,16.25 c 9.2,8.4 13.1,17.8 13.6,29.5 l -13.6,0 z" id="path14" sodipodi:nodetypes="cccc" />
+    <path style="fill:#e4572e;stroke:#1d2b3a;stroke-width:0.8;stroke-linejoin:round" d="m 53.5,22 c -6.8,6.6 -10.4,14.4 -11.6,23.75 h 11.6 z" id="path16" />
+    <path style="fill:#1d2b3a;fill-opacity:0.95" d="m 34,49 h 42 c -1.6,6.2 -5.8,9.4 -12.4,9.4 H 46.8 C 40,58.4 35.8,55.3 34,49 Z" id="path18" />
+    <path style="fill:none;stroke:#1d2b3a;stroke-width:1.2;stroke-linecap:round" d="M 55,14 V 49" id="path20" />
+  </g>
+  <g inkscape:label="Sea" inkscape:groupmode="layer" id="layer3" style="fill:none;stroke:#2b6f8a;stroke-width:1.5;stroke-linecap:round">
+    <path d="M 4,51 q 5,-4 10,0 t 10,0 10,0 10,0 10,0 10,0 10,0" id="path22" />
+    <path d="M 0,56 q 5,-4 10,0 t 10,0 10,0 10,0 10,0 10,0 10,0 10,0" id="path24" style="stroke-opacity:0.6" />
+  </g>
+</svg>

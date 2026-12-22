@@ -31,7 +31,7 @@
 
 ## All of Milestone 2
 
-Part 1 is this file. Part 2 is written when Tasks 1 and 2 are merged, against the code as it is then.
+Part 1 is this file. Part 2 is `2026-12-22-m2-part2-toolkit.md`, written when Tasks 1 and 2 were merged.
 
 | Part | Task | Runs with |
 |---|---|---|
@@ -611,4 +611,4 @@ test("blur and motion blur together show no steps", async () => { /* radius 30, 
 - [ ] `examples/m1-cards` is rendered and compared with the Milestone 1 render by eye and by number.
 - [ ] `docs/perf.md` gets the new frame times. Anything more than 20% slower is looked into before Part 2 starts.
 - [ ] `ENGINE_VERSION` and `LANG_VERSION` go up. `docs/STATUS.md` lists the tasks, the decisions and what the streams found.
-- [ ] Part 2 is written.
+- [ ] Part 2 (written) is read again beside the merged code, and its interfaces are corrected.

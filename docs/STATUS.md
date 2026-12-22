@@ -19,8 +19,9 @@ This file is the single place that says where the build is. Claude reads it at t
 
 - **Spec:** `docs/superpowers/specs/2026-12-20-videoscript-design.md` (version 2, motion graphics first). Its part on Milestone 2 is replaced by `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md`.
 - **Baseline references:** `docs/research/references/README.md`, with their timings frame by frame in `timings.md` beside it
-- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2 is written when Part 1 is done.
+- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2, `docs/superpowers/plans/2026-12-22-m2-part2-toolkit.md`, whose interfaces are checked against the code once Part 1 is merged.
 - **What Milestone 2 is measured by:** the four studies in `docs/superpowers/plans/m2-studies/`
+- **Sound (Milestone 3):** `docs/superpowers/specs/2026-12-22-sound-design.md`. Its plan is written when Milestone 2 is merged.
 - **Numbers:** `docs/perf.md`
 - **Older decisions:** `docs/decisions/milestone-0-1.md`
 
@@ -31,7 +32,7 @@ This file is the single place that says where the build is. Claude reads it at t
 | 0 | Scaffold and research | done 2026-12-20 |
 | 1 | Language core, graphics engine core, storyboard, editor v0, export | done 2026-12-21 |
 | 2 | Motion toolkit | in progress: Part 1, Tasks 3 to 9 |
-| 3 | Sound environment | not started |
+| 3 | Sound environment | designed; starts after Milestone 2 |
 | 4 | Media and ML | not started |
 | 5 | Oversight | not started |
 | 6 | Styles and references | not started |
@@ -72,6 +73,7 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-21: Milestone 2 is planned in two parts, because the second depends on interfaces that only exist when the first is built.
 - 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5).
 - 2026-12-21: A scene has a camera and a finish of its own, over those of the piece. So a scene may set what the piece animates, and only two animations in one block can still overlap (`E305`). The plan's Task 2 lists what else was settled.
+- 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## For the owner to check when convenient
 
