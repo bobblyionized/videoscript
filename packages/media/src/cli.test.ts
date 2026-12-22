@@ -160,7 +160,7 @@ describe("the plan's tests", () => {
     expect(r.code).toBe(0);
     const tl = JSON.parse(await readFile(target, "utf8")) as Timeline;
     expect(tl.duration).toBe(180); // 180 frames
-    expect(tl).toMatchObject({ version: 2, name: "mini", width: 1080, height: 1920, fps: 30 });
+    expect(tl).toMatchObject({ version: 3, name: "mini", width: 1080, height: 1920, fps: 30 });
 
     const sources = Object.values(tl.sources);
     const images = sources.filter((s) => s.kind === "image");

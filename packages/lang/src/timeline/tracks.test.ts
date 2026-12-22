@@ -110,6 +110,7 @@ describe("a track with a motion of its own", () => {
 
   test("a wiggle is the same every time, and another for another seed", () => {
     expect(frames.map((f) => evalTrack(wiggle(3), f, 0))).toEqual(frames.map((f) => evalTrack(wiggle(3), f, 0)));
+    expect(evalTrack(wiggle(4), 5, 0)).not.toBeCloseTo(evalTrack(wiggle(3), 5, 0), 3);
     const alike = frames.filter((f) => Math.abs(evalTrack(wiggle(3), f, 0) - evalTrack(wiggle(4), f, 0)) < 0.5);
     expect(alike.length).toBeLessThan(80);
   });

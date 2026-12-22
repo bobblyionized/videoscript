@@ -129,7 +129,7 @@ An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
 
 ## Camera
 
-In a scene or at the top level. A value a scene sets goes back at the scene's end. One that moves at the top level is the whole piece's, and no scene can set it as well (`E305`).
+In a scene or at the top level. What a scene sets holds for that scene, whatever the top level sets or animates. Everywhere else the top level's value holds, and one that moves goes on behind the scene.
 
 | Property | Value | Without it |
 |---|---|---|
@@ -138,7 +138,7 @@ In a scene or at the top level. A value a scene sets goes back at the scene's en
 | `orbit` | `YAW PITCH` degrees about that point. Positive yaw takes the camera to the right of it, positive pitch above it, up to 89 degrees | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
 
-A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there.
+A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own.
 
 With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. That is also where the camera stands: F divided by the zoom, in front of the point it looks at. What comes nearer than that has gone past it. So to put a layer 900 px back and keep its size, give it `scale 160%`.
 

@@ -14,7 +14,9 @@ export {
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
-export { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
+export { cameraAt } from "./timeline/camera.js";
+export { shapeBox } from "./timeline/placement.js";
+export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
 export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";

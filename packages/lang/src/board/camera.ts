@@ -1,6 +1,6 @@
 /** What the camera does between two frames, in the words a person would use for it. */
+import type { CameraPose } from "../timeline/camera.js";
 import type { Vec3 } from "../timeline/mat.js";
-import type { CameraPose } from "../timeline/recipe.js";
 
 /** A move that shifts the picture by less than this part of its size is not noticed: a zoom by 4 in 100, a turn by two degrees. */
 const NOTICED = 0.018;

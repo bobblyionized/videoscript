@@ -5,14 +5,15 @@
  * Built on times.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It goes in two steps: `motion` reads one statement
  * and says which keys it asks for; `write` puts them on a track, after what is
- * there already, and rounds what has to be on a whole frame. The tracks of a
- * layer are put together here, those of the camera and the finish in piece.ts.
+ * there already, and rounds what has to be on a whole frame. `tracksOf` does
+ * that for all the statements of a block, whatever they are about: a layer, or
+ * the camera and the finish of a scene or of the piece.
  */
 import { correction } from "../diagnostics.js";
 import type { ChainStep, PropStmt, Value } from "../syntax/ast.js";
 import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type { EaseSpec, Key, Tracks } from "../timeline/ir.js";
-import { LAYER_TRACKS, type PropertySpec } from "./properties.js";
+import type { PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, round, type Block } from "./times.js";
 import { tidy } from "./units.js";
 import { isNone } from "./values.js";
@@ -210,17 +211,19 @@ export class Motions extends Times {
   }
 
   /**
-   * The tracks of a layer. On each track the first statement's start value
-   * holds from before its first key, as `evalTrack` has it; every later
-   * statement holds the value before it until its own start (see `write`). A
-   * step (a still value with `at`) that opens a track starts from the value at
-   * rest, and so does a track that the first statement leaves out: the Z that
-   * only a later `pos` has must not show before that one starts.
+   * The tracks of `names` that the statements of a block make, in that order.
+   * On each track the first statement's start value holds from before its first
+   * key, as `evalTrack` has it; every later statement holds the value before it
+   * until its own start (see `write`). A step (a still value with `at`) that
+   * opens a track starts from the value at rest, and so does a track that the
+   * first statement leaves out: the Z that only a later `pos` has must not show
+   * before that one starts.
    */
-  protected layerTracks(motions: readonly Motion[], block: Block, atRest: (track: string) => number): Tracks {
+  protected tracksOf(motions: readonly Motion[], names: readonly string[], block: Block, atRest: (track: string) => number): Tracks {
     const built = new Map<string, Key[]>();
-    for (const name of new Set(motions.map((m) => m.name))) {
-      this.inOrder(motions.filter((other) => other.name === name)).forEach((m, nth) => {
+    const own = motions.filter((m) => names.includes(m.tracks[0]!));
+    for (const name of new Set(own.map((m) => m.name))) {
+      this.inOrder(own.filter((other) => other.name === name)).forEach((m, nth) => {
         m.tracks.forEach((track, i) => {
           let keys = built.get(track);
           if (keys === undefined) built.set(track, (keys = []));
@@ -232,7 +235,7 @@ export class Motions extends Times {
     // Nothing comes before a track's first key, so there is nothing for it to hold.
     for (const keys of built.values()) delete keys[0]!.ease;
     const tracks: Tracks = {};
-    for (const name of LAYER_TRACKS) {
+    for (const name of names) {
       const keys = built.get(name);
       if (keys !== undefined) tracks[name] = { keys };
     }

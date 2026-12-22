@@ -4,9 +4,11 @@ import { quoteString } from "../syntax/lexer.js";
 import { parse } from "../syntax/parser.js";
 import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
-import type { Layer, Timeline } from "../timeline/ir.js";
+import type { Layer, Timeline, Tracks } from "../timeline/ir.js";
 import { project, transformPoint } from "../timeline/mat.js";
+import { cameraPose, cameraTracks } from "../timeline/camera.js";
 import { frameRecipe } from "../timeline/recipe.js";
+import { layerOf, sceneOf } from "../testing.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
 
@@ -51,6 +53,11 @@ function element(header: string, ...props: string[]): Layer {
   return clean(scene(`${header}${props.length > 0 ? ":" : ""}`, ...props.map((p) => `  ${p}`))).layers[0]!;
 }
 const keys = (layer: Layer, track: string) => layer.tracks[track]?.keys;
+/** Tracks that hold one value each, from frame `f`: `still({ zoom: 1.2 })`. */
+const still = (values: Record<string, number>, f = 0): Tracks => Object.fromEntries(Object.entries(values).map(([name, v]) => [name, { keys: [{ f, v }] }]));
+/** Where the camera looks on some frames, or how far it is zoomed in. */
+const looks = (tl: Timeline, ...frames: number[]): number[][] => frames.map((f) => cameraPose(tl, f).look);
+const zooms = (tl: Timeline, ...frames: number[]): number[] => frames.map((f) => (tl.camera.lens * tl.width) / 36 / cameraPose(tl, f).distance);
 
 // ---------------------------------------------------------------------------
 // The tests of the plan
@@ -67,9 +74,7 @@ scene two for 2b:
   ellipse 50 50 at 1b for 1b
 `));
     expect(diagnostics).toEqual([]);
-    expect(tl!.scenes).toEqual([
-      { name: "one", start: 0, end: 120, intent: null, notes: [], origin: [0, 0, 0] },
-      { name: "two", start: 120, end: 180, intent: null, notes: [], origin: [0, 0, 0] }]);
+    expect(tl!.scenes).toEqual([sceneOf("one", 0, 120), sceneOf("two", 120, 180)]);
     expect(tl!.duration).toBe(180);
     expect(tl!.layers.map((l) => [l.id, l.scene, l.start, l.end])).toEqual([["one/1", "one", 0, 120], ["two/1", "two", 150, 180]]);
     expect(tl!.layers[0]).toMatchObject({ kind: "shape", parent: null, shape: { kind: "rect", w: 200, h: 100, radius: 0 },
@@ -96,7 +101,9 @@ scene two for 2b:
 
   test("a scene-level static value reverts at the scene end", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  saturation 80%\nscene two for 2s\n`);
-    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0.8, ease: { kind: "hold" } }, { f: 60, v: 1, ease: { kind: "hold" } }]);
+    expect(tl.finish).toEqual({});
+    expect(tl.scenes.map((s) => s.finish)).toEqual([still({ saturation: 0.8 }), {}]);
+    expect([0, 59, 60, 119].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0.8, 0.8, 1, 1]);
   });
 
   test("flash", () => {
@@ -155,23 +162,22 @@ scene two for 2b:
 
   test("camera: a static look reverts, lens is static", () => {
     const tl = clean(`${P30}\nlens 35\nscene one for 2s:\n  look 25% 50%\nscene two for 2s\n`);
-    expect(tl.camera.lens).toBe(35);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 270, ease: { kind: "hold" } }, { f: 60, v: 540, ease: { kind: "hold" } }]);
-    expect(tl.camera.tracks.lookY!.keys).toEqual([{ f: 0, v: 960, ease: HOLD }, { f: 60, v: 960, ease: HOLD }]);
-    expect(tl.camera.tracks.lookZ!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 60, v: 0, ease: HOLD }]);
+    expect(tl.camera).toEqual({ lens: 35, tracks: {} });
+    expect(tl.scenes.map((s) => s.camera)).toEqual([still({ lookX: 270, lookY: 960 }), {}]);
+    expect(looks(tl, 0, 59, 60)).toEqual([[270, 960, 0], [270, 960, 0], [540, 960, 0]]);
   });
 
   test("a scene origin moves the default look", () => {
     const tl = clean(`${P30}\nscene one for 2s\nscene two for 2s origin 2000px 0px 0px\n`);
     expect(tl.scenes[1]!.origin).toEqual([2000, 0, 0]);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 540, ease: { kind: "hold" } }, { f: 60, v: 2540, ease: { kind: "hold" } }]);
+    expect(tl.scenes.map((s) => s.camera)).toEqual([{}, still({ lookX: 2540 }, 60)]);
+    expect(looks(tl, 59, 60)).toEqual([[540, 960, 0], [2540, 960, 0]]);
   });
 
   test("no look keys when no scene has an origin or a look", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  zoom 110%\nscene two for 2s\n`);
-    expect(tl.camera.tracks.lookX).toBeUndefined();
-    expect(tl.camera.tracks.lookY).toBeUndefined();
-    expect(tl.camera.tracks.lookZ).toBeUndefined();
+    expect(tl.camera.tracks).toEqual({});
+    expect(tl.scenes.map((s) => s.camera)).toEqual([still({ zoom: 1.1 }), {}]);
   });
 
   test("top-level elements last the whole piece", () => {
@@ -241,7 +247,7 @@ scene two for 2b:
 describe("top-level statements", () => {
   test("project sets the name, the frame and the rate", () => {
     const tl = clean('project "halo" 1280x720 @24\nscene s for 1s\n');
-    expect(tl).toMatchObject({ version: 2, name: "halo", width: 1280, height: 720, fps: 24, duration: 24 });
+    expect(tl).toMatchObject({ version: 3, name: "halo", width: 1280, height: 720, fps: 24, duration: 24 });
   });
 
   test("a frame rate may be fractional", () => {
@@ -345,11 +351,7 @@ scene s for 2s:
 
   test("bg: a solid colour, a gradient with any number of stops, and none", () => {
     const solid = clean(`${P30}\nbg #101010\nscene s for 1s\n`).layers[0]!;
-    expect(solid).toEqual({
-      id: "top/bg1", kind: "backdrop", parent: null, scene: null, start: 0, end: 30, shape: null, text: null, source: null,
-      fill: { kind: "solid", color: [16 / 255, 16 / 255, 16 / 255, 1] }, stroke: null, shadow: null, tracks: {},
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-    });
+    expect(solid).toEqual(layerOf("top/bg1", { kind: "backdrop", end: 30, shape: null, fill: { kind: "solid", color: [16 / 255, 16 / 255, 16 / 255, 1] } }));
     const three = clean(`${P30}\nbg linear(red, green, blue)\nscene s for 1s\n`).layers[0]!;
     expect(three.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: [1, 0, 0, 1] }, { at: 0.5, color: [0, 1, 0, 1] }, { at: 1, color: [0, 0, 1, 1] }], angle: 0 });
     expect(clean(`${P30}\nbg none\nscene s for 1s\n`).layers).toEqual([]);
@@ -372,7 +374,9 @@ scene s for 2s:
 describe("scenes", () => {
   test("a scene carries its intent, its notes and its origin", () => {
     const tl = clean(`${P30}\nscene far for 1s origin 50% 100 -300px intent "the card lands":\n  note "first"\n  rect 10 10\n  note "second"\n`);
-    expect(tl.scenes).toEqual([{ name: "far", start: 0, end: 30, intent: "the card lands", notes: ["first", "second"], origin: [540, 100, -300] }]);
+    expect(tl.scenes).toEqual([sceneOf("far", 0, 30, {
+      intent: "the card lands", notes: ["first", "second"], origin: [540, 100, -300], camera: still({ lookX: 1080, lookY: 1060, lookZ: -300 }),
+    })]);
   });
 
   test("durations in seconds, milliseconds, frames, beats and bars", () => {
@@ -394,9 +398,9 @@ describe("scenes", () => {
     expect(tl.scenes[3]).toMatchObject({ start: 39, end: 51 });
     expect(tl.layers.map((l) => [l.start, l.end])).toEqual([[39, 51], [39, 51]]);
     expect(keys(tl.layers[1]!, "opacity")).toEqual([{ f: 38.571429, v: 0 }, { f: 44.571429, v: 1, ease: EASINGS.pro }]);
-    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 38.571429, v: 1, ease: HOLD }, { f: 51, v: 1.2, ease: EASINGS.pro }, { f: 51, v: 1, ease: HOLD }]);
+    expect(tl.scenes[3]!.camera.zoom!.keys).toEqual([{ f: 38.571429, v: 1 }, { f: 51.428571, v: 1.2, ease: EASINGS.pro }]);
     expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 39, 41]);
-    for (const track of [tl.camera.tracks.zoom!, tl.finish.flash!]) {
+    for (const track of [tl.scenes[3]!.camera.zoom!, tl.finish.flash!]) {
       for (let i = 1; i < track.keys.length; i++) expect(track.keys[i]!.f).toBeGreaterThanOrEqual(track.keys[i - 1]!.f);
     }
   });
@@ -419,8 +423,8 @@ describe("scenes", () => {
     // The layer is at the frame centre shifted by the origin, and the camera looks straight at it.
     expect(r.layers[0]!.model[12]).toBe(2000 + 540 - 50);
     expect(r.layers[0]!.model[14]).toBe(500);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 2540, ease: HOLD }]);
-    expect(tl.camera.tracks.lookZ!.keys).toEqual([{ f: 0, v: 500, ease: HOLD }]);
+    expect(tl.scenes[0]!.camera).toEqual(still({ lookX: 2540, lookZ: 500 }));
+    expect(looks(tl, 0)).toEqual([[2540, 960, 500]]);
   });
 });
 
@@ -457,27 +461,23 @@ describe("elements", () => {
 
   test("the defaults of a shape", () => {
     expect(element("rect 200 100")).toEqual({
-      id: "s/1", kind: "shape", parent: null, scene: "s", start: 0, end: 30,
+      id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {},
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, slot: null,
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
+      clip: false, flat: false, mask: null, effects: [],
     });
   });
 
   test("the defaults of a text", () => {
-    expect(element('text "Halo One"')).toEqual({
-      id: "s/1", kind: "text", parent: null, scene: "s", start: 0, end: 30, shape: null,
+    expect(element('text "Halo One"')).toEqual(layerOf("s/1", {
+      kind: "text", scene: "s", end: 30, shape: null, fill: null, words: "Halo One",
       text: { text: "Halo One", font: "Inter", size: 153.6, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null },
-      source: null, fill: null, stroke: null, shadow: null, tracks: {},
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-    });
+    }));
   });
 
   test("the defaults of a group", () => {
-    expect(element("group")).toEqual({
-      id: "s/1", kind: "group", parent: null, scene: "s", start: 0, end: 30, shape: null, text: null, source: null,
-      fill: null, stroke: null, shadow: null, tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-    });
+    expect(element("group")).toEqual(layerOf("s/1", { kind: "group", scene: "s", end: 30, shape: null, fill: null }));
   });
 
   test("a written ID names the layer and does not renumber the others", () => {
@@ -673,9 +673,9 @@ describe("element properties", () => {
 describe("camera and finish", () => {
   test("top-level statements write keys from frame 0 with no revert", () => {
     const tl = clean(`${P30}\nzoom 120%\norbit 30deg 10deg\nroll 5deg\nlook 25% 50% 100px\nexposure 0.5\ncontrast 110%\nsaturation 80%\ntemperature -0.2\nvignette 30%\ngrain 12%\nrgbsplit 3px\nscene one for 1s\nscene two for 1s\n`);
-    const one = (v: number) => ({ keys: [{ f: 0, v, ease: HOLD }] });
-    expect(tl.camera.tracks).toEqual({ lookX: one(270), lookY: one(960), lookZ: one(100), zoom: one(1.2), yaw: one(30), pitch: one(10), roll: one(5) });
-    expect(tl.finish).toEqual({ exposure: one(0.5), contrast: one(1.1), saturation: one(0.8), temperature: one(-0.2), vignette: one(0.3), grain: one(0.12), rgbsplit: one(3) });
+    expect(tl.camera.tracks).toEqual(still({ lookX: 270, lookY: 960, lookZ: 100, zoom: 1.2, yaw: 30, pitch: 10, roll: 5 }));
+    expect(tl.finish).toEqual(still({ exposure: 0.5, contrast: 1.1, saturation: 0.8, temperature: -0.2, vignette: 0.3, grain: 0.12, rgbsplit: 3 }));
+    expect(tl.scenes.map((s) => [s.camera, s.finish])).toEqual([[{}, {}], [{}, {}]]);
     expect(Object.keys(tl.camera.tracks)).toEqual(["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"]);
     expect(Object.keys(tl.finish)).toEqual(["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit"]);
   });
@@ -688,62 +688,69 @@ describe("camera and finish", () => {
 
   test("every camera and finish property can be set for one scene, and reverts to its default", () => {
     const tl = clean(`${P30}\nscene one for 1s:\n  zoom 150%\n  orbit 20deg -10deg\n  roll 3deg\n  exposure 1\n  contrast 120%\n  saturation 0%\n  temperature 0.5\n  vignette 40%\n  grain 20%\n  rgbsplit 6\nscene two for 1s\n`);
-    const pair = (v: number, back: number) => ({ keys: [{ f: 0, v, ease: HOLD }, { f: 30, v: back, ease: HOLD }] });
-    expect(tl.camera.tracks).toEqual({ zoom: pair(1.5, 1), yaw: pair(20, 0), pitch: pair(-10, 0), roll: pair(3, 0) });
-    expect(tl.finish).toEqual({ exposure: pair(1, 0), contrast: pair(1.2, 1), saturation: pair(0, 1), temperature: pair(0.5, 0), vignette: pair(0.4, 0), grain: pair(0.2, 0), rgbsplit: pair(6, 0) });
+    expect([tl.camera.tracks, tl.finish]).toEqual([{}, {}]);
+    expect(tl.scenes[0]!.camera).toEqual(still({ zoom: 1.5, yaw: 20, pitch: -10, roll: 3 }));
+    expect(tl.scenes[0]!.finish).toEqual(still({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 }));
+    const plain = clean(`${P30}\nscene one for 1s\nscene two for 1s\n`);
+    expect(frameRecipe(tl, 29).camera.viewProj).not.toEqual(frameRecipe(plain, 29).camera.viewProj);
+    expect(frameRecipe(tl, 29).finish).toMatchObject({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 });
+    expect(frameRecipe(tl, 30)).toEqual(frameRecipe(plain, 30));
   });
 
   test("a scene-level animation steps in at the scene start and reverts at its end", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  zoom 100% -> 106% ease soft\nscene two for 2s\n`);
-    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 60, v: 1.06, ease: EASINGS.soft }, { f: 60, v: 1, ease: HOLD }]);
+    expect(tl.scenes.map((s) => s.camera)).toEqual([{ zoom: { keys: [{ f: 0, v: 1 }, { f: 60, v: 1.06, ease: EASINGS.soft }] } }, {}]);
     expect(frameRecipe(tl, 59).camera.viewProj).not.toEqual(frameRecipe(tl, 60).camera.viewProj);
     expect(frameRecipe(tl, 60).camera.viewProj).toEqual(frameRecipe(tl, 100).camera.viewProj);
   });
 
   test("a value set in a later scene does not leak into the scenes before it", () => {
     const tl = clean(`${P30}\nscene one for 1s\nscene two for 1s:\n  vignette 40%\nscene three for 1s\n`);
-    expect(tl.finish.vignette!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 0.4, ease: HOLD }, { f: 60, v: 0, ease: HOLD }]);
+    expect(tl.scenes.map((s) => s.finish)).toEqual([{}, still({ vignette: 0.4 }, 30), {}]);
     expect(frameRecipe(tl, 10).finish.vignette).toBe(0);
     expect(frameRecipe(tl, 45).finish.vignette).toBe(0.4);
     expect(frameRecipe(tl, 70).finish.vignette).toBe(0);
   });
 
-  test("scenes that each set a value hand over with one key", () => {
+  test("scenes that each set a value have one each", () => {
     const tl = clean(`${P30}\nscene one for 1s:\n  saturation 80%\nscene two for 1s:\n  saturation 50%\nscene three for 1s\n`);
-    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0.8, ease: HOLD }, { f: 30, v: 0.5, ease: HOLD }, { f: 60, v: 1, ease: HOLD }]);
+    expect(tl.scenes.map((s) => s.finish)).toEqual([still({ saturation: 0.8 }), still({ saturation: 0.5 }, 30), {}]);
+    expect([0, 29, 30, 59, 60].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0.8, 0.8, 0.5, 0.5, 1]);
   });
 
   test("the last scene's value reverts at the end of the piece", () => {
     const tl = clean(`${P30}\nscene one for 1s\nscene two for 1s:\n  grain 10%\n`);
-    expect(tl.finish.grain!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 0.1, ease: HOLD }, { f: 60, v: 0, ease: HOLD }]);
+    expect([29, 30, 59, 60].map((f) => frameRecipe(tl, f).finish.grain)).toEqual([0, 0.1, 0.1, 0]);
   });
 
   test("a value set at the top level is what a scene reverts to", () => {
     const tl = clean(`${P30}\nsaturation 90%\nscene one for 1s\nscene two for 1s:\n  saturation 50%\nscene three for 1s\n`);
-    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0.9, ease: HOLD }, { f: 30, v: 0.5, ease: HOLD }, { f: 60, v: 0.9, ease: HOLD }]);
+    expect(tl.finish).toEqual(still({ saturation: 0.9 }));
+    expect([0, 29, 30, 59, 60].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0.9, 0.9, 0.5, 0.5, 0.9]);
   });
 
   test("a scene-level value written with `at` steps in then, from the default", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  contrast 150% at 1s\n`);
-    expect(tl.finish.contrast!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 30, v: 1.5, ease: HOLD }, { f: 60, v: 1, ease: HOLD }]);
+    expect(tl.scenes[0]!.finish.contrast!.keys).toEqual([{ f: 0, v: 1 }, { f: 30, v: 1.5, ease: HOLD }]);
+    expect([0, 29, 30, 59].map((f) => frameRecipe(tl, f).finish.contrast)).toEqual([1, 1, 1.5, 1.5]);
   });
 
   test("an animation that comes first in a scene holds its first value from the scene's start", () => {
     const tl = clean(`${P30}\nscene s for 3s:\n  saturation 0% -> 100% over 1s at 1s\n`);
     expect([0, 29, 30].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0, 0, 0]);
-    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 0, ease: HOLD }, { f: 60, v: 1, ease: EASINGS.pro }, { f: 90, v: 1, ease: HOLD }]);
+    expect(tl.scenes[0]!.finish.saturation!.keys).toEqual([{ f: 30, v: 0 }, { f: 60, v: 1, ease: EASINGS.pro }]);
     // In a later scene too, and only from there on.
     const late = clean(`${P30}\nscene one for 1s\nscene two for 1s:\n  zoom 150% -> 120% over 10f at 10f\nscene three for 1s\n`);
-    expect([0, 29, 30, 40, 59, 60].map((f) => evalTrack(late.camera.tracks.zoom, f, Number.NaN))).toEqual([1, 1, 1.5, 1.5, 1.2, 1]);
+    expect(zooms(late, 0, 29, 30, 40, 59, 60)).toEqual([1, 1, 1.5, 1.5, 1.2, 1].map((n) => expect.closeTo(n, 9)));
     // The value of a scene's `look` counts from its origin, before it moves as well.
     const look = clean(`${P30}\nscene one for 1s\nscene two for 1s origin 2000 0 0:\n  look 0 960 -> 540 960 over 10f at 10f\n`);
-    expect([29, 30, 40, 50].map((f) => evalTrack(look.camera.tracks.lookX, f, Number.NaN))).toEqual([540, 2000, 2000, 2540]);
+    expect(looks(look, 29, 30, 40, 50).map(([x]) => x)).toEqual([540, 2000, 2000, 2540]);
   });
 
   test("a look at the top level that moves is in the world's coordinates; a still one counts from each scene's origin", () => {
     const x = (look: string): number[] => {
       const tl = clean(`${P30}\n${look}\nscene one for 1s\nscene two for 1s origin 5000 0 0\n`);
-      return [0, 29, 30, 59].map((f) => evalTrack(tl.camera.tracks.lookX, f, Number.NaN));
+      return looks(tl, 0, 29, 30, 59).map(([x]) => x!);
     };
     expect(x("look 100 960")).toEqual([100, 100, 5100, 5100]);
     // The camera stays in the first scene's part of the world, and the second scene is not in view.
@@ -752,8 +759,8 @@ describe("camera and finish", () => {
   });
 
   test("look: a Z that is left out is 0 until a statement says otherwise, in a scene and at the top level", () => {
-    const lines = ["look 540 960", "look 540 960 -1000 -> 540 960 0 over 10f at 20f"];
-    const z = (tl: Timeline): number[] => [0, 19, 20, 30].map((f) => evalTrack(tl.camera.tracks.lookZ, f, Number.NaN));
+    const lines = ["look 540 960", "look 540 960 -1000 -> 540 960 0 over 9f at 20f"];
+    const z = (tl: Timeline): number[] => looks(tl, 0, 19, 20, 29).map(([, , z]) => Math.round(z!));
     expect(z(clean(`${P30}\n${lines.join("\n")}\nscene s for 1s\n`))).toEqual([0, 0, -1000, 0]);
     expect(z(clean(scene(...lines)))).toEqual([0, 0, -1000, 0]);
     // The rest of a scene is its origin's depth.
@@ -769,34 +776,35 @@ describe("camera and finish", () => {
 
   test("look inside a scene is relative to the scene's origin", () => {
     const tl = clean(`${P30}\nscene one for 2s\nscene two for 2s origin 2000px 100px 50px:\n  look 25% 50%\n`);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 540, ease: HOLD }, { f: 60, v: 2270, ease: HOLD }]);
-    expect(tl.camera.tracks.lookY!.keys).toEqual([{ f: 0, v: 960, ease: HOLD }, { f: 60, v: 1060, ease: HOLD }]);
-    expect(tl.camera.tracks.lookZ!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 60, v: 50, ease: HOLD }]);
+    expect(tl.scenes.map((s) => s.camera)).toEqual([{}, still({ lookX: 2270, lookY: 1060, lookZ: 50 }, 60)]);
+    expect(looks(tl, 59, 60)).toEqual([[540, 960, 0], [2270, 1060, 50]]);
   });
 
   test("an animated look in a scene: the move, then the next scene's own default", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  look 0% 50% 0px -> 100% 50% 200px over 1s\nscene two for 2s\n`);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 1080, ease: EASINGS.pro }, { f: 60, v: 540, ease: HOLD }]);
-    expect(tl.camera.tracks.lookZ!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 200, ease: EASINGS.pro }, { f: 60, v: 0, ease: HOLD }]);
+    expect(tl.scenes[0]!.camera.lookX!.keys).toEqual([{ f: 0, v: 0 }, { f: 30, v: 1080, ease: EASINGS.pro }]);
+    expect(tl.scenes[0]!.camera.lookZ!.keys).toEqual([{ f: 0, v: 0 }, { f: 30, v: 200, ease: EASINGS.pro }]);
+    expect(looks(tl, 0, 30, 59, 60)).toEqual([[0, 960, 0], [1080, 960, 200], [1080, 960, 200], [540, 960, 0]]);
   });
 
   test("a top-level look is the default every scene's origin shifts", () => {
     const tl = clean(`${P30}\nlook 50% 25%\nscene one for 1s\nscene two for 1s origin 1000 0 0\n`);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 540, ease: HOLD }, { f: 30, v: 1540, ease: HOLD }]);
-    expect(tl.camera.tracks.lookY!.keys).toEqual([{ f: 0, v: 480, ease: HOLD }, { f: 30, v: 480, ease: HOLD }]);
+    expect(tl.camera.tracks).toEqual(still({ lookX: 540, lookY: 480 }));
+    expect(looks(tl, 29, 30)).toEqual([[540, 480, 0], [1540, 480, 0]]);
   });
 
   test("a top-level animation runs on the piece's clock", () => {
     const tl = clean(`${P30}\nzoom 100% -> 150% over 2s at 1s\nscene one for 2s\nscene two for 2s\n`);
-    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 30, v: 1, ease: HOLD }, { f: 90, v: 1.5, ease: EASINGS.pro }]);
+    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 30, v: 1 }, { f: 90, v: 1.5, ease: EASINGS.pro }]);
     const whole = clean(`${P30}\nroll 0deg -> 10deg\nscene one for 2s\nscene two for 2s\n`);
-    expect(whole.camera.tracks.roll!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 120, v: 10, ease: EASINGS.pro }]);
+    expect(whole.camera.tracks.roll!.keys).toEqual([{ f: 0, v: 0 }, { f: 120, v: 10, ease: EASINGS.pro }]);
   });
 
   test("a top-level camera move across scene origins is left alone", () => {
     const tl = clean(`${P30}\nlook 540 960 -> 2540 960 over 1s at one.end-15f\nscene one for 2s\nscene two for 2s origin 2000 0 0\n`);
-    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 45, v: 540, ease: HOLD }, { f: 75, v: 2540, ease: EASINGS.pro }]);
+    expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 45, v: 540 }, { f: 75, v: 2540, ease: EASINGS.pro }]);
     expect(tl.camera.tracks.lookZ).toBeUndefined();
+    expect(tl.scenes.map((s) => s.camera)).toEqual([{}, {}]);
   });
 
   test("flash: at the start of its block by default, in the colour given", () => {
@@ -817,7 +825,7 @@ describe("camera and finish", () => {
   });
 
   test("the finish tracks keep their order with a flash", () => {
-    const tl = clean(`${P30}\nscene s for 1s:\n  flash white 2f\n  grain 5%\n  exposure 1\n`);
+    const tl = clean(`${P30}\ngrain 5%\nexposure 1\nscene s for 1s:\n  flash white 2f\n`);
     expect(Object.keys(tl.finish)).toEqual(["exposure", "grain", "flash", "flashR", "flashG", "flashB"]);
   });
 });
@@ -958,7 +966,7 @@ describe("time expressions", () => {
 
   test("at the scene level, times are local to the scene", () => {
     const tl = beats("zoom 100% -> 120% over 1b at 1b", "flash white 2f at end-2f");
-    expect(tl.camera.tracks.zoom!.keys.map((k) => k.f)).toEqual([0, 150, 180, 240]);
+    expect(tl.scenes.map((s) => s.camera.zoom?.keys.map((k) => k.f))).toEqual([undefined, [150, 180]]);
     expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 238, 240]);
   });
 
@@ -1690,9 +1698,10 @@ describe("diagnostics", () => {
     test("a different property, or a different element, is no overlap", () => {
       expect(codes(scene("rect 1 1:", "  scale 0 -> 1", "  rotate 0 -> 90", "rect 1 1:", "  scale 0 -> 1"))).toEqual([]);
     });
-    test("a scene cannot set what the top level animates for the whole piece", () => {
-      expect(codes(`${P30}\nzoom 100% -> 120%\nscene s for 1s:\n  zoom 150%\n`)).toEqual(["E305"]);
+    test("a scene and the piece are two places: what a scene sets is its own", () => {
+      expect(codes(`${P30}\nzoom 100% -> 120%\nscene s for 1s:\n  zoom 150%\n`)).toEqual([]);
       expect(codes(`${P30}\nzoom 120%\nscene s for 1s:\n  zoom 150%\n`)).toEqual([]);
+      expect(codes(`${P30}\nzoom 100% -> 120%\nzoom 150% at 0.5s\nscene s for 1s\n`)).toEqual(["E305"]);
     });
     test("flashes that overlap", () => {
       expect(codes(scene("flash white 10f", "flash red 4f at 5f"))).toEqual(["E305"]);
@@ -1866,7 +1875,7 @@ describe("a timeline holds only finite numbers", () => {
     expect(keys(tl.layers[0]!, "posX")).toEqual([{ f: 0, v: 1e9 }]);
     expect(keys(tl.layers[0]!, "posY")).toEqual([{ f: 0, v: 1.92e10 }]);
     expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 1e6 }]);
-    expect(tl.camera.tracks.lookX!.keys[0]!.v).toBe(2e9);
+    expect(tl.scenes[0]!.camera.lookX!.keys[0]!.v).toBe(2e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
 });
@@ -1875,13 +1884,13 @@ describe("degenerate geometry is left for the engine to refuse", () => {
   test("a scale, a size and a zoom of zero all compile", () => {
     const tl = clean(scene("rect 0 0:", "  scale 0%", "  size 0 0", "zoom 0%"));
     expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 0 }]);
-    expect(tl.camera.tracks.zoom!.keys[0]).toEqual({ f: 0, v: 0, ease: HOLD });
+    expect(tl.scenes[0]!.camera.zoom!.keys).toEqual([{ f: 0, v: 0 }]);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
 
   test("a zoom of a billion compiles", () => {
     const tl = clean(scene("rect 10 10", "zoom 1000000000"));
-    expect(tl.camera.tracks.zoom!.keys[0]!.v).toBe(1e9);
+    expect(tl.scenes[0]!.camera.zoom!.keys[0]!.v).toBe(1e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
 });
@@ -1944,7 +1953,7 @@ describe("the example of the language reference", () => {
   });
 
   test("project, tempo, palette, marks, sources and audio", () => {
-    expect(tl).toMatchObject({ version: 2, name: "halo", width: 1080, height: 1920, fps: 60, duration: 300, tempo: { bpm: 120, offset: 0 }, marks: { hit: 150 } });
+    expect(tl).toMatchObject({ version: 3, name: "halo", width: 1080, height: 1920, fps: 60, duration: 300, tempo: { bpm: 120, offset: 0 }, marks: { hit: 150 } });
     expect(Object.keys(tl.palette)).toEqual(["ink", "paper", "signal"]);
     expect(tl.sources).toEqual({
       "2222222222222222": { id: "2222222222222222", kind: "image", path: "assets/badge.png", duration: 0, width: 512, height: 512 },
@@ -1955,8 +1964,11 @@ describe("the example of the language reference", () => {
 
   test("scenes", () => {
     expect(tl.scenes).toEqual([
-      { name: "logo", start: 0, end: 120, intent: "a ring of dots resolves into the mark", notes: ["dots orbit in, snap to centre, mark pops"], origin: [0, 0, 0] },
-      { name: "card", start: 120, end: 300, intent: "the card tilts in and settles", notes: [], origin: [0, 0, 0] },
+      sceneOf("logo", 0, 120, {
+        intent: "a ring of dots resolves into the mark", notes: ["dots orbit in, snap to centre, mark pops"],
+        camera: { zoom: { keys: [{ f: 0, v: 1 }, { f: 120, v: 1.06, ease: EASINGS.soft }] } },
+      }),
+      sceneOf("card", 120, 300, { intent: "the card tilts in and settles" }),
     ]);
   });
 
@@ -1995,7 +2007,7 @@ describe("the example of the language reference", () => {
   });
 
   test("camera and finish", () => {
-    expect(tl.camera).toEqual({ lens: 50, tracks: { zoom: { keys: [{ f: 0, v: 1, ease: HOLD }, { f: 120, v: 1.06, ease: EASINGS.soft }, { f: 120, v: 1, ease: HOLD }] } } });
+    expect(tl.camera).toEqual({ lens: 50, tracks: {} });
     expect(tl.finish).toEqual({
       flash: { keys: [{ f: 0, v: 0, ease: HOLD }, { f: 150, v: 1, ease: HOLD }, { f: 152, v: 0, ease: EASINGS.arrive }] },
       flashR: { keys: [{ f: 150, v: 1, ease: HOLD }] }, flashG: { keys: [{ f: 150, v: 1, ease: HOLD }] }, flashB: { keys: [{ f: 150, v: 1, ease: HOLD }] },
@@ -2044,8 +2056,10 @@ describe("determinism", () => {
       "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "camera", "finish", "audio", "marks", "scenes", "statements",
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
-      "id", "kind", "parent", "scene", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "anchorX", "anchorY", "blend", "motionBlur",
+      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "slot",
+      "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
     ]);
+    expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "effects", "transition"]);
   });
 
   test("a timeline is plain data: it survives JSON unchanged", () => {

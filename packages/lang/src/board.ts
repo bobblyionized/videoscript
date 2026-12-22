@@ -57,10 +57,9 @@ function isSeen(stage: Stage, layer: Layer, frame: number): boolean {
  * arrive somewhere, and halfway between those.
  */
 function textsDuring(stage: Stage): string[] {
-  const { tl } = stage;
-  const cameraKeys = keyFrames(Object.values(tl.camera.tracks));
-  const seen = tl.layers.filter((layer) => {
-    if (layer.kind !== "text" || layer.text === null || layer.text.text.trim() === "") return false;
+  const cameraKeys = keyFrames(Object.values(stage.cameraTracks));
+  const seen = stage.tl.layers.filter((layer) => {
+    if (layer.words === null || layer.words.trim() === "") return false;
     const { first, last } = stage.life.get(layer.id)!;
     const keys = [first, last, ...cameraKeys];
     for (let cur: Layer | undefined = layer, i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) keys.push(...keyFrames(Object.values(cur.tracks)));
@@ -68,7 +67,7 @@ function textsDuring(stage: Stage): string[] {
     const frames = stops.flatMap((f, i) => (i === 0 ? [f] : [Math.round((stops[i - 1]! + f) / 2), f]));
     const every = Math.max(1, frames.length / LOOKS);
     return Array.from({ length: Math.ceil(frames.length / every) }, (_, i) => frames[Math.floor(i * every)]!).some((f) => isSeen(stage, layer, f));
-  }).map((layer) => layer.text!.text);
+  }).map((layer) => layer.words!);
 
   const texts: string[] = [];
   for (let i = 0; i < seen.length;) {
@@ -122,7 +121,7 @@ export function boardPanels(tl: Timeline): Panel[] {
   for (const scene of tl.scenes) {
     const span = Number.isFinite(scene.start) && Number.isFinite(scene.end) ? wholeFrames(scene.start, scene.end) : null;
     if (span === null) continue;
-    const stage = stageOf(tl, byId, span);
+    const stage = stageOf(tl, byId, scene, span);
     const texts = textsDuring(stage);
     const shots = shotsOf(stage);
     shots.forEach(({ label, frame }, i) => {
@@ -139,9 +138,9 @@ export function boardPanels(tl: Timeline): Panel[] {
 
 /**
  * Whether anything in the piece moves: some track goes from one value to
- * another over time. A step is a cut and not a move: a scene that sets its own
- * `zoom` or `saturation` steps to it at its start and back at its end, and a
- * storyboard laid out that way is still a piece without motion.
+ * another over time. A step is a cut and not a move, and so is a scene with a
+ * `zoom` or a `saturation` of its own: a storyboard laid out that way is still a
+ * piece without motion.
  */
 export function hasMotion(tl: Timeline): boolean {
   const moves = (tracks: Tracks): boolean =>
@@ -149,5 +148,5 @@ export function hasMotion(tl: Timeline): boolean {
       const before = track.keys[i - 1];
       return before !== undefined && k.f > before.f && k.ease?.kind !== "hold" && k.v !== before.v && !Object.is(k.v, before.v);
     }));
-  return moves(tl.camera.tracks) || moves(tl.finish) || tl.layers.some((l) => moves(l.tracks));
+  return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish)) || tl.layers.some((l) => moves(l.tracks));
 }

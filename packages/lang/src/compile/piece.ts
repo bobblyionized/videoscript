@@ -1,6 +1,6 @@
 /**
  * The piece as a whole: its scenes, laid end to end, what applies to the whole
- * frame in them (the camera, the finish and the flashes), and its music.
+ * frame (the camera, the finish and the flashes), and its music.
  *
  * Built on elements.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
@@ -11,10 +11,11 @@
 import type { FlashStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import { EASINGS } from "../timeline/easing.js";
-import type { AudioClip, Key, RGBA, SceneInfo, Tracks } from "../timeline/ir.js";
+import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
+import { evalTrack } from "../timeline/tracks.js";
 import { Elements, TOP } from "./elements.js";
-import { copyEase, hold, jump, write, type Motion } from "./motion.js";
-import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES, type PropertySpec } from "./properties.js";
+import { copyEase, hold, jump, type Motion } from "./motion.js";
+import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
 import { EPS, SLACK, round, type Block, type SceneRec } from "./times.js";
 import { tidy } from "./units.js";
@@ -34,19 +35,12 @@ interface Flash {
   color: RGBA;
 }
 
-/**
- * The edge of a scene, on the track of a camera or finish property: a jump to
- * `v` that is a cut even when the track is at `v` already. `evalTrackFrom`
- * takes two keys on one frame for a cut, so when a move has ended a fraction of
- * a frame before the edge, on this very value, the edge gets a key to end it.
- */
-function cut(keys: Key[], f: number, v: number): void {
-  jump(keys, f, v);
-  const before = keys[keys.length - 2];
-  if (before !== undefined && before.v === v && before.f < f && before.f > f - 1 && before.ease?.kind !== "hold") {
-    keys.splice(keys.length - 1, 0, { f, v, ease: hold() });
-  }
-}
+/** What the tracks of the camera and the finish are at when nothing is written. For the camera's `look`, that is the middle of the frame. */
+const AT_REST: ReadonlyMap<string, number> = new Map(
+  PROPERTIES.flatMap(({ scope, tracks, defaults }) => (scope === "element" || tracks === null ? [] : tracks.map((track, i): [string, number] => [track, defaults?.[i] ?? 0]))),
+);
+/** The camera's `look`, axis by axis. */
+const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
 
 export class Piece extends Elements {
   protected lens = DEFAULT_LENS;
@@ -56,6 +50,8 @@ export class Piece extends Elements {
   /** The camera and finish statements written at the top level. */
   private readonly pieceMotions: Motion[] = [];
   private readonly flashes: Flash[] = [];
+  /** Whether the piece animates its camera's `look`. */
+  private pieceLooksAround = false;
 
   // ---- settings ----
 
@@ -136,7 +132,7 @@ export class Piece extends Elements {
         this.report("E303", s.duration?.span ?? s.span, `the scene "${s.name}" is shorter than one frame`);
         frames = undefined;
       }
-      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s) };
+      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
       const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { elements: 0, backdrops: 0 }, motions: [] };
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
@@ -185,9 +181,13 @@ export class Piece extends Elements {
     }
   }
 
+  private sceneBlock(rec: SceneRec): Block {
+    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound };
+  }
+
   private scene(rec: SceneRec): void {
     const { stmt, info } = rec;
-    const block: Block = { t0: rec.t0, t1: rec.t1, start: info.start, end: info.end, scene: rec, kind: "scene", sound: rec.sound };
+    const block = this.sceneBlock(rec);
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
     for (const s of stmt.body) {
       switch (s.kind) {
@@ -258,82 +258,47 @@ export class Piece extends Elements {
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
   }
 
+  /** The value of a camera or finish track when nothing is written on it. */
+  private untouched(track: string): number {
+    return track === "lookX" ? this.width / 2 : track === "lookY" ? this.height / 2 : AT_REST.get(track)!;
+  }
+
   /**
-   * The keys of one camera or finish property.
+   * What a scene sets of the camera and the finish, and only that: what it
+   * leaves out is the piece's (camera.ts in the timeline puts the two
+   * together). So a step in a scene starts from what the piece has on its
+   * first frame.
    *
-   * A statement in a scene holds for that scene: the value steps in where the
-   * scene starts and steps back when it ends. What it steps back to is the
-   * property's default, or the still value written at the top level. An
-   * animation that starts later holds its first value until then, as on a
-   * layer; only a step (a still value with `at`) starts from the value at rest.
-   * Both edges of the scene are cuts: no frame is blurred across them.
-   *
-   * `look` has one more rule, because its default depends on the scene: once
-   * any scene has an origin or a look of its own, every scene start gets a key
-   * for where that scene looks.
-   *
-   * An animation at the top level owns its property for the whole piece, so no
-   * scene can also write it.
+   * `look` has one more rule, because the scene may be elsewhere in the world.
+   * Where it says nothing of where it looks, its camera goes along to its
+   * origin, by as much as that is away; and what it leaves out of a `look` of
+   * its own is there too. A `look` that the piece animates is a way through
+   * the world: a scene either leaves the camera on it or looks by itself.
    */
-  private propertyTracks(spec: PropertySpec): Map<string, Key[]> {
-    const out = new Map<string, Key[]>();
-    const tracks = spec.tracks!;
-    const top = this.inOrder(this.pieceMotions.filter((m) => m.name === spec.name));
-    const perScene = this.scenes.map((s) => this.inOrder(s.motions.filter((m) => m.name === spec.name)));
-    const look = spec.name === "look";
-    const rest: readonly number[] = look ? [this.width / 2, this.height / 2, 0] : (spec.defaults ?? tracks.map(() => 0));
+  private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks): void {
+    const { info, motions } = rec;
+    const block = this.sceneBlock(rec);
+    /** Where the scene's camera looks, on one axis, for as long as the scene does not say so. */
+    const home = (axis: number): number => {
+      const name = LOOK[axis]!;
+      const still = this.pieceLooksAround ? undefined : camera[name];
+      return tidy(info.origin[axis]! + evalTrack(still, 0, this.untouched(name)));
+    };
+    const atRest = (track: string): number => {
+      const axis = LOOK.indexOf(track);
+      return axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis);
+    };
+    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest);
+    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest);
 
-    const still = top.length === 1 && !top[0]!.step && top[0]!.keys.length === 1 ? top[0]! : undefined;
-    if (top.length > 0 && still === undefined) {
-      for (const m of perScene.flat()) {
-        this.report("E305", m.stmt.span, `"${spec.name}" is animated for the whole piece on line ${top[0]!.stmt.span.line}: a scene cannot set it as well`);
-      }
-      tracks.forEach((track, i) => {
-        const keys: Key[] = [];
-        for (const m of top) {
-          if (i >= m.tracks.length) continue;
-          // A step that opens the track starts from the default, and so does a Z that the first statement leaves out; an
-          // animation's first value holds from the start, as on a layer.
-          if (keys.length === 0 && (m.step || m !== top[0]) && round(m.t0) > 0) jump(keys, 0, rest[i]!);
-          write(keys, m, i);
-        }
-        if (keys.length > 0) out.set(track, keys);
-      });
-      return out;
-    }
-
-    const base = tracks.map((_, i) => (still !== undefined && i < still.tracks.length ? still.keys[0]!.v[i]! : rest[i]!));
-    const sceneWrites = perScene.some((ms) => ms.length > 0);
-    const everyScene = look && (sceneWrites || this.scenes.some((s) => s.stmt.origin !== undefined));
-    if (!sceneWrites && !everyScene) {
-      if (still !== undefined) still.tracks.forEach((track, i) => out.set(track, [{ f: still.keys[0]!.f, v: still.keys[0]!.v[i]!, ease: hold() }]));
-      return out;
-    }
-
-    tracks.forEach((track, i) => {
-      const written = everyScene || (still !== undefined && i < still.tracks.length) || perScene.some((ms) => ms.some((m) => i < m.tracks.length));
-      if (!written) return;
-      const keys: Key[] = [];
-      let wrote = false;
-      this.scenes.forEach((scene, n) => {
-        const ms = perScene[n]!.filter((m) => i < m.tracks.length);
-        const home = look ? tidy(scene.info.origin[i]! + base[i]!) : base[i]!;
-        const first = perScene[n]![0];
-        const opening = first !== undefined && !first.step && i < first.tracks.length ? first : undefined;
-        const value = opening === undefined ? home : opening.keys[0]!.v[i]!;
-        // An opening move that starts just before the frame the scene does is on its way by then: the cut is where it starts.
-        const start = Math.min(scene.info.start, opening?.t0 ?? Infinity);
-        if (everyScene || wrote || value !== base[i]) cut(keys, start, value);
-        for (const m of ms) write(keys, m, i);
-        wrote = ms.length > 0;
-      });
-      const last = this.scenes[this.scenes.length - 1];
-      if (wrote && !look && last !== undefined) cut(keys, last.info.end, base[i]!);
-      // A track holds its first value before its first key, so one that starts late needs its resting value first.
-      if (keys.length > 0 && keys[0]!.f > EPS) keys.unshift({ f: 0, v: base[i]!, ease: hold() });
-      if (keys.length > 0) out.set(track, keys);
+    const look: Tracks = {};
+    const alongOrigin = !this.pieceLooksAround || motions.some((m) => m.name === "look");
+    LOOK.forEach((name, axis) => {
+      const written = own[name];
+      if (written !== undefined) look[name] = written;
+      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0)) look[name] = { keys: [{ f: info.start, v: home(axis) }] };
     });
-    return out;
+    info.camera = { ...look, ...own };
   }
 
   /**
@@ -343,8 +308,7 @@ export class Piece extends Elements {
    * flash or less, so the whole of it moves to the frame. Its colour is held
    * from its start.
    */
-  private flashTracks(): Map<string, Key[]> {
-    const out = new Map<string, Key[]>();
+  private flashTracks(): Tracks {
     const sorted = [...this.flashes].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
     const kept: Flash[] = [];
     for (const fl of sorted) {
@@ -356,7 +320,7 @@ export class Piece extends Elements {
       }
       kept.push(fl);
     }
-    if (kept.length === 0) return out;
+    if (kept.length === 0) return {};
     const flash: Key[] = [];
     const channels: [Key[], Key[], Key[]] = [[], [], []];
     // Before the first flash there is none: without this key the track would hold the flash's full value from frame 0.
@@ -368,28 +332,18 @@ export class Piece extends Elements {
       flash.push({ f: tidy(start + fl.t1 - fl.t0), v: 0, ease: copyEase(EASINGS.arrive!) });
       channels.forEach((keys, i) => jump(keys, start, fl.color[i]!));
     }
-    out.set("flash", flash);
-    out.set("flashR", channels[0]);
-    out.set("flashG", channels[1]);
-    out.set("flashB", channels[2]);
-    return out;
+    const track = (keys: Key[]): Track => ({ keys });
+    return { flash: track(flash), flashR: track(channels[0]), flashG: track(channels[1]), flashB: track(channels[2]) };
   }
 
+  /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   protected pieceTracks(): { camera: Tracks; finish: Tracks } {
-    const built = new Map<string, Key[]>();
-    for (const spec of PROPERTIES) {
-      if (spec.scope === "element") continue;
-      for (const [track, keys] of this.propertyTracks(spec)) built.set(track, keys);
-    }
-    for (const [track, keys] of this.flashTracks()) built.set(track, keys);
-    const pick = (names: readonly string[]): Tracks => {
-      const tracks: Tracks = {};
-      for (const name of names) {
-        const keys = built.get(name);
-        if (keys !== undefined) tracks[name] = { keys };
-      }
-      return tracks;
-    };
-    return { camera: pick(CAMERA_TRACKS), finish: pick(FINISH_TRACKS) };
+    const atRest = (track: string): number => this.untouched(track);
+    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest);
+    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest);
+    this.pieceLooksAround = LOOK.some((name) => (camera[name]?.keys.length ?? 0) > 1);
+    for (const rec of this.scenes) this.sceneTracks(rec, camera, finish);
+    // Every flash is the piece's, wherever it is written: one at the end of a scene goes on in the next.
+    return { camera, finish: { ...finish, ...this.flashTracks() } };
   }
 }

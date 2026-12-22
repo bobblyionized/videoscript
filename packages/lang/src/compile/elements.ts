@@ -10,11 +10,11 @@ import { correction } from "../diagnostics.js";
 import type { BgStmt, ElementStmt, PropStmt, Scalar, StrValue, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { Layer, RGBA } from "../timeline/ir.js";
-import { restPosition } from "../timeline/recipe.js";
+import { restPosition } from "../timeline/placement.js";
 import { Motions, type Motion } from "./motion.js";
 import { suggest } from "./names.js";
 import { isFontFile } from "./paths.js";
-import { ALIGNMENTS, BLEND_MODES } from "./properties.js";
+import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS } from "./properties.js";
 import { put } from "./scope.js";
 import { SLACK, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
@@ -35,9 +35,10 @@ export class Elements extends Motions {
 
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
-      id, kind: "group", parent, scene: block.scene?.info.name ?? null, start: block.start, end: block.end,
-      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {},
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
+      id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
+      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {}, slot: null,
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
+      clip: false, flat: false, mask: null, effects: [],
     };
   }
 
@@ -179,6 +180,7 @@ export class Elements extends Motions {
           font: DEFAULT_FONT, size: tidy((DEFAULT_TEXT_PERCENT * this.height) / 100), weight: DEFAULT_WEIGHT,
           color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null,
         };
+        layer.words = layer.text.text;
         return;
       case "image": {
         layer.kind = "image";
@@ -319,7 +321,7 @@ export class Elements extends Motions {
     if (stroke !== null && layer.text !== null) layer.text.stroke = stroke;
     else if (stroke !== null) layer.stroke = { color: stroke.color, width: stroke.width, dash };
 
-    layer.tracks = this.layerTracks(motions, block, (track) => this.atRest(layer, track));
+    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track));
     const { fillR, fillG, fillB, fillA } = layer.tracks;
     if (fillR !== undefined && fillG !== undefined && fillB !== undefined && fillA !== undefined) {
       // The colour the tracks start from, so that the layer reads the same with and without them.
@@ -350,7 +352,7 @@ export class Elements extends Motions {
     return undefined;
   }
 
-  /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `recipe.ts` uses. */
+  /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */
   private atRest(layer: Layer, track: string): number {
     const shape = layer.shape;
     switch (track) {

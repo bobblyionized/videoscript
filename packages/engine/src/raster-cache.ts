@@ -1,7 +1,7 @@
 import type { DrawLayer, FrameRecipe } from "@videoscript/lang";
 import { createTexture, deleteTexture } from "./gl/targets.js";
 import { Lru } from "./lru.js";
-import { layerHomography, onScreenScale, shiftHomography } from "./math.js";
+import { cameraOf, layerHomography, onScreenScale, shiftHomography } from "./math.js";
 import { contentBox, contentKey, rasterScale, rasterizeLayer } from "./raster.js";
 import type { LayerTexture, Quality, TextureLookup } from "./renderer.js";
 
@@ -143,7 +143,7 @@ export class RasterCache {
   private onScreen(recipe: FrameRecipe, layer: DrawLayer, box: { width: number; height: number }): number | null {
     // A backdrop skips the camera: its box is the frame.
     if (layer.kind === "backdrop") return 1;
-    const homography = layerHomography(recipe.camera.viewProj, layer.model, recipe.width, recipe.height);
+    const homography = layerHomography(cameraOf(recipe, layer).viewProj, layer.model, recipe.width, recipe.height);
     if (!homography) return null;
     // A text's model leaves its anchor out: its box lies where the renderer will shift it to.
     const placed = layer.kind === "text" ? shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height) : homography;

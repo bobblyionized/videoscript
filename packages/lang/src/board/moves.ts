@@ -76,8 +76,8 @@ function nameOf(tl: Timeline, part: Part): string | null {
     const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
     return names.size === 1 ? [...names][0]! : null;
   }
-  if (layer.kind === "text" && layer.text !== null) {
-    const words = [...layer.text.text.trim().replace(/\s+/g, " ")];
+  if (layer.words !== null) {
+    const words = [...layer.words.trim().replace(/\s+/g, " ")];
     if (words.length === 0) return null;
     return `"${words.length + 2 > WORDS ? `${words.slice(0, WORDS - 3).join("").trimEnd()}…` : words.join("")}"`;
   }

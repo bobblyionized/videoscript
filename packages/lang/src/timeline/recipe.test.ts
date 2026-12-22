@@ -1,31 +1,19 @@
 import { describe, expect, test } from "vitest";
+import { layerOf, sceneOf, timelineOf } from "../testing.js";
+import { cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
 import type { Key, Layer, Timeline, Tracks } from "./ir.js";
 import { identity, project, transformPoint, type Vec3 } from "./mat.js";
-import { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer } from "./recipe.js";
+import { shapeBox } from "./placement.js";
+import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
 const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });
 
-function layer(id: string, over: Partial<Layer> = {}): Layer {
-  return {
-    id, kind: "shape", parent: null, scene: null, start: 0, end: 90,
-    shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-    fill: { kind: "solid", color: [1, 0, 0, 1] }, stroke: null, shadow: null,
-    tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-    ...over,
-  };
-}
-
-function timeline(layers: Layer[], over: Partial<Timeline> = {}): Timeline {
-  return {
-    version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 90, tempo: null, palette: {},
-    sources: {}, layers, camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {},
-    scenes: [{ name: "s1", start: 0, end: 60, intent: null, notes: [], origin: [0, 0, 0] }], statements: {},
-    ...over,
-  };
-}
+const layer = (id: string, over: Partial<Layer> = {}): Layer =>
+  layerOf(id, { shape: { kind: "rect", w: 200, h: 100, radius: 0 }, fill: { kind: "solid", color: [1, 0, 0, 1] }, ...over });
+const timeline = (layers: Layer[], over: Partial<Timeline> = {}): Timeline => timelineOf(layers, { scenes: [sceneOf("s1", 0, 60)], ...over });
 
 /** The fixture from the plan: a backdrop, a moving card, a far ellipse, and a child inside a turned, half-faded group. */
 function fixture(cardScale = 1): Layer[] {
@@ -132,7 +120,7 @@ describe("layers", () => {
 
   test("a scene origin shifts its elements", () => {
     const t = timeline([layer("a", { scene: "s1", shape: { kind: "rect", w: 400, h: 300, radius: 0 } })], {
-      scenes: [{ name: "s1", start: 0, end: 60, intent: null, notes: [], origin: [2000, 0, 0] }],
+      scenes: [sceneOf("s1", 0, 60, { origin: [2000, 0, 0] })],
     });
     const centre = transformPoint(frameRecipe(t, 0).layers[0]!.model, [200, 150, 0]);
     expect(centre[0]).toBeCloseTo(2540, 6);

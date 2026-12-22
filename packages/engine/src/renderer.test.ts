@@ -132,7 +132,7 @@ describe("a texture's box", () => {
     const m = identity();
     const layer = (ax: number, ay: number): DrawLayer => ({
       id: "t", kind: "text", opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, shadow: null, trim: null,
-      text: null, source: null, width: 0, height: 0, ax, ay, model: m, open: m, close: m, depth: 0,
+      text: null, source: null, width: 0, height: 0, ax, ay, model: m, open: m, close: m, fixed: false, depth: 0,
     });
     // Layer pixels straight onto output pixels, the box's corner at (300, 200).
     const h = [1, 0, 300, 0, 1, 200, 0, 0, 1];

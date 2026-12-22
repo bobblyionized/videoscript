@@ -8,10 +8,12 @@ import { PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoteString } from "./syntax/lexer.js";
+import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { DEFAULT_EASE, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
-import { frameRecipe, restPosition, type DrawLayer } from "./timeline/recipe.js";
+import { restPosition } from "./timeline/placement.js";
+import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { evalTrack } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
@@ -108,7 +110,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E302", "element extends past its scene",
-        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value reverts there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
+        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
       ],
       [
         "E303", "zero or negative duration",
@@ -120,7 +122,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E305", "overlapping animations of one property",
-        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; two flashes cannot overlap; and a camera or finish property that is animated at the top level cannot be set inside a scene as well. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
+        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; and two flashes cannot overlap. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
       ],
       [
         "W401", "unused let, image or palette colour",
@@ -330,8 +332,8 @@ export function explainAt(tl: Timeline, frame: number): string {
 
   lines.push(`frame ${show(frame)} of ${show(tl.duration)} (${seconds(frame)} of ${seconds(tl.duration)}), ${show(tl.width)}x${show(tl.height)} at ${show(tl.fps)} fps`);
 
-  const scene = tl.scenes.find((s) => frame >= s.start && frame < s.end);
-  if (scene === undefined) lines.push("no scene covers this frame");
+  const scene = sceneAt(tl, frame);
+  if (scene === null) lines.push("no scene covers this frame");
   else {
     lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
     if (scene.intent !== null) lines.push(`  intent: ${scene.intent}`);
@@ -341,8 +343,8 @@ export function explainAt(tl: Timeline, frame: number): string {
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]!) === Math.floor(frame));
   if (marks.length > 0) lines.push(`marks on this frame: ${marks.join(", ")}`);
 
-  // The defaults are those of `recipe.ts`.
-  const cam = tl.camera.tracks;
+  // The defaults are those of `camera.ts` and `recipe.ts`.
+  const cam = cameraTracks(tl, scene);
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
   lines.push(`camera: ${[
     entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
@@ -353,7 +355,7 @@ export function explainAt(tl: Timeline, frame: number): string {
 
   const recipe = frameRecipe(tl, frame);
   const fin = recipe.finish;
-  const ft = tl.finish;
+  const ft = finishTracks(tl, scene);
   const finish: string[] = [];
   if (fin.exposure !== 0) finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
   if (fin.contrast !== 1) finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));

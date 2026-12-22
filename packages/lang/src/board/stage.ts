@@ -2,9 +2,10 @@
  * One scene as the storyboard asks about it: the layers that are there during
  * it, where they are on any of its frames, and what of them lies in the picture.
  */
-import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
+import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
+import type { Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
-import { cameraPose, layerIndex, layersAt, textExtent, type CameraPose, type LayersAt } from "../timeline/recipe.js";
+import { layerIndex, layersAt, textExtent, type LayersAt } from "../timeline/placement.js";
 
 /** The first and the last whole frame of something. */
 export interface Span {
@@ -20,6 +21,9 @@ export interface Stage extends Span {
   parentOf(layer: Layer): Layer | undefined;
   at(frame: number): LayersAt;
   camera(frame: number): CameraPose;
+  /** The tracks that the camera and the finish are on during the scene: its own, and for what it does not set the piece's. */
+  cameraTracks: Tracks;
+  finishTracks: Tracks;
 }
 
 /** As deep as the frame recipe follows parents. */
@@ -42,7 +46,7 @@ function once<K, V>(make: (key: K) => V): (key: K) => V {
   };
 }
 
-export function stageOf(tl: Timeline, byId: Map<string, Layer>, { first, last }: Span): Stage {
+export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo, { first, last }: Span): Stage {
   const life = new Map<string, Span>();
   const layers = tl.layers.filter((layer) => {
     const span = { first, last };
@@ -61,8 +65,10 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, { first, last }:
   return {
     tl: own, first, last, life,
     parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
-    at: once((frame: number) => layersAt(own, frame, index)),
-    camera: once((frame: number) => cameraPose(own, frame)),
+    at: once((frame: number) => layersAt(own, frame, index, scene)),
+    camera: once((frame: number) => cameraPose(own, frame, frame, scene)),
+    cameraTracks: cameraTracks(tl, scene),
+    finishTracks: finishTracks(tl, scene),
   };
 }
 

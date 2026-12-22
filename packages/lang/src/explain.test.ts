@@ -4,6 +4,7 @@ import { PROPERTY_NAMES } from "./compile/properties.js";
 import { ALL_CODES } from "./diagnostics.js";
 import { explainAt, explainCode } from "./explain.js";
 import * as lang from "./index.js";
+import { layerOf, sceneOf, timelineOf } from "./testing.js";
 import { EASINGS, evalEase } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Timeline } from "./timeline/ir.js";
@@ -227,7 +228,7 @@ describe("explainAt", () => {
       expect(explainAt(empty, frame)).toBe("the piece has no frames: it has no scenes\n");
     }
     // A timeline built by hand, with scenes that have no length.
-    expect(explainAt({ ...empty, scenes: [{ name: "s", start: 0, end: 0, intent: null, notes: [], origin: [0, 0, 0] }] }, 0)).toBe("the piece has no frames\n");
+    expect(explainAt({ ...empty, scenes: [sceneOf("s", 0, 0)] }, 0)).toBe("the piece has no frames\n");
   });
 
   test("a frame between two frames is explained as it is", () => {
@@ -408,20 +409,13 @@ scene card for 3s intent "the card tilts in and settles":
   });
 
   test("a timeline made by hand, with pieces missing, is still explained", () => {
-    const layer = (id: string, over: Partial<Layer>): Layer => ({
-      id, kind: "shape", parent: null, scene: null, start: 0, end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, text: null, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, ...over,
-    });
-    const odd: Timeline = {
-      version: 2, name: "odd", width: 100, height: 100, fps: 30, duration: 10, tempo: null, palette: {}, sources: {},
-      layers: [
-        layer("orphan", { parent: "nobody" }),
-        layer("picture", { kind: "image", shape: null, fill: null, source: "gone" }),
-        layer("broken", { tracks: { posX: { keys: [{ f: 0, v: Number.NaN }] }, opacity: { keys: [] } } }),
-        layer("words", { kind: "text", shape: null, text: null }),
-      ],
-      camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: { odd: Number.NaN }, scenes: [], statements: {},
-    };
+    const layer = (id: string, over: Partial<Layer>): Layer => layerOf(id, { end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, ...over });
+    const odd: Timeline = timelineOf([
+      layer("orphan", { parent: "nobody" }),
+      layer("picture", { kind: "image", shape: null, fill: null, source: "gone" }),
+      layer("broken", { tracks: { posX: { keys: [{ f: 0, v: Number.NaN }] }, opacity: { keys: [] } } }),
+      layer("words", { kind: "text", shape: null, text: null }),
+    ], { name: "odd", width: 100, height: 100, duration: 10, marks: { odd: Number.NaN } });
     const text = explainAt(odd, 5);
     expect(text).toMatch(/^frame 5 of 10/);
     expect(text).toMatch(/^no scene covers this frame$/m);

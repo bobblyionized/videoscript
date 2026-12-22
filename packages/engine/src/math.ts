@@ -372,6 +372,11 @@ function tapCount(taps: number): number {
   return whole >= 1 ? Math.min(whole, MAX_BLUR_TAPS) : 1;
 }
 
+/** The camera that sees a layer: the frame's, or for a layer that ignores it the one at rest, which stands still all through the shutter. */
+export function cameraOf({ camera }: FrameRecipe, layer: DrawLayer): { viewProj: Mat4; open: Mat4; close: Mat4 } {
+  return layer.fixed ? { viewProj: camera.rest, open: camera.rest, close: camera.rest } : camera;
+}
+
 /**
  * The homographies a layer is drawn with: one for each time it is sampled
  * while the shutter is open. The renderer draws the layer once through each
@@ -391,6 +396,7 @@ function tapCount(taps: number): number {
  *   close: the layer's matrix is `open` and `close` blended element by element
  *   at that point, and the camera's is blended the same way. The taps weigh the
  *   same and straddle the frame time evenly.
+ * - The camera is the one that sees the layer (`cameraOf`).
  * - A backdrop skips the camera and is never blurred: its one homography lays
  *   the frame on the output.
  *
@@ -421,7 +427,7 @@ export function tapHomographies(
     return sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy) ? [[sx, 0, 0, 0, sy, 0, 0, 0, 1]] : null;
   }
 
-  const camera = recipe.camera;
+  const camera = cameraOf(recipe, layer);
   const atFrame = layerHomography(camera.viewProj, layer.model, width, height);
   if (!atFrame) return null;
   const count = tapCount(taps);

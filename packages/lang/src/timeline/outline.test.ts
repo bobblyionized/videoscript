@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ShapeSpec } from "./ir.js";
 import { shapeOutline, trimPolylines } from "./outline.js";
 import { polylineLength, type Polyline } from "./path.js";
-import { shapeBox } from "./recipe.js";
+import { shapeBox } from "./placement.js";
 
 const rect = (w: number, h: number, radius = 0): ShapeSpec => ({ kind: "rect", w, h, radius });
 

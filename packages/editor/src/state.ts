@@ -226,7 +226,7 @@ export function layerRows(tl: Timeline): Row[] {
 }
 
 function wordsOf(tl: Timeline, layer: Layer): string {
-  if (layer.kind === "text") return (layer.text?.text ?? "").replace(/\s+/g, " ").trim();
+  if (layer.words !== null) return layer.words.replace(/\s+/g, " ").trim();
   if (layer.kind !== "image" || layer.source === null) return "";
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }

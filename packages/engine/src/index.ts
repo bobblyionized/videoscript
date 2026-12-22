@@ -15,7 +15,7 @@ export {
   type FinishUniforms, type LayerTexture, type Quality, type TextureLookup,
 } from "./renderer.js";
 export {
-  MAX_BLUR_TAPS, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
 } from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";

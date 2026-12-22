@@ -28,14 +28,14 @@ function layerOf(id: string, source: string | null, kind: DrawLayer["kind"] = "i
   const m = identity();
   return {
     id, kind, opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, shadow: null, trim: null, text: null, source,
-    width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, depth: 0,
+    width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
   };
 }
 
 function recipeOf(...layers: DrawLayer[]): FrameRecipe {
   const m = identity();
   return {
-    frame: 0, width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m },
+    frame: 0, width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m, rest: m },
     finish: { exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0, flash: 0, flashColor: [1, 1, 1], seed: 0 },
   };
 }

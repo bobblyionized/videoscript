@@ -2,18 +2,16 @@ import {
   frameRecipe, identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, translation, type DrawLayer, type FrameRecipe,
   type Mat4, type Timeline,
 } from "@videoscript/lang";
+import { timelineOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import {
-  MAX_BLUR_TAPS, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
 } from "./math.js";
 
 const W = 1080;
 const H = 1920;
 
-const empty: Timeline = {
-  version: 2, name: "t", width: W, height: H, fps: 30, duration: 90, tempo: null, palette: {}, sources: {}, layers: [],
-  camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {}, scenes: [], statements: {},
-};
+const empty: Timeline = timelineOf([], { width: W, height: H });
 
 /** The default camera: focal length 1500 px, eye at (540, 960, -1500), looking down +Z. */
 const vp = frameRecipe(empty, 0).camera.viewProj;
@@ -451,11 +449,11 @@ describe("tapHomographies", () => {
   const layerOf = (model: Mat4, over: Partial<DrawLayer> = {}): DrawLayer => ({
     id: "l", kind: "shape", opacity: 1, blend: "normal", shape: { kind: "rect", w: 400, h: 300, radius: 0 },
     fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, trim: null, text: null, source: null,
-    width: 400, height: 300, ax: 0.5, ay: 0.5, model, open: model, close: model, depth: 1500, ...over,
+    width: 400, height: 300, ax: 0.5, ay: 0.5, model, open: model, close: model, fixed: false, depth: 1500, ...over,
   });
   /** A recipe of one layer under the default camera, still unless `ends` says otherwise. */
   const recipeOf = (layer: DrawLayer, ends: Partial<FrameRecipe["camera"]> = {}): FrameRecipe =>
-    ({ ...frameRecipe(empty, 0), layers: [layer], camera: { viewProj: vp, open: vp, close: vp, ...ends } });
+    ({ ...frameRecipe(empty, 0), layers: [layer], camera: { viewProj: vp, open: vp, close: vp, rest: vp, ...ends } });
   /** The camera matrix with some of its tracks held at a value. */
   const cameraWith = (values: Record<string, number>): Mat4 =>
     frameRecipe({ ...empty, camera: { lens: 50, tracks: Object.fromEntries(Object.entries(values).map(([name, v]) => [name, { keys: [{ f: 0, v }] }])) } }, 0).camera.viewProj;
@@ -476,6 +474,17 @@ describe("tapHomographies", () => {
     // Still is what open and close say, whatever the frame: a layer whose model is elsewhere is drawn where its model is.
     const held = layerOf(at(100), { open: at(300), close: at(300) });
     expect(tapHomographies(recipeOf(held), held, 12)).toEqual([atFrame]);
+  });
+
+  test("a layer that ignores the camera is seen by the one at rest, which does not move", () => {
+    const zooming = (layer: DrawLayer): FrameRecipe => recipeOf(layer, { viewProj: cameraWith({ zoom: 3 }), open: cameraWith({ zoom: 0.5 }), close: cameraWith({ zoom: 2 }) });
+    const fixed = layerOf(at(100), { fixed: true });
+    expect(cameraOf(zooming(fixed), fixed)).toEqual({ viewProj: vp, open: vp, close: vp });
+    expect(tapHomographies(zooming(fixed), fixed, 12)).toEqual([atFrame]);
+    // Its own motion is blurred as ever.
+    const slides = { ...sliding, fixed: true };
+    expect(tapHomographies(zooming(slides), slides, 12)).toEqual(tapHomographies(recipeOf(sliding), sliding, 12));
+    expect(tapHomographies(zooming(sliding), sliding, 12)).not.toEqual(tapHomographies(recipeOf(sliding), sliding, 12));
   });
 
   test("one tap is the layer at the frame, however it moves", () => {

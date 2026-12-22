@@ -3,9 +3,10 @@ import { describe, expect, test } from "vitest";
 import { boardPanels, hasMotion, type Panel } from "./board.js";
 import { compile, type SourceMeta } from "./compile/compile.js";
 import { formatDiagnostic } from "./diagnostics.js";
+import { layerOf, sceneOf as scene, timelineOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Layer, SceneInfo, TextSpec, Timeline, Tracks } from "./timeline/ir.js";
+import type { Layer, TextSpec, Timeline, Tracks } from "./timeline/ir.js";
 import { project } from "./timeline/mat.js";
 import { frameRecipe } from "./timeline/recipe.js";
 import { evalTrack } from "./timeline/tracks.js";
@@ -21,29 +22,14 @@ const thereAndBack = (a: number, b: number, f0: number, mid: number, f1: number)
 
 /** A 200 x 100 rect that lasts the scene `s` of `solo`. `over` changes anything about it. */
 function rect(id: string, over: Partial<Layer> = {}): Layer {
-  return {
-    id, kind: "shape", parent: null, scene: "s", start: 0, end: 60,
-    shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-    fill: { kind: "solid", color: [1, 0, 0, 1] }, stroke: null, shadow: null,
-    tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-    ...over,
-  };
+  return layerOf(id, { scene: "s", end: 60, shape: { kind: "rect", w: 200, h: 100, radius: 0 }, fill: { kind: "solid", color: [1, 0, 0, 1] }, ...over });
 }
 const words = (text: string): TextSpec => ({ text, font: "Inter", size: 80, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null });
-const text = (id: string, says: string, over: Partial<Layer> = {}): Layer => rect(id, { kind: "text", shape: null, fill: null, text: words(says), ...over });
+const text = (id: string, says: string, over: Partial<Layer> = {}): Layer => rect(id, { kind: "text", shape: null, fill: null, words: says, text: words(says), ...over });
 const group = (id: string, over: Partial<Layer> = {}): Layer => rect(id, { kind: "group", shape: null, fill: null, ...over });
 const backdrop = (id: string, over: Partial<Layer> = {}): Layer => rect(id, { kind: "backdrop", shape: null, ...over });
-const scene = (name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo =>
-  ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0], ...over });
 
-function timeline(layers: Layer[], over: Partial<Timeline> = {}): Timeline {
-  return {
-    version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 180, tempo: null, palette: {},
-    sources: {}, layers, camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {},
-    scenes: [], statements: {},
-    ...over,
-  };
-}
+const timeline = (layers: Layer[], over: Partial<Timeline> = {}): Timeline => timelineOf(layers, { duration: 180, ...over });
 /** A piece that is one scene, `s`: frames 0 to 59. */
 const solo = (layers: Layer[], over: Partial<Timeline> = {}): Timeline => timeline(layers, { duration: 60, scenes: [scene("s", 0, 60)], ...over });
 const camera = (tracks: Tracks): Partial<Timeline> => ({ camera: { lens: 50, tracks } });

@@ -1,17 +1,11 @@
 import { describe, expect, test } from "vitest";
-import type { Diagnostic, Layer, SceneInfo, Timeline, Track } from "@videoscript/lang";
+import type { Diagnostic, Layer, Timeline, Track } from "@videoscript/lang";
+import { layerOf, sceneOf as scene, timelineOf } from "@videoscript/lang/testing";
 import type { StatePayload } from "./api.js";
 import { alive, barTicks, clock, counts, layerRows, rulerTicks, sceneAt, seconds, takeState, timecode, type Project } from "./state.js";
 
-const layer = (id: string, over: Partial<Layer> = {}): Layer => ({
-  id, kind: "shape", parent: null, scene: null, start: 0, end: 180, shape: { kind: "rect", w: 1, h: 1, radius: 0 }, text: null, source: null,
-  fill: null, stroke: null, shadow: null, tracks: {}, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, ...over,
-});
-const scene = (name: string, start: number, end: number): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0] });
-const timeline = (over: Partial<Timeline> = {}): Timeline => ({
-  version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 180, tempo: null, palette: {}, sources: {}, layers: [], camera: { lens: 50, tracks: {} },
-  finish: {}, audio: [], marks: {}, scenes: [], statements: {}, ...over,
-});
+const layer = (id: string, over: Partial<Layer> = {}): Layer => layerOf(id, { end: 180, fill: null, ...over });
+const timeline = (over: Partial<Timeline> = {}): Timeline => timelineOf([], { duration: 180, ...over });
 const problem = (severity: Diagnostic["severity"]): Diagnostic => ({ code: "E111", severity, file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 1, message: "m" });
 const payload = (over: Partial<StatePayload> = {}): StatePayload => ({ revision: 1, file: "t.vs", timeline: timeline(), diagnostics: [], segments: [], dirtyRanges: [], ...over });
 
@@ -106,7 +100,7 @@ describe("layerRows", () => {
     const rows = layerRows(timeline({
       sources: { abc: { id: "abc", kind: "image", path: "media/still.png", duration: 0, width: 1, height: 1 } },
       layers: [
-        layer("t", { kind: "text", text: { text: "Halo\n One", font: "Inter", size: 10, weight: 400, color: [0, 0, 0, 1], align: "left", tracking: 0, stroke: null } }),
+        layer("t", { kind: "text", words: "Halo\n One", text: { text: "Halo\n One", font: "Inter", size: 10, weight: 400, color: [0, 0, 0, 1], align: "left", tracking: 0, stroke: null } }),
         layer("i", { kind: "image", source: "abc" }), layer("m", { kind: "image", source: "missing:badge" }), layer("s"),
       ],
     }));

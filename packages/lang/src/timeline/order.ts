@@ -15,6 +15,11 @@ import { multiply, transformPoint, type Vec3 } from "./mat.js";
  *   - layers in one plane, and a layer that sits on another's plane, keep source order;
  *   - pairs that never overlap on screen put no order on each other.
  * Whatever the planes leave open is far to near, as before.
+ *
+ * The planes only decide between layers on one level: a `z` comes first, and on
+ * the same one what ignores the camera is over what does not. And the layers
+ * that are pieces of one thing go as that thing for as long as they lie in one
+ * plane, so nothing gets between two letters of a word.
  */
 
 /** What the ordering needs to know about one layer. */
@@ -27,10 +32,16 @@ export interface OrderItem {
   ay: number;
   /** How far ink may reach past the box, in box pixels: stroke, shadow, or a guess at a text's size. */
   reach: number;
-  /** Distance of the layer's position in front of the camera. */
+  /** Distance of the layer's position in front of the camera that sees it. */
   depth: number;
   /** Place in the source. */
   order: number;
+  /** Drawn after everything with a lower number. */
+  z: number;
+  /** Seen by the camera at rest. */
+  fixed: boolean;
+  /** The element that the layer is a piece of. */
+  of: string | null;
 }
 
 /** Distances below this, in pixels, count as lying on a plane. */
@@ -45,21 +56,24 @@ const BEHIND = 2;
 const ON_PLANE = 3;
 const ACROSS = 4;
 
+/** What the planes are asked about: one layer, or several that lie in one plane and are one thing. */
 interface Flat {
-  item: OrderItem;
-  /** The four corners of the box, in view space. */
+  /** The corners of the box, or of all the boxes, in view space. */
   corners: Vec3[];
-  /** The layer's position, in view space. */
+  /** The layer's position, in view space; for several, the middle of theirs. */
   pos: Vec3;
   /** Unit normal of the plane, turned toward the camera; null when the layer has no plane or is seen edge-on. */
   normal: Vec3 | null;
   /** Bounds on screen as [left, top, right, bottom] in view-ray units; null when they cannot be known. */
   bounds: [number, number, number, number] | null;
+  depth: number;
+  /** Place in the source: of the first, for several. */
+  order: number;
 }
 
 function describe(item: OrderItem, view: Mat4): Flat {
   const vm = multiply(view, item.model);
-  const { width: w, height: h } = item;
+  const { width: w, height: h, depth, order } = item;
   const corners: Vec3[] = [transformPoint(vm, [0, 0, 0]), transformPoint(vm, [w, 0, 0]), transformPoint(vm, [w, h, 0]), transformPoint(vm, [0, h, 0])];
   const pos = transformPoint(vm, [item.ax * w, item.ay * h, 0]);
 
@@ -101,7 +115,7 @@ function describe(item: OrderItem, view: Mat4): Flat {
     }
     if (seen && Number.isFinite(left + top + right + bottom)) bounds = [left, top, right, bottom];
   }
-  return { item, corners, pos, normal, bounds };
+  return { corners, pos, normal, bounds, depth, order };
 }
 
 /** Signed distance of a point from a layer's plane: positive on the camera's side. */
@@ -155,25 +169,41 @@ function relation(a: Flat, b: Flat): number {
 }
 
 /** Far to near; depths that are equal keep source order. */
-function farToNear(a: OrderItem, b: OrderItem): number {
+function farToNear(a: Flat, b: Flat): number {
   const da = Number.isFinite(a.depth) ? a.depth : 0;
   const db = Number.isFinite(b.depth) ? b.depth : 0;
   return Math.abs(da - db) <= SAME_DEPTH ? a.order - b.order : db - da;
 }
 
-/** The indices of `items` in the order they should be drawn. `view` is the camera's view matrix. */
-export function drawOrder(items: OrderItem[], view: Mat4): number[] {
-  const n = items.length;
-  const bySource = items.map((_, i) => i).sort((i, j) => items[i]!.order - items[j]!.order);
-  if (n < 2) return bySource;
+/** Layers of one plane as one: all their corners in its plane, all they cover, and the middle of where they are. */
+function asOne(flats: Flat[]): Flat {
+  const mean = (of: (f: Flat) => number): number => flats.reduce((sum, f) => sum + of(f), 0) / flats.length;
+  const first = flats[0]!;
+  let bounds = first.bounds;
+  for (const { bounds: b } of flats) {
+    bounds = bounds && b && [Math.min(bounds[0], b[0]), Math.min(bounds[1], b[1]), Math.max(bounds[2], b[2]), Math.max(bounds[3], b[3])];
+  }
+  return {
+    corners: flats.flatMap((f) => f.corners),
+    pos: [mean((f) => f.pos[0]), mean((f) => f.pos[1]), mean((f) => f.pos[2])],
+    normal: first.normal,
+    bounds,
+    depth: mean((f) => f.depth),
+    order: first.order,
+  };
+}
 
-  const flats = items.map((item) => describe(item, view));
+/** The indices of `flats` in the order they should be drawn. */
+function byPlanes(flats: Flat[]): number[] {
+  const n = flats.length;
+  const bySource = flats.map((_, i) => i).sort((i, j) => flats[i]!.order - flats[j]!.order);
+  if (n < 2) return bySource;
 
   // The usual piece is flat: every layer in one plane. Then source order is the whole answer.
   const first = flats[bySource[0]!]!;
   if (first.normal && bySource.every((i) => classify(first, flats[i]!) === ON_PLANE)) return bySource;
 
-  const base = items.map((_, i) => i).sort((i, j) => farToNear(items[i]!, items[j]!));
+  const base = flats.map((_, i) => i).sort((i, j) => farToNear(flats[i]!, flats[j]!));
   const after: number[][] = Array.from({ length: n }, () => []);
   const waiting = new Int32Array(n);
   for (let x = 0; x < n; x++) {
@@ -211,6 +241,43 @@ export function drawOrder(items: OrderItem[], view: Mat4): number[] {
     done[pick] = 1;
     out.push(pick);
     for (const j of after[pick]!) waiting[j] = waiting[j]! - 1;
+  }
+  return out;
+}
+
+/** The indices of `items` in the order they should be drawn, among layers of one level that one camera sees. */
+function onOneLevel(items: OrderItem[], indices: number[], view: Mat4): number[] {
+  const flats = new Map(indices.map((i) => [i, describe(items[i]!, view)] as const));
+  const things = new Map<string, number[]>();
+  for (const i of indices) {
+    const { of } = items[i]!;
+    if (of !== null) things.set(of, [...(things.get(of) ?? []), i]);
+  }
+  const units: number[][] = [];
+  for (const i of indices) {
+    const { of } = items[i]!;
+    const pieces = of === null ? undefined : things.get(of)!;
+    const first = pieces && flats.get(pieces[0]!)!;
+    if (!pieces || !first?.normal || pieces.length === 1 || !pieces.every((k) => classify(first, flats.get(k)!) === ON_PLANE)) units.push([i]);
+    else if (i === pieces[0]) units.push(pieces);
+  }
+  return byPlanes(units.map((unit) => (unit.length === 1 ? flats.get(unit[0]!)! : asOne(unit.map((i) => flats.get(i)!))))).flatMap((u) => units[u]!);
+}
+
+/**
+ * The indices of `items` in the order they should be drawn. `view` is the camera's view matrix, and `rest` the one that
+ * what ignores the camera is seen with.
+ */
+export function drawOrder(items: OrderItem[], view: Mat4, rest: Mat4 = view): number[] {
+  const bySource = items.map((_, i) => i).sort((i, j) => items[i]!.order - items[j]!.order);
+  const level = (i: number, j: number): number => items[i]!.z - items[j]!.z || Number(items[i]!.fixed) - Number(items[j]!.fixed);
+  const out: number[] = [];
+  const all = [...bySource].sort(level);
+  for (let from = 0; from < all.length; ) {
+    let to = from + 1;
+    while (to < all.length && level(all[from]!, all[to]!) === 0) to++;
+    out.push(...onOneLevel(items, all.slice(from, to), items[all[from]!]!.fixed ? rest : view));
+    from = to;
   }
   return out;
 }

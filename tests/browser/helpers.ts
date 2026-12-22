@@ -119,10 +119,11 @@ export const rgb = (r: number, g: number, b: number, a = 255): RGBA => [r / 255,
 /** A solid rectangle that lasts the whole test timeline, anchored at its centre. */
 export function rect(id: string, w: number, h: number, color: RGBA, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
   return {
-    id, kind: "shape", parent: null, scene: null, start: 0, end: 90,
+    id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
     shape: { kind: "rect", w, h, radius: 0 }, text: null, source: null,
     fill: { kind: "solid", color }, stroke: null, shadow: null,
-    tracks: tracksOf(tracks), anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false,
+    tracks: tracksOf(tracks), slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
+    clip: false, flat: false, mask: null, effects: [],
     ...over,
   };
 }
@@ -145,7 +146,7 @@ export function backdrop(color: RGBA, id = "bg", over: Partial<Layer> = {}): Lay
  */
 export function text(id: string, value: string, spec: Partial<TextSpec> = {}, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
   return {
-    ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "text", shape: null, fill: null,
+    ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "text", shape: null, fill: null, words: value,
     text: { text: value, font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec },
     ...over,
   };
@@ -174,7 +175,7 @@ export const sources = (...list: Source[]): Partial<Timeline> => ({ sources: Obj
 /** A `Timeline` literal: 30 fps, 90 frames, lens 50, no scenes, the given layers in source order. */
 export function tlOf(width: number, height: number, layers: Layer[], extra: Partial<Timeline> = {}): Timeline {
   return {
-    version: 2, name: "test", width, height, fps: 30, duration: 90, tempo: null, palette: {}, sources: {}, layers,
+    version: 3, name: "test", width, height, fps: 30, duration: 90, tempo: null, palette: {}, sources: {}, layers,
     camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {}, scenes: [], statements: {},
     ...extra,
   };

@@ -109,10 +109,38 @@ export interface Source {
 
 export type LayerKind = "shape" | "text" | "image" | "group" | "backdrop";
 
+/** Where a layout has put a child. What the child says of its own place counts from there. */
+export type Slot =
+  | { x: number; y: number; z: number; rotate: number }
+  /**
+   * On the ring that its parent is, whose tracks `radius` and `turn` say how wide it is and how far it has gone round.
+   * `ring` is the child's angle on it in degrees, clockwise from the right. With `up` the child stays upright, with
+   * `out` its head points away from the middle, and with `camera` it faces the camera, however the ring lies.
+   */
+  | { ring: number; face: "up" | "out" | "camera" };
+
+/** What can be done to a finished picture. */
+export type EffectKind = "shadow" | "glow";
+
+/** An effect on a picture. A picture has them in the order in which they are applied. */
+export interface Effect {
+  kind: EffectKind;
+  /** Its numbers, in an order that belongs to its kind. */
+  values: number[];
+  /** Those that change over time, by their place in `values`. */
+  tracks: Record<number, Track>;
+  colors: RGBA[];
+  /** After how many frames what is random about it is drawn again; 0 for never. */
+  every: number;
+  seed: number;
+}
+
 /**
  * Track names on a layer:
  *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity
+ *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
  *   shapes also: w h radius trimStart trimEnd fillR fillG fillB fillA
+ *   a ring, which is a group: radius turn
  */
 export interface Layer {
   id: string;
@@ -121,6 +149,10 @@ export interface Layer {
   parent: string | null;
   /** Name of the scene the layer belongs to; null for layers that last the whole piece. */
   scene: string | null;
+  /** ID of the element the layer is a piece of, when one element is made of several: the letters of a text. */
+  of: string | null;
+  /** What it says, for captions and checks; null for what has no words. */
+  words: string | null;
   /** Frames, [start, end). */
   start: number;
   end: number;
@@ -132,11 +164,26 @@ export interface Layer {
   stroke: Stroke | null;
   shadow: Shadow | null;
   tracks: Tracks;
+  /** Null for a layer whose place is all its own. */
+  slot: Slot | null;
   /** Anchor inside the layer's own box, 0..1. */
   anchorX: number;
   anchorY: number;
   blend: BlendMode;
   motionBlur: boolean;
+  /** Frames: its time, and that of what is in it, moves in steps this long, counted from its start. Null for time that runs smoothly. */
+  step: number | null;
+  /** Seen as if the camera had never moved. */
+  fixed: boolean;
+  /** Drawn after everything with a lower number, whatever its depth. */
+  z: number;
+  /** For a group: nothing of what is in it is drawn outside its shape. */
+  clip: boolean;
+  /** For a group: what is in it is drawn as one flat picture, which is then placed in the scene. */
+  flat: boolean;
+  /** Only what another layer covers of it is drawn, or only what that one leaves free. That layer itself is not drawn. */
+  mask: { layer: string; invert: boolean } | null;
+  effects: Effect[];
 }
 
 export interface AudioClip {
@@ -148,14 +195,38 @@ export interface AudioClip {
   gainDb: number;
 }
 
+export type TransitionKind = "fade" | "blur" | "wipe" | "zoom" | "glow" | "scramble" | "blocks";
+
+/** How a scene takes over from the one before it, while both can be seen. */
+export interface Transition {
+  kind: TransitionKind;
+  /** Frames: the scene starts so long before the other one ends. */
+  length: number;
+  ease: EaseSpec | null;
+  /** Its numbers, in an order that belongs to its kind. */
+  values: number[];
+  colors: RGBA[];
+  seed: number;
+}
+
 export interface SceneInfo {
   name: string;
+  /** Frames, [start, end). */
   start: number;
   end: number;
   intent: string | null;
   notes: string[];
   /** Where the scene's elements sit in the world. */
   origin: [number, number, number];
+  /**
+   * What the scene sets of the camera and the finish, and nothing else: the tracks it does not have are the piece's (see
+   * camera.ts). They count in the frames of the piece, and hold for the scene's own.
+   */
+  camera: Tracks;
+  finish: Tracks;
+  /** Effects on its whole picture. */
+  effects: Effect[];
+  transition: Transition | null;
 }
 
 export interface StatementInfo {
@@ -166,14 +237,14 @@ export interface StatementInfo {
   end: number;
 }
 
-/** Camera track names: lookX lookY lookZ zoom yaw pitch roll. */
+/** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */
 export interface CameraSpec {
   lens: number;
   tracks: Tracks;
 }
 
 export interface Timeline {
-  version: 2;
+  version: 3;
   name: string;
   width: number;
   height: number;
@@ -186,7 +257,10 @@ export interface Timeline {
   /** Source order. Draw order is decided per frame from depth. */
   layers: Layer[];
   camera: CameraSpec;
-  /** Finish track names: exposure contrast saturation temperature vignette grain rgbsplit flash flashR flashG flashB. */
+  /**
+   * Finish track names: exposure contrast saturation temperature vignette grain rgbsplit, and flash flashR flashG flashB.
+   * Every flash is here, whatever scene it is written in: one may last into the next.
+   */
   finish: Tracks;
   audio: AudioClip[];
   /** Mark name to frame. */

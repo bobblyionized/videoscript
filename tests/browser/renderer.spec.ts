@@ -195,6 +195,22 @@ test("camera look and roll", async ({ page }) => {
   expect(at(rolled, 150, 100)).toEqual(OPAQUE_BLACK);
 });
 
+test("a layer that ignores the camera is drawn as if nobody had touched it", async ({ page }) => {
+  const layers = (over: Partial<Layer>): Layer[] => [
+    { ...rect("card", 60, 40, RED, { posX: 70, posY: 80, rotate: 20 }), ...over },
+    // Behind the other one, and a little smaller for it.
+    { ...rect("far", 90, 30, BLUE, { posX: 90, posZ: 60 }), ...over },
+  ];
+  const untouched = await render(page, scene(layers({})), 0);
+  const camera3 = camera({ zoom: 3, yaw: 25, pitch: 10, roll: 15, lookX: 60 });
+  expect(await render(page, scene(layers({ fixed: true }), camera3), 0)).toEqual(untouched);
+  expect(await render(page, scene(layers({}), camera3), 0)).not.toEqual(untouched);
+  // And it lies over what the camera moves about, however near that comes. (At this zoom the camera itself stands at Z -58.)
+  const both = await render(page, scene([...layers({ fixed: true }), rect("near", 400, 400, GREEN, { posZ: -20 })], camera3), 0);
+  expect(at(both, 70, 80)).toEqual([255, 0, 0, 255]);
+  expect(at(both, 5, 195)).toEqual([0, 255, 0, 255]);
+});
+
 test("camera orbit shows parallax", async ({ page }) => {
   const near = rect("near", 10, 10, RED);
   const far = rect("far", 10, 10, BLUE, { posZ: 300 });

@@ -312,7 +312,7 @@ const unpack = (packed: PackedPicture): Picture => ({ width: packed.width, heigh
 
 /** A linear move from `a` at frame `f0` to `b` at frame `f1`. */
 const ramp = (a: number, b: number, f0: number, f1: number): Track => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: { kind: "bezier", p: [0, 0, 1, 1] } }] });
-const scene = (name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0], ...over });
+const scene = (name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0], camera: {}, finish: {}, effects: [], transition: null, ...over });
 const during = (start: number, end: number): Partial<Layer> => ({ start, end });
 
 /**

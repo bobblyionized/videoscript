@@ -1,5 +1,6 @@
 import { canonicalJson } from "./canonical.js";
 import type { Timeline } from "./ir.js";
+import { layerIndex } from "./placement.js";
 import { frameRecipe, type FrameRecipe } from "./recipe.js";
 
 /** Length of one export segment. Segments are encoded separately and joined without re-encoding. */
@@ -50,7 +51,8 @@ const picture = (recipe: FrameRecipe): object => ({ ...recipe, layers: recipe.la
  */
 export function segmentKey(tl: Timeline, start: number, end: number, settings: ExportSettings): string {
   const frames: string[] = [];
-  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f))));
+  const index = layerIndex(tl);
+  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f, index))));
   return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "]";
 }
 

@@ -104,7 +104,7 @@ class Compiler extends Piece {
     const marks: Record<string, number> = {};
     for (const [name, rec] of this.marks) if (rec.frame !== undefined) put(marks, name, rec.frame);
     return {
-      version: 2,
+      version: 3,
       name: this.name,
       width: this.width,
       height: this.height,

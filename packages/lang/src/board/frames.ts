@@ -75,8 +75,8 @@ function busyFrames(stage: Stage): number[] {
     const life = stage.life.get(layer.id)!;
     count(Object.values(layer.tracks), life.first, life.last);
   }
-  count(Object.values(tl.camera.tracks), first, last);
-  count(GRADE.map((name) => tl.finish[name]), first, last);
+  count(Object.values(stage.cameraTracks), first, last);
+  count(GRADE.map((name) => stage.finishTracks[name]), first, last);
   return busy;
 }
 

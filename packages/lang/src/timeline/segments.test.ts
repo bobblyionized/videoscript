@@ -1,27 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { compile } from "../compile/compile.js";
 import { sha256 } from "../node/hash.js";
+import { layerOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline } from "./ir.js";
 import { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings } from "./segments.js";
 
 const settings: ExportSettings = { codec: "avc", bitrate: 12e6, engine: "test" };
 
-function tl(over: Partial<Timeline> = {}, layers: Layer[] = []): Timeline {
-  return {
-    version: 2, name: "t", width: 1080, height: 1920, fps: 30, duration: 90, tempo: null, palette: {},
-    sources: {}, layers, camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {}, scenes: [], statements: {},
-    ...over,
-  };
-}
+const tl = (over: Partial<Timeline> = {}, layers: Layer[] = []): Timeline => timelineOf(layers, over);
 
-const moving = (endKeyFrame: number, endValue: number): Layer => ({
-  id: "a", kind: "shape", parent: null, scene: null, start: 0, end: 90,
-  shape: { kind: "rect", w: 100, h: 100, radius: 0 }, text: null, source: null,
-  fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null,
-  tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 70, v: 0, ease: { kind: "hold" } }, { f: endKeyFrame, v: endValue, ease: EASINGS.linear! }] } },
-  anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true,
-});
+const moving = (endKeyFrame: number, endValue: number): Layer =>
+  layerOf("a", { tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 70, v: 0, ease: { kind: "hold" } }, { f: endKeyFrame, v: endValue, ease: EASINGS.linear! }] } } });
 
 describe("segments", () => {
   test("a timeline is cut into two-second ranges, the last one shorter", () => {
