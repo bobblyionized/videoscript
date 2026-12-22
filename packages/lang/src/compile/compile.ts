@@ -92,6 +92,7 @@ class Compiler extends Piece {
     this.readScenes(body);
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
     this.walk(body);
+    this.readMasks();
     this.readMusic();
     const { camera, finish } = this.pieceTracks();
     if (this.scenes.length === 0) {

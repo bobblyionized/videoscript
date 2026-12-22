@@ -13,9 +13,9 @@ import type { NumberKind } from "./units.js";
 /**
  * What one value of a property is: a number of some kind (see `NumberKind`),
  * a solid colour, a paint (a colour, `none` or a gradient), one of a few words,
- * or a quoted string.
+ * the ID of an element, or a quoted string.
  */
-export type SlotKind = NumberKind | "color" | "paint" | "word" | "string";
+export type SlotKind = NumberKind | "color" | "paint" | "word" | "element" | "string";
 
 export interface PropertySpec {
   name: string;
@@ -31,6 +31,8 @@ export interface PropertySpec {
   min: number;
   /** The tracks it writes, one per slot, when it can change over time; `null` when it is fixed for the whole element. */
   tracks: readonly string[] | null;
+  /** Inside a panel, the tracks for what its first values say in percent: a share of the panel's box, added to the pixels. */
+  shares?: readonly string[];
   /** The value each track has when nothing is written, where that does not depend on the frame or the element. */
   defaults?: readonly number[];
   /** The lowest and highest number any of its values may be, after conversion. */
@@ -42,9 +44,9 @@ export interface PropertySpec {
 }
 
 export const SHAPE_KINDS: readonly ElementKind[] = ["rect", "ellipse", "poly", "star", "line", "path"];
-/** Everything that is drawn: every element but a group. */
-const DRAWN: readonly ElementKind[] = [...SHAPE_KINDS, "text", "image"];
-const EVERY: readonly ElementKind[] = ["group", ...DRAWN];
+/** Everything that has a box of its own: every element but a group. */
+const BOXED: readonly ElementKind[] = ["panel", ...SHAPE_KINDS, "text", "image"];
+const EVERY: readonly ElementKind[] = ["group", ...BOXED];
 
 export const BLEND_MODES: readonly BlendMode[] = ["normal", "add", "screen", "multiply"];
 export const ALIGNMENTS = ["left", "center", "right"] as const;
@@ -63,26 +65,29 @@ function piece(scope: "camera" | "finish", name: string, usage: string, slots: r
 
 /**
  * Every property, in the order of the language reference. `size` is there
- * twice: on a rect, an ellipse or an image it is a width and a height that can
+ * twice: on a panel, a rect, an ellipse or an image it is a width and a height that can
  * move; on a text it is the font size.
  */
 export const PROPERTIES: readonly PropertySpec[] = [
-  element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"] }),
+  element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
   element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
   element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
   element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
-  element("anchor", DRAWN, "X Y", ["percent", "percent"]),
-  element("blend", DRAWN, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
-  element("blur", DRAWN, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fill", SHAPE_KINDS, "PAINT", ["paint"], { tracks: ["fillR", "fillG", "fillB", "fillA"], defaults: [1, 1, 1, 1] }),
-  element("stroke", [...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], NOT_NEGATIVE),
+  element("anchor", BOXED, "X Y", ["percent", "percent"]),
+  element("blend", EVERY, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
+  element("blur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
+  element("fill", ["panel", ...SHAPE_KINDS], "PAINT", ["paint"], { tracks: ["fillR", "fillG", "fillB", "fillA"], defaults: [1, 1, 1, 1] }),
+  element("stroke", ["panel", ...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], NOT_NEGATIVE),
   element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
   element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
-  element("size", ["rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], ...NOT_NEGATIVE }),
+  element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
-  element("radius", ["rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
-  element("shadow", DRAWN, "COLOR BLUR X Y", ["color", "length", "length", "length"]),
+  element("radius", ["panel", "rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
+  element("shadow", BOXED, "COLOR BLUR X Y", ["color", "length", "length", "length"]),
+  element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
+  element("flat", ["group"], "on or off", ["word"], { words: ["on", "off"] }),
+  element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
   element("font", ["text"], '"FAMILY"', ["string"]),
   element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1000], rangeText: "a whole number from 1 to 1000" }),
   element("color", ["text"], "COLOR", ["color"]),
@@ -133,7 +138,7 @@ export function propertiesOf(place: PropertyPlace): string[] {
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
+  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];

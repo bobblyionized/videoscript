@@ -33,11 +33,11 @@ describe("a scene keeps what it sets", () => {
 
   test("nothing blurs across a cut", () => {
     const tl = compileOk(two);
-    const { camera } = frameRecipe(tl, 10);
+    const { camera } = frameRecipe(tl, 10).picture;
     expect(camera.open).toEqual(camera.viewProj);
     expect(camera.close).toEqual(camera.viewProj);
     // The frame before the cut is on the move, and stays in its own scene: its shutter closes on the way to 200%, not at 120%.
-    const before = frameRecipe(tl, 9).camera;
+    const before = frameRecipe(tl, 9).picture.camera;
     expect(before.open).toEqual(cameraPose(tl, 8.75).viewProj);
     expect(before.close).toEqual(cameraPose(tl, 9.25).viewProj);
     // The last number of the matrix is how far off the camera is, and zooming in brings it nearer.

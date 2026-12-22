@@ -351,11 +351,12 @@ describe("properties", () => {
     color: { bare: "#abc", canonical: "#abc" },
     paint: { bare: "#abc", canonical: "#abc" },
     word: { bare: "left", canonical: "left" },
+    element: { bare: "cutout", canonical: "cutout" },
     string: { bare: '"Inter"', canonical: '"Inter"' },
   };
   const place = (spec: PropertySpec): PropertyPlace => spec.elements[0] ?? "scene";
   const header = (kind: ElementKind): string =>
-    ({ group: "group", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", path: 'path "M0 0"', text: 'text "x"', image: "image a" })[kind];
+    ({ group: "group", panel: "panel 1 1", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", path: 'path "M0 0"', text: 'text "x"', image: "image a" })[kind];
 
   test.each(PROPERTIES.map((spec) => [`${spec.name} (${place(spec)})`, spec] as const))("the table of properties decides the units: %s", (_, spec) => {
     const where = place(spec);
@@ -894,6 +895,9 @@ function generate(seed: number): string {
     const digits = whole!.padStart(3, "0");
     return `${digits.slice(0, -2).replace(/^0+(?=\d)/, "")}.${digits.slice(-2)}${frac}`.replace(/\.?0+$/, "") || "0";
   };
+  /** The masks that have been named and are yet to be written, beside what they are for. */
+  const masks: string[] = [];
+  let cuts = 0;
   const value = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
     const [lo, hi] = spec.range ?? [-Infinity, Infinity];
     switch (kind) {
@@ -921,6 +925,9 @@ function generate(seed: number): string {
         return chance(0.5) ? `linear(${colour()},${gap()}${colour()}${chance(0.5) ? `, ${int(0, 90)}${chance(0.5) ? "deg" : ""}` : ""})` : `radial( ${colour()} , ${colour()} )`;
       case "word":
         return pick(spec.words!);
+      case "element":
+        masks.push(`cut${++cuts}`);
+        return masks.at(-1)!;
       case "string":
         return `"${pick(BUNDLED_FONTS)}"`;
     }
@@ -954,10 +961,11 @@ function generate(seed: number): string {
   };
 
   const element = (indent: number, depth: number): void => {
-    const kind = pick<ElementKind>(depth < 2 ? ["group", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
+    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
     const size = (): string => `${int(1, 400)}${chance(0.2) ? "px" : ""}`;
     const args: Record<ElementKind, () => string[]> = {
       group: () => [],
+      panel: () => [size(), size()],
       rect: () => [size(), size()],
       ellipse: () => [size(), size()],
       poly: () => [String(int(3, 8)), size()],
@@ -968,18 +976,20 @@ function generate(seed: number): string {
       image: () => ["pic"],
     };
     const clauses: string[] = [];
-    if (kind === "rect" && chance(0.4)) clauses.push(words("radius", size()));
+    if ((kind === "rect" || kind === "panel") && chance(0.4)) clauses.push(words("radius", size()));
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f"])));
     if (depth === 0 && chance(0.3)) clauses.push(words("for", pick(["20f", "1s", "40f"])));
     const specs = propertiesOf(kind);
-    const children = kind === "group" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
+    const children = kind === "group" || kind === "panel" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const hasBody = specs.length + children > 0;
     emit(indent, words(kind, ...args[kind](), ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    const mine = masks.splice(0);
     for (let i = 0; i < children; i++) element(inner, depth + 1);
+    for (const id of mine) emit(indent, words("ellipse", size(), size(), `#${id}`));
   };
 
   emit(0, words("project", '"fuzz"', ...shuffle(["1080x1920", "@30"])) + tail());

@@ -54,7 +54,7 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 
 | Kind | Written |
 |---|---|
-| Length | `40px`, or a percent of the frame: X of its width, Y of its height |
+| Length | `40px`, or a percent of the frame: X of its width, Y of its height. For `pos` and `size` inside a panel, of the panel |
 | Percent | `80%`, or the ratio `0.8` |
 | Angle | `15deg`, clockwise |
 | Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
@@ -89,8 +89,32 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 | `text "…"` | the longest line by 1.2 times the size a line |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |
+| `panel W H [radius R]` | W by H: a group with a box, for a card, a window or a screen |
 
 Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
+
+**In a panel.** What is in a panel is cut to its box, round corners and all, and is placed from the middle of it. A percent in a `pos` or a `size` in there is of the panel, through any groups between: `size 100% 100%` fills it, `pos -50% -50%` is its top left corner. When its `size` moves, what is in it keeps its own, unless it was given in percent. A panel is one flat picture: it tilts like a sheet and fades as a whole. It has no fill until you give it one.
+
+```vs-scene
+panel 640 860 radius 48:  #card
+  fill #202326
+  size 640px 860px -> 960px 1240px over 40f
+  image pic:
+    size 100% 60%
+    pos 0% -20%
+  text "Slow down":
+    pos 0% 30%
+```
+
+**Masks.** `mask NAME` shows an element only where another one is, and `mask NAME invert` only where it is not. The other one is named by its `#name`, stands in the same panel or in none as well, and is not drawn itself. It can be anything, a group too, and moves like anything else. Where it is half see-through, half shows.
+
+```vs-scene
+rect 900 500:
+  fill linear(sun, ink, 30deg)
+  mask word
+text "COFFEE":  #word
+  size 200px
+```
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
@@ -106,14 +130,17 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 | `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |
 | `opacity` | percent | `100%` | yes |
 | `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about | `50% 50%` | no |
-| `blend` | `normal`, `add`, `screen`, `multiply` | `normal` | no |
+| `blend` | `normal`, `add`, `screen`, `multiply`; of a group, of all in it as one | `normal` | no |
+| `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
+| `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |
+| `flat` | `on` or `off`; group: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
 | `blur` | `on` or `off`: motion blur | `on` | no |
-| `fill` | paint; shapes | `white` | plain colours |
-| `stroke` | `COLOR WIDTH`, centred on the outline; shapes and text | none | no |
+| `fill` | paint; shapes and panels | `white`; on a panel, none | plain colours |
+| `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | no |
 | `dash` | `ON OFF` in px; shapes | none | no |
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
-| `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
-| `radius` | px; rect | from the header, else `0px` | yes |
+| `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
+| `radius` | px; rect and panel | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
@@ -121,7 +148,7 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `mask` and `flat`.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 

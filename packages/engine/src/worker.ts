@@ -1,5 +1,5 @@
 import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang";
-import { AssetPool, MISSING_PREFIX } from "./assets.js";
+import { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 import { EncoderFailure, runExport } from "./exporter.js";
 import { loadFonts } from "./fonts.js";
 import { gpuProblem } from "./gl/context.js";
@@ -195,10 +195,10 @@ function run(scope: Scope): void {
   }
 
   /** Notes an image that is drawn as missing though the compiler found its file: the pool will never have it. */
-  function noteFailures(from: AssetPool, sources: Iterable<string | null>): void {
+  function noteFailures(from: AssetPool, sources: Iterable<string>): void {
     if (from !== pool) return;
     for (const id of sources) {
-      if (id !== null && !id.startsWith(MISSING_PREFIX) && from.missing(id)) poolFailed = true;
+      if (!id.startsWith(MISSING_PREFIX) && from.missing(id)) poolFailed = true;
     }
   }
 
@@ -259,11 +259,12 @@ function run(scope: Scope): void {
     const quality = seek.quality === "play" ? QUALITY_PLAY : QUALITY_FINAL;
     renderer.render(recipe, cache.lookupFor(recipe, quality, (id) => from.image(id)), quality);
     settle(renderer.gl);
-    noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
+    noteFailures(from, imagesIn(recipe.picture));
     const problem = gpuProblem(renderer.gl);
     if (problem) {
       // A texture there was no room for is kept as an empty one. All of them go, so that the next frame starts over with room.
       cache.dispose();
+      renderer.forget();
       stage.cache = new RasterCache(renderer.gl);
       throw new Error(`the GPU ${problem}, so frame ${frame} may lack something: close what else uses it (games, other videos), then move the playhead`);
     }
@@ -338,7 +339,7 @@ function run(scope: Scope): void {
           dropBoardStage();
           throw new Error(`the GPU ${problem} while the storyboard was being drawn: close what else uses it (games, other videos), then ask for it again`);
         }
-        noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
+        noteFailures(from, imagesIn(recipe.picture));
         // The picture leaves the canvas whole; nothing is copied.
         const bitmap = canvas.transferToImageBitmap();
         post({ t: "boardPanel", job: message.job, index, bitmap }, [bitmap]);

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { frameRecipe, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
+import { frameRecipe, type DrawLayer, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
 import {
   backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shape, tlOf,
 } from "./helpers.js";
@@ -442,7 +442,7 @@ test("a solid fill animates without a new raster for unchanged content", async (
   // Red rises from 0 to 1 over 30 frames under a constant blue.
   const tl = scene([rect("r", 100, 100, BLUE, { fillR: ramp(0, 1) })]);
   const before = await rasterStats(page);
-  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0 });
+  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
 
   // The first frame rasterizes the backdrop and the square.
   expect(at(await render(page, tl, 0), 100, 100)).toEqual([0, 0, 255, 255]);
@@ -626,7 +626,7 @@ test("the cache evicts past its byte budget and keeps drawing", async ({ page })
     expect((await rasterStats(page)).bytes, `after square ${i}`).toBeLessThanOrEqual(300_000);
   }
   // Every square was rasterized once, the backdrop once: it is used every frame, so it is never the one to go.
-  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13 });
+  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
 
   // The latest squares are still there...
   expect(at(await render(page, withSquare(colours[11]!), 0), 100, 100)).toEqual(byte(colours[11]!));
@@ -683,7 +683,7 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
   const withSquare = (): FrameRecipe => frameRecipe(scene([shape("s", RECT_100, { stroke: stroke(RED, 6), shadow: { color: BLACK, blur: 8, x: 2, y: 2 } })], {}, NAVY), 0);
   const visible = await renderRecipe(page, withSquare());
   expect(at(visible, 100, 100)).toEqual(OPAQUE_WHITE);
-  const broken: Record<string, (layer: FrameRecipe["layers"][number]) => void> = {
+  const broken: Record<string, (layer: DrawLayer) => void> = {
     "a width that is not a number": (l) => { l.width = Number.NaN; },
     "an infinite height": (l) => { l.height = Number.POSITIVE_INFINITY; },
     "a radius that is not a number": (l) => { l.shape = { kind: "rect", w: 100, h: 100, radius: Number.NaN }; },
@@ -696,7 +696,7 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
   };
   for (const [name, breakIt] of Object.entries(broken)) {
     const recipe = withSquare();
-    breakIt(recipe.layers[1]!);
+    breakIt(recipe.picture.layers[1]!);
     expect(differing(await renderRecipe(page, recipe), plain), name).toBe(0);
   }
 

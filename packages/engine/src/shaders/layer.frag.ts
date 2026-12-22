@@ -11,7 +11,8 @@ import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
  *
  * The pixel is the average of what the taps find there. A tap that finds
  * nothing counts as clear, so where the layer is at some taps only, it shows
- * in part: that is the smear. A pixel no tap finds anything at is left alone.
+ * in part: that is the smear. A pixel no tap finds anything at is clear, and
+ * that is written too: a mask has to say where it is not.
  *
  * The third component of a mapped point is 1 / depth, so a point that lies
  * behind the camera has it negative and is dropped: this is what cuts a layer
@@ -106,23 +107,17 @@ ${more}void main() {
   vec3 pixel = vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0);
   int taps = clamp(uTaps, 1, ${MAX_BLUR_TAPS});
   vec4 sum = vec4(0.0);
-  bool found = false;
   for (int i = 0; i < taps; i++) {
     vec3 q = uInverse[i] * pixel;
     if (q.z > 0.0) {
       if (uReads > 0) {
         sum += patchOf(uInverse[i], pixel, q);
-        found = true;
       } else {
         vec2 uv = (q.xy / q.z) * uTexel.xy + uTexel.zw;
-        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-          sum += textureLod(uTexture, uv, 0.0);
-          found = true;
-        }
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += textureLod(uTexture, uv, 0.0);
       }
     }
   }
-  if (!found) discard;
   outColor = ${result} * uOpacity;
 }
 `;

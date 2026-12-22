@@ -7,9 +7,10 @@
  * an element without an ID its name.
  */
 import { correction } from "../diagnostics.js";
-import type { BgStmt, ElementStmt, PropStmt, Scalar, StrValue, Value } from "../syntax/ast.js";
+import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { Layer, RGBA } from "../timeline/ir.js";
+import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
 import { Motions, type Motion } from "./motion.js";
 import { suggest } from "./names.js";
@@ -69,17 +70,72 @@ export class Elements extends Motions {
     this.layers.push(layer);
     this.statement(id, stmt, block.start, block.end);
     this.properties(stmt, layer, block);
-    if (stmt.element !== "group") return;
+    if (stmt.element !== "group" && stmt.element !== "panel") return;
+    const within: Block = { ...block, holder: stmt.element, inPanel: parent.inPanel === true || stmt.element === "panel" };
     for (const child of stmt.body) {
-      if (child.kind === "element") this.element(child, block, id);
+      if (child.kind === "element") this.element(child, within, id);
+    }
+  }
+
+  /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
+  private readonly masks: { layer: Layer; stmt: PropStmt; name: string; at: Span; invert: boolean }[] = [];
+
+  /** The element that a statement names, as `mask` does; `undefined` when there is none. */
+  protected elementNamed(name: string, _from: PropStmt): Layer | undefined {
+    return this.layers.find((layer) => layer.id === name) ?? this.globalBackdrops.find((layer) => layer.id === name);
+  }
+
+  /** The names an author can use for an element. One that the compiler made (`logo/2`) cannot be written. */
+  protected elementNames(): string[] {
+    return this.layers.map((layer) => layer.id).filter((id) => !id.includes("/"));
+  }
+
+  /** Puts the masks on their layers, those that can be drawn. */
+  protected readMasks(): void {
+    const byId = new Map(this.layers.map((layer) => [layer.id, layer] as const));
+    const asked = this.masks.flatMap((m) => {
+      const mask = this.elementNamed(m.name, m.stmt);
+      if (mask === undefined) {
+        const example = `ellipse 200 200  #${m.name}`;
+        this.unknownName("E201", m.at, `there is no element called "${m.name}": a mask is another element, by the ID at the end of its line, as in "${example}"`, m.name, this.elementNames());
+        return [];
+      }
+      const { layer } = m;
+      const inside = (what: Layer, group: Layer): boolean => around(what, byId, (g) => g === group) !== null;
+      let problem: string | undefined;
+      if (mask.kind === "backdrop") problem = `"${m.name}" is a background, which covers everything: a mask is an element`;
+      else if (mask === layer) problem = "an element cannot be the mask of itself";
+      else if (inside(layer, mask)) problem = `"${m.name}" is around this element: a mask stands beside what it covers, not around it`;
+      else if (inside(mask, layer)) problem = `"${m.name}" is inside what it would cover: write it beside the ${isPanel(layer) ? "panel" : "group"}, not in it`;
+      else if (mask.start >= layer.end || layer.start >= mask.end) problem = `"${m.name}" and this element are never there at the same time, so nothing of this element would be seen`;
+      if (problem !== undefined) {
+        this.report("E209", m.at, problem);
+        return [];
+      }
+      return [{ ...m, mask }];
+    });
+    const ids = new Set(asked.map(({ mask }) => mask.id));
+    // A mask makes a picture of its group, so whose picture an element is in is known only when all the masks are.
+    for (const { layer, mask, invert } of asked) layer.mask = { layer: mask.id, invert };
+    const home = (layer: Layer): Layer | null => around(layer, byId, (group) => pictureKind(group, ids) !== null);
+    for (const { layer, mask, name, at } of asked) {
+      if (home(layer) !== home(mask)) {
+        layer.mask = null;
+        this.report("E209", at, `"${name}" is not in the same picture as this element: a panel, a flat group and a group with a mask are pictures of their own, and a mask has to be in the same one as what it covers`);
+        continue;
+      }
+      let next: Layer | undefined = mask;
+      for (let i = 0; next !== undefined && next !== layer && i < asked.length; i++) next = next.mask === null ? undefined : byId.get(next.mask.layer);
+      if (next !== layer) continue;
+      layer.mask = null;
+      this.report("E209", at, `"${name}" and this element are masks of each other: one of them has to be drawn by itself`);
     }
   }
 
   /** When an element starts and ends: its parent's bounds, unless `at` and `for` say otherwise. */
   private bounds(stmt: ElementStmt, parent: Block): Block {
     let { t0, t1, sound } = parent;
-    // Only a group has elements in it.
-    const home = parent.kind === "element" ? "the group it is in" : this.where(parent);
+    const home = parent.holder !== undefined ? `the ${parent.holder} it is in` : this.where(parent);
     if (stmt.at !== undefined) {
       const t = this.time(stmt.at, parent, '"at"');
       if (t === undefined) sound = false;
@@ -109,7 +165,7 @@ export class Elements extends Motions {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", inPanel: parent.inPanel === true, sound };
   }
 
   /** What the header of an element says it is: a shape with its numbers, a text, or an image. */
@@ -141,6 +197,13 @@ export class Elements extends Motions {
     switch (stmt.element) {
       case "group":
         return;
+      case "panel": {
+        const w = size(args[0], "the width of a panel");
+        const h = size(args[1], "the height of a panel");
+        layer.shape = { kind: "rect", w, h, radius: stmt.radius === undefined ? 0 : size(stmt.radius, "the radius of a panel") };
+        layer.clip = layer.flat = true;
+        return;
+      }
       case "rect": {
         const w = size(args[0], "the width of a rect");
         const h = size(args[1], "the height of a rect");
@@ -282,6 +345,29 @@ export class Elements extends Motions {
           if (color !== undefined && blur !== undefined && x !== undefined && y !== undefined) layer.shadow = { color, blur, x, y };
           break;
         }
+        case "clip":
+        case "flat": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, spec.name) : undefined;
+          if (on !== undefined) layer[spec.name] = on === "on";
+          break;
+        }
+        case "mask": {
+          if (!this.count(spec, values)) break;
+          const [name, how] = values;
+          if (name!.kind !== "ident") {
+            this.report("E204", name!.span, `"mask" takes the name of an element, the ID at the end of its line, not ${describeValue(name!)}`);
+            break;
+          }
+          const invert = how !== undefined && how.kind === "ident" && how.name === "invert";
+          if (how !== undefined && !invert) {
+            const message = '"mask" takes the name of an element, and after it only "invert"';
+            if (how.kind === "ident") this.misspelt("E209", how.span, message, how.name, ["invert"]);
+            else this.report("E204", how.span, message);
+            break;
+          }
+          this.masks.push({ layer, stmt: p, name: name!.name, at: name!.span, invert });
+          break;
+        }
         case "font": {
           const font = this.count(spec, values) ? this.font(values[0]!) : undefined;
           if (font !== undefined && layer.text !== null) layer.text.font = font;
@@ -377,7 +463,8 @@ export class Elements extends Motions {
       case "fillG":
       case "fillB":
       case "fillA": {
-        const color: RGBA = layer.fill !== null && layer.fill.kind === "solid" ? layer.fill.color : [1, 1, 1, 1];
+        // A panel has no fill until it says so.
+        const color: RGBA = layer.fill !== null && layer.fill.kind === "solid" ? layer.fill.color : [1, 1, 1, isPanel(layer) ? 0 : 1];
         return color["RGBA".indexOf(track[4]!)]!;
       }
       default:

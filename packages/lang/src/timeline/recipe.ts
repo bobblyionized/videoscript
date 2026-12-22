@@ -1,7 +1,8 @@
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline, TransitionKind } from "./ir.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
+import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, viewBefore, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, textExtent, type LayerIndex } from "./placement.js";
 import { evalTrack } from "./tracks.js";
 
@@ -10,14 +11,12 @@ export const SHUTTER = 0.25;
 
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
-/** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
-const THIN = 1e-6;
-
 /** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
   /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
   id: string;
-  kind: "shape" | "text" | "image" | "backdrop";
+  /** A `backdrop` covers all of the picture it is in. A `picture` is a group that is drawn as one. */
+  kind: "shape" | "text" | "image" | "backdrop" | "picture";
   opacity: number;
   blend: BlendMode;
   /** Shape with its numbers resolved at the frame. */
@@ -29,16 +28,20 @@ export interface DrawLayer {
   trim: [number, number] | null;
   text: TextSpec | null;
   source: string | null;
+  /** What is in it, for a `picture`. */
+  picture: Picture | null;
+  /** Only what the other layer covers of this one is seen, or only what that one leaves free. The other one is not in the list of layers. */
+  mask: { layer: DrawLayer; invert: boolean } | null;
   /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
   width: number;
   height: number;
   ax: number;
   ay: number;
-  /** World matrix at the frame, at shutter open, and at shutter close. Maps box coordinates to the world. */
+  /** Maps box coordinates to the world, or inside a picture to the picture's plane: at the frame, at shutter open, and at shutter close. */
   model: Mat4;
   open: Mat4;
   close: Mat4;
-  /** Seen by the camera at rest (`camera.rest`), at the frame and all through its shutter. */
+  /** Seen by the camera at rest (`Picture.camera.rest`), at the frame and all through its shutter. */
   fixed: boolean;
   /** Distance of the layer's position in front of the camera that sees it. */
   depth: number;
@@ -58,15 +61,33 @@ export interface FinishDraw {
   seed: number;
 }
 
+/** How far one scene has taken over from the one before it. */
+export interface TransitionDraw {
+  kind: TransitionKind;
+  /** From 0, only the scene before, to 1, only the next one. */
+  progress: number;
+  values: number[];
+  colors: RGBA[];
+  seed: number;
+}
+
 export interface FrameRecipe {
   frame: number;
   width: number;
   height: number;
-  /** Draw order: backdrops, then by `z`, then far to near, with layers that lie in one plane in source order. */
-  layers: DrawLayer[];
-  /** The camera at the frame, at shutter open and at shutter close; and the camera of a piece in which nothing is set, which sees the layers that are `fixed`. */
-  camera: { viewProj: Mat4; open: Mat4; close: Mat4; rest: Mat4 };
+  /** Everything in the frame, before the finish. */
+  picture: Picture;
+  /** The scene that is taking over, while two are seen at once, and how. */
+  next: Picture | null;
+  transition: TransitionDraw | null;
   finish: FinishDraw;
+}
+
+/** A layer that is drawn, on its way into the list of the picture it is in. */
+interface Placed {
+  layer: Layer;
+  draw: DrawLayer;
+  item: OrderItem;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -92,15 +113,28 @@ function reachOf(layer: Layer): number {
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
 export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = layerIndex(tl)): FrameRecipe {
   const scene = sceneAt(tl, frame);
-  const { alive, opacity: opacityOf, stepped, clock, box: boxOf, world } = layersAt(tl, frame, index, scene);
+  const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = layersAt(tl, frame, index, scene);
+  const opacityOf = (layer: Layer): number => opacity(layer, true);
 
   const cam = cameraPose(tl, frame, frame, scene);
   const rest = cameraAtRest(tl);
   const backdrops: DrawLayer[] = [];
-  const placed: { draw: DrawLayer; item: OrderItem }[] = [];
+  const byId = new Map<string, Placed>();
+  /** What is drawn in each picture; under null, in the frame's own. */
+  const inside = new Map<Layer | null, Placed[]>();
+
+  /** The box of a panel on its picture's plane, at a time of the shutter. */
+  const boxOn = (panel: Layer, t: number): RoundBox => {
+    const [px, py] = pointOf(panel);
+    const { shape, width, height } = boxOf(panel, t);
+    const [w, h] = [Math.max(0, width), Math.max(0, height)];
+    const radius = shape?.kind === "rect" ? clamp(shape.radius, 0, Math.min(w, h) / 2) : 0;
+    return { x: px - panel.anchorX * w, y: py - panel.anchorY * h, w, h, radius };
+  };
 
   tl.layers.forEach((layer, order) => {
-    if (layer.kind === "group" || !alive(layer)) return;
+    if ((layer.kind === "group" && pictureKind(layer, index.masks) === null) || !alive(layer)) return;
+    const home = index.home(layer);
     const tr = layer.tracks;
     /** When it is for the layer: earlier than the frame, for one whose time moves in steps. */
     const now = clock(layer, frame);
@@ -118,22 +152,28 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null,
+        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null, picture: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
     }
 
-    const box = boxOf(layer);
+    const isPicture = layer.kind === "group";
+    const box = isPicture && !isPanel(layer) ? { shape: null, width: tl.width, height: tl.height } : boxOf(layer);
     /**
      * From the box as it is at the frame to the world at time t. The engine has one picture of the layer, the
      * frame's, so where the size is another at t the picture is stretched to it, about the anchor.
      */
     const withAnchor = (t: number): Mat4 => {
+      if (isPicture) {
+        // What grows in a picture grows in its plane, which stays as large as it is at the frame.
+        const [px, py] = pointOf(layer);
+        return multiply(inPicture(layer, t), translation(-px, -py, 0));
+      }
       const b = t === frame ? box : boxOf(layer, t);
       const dx = -layer.anchorX * b.width;
       const dy = -layer.anchorY * b.height;
-      const w = world(layer, t);
+      const w = inPicture(layer, t);
       let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
       const sx = box.width > THIN && b.width !== box.width ? b.width / box.width : 1;
       const sy = box.height > THIN && b.height !== box.height ? b.height / box.height : 1;
@@ -142,8 +182,12 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     };
     const model = withAnchor(frame);
     const { width, height } = box;
-    const { anchorX: ax, anchorY: ay, fixed, z, of } = layer;
-    const depth = transformPoint(multiply(fixed ? rest.view : cam.view, world(layer, frame)), [0, 0, 0])[2];
+    const { z, of } = layer;
+    const [ax, ay] = isPicture && !isPanel(layer) ? [0.5, 0.5] : [layer.anchorX, layer.anchorY];
+    // Inside a picture there is one camera, and nothing that could ignore it.
+    const fixed = layer.fixed && home === null;
+    const view = home === null ? (fixed ? rest.view : cam.view) : viewBefore(before(home, frame));
+    const depth = transformPoint(multiply(view, inPicture(layer, frame)), [0, 0, 0])[2];
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
 
@@ -154,20 +198,23 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const extent = textExtent(layer.text);
       Object.assign(item, extent, { model: multiply(model, translation(-ax * extent.width, -ay * extent.height, 0)) });
     }
-    placed.push({
-      item,
+    const placed: Placed = {
+      layer, item,
       draw: {
         id: layer.id,
-        kind: layer.kind as "shape" | "text" | "image",
+        kind: isPicture ? "picture" : (layer.kind as "shape" | "text" | "image"),
         opacity: opacityOf(layer),
         blend: layer.blend,
-        shape: box.shape,
-        fill,
-        stroke: layer.stroke,
+        // A panel's shape, fill and line are in its picture.
+        shape: isPicture ? null : box.shape,
+        fill: isPicture ? null : fill,
+        stroke: isPicture ? null : layer.stroke,
         shadow: layer.shadow,
         trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
         text: layer.text,
         source: layer.source,
+        picture: null,
+        mask: null,
         width,
         height,
         ax,
@@ -178,9 +225,58 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
         fixed,
         depth,
       },
-    });
+    };
+    if (isPicture) {
+      const over = <T>(of: (t: number) => T): { at: T; open: T; close: T } => {
+        const at = of(frame);
+        return { at, open: blurred ? of(frame - SHUTTER) : at, close: blurred ? of(frame + SHUTTER) : at };
+      };
+      placed.draw.picture = pictureWith(layer, fill, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t)) : null);
+    }
+    byId.set(layer.id, placed);
+    if (index.masks.has(layer.id)) return;
+    const others = inside.get(home);
+    if (others === undefined) inside.set(home, [placed]);
+    else others.push(placed);
   });
-  const ordered = drawOrder(placed.map(({ item }) => item), cam.view, rest.view).map((i) => placed[i]!.draw);
+
+  const finished = new Set<Placed>();
+  /** Fills in what a layer is drawn from besides itself: what is in its picture, and its mask. False when nothing is left of it to be seen. */
+  const finish = (placed: Placed, masked: readonly Layer[] = []): boolean => {
+    const { layer, draw, item } = placed;
+    const { picture } = draw;
+    if (picture !== null) {
+      if (!finished.has(placed)) {
+        finished.add(placed);
+        const here = before(layer, frame);
+        picture.layers.push(...inOrder(layer, viewBefore(here)));
+        if (picture.clip === null) {
+          const whole = { x: 0, y: 0, w: draw.width, h: draw.height, radius: 0 };
+          const items = (inside.get(layer) ?? []).map((p) => p.item);
+          const all = coveredBy(isPanel(layer) ? [...items, { ...item, model: identity(), reach: 0 }] : items, here, whole) ?? whole;
+          const [px, py] = pointOf(layer);
+          item.model = multiply(draw.model, translation(all.x, all.y, 0));
+          [item.width, item.height, item.ax, item.ay] = [all.w, all.h, all.w > 0 ? (px - all.x) / all.w : 0, all.h > 0 ? (py - all.y) / all.h : 0];
+        }
+      }
+      if (picture.layers.length === 0 && picture.edge === null) return false;
+      const { clip } = picture;
+      if (clip !== null && [clip.at, clip.open, clip.close].every(isThin)) return false;
+    }
+    const { mask } = layer;
+    if (mask === null) return true;
+    const other = byId.get(mask.layer);
+    const there = other !== undefined && other.layer !== layer && index.home(other.layer) === index.home(layer) && !masked.includes(other.layer) && finish(other, [...masked, layer]);
+    // What covers nothing hides the whole layer, or turned round nothing of it.
+    if (!there) return mask.invert;
+    draw.mask = { layer: other.draw, invert: mask.invert };
+    return true;
+  };
+  /** The layers of one picture in the order they are drawn, without those of which nothing is seen. */
+  const inOrder = (picture: Layer | null, view: Mat4, still = view): DrawLayer[] => {
+    const placed = (inside.get(picture) ?? []).filter((p) => finish(p));
+    return drawOrder(placed.map(({ item }) => item), view, still).map((i) => placed[i]!.draw);
+  };
 
   const f = finishTracks(tl, scene);
   const flash = evalTrack(f.flash, frame, 0);
@@ -188,13 +284,22 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     frame,
     width: tl.width,
     height: tl.height,
-    layers: [...backdrops, ...ordered],
-    camera: {
-      viewProj: cam.viewProj,
-      open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
-      close: cameraPose(tl, frame + SHUTTER, frame, scene).viewProj,
-      rest: rest.viewProj,
+    picture: {
+      width: tl.width,
+      height: tl.height,
+      layers: [...backdrops, ...inOrder(null, cam.view, rest.view)],
+      camera: {
+        viewProj: cam.viewProj,
+        open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
+        close: cameraPose(tl, frame + SHUTTER, frame, scene).viewProj,
+        rest: rest.viewProj,
+      },
+      clip: null,
+      edge: null,
+      effects: [],
     },
+    next: null,
+    transition: null,
     finish: {
       exposure: evalTrack(f.exposure, frame, 0),
       contrast: evalTrack(f.contrast, frame, 1),

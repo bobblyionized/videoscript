@@ -27,6 +27,11 @@ export interface RasterStats {
   bytes: number;
   textures: number;
   rasters: number;
+  /** How many groups the page's renderer has drawn as pictures, what it holds for them, and the longest side any has had. */
+  pictures: number;
+  targets: number;
+  targetBytes: number;
+  largest: number;
 }
 
 /** What a throwaway renderer on an OffscreenCanvas drew, and what it said when asked to draw after `dispose`. */
@@ -99,6 +104,7 @@ declare global {
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
     vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
+    vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;

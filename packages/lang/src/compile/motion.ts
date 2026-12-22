@@ -15,7 +15,7 @@ import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type { EaseSpec, Key, Tracks } from "../timeline/ir.js";
 import type { PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, round, type Block } from "./times.js";
-import { tidy } from "./units.js";
+import { hundredth, tidy } from "./units.js";
 import { isNone } from "./values.js";
 
 /** One property statement, resolved: the keys it asks for on each of its tracks. */
@@ -24,6 +24,8 @@ export interface Motion {
   name: string;
   /** The tracks it writes; a key's `v` has one number for each. */
   tracks: readonly string[];
+  /** How many of them, at the end, are for shares of a panel's box. */
+  shares: number;
   /** The first key has no ease. */
   keys: { f: number; v: number[]; ease?: EaseSpec }[];
   /** When the first key and the last one are. Exact, as the keys are: only `write` rounds what has to be. */
@@ -102,8 +104,28 @@ export class Motions extends Times {
     return undefined;
   }
 
-  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`. */
-  private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined): number[] | undefined {
+  /** The ratio a percent stands for; `undefined` for anything else. */
+  protected ratio(value: Value): number | undefined {
+    const v = this.deref(value);
+    return v !== undefined && v.kind === "num" && v.unit === "%" ? hundredth(v.value) : undefined;
+  }
+
+  /** A tuple of a place or a size inside a panel: all its numbers in pixels, and then, for each that can be a share of the panel's box, the share. */
+  private withShares(spec: PropertySpec, many: number, values: readonly Value[]): number[] | undefined {
+    if (!this.count(spec, values)) return undefined;
+    const shares = values.slice(0, many).map((v) => this.ratio(v));
+    const pixels = this.numbers(spec, values.map((v, i): Value => (shares[i] === undefined ? v : { kind: "num", value: 0, unit: "px", span: v.span })));
+    if (pixels === undefined) return undefined;
+    const low = shares.findIndex((share) => share !== undefined && spec.range !== undefined && share < spec.range[0]);
+    if (low >= 0) {
+      this.report("E209", values[low]!.span, `"${spec.name}" is ${spec.rangeText ?? "out of range"}`);
+      return undefined;
+    }
+    return [...pixels, ...shares.map((share) => share ?? 0)];
+  }
+
+  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`, and `shares` says that a percent can be one of a panel. */
+  private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined, shares: boolean): number[] | undefined {
     if (spec.name === "fill") {
       if (!this.count(spec, values)) return undefined;
       const v = this.deref(values[0]!);
@@ -113,6 +135,12 @@ export class Motions extends Times {
         return undefined;
       }
       return this.colorOf(v, values[0]!.span, '"fill"');
+    }
+    if (spec.shares !== undefined && shares) return this.withShares(spec, spec.shares.length, values);
+    const lost = spec.shares === undefined ? -1 : values.findIndex((v, i) => spec.slots[i] === "length" && i < spec.shares!.length && this.ratio(v) !== undefined);
+    if (lost >= 0) {
+      this.report("E204", values[lost]!.span, `"${spec.name}" takes pixels here: a percent is a share of the panel that an element is inside of, and this one is not inside a panel`);
+      return undefined;
     }
     const out = this.numbers(spec, values);
     if (out === undefined) return undefined;
@@ -127,14 +155,16 @@ export class Motions extends Times {
   /** Resolves one statement of a property that can change over time: its values, its easings, and when each key falls. */
   protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[]): Motion | undefined {
     const { chain } = p;
+    /** The tracks behind those of the property, for the shares. All its statements in a panel write them: one in pixels ends the share of the one before it. */
+    const shares = block.inPanel === true ? (spec.shares ?? []) : [];
     const tuples: number[][] = [];
     for (const values of [chain.start, ...chain.steps.map((s) => s.values)]) {
-      const t = this.tuple(spec, values, origin);
+      const t = this.tuple(spec, values, origin, shares.length > 0);
       if (t === undefined) return undefined;
       tuples.push(t);
     }
-    const parts = tuples[0]!.length;
-    const odd = tuples.findIndex((t) => t.length !== parts);
+    const parts = tuples[0]!.length - shares.length;
+    const odd = tuples.findIndex((t) => t.length - shares.length !== parts);
     if (odd > 0) {
       this.report("E110", chain.steps[odd - 1]!.span, `"${p.name}" starts with ${parts} values, so every step needs ${parts} too`);
       return undefined;
@@ -184,7 +214,7 @@ export class Motions extends Times {
       keys.push({ f: tidy(t), v: tuples[i + 1]!, ease: eases[i]! });
     }
     return {
-      stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, parts), keys,
+      stmt: p, name: spec.name, shares: shares.length, tracks: [...spec.tracks!.slice(0, parts), ...shares], keys,
       t0: keys[0]!.f, t1: keys[keys.length - 1]!.f, step: chain.steps.length === 0 && chain.at !== undefined,
     };
   }
@@ -232,6 +262,9 @@ export class Motions extends Times {
         });
       });
     }
+    // A share that is nothing all along says nothing.
+    const isShare = new Set(motions.flatMap((m) => m.tracks.slice(m.tracks.length - m.shares)));
+    for (const [name, keys] of built) if (isShare.has(name) && keys.every((k) => k.v === 0)) built.delete(name);
     // Nothing comes before a track's first key, so there is nothing for it to hold.
     for (const keys of built.values()) delete keys[0]!.ease;
     const tracks: Tracks = {};

@@ -18,7 +18,7 @@ const piece = (layers: Layer[], over: Partial<Timeline> = {}): Timeline => timel
 
 const place = (layer: Layer, frame: number): Mat4 => placement(piece([layer]), layer, frame, frame);
 const drawn = (layers: Layer | Layer[], frame: number, over: Partial<Timeline> = {}): DrawLayer =>
-  frameRecipe(piece([layers].flat(), over), frame).layers.find((l) => l.id === "box")!;
+  frameRecipe(piece([layers].flat(), over), frame).picture.layers.find((l) => l.id === "box")!;
 const near = (actual: readonly number[], expected: readonly number[], digits = 9): void => {
   expect(actual).toHaveLength(expected.length);
   expected.forEach((n, i) => expect(actual[i], `number ${i} of ${actual.join(" ")}`).toBeCloseTo(n, digits));
@@ -101,10 +101,10 @@ describe("a slot", () => {
     // Wherever the camera goes: its picture of them is never at a slant.
     const camera = { lens: 50, tracks: tracksOf({ yaw: 40, pitch: 25, roll: 10 }) };
     const seen = frameRecipe(piece([group({}, { posX: 50, posY: 50, tiltX: 90, radius: 30 }), box({ parent: "group", slot: { ring: 200, face: "camera" } })], { camera }), 0);
-    const { model } = seen.layers[0]!;
+    const { model } = seen.picture.layers[0]!;
     const depths = [[0, 0, 0], [10, 0, 0], [0, 10, 0]].map((p) => {
       const [x, y, z] = transformPoint(model, p as Vec3);
-      const m = seen.camera.viewProj;
+      const m = seen.picture.camera.viewProj;
       return m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
     });
     near(depths, [depths[0]!, depths[0]!, depths[0]!]);
@@ -173,12 +173,12 @@ describe("a layer that ignores the camera", () => {
   const camera = { lens: 50, tracks: tracksOf({ zoom: 3, yaw: 30, lookX: ramp(0, 0, 10, 100) }) };
 
   test("is marked, and measured from the camera at rest", () => {
-    const { layers, camera: seen } = frameRecipe(piece([box({ id: "far" }, { posZ: 60 }), box({ id: "stays", fixed: true }, { posZ: 60 })], { camera }), 5);
+    const { layers, camera: seen } = frameRecipe(piece([box({ id: "far" }, { posZ: 60 }), box({ id: "stays", fixed: true }, { posZ: 60 })], { camera }), 5).picture;
     const [far, stays] = [layers.find((l) => l.id === "far")!, layers.find((l) => l.id === "stays")!];
     expect([far.fixed, stays.fixed]).toEqual([false, true]);
     const atRest = frameRecipe(piece([box({}, { posZ: 60 })]), 5);
-    expect(seen.rest).toEqual(atRest.camera.viewProj);
-    expect(stays.depth).toBe(atRest.layers[0]!.depth);
+    expect(seen.rest).toEqual(atRest.picture.camera.viewProj);
+    expect(stays.depth).toBe(atRest.picture.layers[0]!.depth);
     expect(far.depth).not.toBeCloseTo(stays.depth, 3);
   });
 
@@ -191,12 +191,12 @@ describe("a layer that ignores the camera", () => {
     // A scene elsewhere in the world is looked at where it is. What is fixed in it stays where it is in the picture.
     const scenes = [sceneOf("s", 0, 100, { origin: [1000, 0, 0], camera: tracksOf({ lookX: 1050 }) })];
     const recipe = frameRecipe(piece([box({ scene: "s", fixed: true })], { scenes }), 0);
-    near(recipe.layers[0]!.model.slice(12, 15), [45, 45, 0]);
+    near(recipe.picture.layers[0]!.model.slice(12, 15), [45, 45, 0]);
   });
 });
 
 describe("what is drawn over what", () => {
-  const order = (layers: Layer[], over: Partial<Timeline> = {}, frame = 0): string[] => frameRecipe(piece(layers, over), frame).layers.map((l) => l.id);
+  const order = (layers: Layer[], over: Partial<Timeline> = {}, frame = 0): string[] => frameRecipe(piece(layers, over), frame).picture.layers.map((l) => l.id);
 
   test("a higher z is drawn later, whatever its depth", () => {
     expect(order([box({ id: "near", z: 0 }), box({ id: "far", z: 1 }, { posZ: 500 })])).toEqual(["near", "far"]);

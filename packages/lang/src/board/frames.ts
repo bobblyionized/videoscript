@@ -6,7 +6,8 @@ import { evalEase } from "../timeline/easing.js";
 import type { EaseSpec, Key, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
-import { boxOf, outlineIn, seenAt, type Stage } from "./stage.js";
+import type { Picture } from "../timeline/picture.js";
+import { areaOf, boxOf, outlineIn, seenAt, type Box, type Corner, type Stage } from "./stage.js";
 
 /** A pose for so many seconds of a scene, and so many at most. */
 const SECONDS_A_POSE = 2.5;
@@ -112,6 +113,8 @@ const SAME_PLACE = 0.002;
 const SAME_SHADE = 0.03;
 const SAME_TRIM = 0.01;
 
+const differs = (x: number, y: number, by: number): boolean => Math.abs(x - y) > by;
+
 /**
  * Whether two frames give the same drawing. It counts what the pencil shows and nothing else, or a scene would get a
  * second panel that is the same picture: no motion blur, nothing of the finish but the grade, and no difference that
@@ -119,38 +122,45 @@ const SAME_TRIM = 0.01;
  */
 export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): boolean {
   const { tl } = stage;
-  const differs = (x: number, y: number, by: number): boolean => Math.abs(x - y) > by;
   if (GRADE.some((name) => differs(a.finish[name], b.finish[name], SAME_SHADE))) return false;
 
-  const least = SAME_PLACE * Math.hypot(tl.width, tl.height);
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const least = SAME_PLACE * Math.hypot(tl.width, tl.height);
+  return samePicture((draw, frame) => boxOf(stage, byId.get(draw.id)!, frame), [a.picture, a.frame], [b.picture, b.frame], least);
+}
+
+/** The same for two pictures of one group, or of the whole frame, in which a thing may be out of place by `least` pixels. */
+function samePicture(textBox: (draw: DrawLayer, frame: number) => Box, [a, atA]: [Picture, number], [b, atB]: [Picture, number], least: number): boolean {
   /** The corners of what is seen of a layer; null when nothing is. */
-  const seen = (recipe: FrameRecipe, draw: DrawLayer) => {
+  const seen = (picture: Picture, frame: number, draw: DrawLayer): Corner[] | null => {
     if (!(draw.opacity > SAME_SHADE)) return null;
     if (draw.kind === "backdrop") return [];
     // The recipe's model has the anchor in it, but for a text, whose box it does not know.
-    const box = draw.kind === "text" ? boxOf(stage, byId.get(draw.id)!, recipe.frame) : { x0: 0, y0: 0, x1: draw.width, y1: draw.height };
-    const outline = outlineIn(tl, recipe.camera.viewProj, draw.model, box);
+    const box = draw.kind === "text" ? textBox(draw, frame) : { x0: 0, y0: 0, x1: draw.width, y1: draw.height };
+    const outline = outlineIn(picture, picture.camera.viewProj, draw.model, box);
     return outline.length === 0 ? null : outline;
   };
-  const shown = (recipe: FrameRecipe) => recipe.layers.flatMap((draw) => {
-    const outline = seen(recipe, draw);
+  /** The layers with the masks on them: a mask that moves shows as much as what it covers. */
+  const all = (picture: Picture): DrawLayer[] => picture.layers.flatMap((draw) => [draw, ...(draw.mask === null ? [] : [draw.mask.layer])]);
+  const shown = (picture: Picture, frame: number) => all(picture).flatMap((draw) => {
+    const outline = seen(picture, frame, draw);
     return outline === null ? [] : [{ draw, outline }];
   });
-  const [inA, inB] = [shown(a), shown(b)];
-  const [allA, allB] = [new Map(a.layers.map((l) => [l.id, l] as const)), new Map(b.layers.map((l) => [l.id, l] as const))];
+  const [inA, inB] = [shown(a, atA), shown(b, atB)];
+  const [allA, allB] = [new Map(all(a).map((l) => [l.id, l] as const)), new Map(all(b).map((l) => [l.id, l] as const))];
 
   /** Whether everything that `from` shows is as good as in the same place in `to`, and in the same shade. */
-  const keeps = (from: ReturnType<typeof shown>, to: FrameRecipe, others: Map<string, DrawLayer>): boolean => from.every(({ draw, outline }) => {
+  const keeps = (from: ReturnType<typeof shown>, to: Picture, others: Map<string, DrawLayer>): boolean => from.every(({ draw, outline }) => {
     const other = others.get(draw.id);
     if (other === undefined || differs(draw.opacity, other.opacity, SAME_SHADE)) return false;
     if (draw.fill?.kind === "solid" && other.fill?.kind === "solid" && draw.fill.color.some((c, i) => differs(c, (other.fill as { color: number[] }).color[i]!, SAME_SHADE))) return false;
     if ((draw.trim ?? [0, 1]).some((t, i) => differs(t, (other.trim ?? [0, 1])[i]!, SAME_TRIM))) return false;
     if (draw.shape?.kind === "rect" && other.shape?.kind === "rect" && differs(draw.shape.radius, other.shape.radius, least)) return false;
+    if (differs(draw.picture?.clip?.at.radius ?? 0, other.picture?.clip?.at.radius ?? 0, least)) return false;
     // The same points of the layer, as the other frame has them. A box that has grown has them farther out.
     const [sx, sy] = [draw.width > 0 ? other.width / draw.width : 1, draw.height > 0 ? other.height / draw.height : 1];
     return outline.every(({ u, v, x, y }) => {
-      const at = seenAt(tl, to.camera.viewProj, transformPoint(other.model, [u * sx, v * sy, 0]));
+      const at = seenAt(to, to.camera.viewProj, transformPoint(other.model, [u * sx, v * sy, 0]));
       return at !== null && Math.hypot(at[0] - x, at[1] - y) <= least;
     });
   });
@@ -160,7 +170,16 @@ export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): bool
   const [idsA, idsB] = [inA.map((s) => s.draw.id), inB.map((s) => s.draw.id)];
   const [inBoth, there] = [new Set(idsB), new Set(idsA)];
   const order = idsB.filter((id) => there.has(id));
-  return idsA.filter((id) => inBoth.has(id)).every((id, i) => id === order[i]);
+  if (!idsA.filter((id) => inBoth.has(id)).every((id, i) => id === order[i])) return false;
+
+  // And what is in the pictures among them. A small picture may be off by more of its own pixels.
+  return inA.every(({ draw }) => {
+    const other = allB.get(draw.id)?.picture;
+    if (draw.picture === null || other === null || other === undefined) return draw.picture === (other ?? null);
+    const whole = outlineIn(a, a.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
+    const size = Math.sqrt(areaOf(whole) / (draw.width * draw.height));
+    return samePicture(textBox, [draw.picture, atA], [other, atB], size > 0 && Number.isFinite(size) ? least / size : least);
+  });
 }
 
 /** The picture of a frame. */

@@ -230,7 +230,7 @@ test("camera orbit shows parallax", async ({ page }) => {
   expect(blueX - redX).toBeGreaterThan(20);
 
   // Both land where the camera matrix says they should.
-  const viewProj = frameRecipe(tl, 0).camera.viewProj;
+  const viewProj = frameRecipe(tl, 0).picture.camera.viewProj;
   const screenX = (p: [number, number, number]) => ((project(viewProj, p).x + 1) / 2) * SIZE;
   expect(Math.abs(redX - screenX([100, 100, 0]))).toBeLessThan(1.5);
   expect(Math.abs(blueX - screenX([100, 100, 300]))).toBeLessThan(1.5);
@@ -437,23 +437,23 @@ test("degenerate geometry draws nothing", async ({ page }) => {
   const withSquare = () => frameRecipe(scene([sq({})], {}, NAVY), 0);
 
   const atLookPoint = withSquare();
-  atLookPoint.camera.viewProj = multiply(perspective(FOCAL, SIZE, SIZE, 1, 1e6), lookAt([100, 100, 0], [100, 100, 0], [0, -1, 0]));
+  atLookPoint.picture.camera.viewProj = multiply(perspective(FOCAL, SIZE, SIZE, 1, 1e6), lookAt([100, 100, 0], [100, 100, 0], [0, -1, 0]));
   expect(differing(await renderRecipe(page, atLookPoint), plain), "camera at its look point").toBe(0);
 
   const nanModel = withSquare();
-  nanModel.layers[1]!.model[12] = Number.NaN;
+  nanModel.picture.layers[1]!.model[12] = Number.NaN;
   expect(differing(await renderRecipe(page, nanModel), plain), "NaN in a model matrix").toBe(0);
 
   const infiniteModel = withSquare();
-  infiniteModel.layers[1]!.model[0] = Number.POSITIVE_INFINITY;
+  infiniteModel.picture.layers[1]!.model[0] = Number.POSITIVE_INFINITY;
   expect(differing(await renderRecipe(page, infiniteModel), plain), "Infinity in a model matrix").toBe(0);
 
   const nanCamera = withSquare();
-  nanCamera.camera.viewProj[5] = Number.NaN;
+  nanCamera.picture.camera.viewProj[5] = Number.NaN;
   expect(differing(await renderRecipe(page, nanCamera), plain), "NaN in the camera matrix").toBe(0);
 
   const nanOpacity = withSquare();
-  nanOpacity.layers[1]!.opacity = Number.NaN;
+  nanOpacity.picture.layers[1]!.opacity = Number.NaN;
   expect(differing(await renderRecipe(page, nanOpacity), plain), "NaN opacity").toBe(0);
 
   // And the renderer still works afterwards.

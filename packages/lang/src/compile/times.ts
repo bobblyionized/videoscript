@@ -60,6 +60,10 @@ export interface Block {
   /** The scene the block is, or is inside. */
   scene: SceneRec | null;
   kind: "piece" | "scene" | "element";
+  /** For an element with others in it: which one it is, for messages. */
+  holder?: "group" | "panel";
+  /** Inside a panel, near or far: a percent in a place or a size is a share of its box. */
+  inPanel?: boolean;
   /** False when the bounds are a stand-in after a problem, or the block is empty: then nothing inside is blamed for not fitting. */
   sound: boolean;
 }

@@ -14,7 +14,7 @@
  *     and `scene` appear only in `File.body`.
  *   - `note` appears only directly in a scene's body.
  *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
- *   - an element has other elements in its body only when it is a `group`.
+ *   - an element has other elements in its body only when it is a `group` or a `panel`.
  *   - `prop`, `blank` and `comment` can appear in any body.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
@@ -251,12 +251,12 @@ export interface NoteStmt extends StmtBase {
   text: StrValue;
 }
 
-export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+export type ElementKind = "group" | "panel" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
 
 /**
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
- *   group (none) · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
+ *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
  *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
  * Numbers may be names (`Scalar`); the string of `path` and `text` may be a
  * name; the argument of `image` is always a name.
@@ -265,7 +265,7 @@ export interface ElementStmt extends StmtBase {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
-  /** `radius R` in a `rect` header. */
+  /** `radius R` in the header of a `rect` or a `panel`. */
   radius?: Scalar;
   at?: TimeExpr;
   /** `for D`. */

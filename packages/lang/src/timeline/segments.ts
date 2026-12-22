@@ -1,7 +1,8 @@
 import { canonicalJson } from "./canonical.js";
 import type { Timeline } from "./ir.js";
 import { layerIndex } from "./placement.js";
-import { frameRecipe, type FrameRecipe } from "./recipe.js";
+import type { Picture } from "./picture.js";
+import { frameRecipe, type DrawLayer, type FrameRecipe } from "./recipe.js";
 
 /** Length of one export segment. Segments are encoded separately and joined without re-encoding. */
 export const SEGMENT_SECONDS = 2;
@@ -42,7 +43,15 @@ export function segmentRanges(tl: Timeline): { index: number; start: number; end
  * draw from (a seed for a layer's own noise, say) has to be in the recipe
  * under another name, or a change of it would leave an old picture in the cache.
  */
-const picture = (recipe: FrameRecipe): object => ({ ...recipe, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined })) });
+const recipeWithoutIds = (recipe: FrameRecipe): object => ({ ...recipe, picture: pictureWithoutIds(recipe.picture), next: recipe.next && pictureWithoutIds(recipe.next) });
+
+/** The same for one picture, and the pictures and masks in it at every depth. */
+const pictureWithoutIds = (picture: Picture): object => ({ ...picture, layers: picture.layers.map(layerWithoutId) });
+const layerWithoutId = (layer: DrawLayer): object => ({
+  ...layer, id: undefined,
+  picture: layer.picture && pictureWithoutIds(layer.picture),
+  mask: layer.mask && { ...layer.mask, layer: layerWithoutId(layer.mask.layer) },
+});
 
 /**
  * Everything that decides how a segment looks, as canonical text: the export
@@ -52,7 +61,7 @@ const picture = (recipe: FrameRecipe): object => ({ ...recipe, layers: recipe.la
 export function segmentKey(tl: Timeline, start: number, end: number, settings: ExportSettings): string {
   const frames: string[] = [];
   const index = layerIndex(tl);
-  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f, index))));
+  for (let f = start; f < end; f++) frames.push(canonicalJson(recipeWithoutIds(frameRecipe(tl, f, index))));
   return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "]";
 }
 

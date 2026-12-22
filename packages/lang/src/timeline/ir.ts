@@ -138,7 +138,9 @@ export interface Effect {
 /**
  * Track names on a layer:
  *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity
+ *   inside a panel also: posXShare posYShare wShare hShare, shares of the panel's box, added to posX posY w h
  *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
+ *   a panel, which is a group with a shape, also: w h radius fillR fillG fillB fillA
  *   shapes also: w h radius trimStart trimEnd fillR fillG fillB fillA
  *   a ring, which is a group: radius turn
  */
@@ -177,7 +179,7 @@ export interface Layer {
   fixed: boolean;
   /** Drawn after everything with a lower number, whatever its depth. */
   z: number;
-  /** For a group: nothing of what is in it is drawn outside its shape. */
+  /** For a panel: nothing of what is in it is drawn outside its shape. */
   clip: boolean;
   /** For a group: what is in it is drawn as one flat picture, which is then placed in the scene. */
   flat: boolean;

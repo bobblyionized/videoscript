@@ -63,7 +63,7 @@ export class Statements extends Elements {
     }
     const element = ELEMENTS.get(t.name);
     if (element !== undefined) {
-      if (context === "leaf") this.fail(t.span, "only a group can contain other elements");
+      if (context === "leaf") this.fail(t.span, "only a group or a panel can contain other elements");
       return this.element(t, element.kind, element.args);
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.

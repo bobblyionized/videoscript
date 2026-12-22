@@ -1,6 +1,6 @@
 import { frameRecipe, type Segment, type Timeline } from "@videoscript/lang";
 import { BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat, Output } from "mediabunny";
-import { AssetPool, MISSING_PREFIX } from "./assets.js";
+import { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 import { encoderConfig, encoderProblem, sizeProblem } from "./encoder.js";
 import { loadFonts } from "./fonts.js";
 import { gpuProblem } from "./gl/context.js";
@@ -167,10 +167,10 @@ class FrameDrawer {
     if (!pool) throw new Error("no segment was turned to");
     const recipe = frameRecipe(tl, frame);
     await pool.prepare(recipe);
-    for (const layer of recipe.layers) {
-      if (layer.kind !== "image" || layer.source === null || layer.source.startsWith(MISSING_PREFIX)) continue;
+    for (const source of imagesIn(recipe.picture)) {
+      if (source.startsWith(MISSING_PREFIX)) continue;
       // The preview draws a placeholder for it. Here it would be in the video for good.
-      if (pool.image(layer.source) === null) throw new Error(`The image ${nameOf(tl, layer.source)} cannot be decoded by this browser. Save it as a PNG or a JPEG and export again.`);
+      if (pool.image(source) === null) throw new Error(`The image ${nameOf(tl, source)} cannot be decoded by this browser. Save it as a PNG or a JPEG and export again.`);
     }
     renderer.render(recipe, this.cache.lookupFor(recipe, QUALITY_FINAL, (id) => pool.image(id)), QUALITY_FINAL);
     const bytes = this.reader.read();

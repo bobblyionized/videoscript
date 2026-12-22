@@ -1,9 +1,10 @@
 import type { DrawLayer, FrameRecipe } from "@videoscript/lang";
 import { createTexture, deleteTexture } from "./gl/targets.js";
 import { Lru } from "./lru.js";
-import { cameraOf, layerHomography, onScreenScale, shiftHomography } from "./math.js";
+import type { LayerTexture, SeenIn, TextureLookup } from "./layer-texture.js";
+import { cameraOf, layerHomography, onScreenScale, shiftHomography, type Seen } from "./math.js";
 import { contentBox, contentKey, rasterScale, rasterizeLayer } from "./raster.js";
-import type { LayerTexture, Quality, TextureLookup } from "./renderer.js";
+import type { Quality } from "./renderer.js";
 
 /** The default budget: 512 MB of textures. */
 const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
@@ -40,8 +41,8 @@ export class RasterCache {
    *
    * Each layer is rasterized at the scale it is shown at, which for a layer
    * turned away from the camera is that of its nearest part: its on-screen
-   * scale in the recipe times `quality.scale`, rounded up to a step
-   * (`rasterScale`).
+   * scale in the recipe times `quality.scale`, or in the picture it is in times
+   * the scale of that, rounded up to a step (`rasterScale`).
    * A layer with nothing to draw, with content that is not made of finite
    * numbers, or that the camera cannot see as an area gets `null`, and the
    * renderer skips it.
@@ -63,7 +64,7 @@ export class RasterCache {
     this.release();
     const qualityScale = quality.scale > 0 && Number.isFinite(quality.scale) ? quality.scale : 1;
 
-    return (layer) => {
+    return (layer, { picture, scale: size }: SeenIn = { picture: recipe.picture, scale: qualityScale }) => {
       this.assertAlive();
       const box = contentBox(layer);
       if (!box) return null;
@@ -74,9 +75,9 @@ export class RasterCache {
         // A number in the content is not finite. There is no picture of that to draw.
         return null;
       }
-      const onScreen = this.onScreen(recipe, layer, box);
+      const onScreen = this.onScreen(picture, layer, box);
       if (onScreen === null) return null;
-      const scale = rasterScale(layer, onScreen * qualityScale);
+      const scale = rasterScale(layer, onScreen * size);
 
       // A placeholder is not the picture: when the image turns up, it is drawn, not the texture of its absence.
       const placeholder = layer.kind === "image" && layer.source !== null && images(layer.source) === null;
@@ -96,6 +97,7 @@ export class RasterCache {
       if (layer.kind === "text") texture.box = box;
       // The crossed box in the place of a missing one is a drawing, and is drawn as one.
       if (layer.kind === "image" && !placeholder) texture.picture = true;
+      if (placeholder) texture.missing = true;
       // The pixels are on the GPU now: give the canvas's memory back at once rather than when it is collected.
       canvas.width = 0;
       canvas.height = 0;
@@ -133,20 +135,20 @@ export class RasterCache {
   }
 
   /**
-   * Output pixels per layer pixel in the recipe's frame, before the quality
-   * scale, where the layer is shown largest; `null` when the camera cannot see
+   * Pixels of the picture per layer pixel, before the picture's own scale,
+   * where the layer is shown largest; `null` when the camera cannot see
    * the layer as an area.
    *
    * It is measured where the layer is at the frame time. Across a shutter in
    * which the scale changes, the blurred taps share that one texture.
    */
-  private onScreen(recipe: FrameRecipe, layer: DrawLayer, box: { width: number; height: number }): number | null {
-    // A backdrop skips the camera: its box is the frame.
+  private onScreen(picture: Seen, layer: DrawLayer, box: { width: number; height: number }): number | null {
+    // A backdrop skips the camera: its box is the picture.
     if (layer.kind === "backdrop") return 1;
-    const homography = layerHomography(cameraOf(recipe, layer).viewProj, layer.model, recipe.width, recipe.height);
+    const homography = layerHomography(cameraOf(picture, layer).viewProj, layer.model, picture.width, picture.height);
     if (!homography) return null;
     // A text's model leaves its anchor out: its box lies where the renderer will shift it to.
     const placed = layer.kind === "text" ? shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height) : homography;
-    return onScreenScale(placed, box.width, box.height, recipe);
+    return onScreenScale(placed, box.width, box.height, picture);
   }
 }

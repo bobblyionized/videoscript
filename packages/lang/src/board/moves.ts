@@ -8,6 +8,7 @@
  */
 import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
 import { identity, multiply, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
+import { isPanel } from "../timeline/picture.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { boxOf, inFrame, seenAt, type Stage } from "./stage.js";
 
@@ -44,8 +45,10 @@ interface Part {
   first: number;
   last: number;
   parent: Part | null;
-  /** Empty for a layer. */
+  /** Empty for a layer. A panel that can be seen itself has its own sheet among them, as a part with the panel's layer that does nothing by itself. */
   kids: Part[];
+  /** It is the sheet of the panel that it is in. */
+  sheet: boolean;
   /** All the layers in it; for a layer itself. */
   leaves: Part[];
 }
@@ -89,16 +92,17 @@ function nameOf(tl: Timeline, part: Part): string | null {
 function partsBetween(stage: Stage, from: number, to: number): Part[] {
   const inside = new Map<string | null, Layer[]>();
   for (const layer of stage.tl.layers) {
-    if (layer.kind === "backdrop") continue;
+    if (layer.kind === "backdrop" || stage.isMask(layer)) continue;
     const parent = stage.parentOf(layer)?.id ?? null;
     const kids = inside.get(parent);
     if (kids === undefined) inside.set(parent, [layer]);
     else kids.push(layer);
   }
   const make = (layer: Layer, parent: Part | null): Part | null => {
-    const part: Part = { layer, first: Infinity, last: -Infinity, parent, kids: [], leaves: [] };
-    if (layer.kind === "group") {
-      part.kids = (inside.get(layer.id) ?? []).flatMap((kid) => make(kid, part) ?? []);
+    const part: Part = { layer, first: Infinity, last: -Infinity, parent, kids: [], sheet: parent?.layer === layer, leaves: [] };
+    if (layer.kind === "group" && !part.sheet) {
+      const own = isPanel(layer) && (layer.fill !== null || layer.stroke !== null) ? [layer] : [];
+      part.kids = [...own, ...(inside.get(layer.id) ?? [])].flatMap((kid) => make(kid, part) ?? []);
       part.leaves = part.kids.flatMap((kid) => kid.leaves);
       part.first = Math.min(...part.kids.map((kid) => kid.first));
       part.last = Math.max(...part.kids.map((kid) => kid.last));
@@ -211,9 +215,14 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     const box = boxOf(stage, layer, frame);
     return [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, 0];
   };
+  /** The parts of a group that say how much it takes up. Where there is a sheet that all else is cut to, that is the sheet. */
+  const shownOf = (part: Part, leaves: Set<Part> | null): Part[] => {
+    const sheet = part.layer.clip ? part.kids.find((kid) => kid.sheet && (leaves === null || leaves.has(kid))) : undefined;
+    return sheet === undefined ? part.kids : [sheet];
+  };
   /** What some layers of a group take up, in the group's coordinates, each where it is first seen. */
-  const contentOf = (part: Part, leaves: Set<Part> | null): Bounds => around(part.kids.flatMap((kid): Vec3[] => {
-    const local = stage.at(kid.first).local(kid.layer, kid.first);
+  const contentOf = (part: Part, leaves: Set<Part> | null): Bounds => around(shownOf(part, leaves).flatMap((kid): Vec3[] => {
+    const local = kid.sheet ? identity() : stage.at(kid.first).local(kid.layer, kid.first);
     if (kid.kids.length === 0) {
       if (leaves !== null && !leaves.has(kid)) return [];
       const { x0, y0, x1, y1 } = boxOf(stage, kid.layer, kid.first);
@@ -260,6 +269,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     nearly: NEARLY,
     shows: () => true,
     own: (part, first, last) => {
+      if (part.sheet) return [0, 0];
       let ways = known.get(part);
       if (ways === undefined) known.set(part, (ways = new Map()));
       const key = first * 1e6 + last;
@@ -289,7 +299,8 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const turn: Kind = {
     least: MIN_TURN,
     nearly: NEARLY_TURNED,
-    own: ({ layer }, first, last) => {
+    own: ({ layer, sheet }, first, last) => {
+      if (sheet) return [0];
       const by = evalTrack(layer.tracks.rotate, last, 0) - evalTrack(layer.tracks.rotate, first, 0);
       return [Number.isFinite(by) ? by : 0];
     },

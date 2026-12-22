@@ -13,7 +13,9 @@
 //   vsFonts()                            the font faces registered in the page
 //   vsLoadFonts(baseUrl)                 register the bundled fonts again; "" or what went wrong
 //   vsFontsInWorker(spec, baseUrl)       load the fonts in a Worker and measure a text there
-//   vsRasterStats()                      what the page's raster cache holds, and how many layers it has rasterized
+//   vsDraw(recipe, quality?)             draw a recipe and return nothing: for a test that draws hundreds
+//   vsRasterStats()                      what the page's raster cache holds and how many layers it has rasterized; how many
+//                                        pictures (panels, flat groups) its renderer has drawn, and what it holds for them
 //   vsRasterBudget(maxBytes?)            replace the page's raster cache with an empty one of that budget (the engine's default when left out)
 //   vsInfo()                             the GPU the renderer found
 //
@@ -32,7 +34,7 @@
 // The bundled fonts are loaded from /fonts/ before the page says it is ready.
 
 import {
-  AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, loadFonts, textBox,
+  AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, imagesIn, loadFonts, textBox,
   type LayerTexture, type Quality, type TextureLookup,
 } from "@videoscript/engine";
 import type { FrameRecipe, TextSpec } from "@videoscript/lang";
@@ -61,7 +63,8 @@ declare global {
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
     vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
-    vsRasterStats(): { bytes: number; textures: number; rasters: number };
+    vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
+    vsRasterStats(): { bytes: number; textures: number; rasters: number; pictures: number; targets: number; targetBytes: number; largest: number };
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): { vendor: string; renderer: string; software: boolean };
   }
@@ -209,11 +212,6 @@ function poolOf(assets: Record<string, string>): AssetPool {
   });
 }
 
-/** The source IDs of the image layers of a recipe, each once. */
-function imageSources(recipe: FrameRecipe): string[] {
-  return [...new Set(recipe.layers.flatMap((layer) => (layer.kind === "image" && layer.source !== null ? [layer.source] : [])))];
-}
-
 /** Loads the recipe's images with a pool of its own, draws, and disposes of the pool. */
 async function drawWithAssets(
   renderer: Renderer, cache: RasterCache, recipe: FrameRecipe, assets: Record<string, string>, quality: Partial<Quality> | undefined,
@@ -238,7 +236,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
  */
 async function assetReport(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly: boolean): Promise<AssetReport> {
   const pool = poolOf(assets);
-  const ids = imageSources(recipe);
+  const ids = [...imagesIn(recipe.picture)];
   const images: AssetReport["images"] = {};
   const held: Record<string, ImageBitmap> = {};
   let unknown: AssetReport["unknown"] = null;
@@ -352,7 +350,12 @@ try {
   window.vsFonts = () => fontReport(document.fonts);
   window.vsLoadFonts = (baseUrl) => loadFonts(baseUrl).then(() => "", message);
   window.vsFontsInWorker = (spec, baseUrl) => fontsInWorker(spec, baseUrl);
-  window.vsRasterStats = () => cache.stats();
+  window.vsDraw = (recipe, quality) => {
+    assertContext(renderer);
+    const full = { ...QUALITY_FINAL, ...quality };
+    renderer.render(recipe, cache.lookupFor(recipe, full, noImages), full);
+  };
+  window.vsRasterStats = () => ({ ...cache.stats(), ...renderer.stats() });
   window.vsRasterBudget = (maxBytes) => {
     cache.dispose();
     cache = new RasterCache(renderer.gl, maxBytes);

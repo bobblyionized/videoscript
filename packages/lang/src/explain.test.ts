@@ -323,6 +323,52 @@ scene s for 2s:
     expect(explainAt(moving, 15)).toMatch(/opacity 50% \(moving until frame 30\)/);
   });
 
+  test("a panel, what is in it, a mask and a flat group", () => {
+    const text = explainAt(timeline(`project "t" 1080x1920 @30
+scene one for 2s:
+  panel 400 200 radius 24:  #card
+    pos 540 600
+    fill #202020
+    stroke white 2px
+    size 400 200 -> 800 400 over 1s
+    rect 100 100:  #dot
+      pos 25% -25%
+      size 50% 100%
+      mask hole invert
+    ellipse 50 50  #hole
+    panel 80 80:  #inner
+      clip off
+      rect 10 10  #tiny
+  group:  #sheet
+    flat on
+    text "Hi"
+  group:  #plain
+    pos 10 20
+    rect 5 5  #five
+`), 15);
+    expect(text.split("\n").slice(4).join("\n").trimEnd()).toBe(`drawn, back to front:
+  #card  panel 600x300 radius 24  t.vs:3
+    pos 540px 600px, size 600px 300px (moving until frame 30), fill #202020, stroke #ffffff 2px
+  #dot  rect 300x300  in #card  t.vs:8
+    pos 150px -75px (25% -25% of its panel), size 300px 300px (50% 100% of its panel), fill #ffffff, mask hole invert
+  #inner  panel 80x80  in #card  t.vs:13
+    clip off
+  #tiny  rect 10x10  in #inner  t.vs:15
+    fill #ffffff
+  #sheet  group, drawn as one picture  t.vs:16
+    flat on
+  one/7  text "Hi"  in #sheet  t.vs:18
+    font "Inter", size 153.6px, weight 700, color #ffffff
+  #five  rect 5x5  in #plain  t.vs:21
+    fill #ffffff
+masks, which are not drawn themselves:
+  #hole  ellipse 50x50  in #card  t.vs:12
+    fill #ffffff
+groups:
+  #plain  t.vs:19
+    pos 10px 20px`);
+  });
+
   test("an element that has not started, or has ended, is not listed", () => {
     const timed = timeline('project "t" 1080x1920 @30\nscene s for 2s:\n  rect 1 1 at 10f for 10f  #brief\n  ellipse 2 2  #always\n');
     expect(explainAt(timed, 9)).not.toMatch(/#brief/);

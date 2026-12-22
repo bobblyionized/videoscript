@@ -15,6 +15,7 @@ import { RESERVED, Values } from "./values.js";
 export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly string[] }> = new Map(
   ([
     ["group", []],
+    ["panel", ["a width", "a height"]],
     ["rect", ["a width", "a height"]],
     ["ellipse", ["a width", "a height"]],
     ["poly", ["a number of sides", "a radius"]],
@@ -35,6 +36,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow",
+  "clip", "flat", "mask",
   "font", "weight", "color", "align", "tracking",
   "look", "zoom", "orbit", "roll",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
@@ -57,7 +59,7 @@ export class Elements extends Values {
     }
     for (;;) {
       const t = this.tok;
-      if (kind === "rect" && isWord(t, "radius")) {
+      if ((kind === "rect" || kind === "panel") && isWord(t, "radius")) {
         this.once(t, stmt.radius);
         this.pos++;
         stmt.radius = this.scalar('a corner radius after "radius"');

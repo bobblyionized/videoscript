@@ -5,6 +5,7 @@
 import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
 import type { Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
+import { around } from "../timeline/picture.js";
 import { layerIndex, layersAt, textExtent, type LayersAt } from "../timeline/placement.js";
 
 /** The first and the last whole frame of something. */
@@ -19,6 +20,8 @@ export interface Stage extends Span {
   /** When each of those layers is there: within the scene, and only while all the groups around it are. */
   life: Map<string, Span>;
   parentOf(layer: Layer): Layer | undefined;
+  /** Whether a layer serves as a mask, or is in a group that does: then it is not seen itself. */
+  isMask(layer: Layer): boolean;
   at(frame: number): LayersAt;
   camera(frame: number): CameraPose;
   /** The tracks that the camera and the finish are on during the scene: its own, and for what it does not set the piece's. */
@@ -65,6 +68,7 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
   return {
     tl: own, first, last, life,
     parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
+    isMask: (layer) => index.masks.has(layer.id) || around(layer, index.byId, (group) => index.masks.has(group.id)) !== null,
     at: once((frame: number) => layersAt(own, frame, index, scene)),
     camera: once((frame: number) => cameraPose(own, frame, frame, scene)),
     cameraTracks: cameraTracks(tl, scene),
@@ -84,6 +88,9 @@ export function boxOf(stage: Stage, layer: Layer, frame: number): Box {
   return { x0: -layer.anchorX * width, y0: -layer.anchorY * height, x1: (1 - layer.anchorX) * width, y1: (1 - layer.anchorY) * height };
 }
 
+/** A picture, as far as places in it go: the frame, or that of a group that is drawn as one. */
+type Size = Pick<Timeline, "width" | "height">;
+
 /** A corner of what is left of a box in the picture: where it is on the box, and where in the picture, in output pixels. */
 export interface Corner {
   u: number;
@@ -101,7 +108,7 @@ const SIDES: ((p: Raw) => number)[] = [AHEAD, (p) => p[2] + p[0], (p) => p[2] - 
  * What a camera sees of a box, as the corners of a flat outline: the part that lies in the picture, or with `whole`
  * all that is ahead of the camera. No corners when that is nothing, or the box is nowhere at all.
  */
-export function outlineIn(tl: Timeline, viewProj: Mat4, model: Mat4, box: Box, whole = false): Corner[] {
+export function outlineIn(tl: Size, viewProj: Mat4, model: Mat4, box: Box, whole = false): Corner[] {
   // Written out: this runs for every layer on every panel, and a long piece has a hundred of each.
   const raw = (u: number, v: number): Raw => {
     const x = model[0]! * u + model[4]! * v + model[12]!;
@@ -127,6 +134,29 @@ export function outlineIn(tl: Timeline, viewProj: Mat4, model: Mat4, box: Box, w
   return rest.map(([cx, cy, w, u, v]) => ({ u, v, x: ((cx / w + 1) / 2) * tl.width, y: ((1 - cy / w) / 2) * tl.height }));
 }
 
+/** What is left of an outline inside another one. Neither has a dent, since both are boxes seen by a camera. */
+export function cutTo(outline: Corner[], by: Corner[]): Corner[] {
+  const turned = by.reduce((sum, b, i) => {
+    const a = by[(i + by.length - 1) % by.length]!;
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0);
+  if (turned === 0) return [];
+  let rest = outline;
+  by.forEach((b, i) => {
+    const a = by[(i + by.length - 1) % by.length]!;
+    /** How far a corner is on the inner side of this edge. */
+    const inside = (p: Corner): number => Math.sign(turned) * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    rest = rest.flatMap((q, k) => {
+      const o = rest[(k + rest.length - 1) % rest.length]!;
+      const [from, to] = [inside(o), inside(q)];
+      const part = from / (from - to);
+      const cut = from >= 0 !== to >= 0 ? [{ u: o.u + (q.u - o.u) * part, v: o.v + (q.v - o.v) * part, x: o.x + (q.x - o.x) * part, y: o.y + (q.y - o.y) * part }] : [];
+      return to >= 0 ? [...cut, q] : cut;
+    });
+  });
+  return rest;
+}
+
 /** The area of a flat outline, in square pixels. */
 export const areaOf = (outline: Corner[]): number =>
   Math.abs(outline.reduce((sum, b, i) => {
@@ -138,7 +168,7 @@ export const areaOf = (outline: Corner[]): number =>
 const NOWHERE = 1e6;
 
 /** Where a point of the world is seen, in output pixels; null when it is behind the camera or nowhere at all. */
-export function seenAt(tl: Timeline, viewProj: Mat4, [x, y, z]: Vec3): [number, number] | null {
+export function seenAt(tl: Size, viewProj: Mat4, [x, y, z]: Vec3): [number, number] | null {
   const row = (i: number): number => viewProj[i]! * x + viewProj[4 + i]! * y + viewProj[8 + i]! * z + viewProj[12 + i]!;
   const w = row(3);
   if (!(w > 1e-6)) return null;
