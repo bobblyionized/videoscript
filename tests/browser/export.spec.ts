@@ -715,21 +715,23 @@ test("an image that is lost on the way fails the export once, and is fetched aga
 // ---------------------------------------------------------------------------
 
 test("a size H.264 cannot hold is said in plain words before anything is drawn", async ({ page }) => {
-  await serve({ text: 'project "odd" 541x301 @30\nscene a for 1s:\n  rect 100 100:\n    fill white\n' });
+  await serve({ text: 'project "tiny" 8x8 @30\nscene a for 1s:\n  rect 100 100:\n    fill white\n' });
   await open(page, "watched");
-  const problem = await harness(page, (h) => h.problem({ width: 541, height: 301, fps: 30 }));
-  expect(problem).toMatch(/541x301/);
-  expect(problem).toMatch(/even/);
-  expect(problem).toMatch(/540x300/);
+  const said = (width: number, height: number, fps: number): Promise<string | null> => harness(page, (h, p) => h.problem(p), { width, height, fps });
+  const problem = await said(8, 8, 30);
+  expect(problem).toMatch(/8x8/);
   const { outcome } = await run(page);
   expect(outcome).toMatchObject({ ok: false, name: "Error", message: problem });
   expect((await harness(page, (h) => h.stats())).encoded).toBe(0);
 
-  const said = (width: number, height: number, fps: number): Promise<string | null> => harness(page, (h, p) => h.problem(p), { width, height, fps });
+  // An odd side is an error in the script already (E209). Should one still come this far, it is said here too.
+  const odd = await said(541, 301, 30);
+  expect(odd).toMatch(/541x301/);
+  expect(odd).toMatch(/even/);
+  expect(odd).toMatch(/540x300/);
   for (const [width, height, fps] of [[1080, 1920, 60], [1080, 1920, 29.97], [1920, 1080, 24], [2160, 3840, 60], [64, 64, 30]] as const) expect(await said(width, height, fps), `${width}x${height}`).toBeNull();
   expect(await said(1081, 1920, 30)).toMatch(/1080x1920/);
   expect(await said(1080, 1921, 30)).toMatch(/1080x1920/);
-  expect(await said(8, 8, 30)).toMatch(/8x8/);
   expect(await said(12_000, 12_000, 30)).toMatch(/12000x12000/);
 });
 

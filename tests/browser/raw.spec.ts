@@ -334,10 +334,10 @@ test("what the encoder is to blame for is told apart from what it is not", async
   await writeFile(join(project.dir, "media", "still.png"), await readFile(join(project.dir, "media", "odd name ünï.png")));
   await open(page);
   expect(await run(page, "encode")).toMatchObject({ ok: false, encoder: false, message: expect.stringMatching(/still\.png.*changed/) });
-  // Neither is a size that no H.264 video can have.
+  // Neither is it to blame for a script that does not compile.
   await serve({ mode: "encode", text: 'project "odd" 541x301 @30\nscene a for 1s:\n  rect 100 100\n' });
   await open(page);
-  expect(await run(page, "encode")).toMatchObject({ ok: false, encoder: false, message: expect.stringMatching(/even/) });
+  expect(await run(page, "encode")).toMatchObject({ ok: false, encoder: false, message: expect.stringMatching(/has errors/) });
   await serve({ mode: "encode", text: 'project "tiny" 8x8 @30\nscene a for 1s\n' });
   await open(page);
   expect(await run(page, "encode")).toMatchObject({ ok: false, encoder: true, message: expect.stringMatching(/8x8/) });

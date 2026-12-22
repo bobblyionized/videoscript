@@ -42,7 +42,8 @@ const ramp = (from: number, to: number): Track => ({ keys: [{ f: 0, v: from }, {
 const RECT_100: ShapeSpec = { kind: "rect", w: 100, h: 100, radius: 0 };
 const CIRCLE_100: ShapeSpec = { kind: "ellipse", w: 100, h: 100 };
 /** A horizontal line 160 long: centred, it runs from (20, 100) to (180, 100). */
-const LINE_160: ShapeSpec = { kind: "line", x1: 0, y1: 0, x2: 160, y2: 0 };
+/** Across the middle of the frame, 20 px from either side: a line lies where its points say. */
+const LINE_160: ShapeSpec = { kind: "line", x1: 20, y1: 100, x2: 180, y2: 100 };
 
 /** Within `percent` of the expected area, in pixels. */
 function expectArea(bytes: number[], expected: number, percent = 0.5): void {
