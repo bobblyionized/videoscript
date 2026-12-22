@@ -12,7 +12,7 @@ import { isMove } from "../timeline/color.js";
 import { looksSame } from "../timeline/changes.js";
 import type { ColorKey, ColorTracks, Effect, Key, Layer, Timeline, Track, Tracks } from "../timeline/ir.js";
 import { layerIndex } from "../timeline/placement.js";
-import type { Picture } from "../timeline/picture.js";
+import { masksOf, type Picture } from "../timeline/picture.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
 import { evalTrack } from "../timeline/tracks.js";
 
@@ -79,10 +79,15 @@ export class Stills {
   }
 }
 
-/** A picture without the layers that let everything through. */
-const seenIn = (picture: Picture): Picture => ({
-  ...picture, layers: picture.layers.filter((l) => l.opacity > 0).map((l): DrawLayer => (l.picture === null ? l : { ...l, picture: seenIn(l.picture) })),
-});
+/** Whether the camera makes a difference to a layer: a background is everywhere, and what is fixed ignores it. */
+const isWatched = ({ kind, fixed }: Pick<Layer | DrawLayer, "kind" | "fixed">): boolean => kind !== "backdrop" && !fixed;
+
+/** A picture without the layers that let everything through, and with a camera at rest if there is nothing that it sees. */
+function seenIn(picture: Picture): Picture {
+  const layers = picture.layers.filter((l) => l.opacity > 0).map((l): DrawLayer => (l.picture === null ? l : { ...l, picture: seenIn(l.picture) }));
+  const { camera } = picture;
+  return { ...picture, layers, camera: layers.some(isWatched) ? camera : { viewProj: camera.rest, open: camera.rest, close: camera.rest, rest: camera.rest } };
+}
 
 /** The tracks of a layer and of a camera that move all there is of it, so that another value is another picture. */
 const MOVERS: ReadonlySet<string> = new Set(["posX", "posY", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "dx", "dy", "dScale", "dRotate", "dTiltX", "dTiltY", "dOpacity", "lookX", "lookY", "zoom", "yaw", "pitch", "roll"]);
@@ -101,11 +106,15 @@ function changesOf(tl: Timeline): Uint8Array {
       out[f] = isOther?.(f) === true ? OTHER : PERHAPS;
     }
   };
-  /** `later` is how long after its tracks something still does what they say. Then what they say at a frame is not where it is. */
-  const follow = (tracks: Tracks | ColorTracks, from: number, to: number, isSeen: At | null = null, later = 0): void => {
+  /**
+   * `later` is how long after its tracks something still does what they say. Then what they say at a frame is not where it is.
+   * `isSure` says whether there is anything at a frame that they move, where that is not certain.
+   */
+  const follow = (tracks: Tracks | ColorTracks, from: number, to: number, isSeen: At | null = null, later = 0, isSure: At = () => true): void => {
     for (const [name, track] of Object.entries(tracks)) {
       if (name === "grain") continue;
-      const isOther = MOVERS.has(name) && later === 0 ? (f: number): boolean => f >= from && f + 1 < to && evalTrack(track as Track, f, 0) !== evalTrack(track as Track, f + 1, 0) : null;
+      const isOther = MOVERS.has(name) && later === 0 ? (f: number): boolean =>
+        f >= from && f + 1 < to && isSure(f) && isSure(f + 1) && evalTrack(track as Track, f, 0) !== evalTrack(track as Track, f + 1, 0) : null;
       const keys: readonly (Key | ColorKey)[] = track.keys;
       keys.forEach((key, i) => {
         const before = keys[i - 1];
@@ -142,6 +151,21 @@ function changesOf(tl: Timeline): Uint8Array {
   const followed = new Set(focus.flatMap(({ of }) => (of === null ? [] : lineOf(byId.get(of)))));
   const step = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
   let latest = step;
+  const masks = masksOf(tl.layers);
+  /** What a camera that moves makes of a frame: it is the same with nothing there that the camera sees. */
+  const watched = new Uint8Array(tl.duration + 2);
+  const watch = (layer: Layer, later: number): void => {
+    if (!isWatched(layer)) return;
+    // What comes behind an edge or letter by letter may not be there yet, and a group is what is in it.
+    const isPlain = layer.kind !== "group" && layer.wipe === null && layer.film === null && !masks.has(layer.id);
+    const isLetThrough = seenBy(layer);
+    const last = Math.min(tl.duration, Math.ceil(layer.end + later));
+    for (let f = Math.max(0, Math.floor(layer.start)); f < last; f++) {
+      if (watched[f] === OTHER) continue;
+      if (isLetThrough === null ? isPlain && f < layer.end : later === 0 && isLetThrough(f) && isPlain) watched[f] = OTHER;
+      else if (later > 0 || isLetThrough === null || isLetThrough(f)) watched[f] = PERHAPS;
+    }
+  };
   for (const layer of tl.layers) {
     const { start, end, film, wobble, effects } = layer;
     // What goes in steps, and what is echoed, does what its tracks say some time after.
@@ -149,6 +173,7 @@ function changesOf(tl: Timeline): Uint8Array {
     latest = Math.max(latest, later);
     const isSeen = later > 0 || followed.has(layer) ? null : seenBy(layer);
     const [from, to] = followed.has(layer) ? [0, tl.duration] : [start, end];
+    watch(layer, later);
     mark(start, start, isSeen);
     mark(end, end + later, isSeen);
     follow(layer.tracks, from, to, isSeen, later);
@@ -157,12 +182,14 @@ function changesOf(tl: Timeline): Uint8Array {
     if ((wobble?.every ?? 0) > 0) mark(start, end + later, isSeen);
     treat(effects, start, end, isSeen, later);
   }
-  follow(tl.camera.tracks, 0, tl.duration);
+  const films = (tracks: Tracks, from: number, to: number): void => follow(tracks, from, to, (f) => watched[f] !== SAME, 0, (f) => watched[f] === OTHER);
+  films(tl.camera.tracks, 0, tl.duration);
   follow(tl.finish, 0, tl.duration);
   for (const { start, end, camera, finish, colors, effects, transition } of tl.scenes) {
     mark(start, start + (transition?.length ?? 0));
     mark(end, end);
-    for (const tracks of [camera, finish]) follow(tracks, start, end);
+    films(camera, start, end);
+    follow(finish, start, end);
     // A copy has the colours of its time.
     follow(colors, start, end, null, latest);
     treat(effects, start, end);

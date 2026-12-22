@@ -6,10 +6,13 @@ import type { Timeline } from "../timeline/ir.js";
 import { compileOk } from "../testing.js";
 import { Stills, type Still } from "./still.js";
 
-/** All that a recipe says of what is seen, and nothing of its grain. */
+/** All that a recipe says of what is seen, and nothing of its grain. The camera counts when there is something that it sees. */
 function shown(tl: Timeline, frame: number): string {
   const { picture, next, transition, finish } = frameRecipe(tl, frame);
-  const seen = (p: Picture): unknown => ({ ...p, layers: p.layers.filter((l) => l.opacity > 0).map(({ id: _, ...l }) => (l.picture === null ? l : { ...l, picture: seen(l.picture) })) });
+  const seen = (p: Picture): unknown => {
+    const layers = p.layers.filter((l) => l.opacity > 0);
+    return { ...p, camera: layers.some((l) => l.kind !== "backdrop" && !l.fixed) && p.camera, layers: layers.map(({ id: _, ...l }) => (l.picture === null ? l : { ...l, picture: seen(l.picture) })) };
+  };
   return JSON.stringify([seen(picture), next && seen(next), transition, { ...finish, seed: 0, grain: 0 }]);
 }
 
@@ -35,6 +38,10 @@ const PIECES: Record<string, string[]> = {
   "something that is seen for a while": ["rect 9 9:", "  opacity 0% -> 100% over 0.5s at 1s", "  opacity 100% -> 0% over 0.5s at 2s", "  rotate 0deg -> 90deg over 4s"],
   "a sway": ["rect 10 10:", "  sway rotate 5deg every 2s"],
   "a camera": ["rect 10 10", "zoom 100% -> 120% over 1s at 1s", "look 100px 100px -> 90px 100px over 0.5s at 3s"],
+  "a camera with nothing to see": ["bg #112233", "rect 10 10 for 1s", "rect 30 30:", "  fixed on", "  pos 20px 20px -> 90px 20px over 0.5s at 2s", "zoom 100% -> 120% over 3s"],
+  "a camera and what comes behind an edge": ["zoom 100% -> 120% over 3s", "rect 30 30 for 1s:", "  in wipe 5f at 5f", 'text "abc" at 2s:', "  type 3f at 0.3s"],
+  "a camera and what fades": ["zoom 100% -> 120% over 3s", "rect 30 30 for 1s:", "  opacity 0% -> 100% over 5f at 3f", "group at 2s:", "  opacity 100% -> 0% over 5f", "  step 5", "  rect 9 9:", "    opacity 50%"],
+  "a camera and an echo": ["bg #112233", "zoom 100% -> 120% over 3s", "rect 10 10 for 1s:", "  echo 2 every 4f", "  pos 0px 0px -> 50px 0px over 1s"],
   "a colour and an effect": ["rect 10 10:", "  fill white -> black over 0.5s at 1s", "  shadow black 0px 4px 9px -> black 0px 9px 9px over 0.5s at 2.5s"],
   "grain and a finish": ["rect 10 10", "grain 20%", "vignette 0% -> 40% over 1s at 2s"],
   "a scene that comes into focus": ["rect 10 10", "blur 12px -> 0px over 1s at 1s"],

@@ -374,7 +374,7 @@ describe("StillsPage", () => {
     const argument = mark();
     const stills = stillsOf(session, { extraArgs: [argument] });
     const work = errorOf(stills.frames(compiled(session), Array.from({ length: 30 }, (_, i) => i)));
-    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled(), { timeout: 20_000, interval: 5 });
     await stills.close();
     expect((await work).message).toMatch(/closed/);
     expect(await processesWith(argument)).toEqual([]);

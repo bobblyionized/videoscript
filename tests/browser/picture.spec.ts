@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, frameRecipe, type Layer, type RGBA, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, camera, count, differing, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf, shape, source, sources, strokeOf, text, tlOf, tracksOf,
+  backdrop, camera, count, differing, image, openHarness, piece, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf, shape, source, sources, strokeOf, text, tlOf, tracksOf,
   type Picture,
 } from "./helpers.js";
 
@@ -483,6 +483,25 @@ test.describe("what it costs", () => {
     for (let i = 0; i < 62; i++) await render(page, on([]), 0);
     expect(await rasterStats(page)).toMatchObject({ targets: 0, targetBytes: 0 });
   });
+});
+
+test("what is fixed is drawn as if the camera had never moved, whatever it is made of", async () => {
+  const things = [
+    "group:", "  fixed on", "  pos 300px 300px", "  rotate 0deg -> 40deg over 1s", "  shadow black 20px 0px 10px", "  rect 200 200:", "    tilt 0deg 40deg", "  ellipse 80 80:", "    fill #e04020",
+    "panel 400 300 radius 30:", "  fixed on", "  pos 760px 400px 300px", "  tilt 10deg 30deg", "  fill #2050d0", '  text "In":', "    size 120px",
+    'text "Fixed":', "  fixed on", "  size 160px", "  pos 540px 900px", "  in rise 1s by letter stagger 2f",
+    "rect 300 200:", "  fixed on", "  pos 300px 1400px 500px -> 700px 1400px 500px over 1s", "  mask hole invert",
+    "group:  #hole", "  fixed on", "  pos 420px 1400px", "  ellipse 120 120",
+    "rect 500 120:", "  fixed on", "  pos 540px 1700px", "  zindex 3", "  fill dots(#208040, #e0f0d0, gap=30px, size=60%)", "  blur 6px",
+  ];
+  const still = await render(page, piece(...things), 12);
+  const moves = ["look 540px 960px 0px -> 900px 700px 200px over 1s", "zoom 100% -> 240% over 1s", "orbit 0deg 0deg -> 40deg 20deg over 1s", "roll 0deg -> 20deg over 1s", "dof 40px"];
+  const films = piece(...moves, ...things);
+  expect(most(await render(page, films, 12), still)).toBe(0);
+  // The storyboard's pencil sees it so as well.
+  const quality = { look: "sketch", blurTaps: 1, grain: false } as const;
+  expect(most((await renderPicture(page, films, 12, {}, quality)).bytes, (await renderPicture(page, piece(...things), 12, {}, quality)).bytes)).toBe(0);
+  expect(count(still, (r, g, b) => r + g + b > 60)).toBeGreaterThan(200_000);
 });
 
 test("the storyboard draws a panel as the frame does, in pencil", async () => {

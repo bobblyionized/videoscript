@@ -247,10 +247,14 @@ export interface Layer {
   motionBlur: boolean;
   /** Frames: its time, and that of what is in it, moves in steps this long, counted from its start. Null for time that runs smoothly. */
   step: number | null;
-  /** Seen as if the camera had never moved. */
+  /** Seen as if the camera had never moved, and all that is in it as well. */
   fixed: boolean;
-  /** Drawn after everything with a lower number, whatever its depth. */
-  z: number;
+  /**
+   * Drawn after everything with a lower number, whatever its depth. The number of a group is that of the whole of it, and
+   * those in it only count among each other: so these are the numbers of the groups around it that have one, from the
+   * outside in, and then its own. What has none is as high as a 0.
+   */
+  z: readonly number[];
   /** For a panel: nothing of what is in it is drawn outside its shape. */
   clip: boolean;
   /** For a group: what is in it is drawn as one flat picture, which is then placed in the scene. */

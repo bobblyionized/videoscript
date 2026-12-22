@@ -2,7 +2,7 @@
  * One scene as the storyboard asks about it: the layers that are there during
  * it, where they are on any of its frames, and what of them lies in the picture.
  */
-import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
+import { cameraAtRest, cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
 import type { ColorTracks, Effect, Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
 import { around, isPanel } from "../timeline/picture.js";
@@ -24,6 +24,8 @@ export interface Stage extends Span {
   isMask(layer: Layer): boolean;
   at(frame: number): LayersAt;
   camera(frame: number): CameraPose;
+  /** From the world to the picture, as something is seen on a frame: by the camera, or by the one at rest for what ignores it. */
+  viewOf(what: { fixed: boolean }, frame: number): Mat4;
   /** The tracks that the camera and the finish are on during the scene: its own, and for what it does not set the piece's. */
   cameraTracks: Tracks;
   finishTracks: Tracks;
@@ -69,12 +71,14 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
   });
   const own = { ...tl, layers };
   const index = layerIndex(own);
+  const camera = once((frame: number) => cameraPose(own, frame, frame, scene));
+  const rest = cameraAtRest(own).viewProj;
   return {
     tl: own, first, last, life,
     parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
     isMask: (layer) => index.masks.has(layer.id) || around(layer, index.byId, (group) => index.masks.has(group.id)) !== null,
     at: once((frame: number) => layersAt(own, frame, index, scene)),
-    camera: once((frame: number) => cameraPose(own, frame, frame, scene)),
+    camera, viewOf: ({ fixed }, frame) => (fixed ? rest : camera(frame).viewProj),
     cameraTracks: cameraTracks(tl, scene),
     finishTracks: finishTracks(tl, scene),
     colorTracks: scene.colors,

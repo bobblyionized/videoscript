@@ -133,6 +133,7 @@ export class Focusing extends Places {
     }
     let problem: string | undefined;
     if (layer.kind === "backdrop") problem = `"${name}" is a background, which is no place to focus on`;
+    else if (layer.fixed) problem = `"${name}" is fixed: it ignores the camera, so it is as sharp as it is, and at no distance from it`;
     else if (layer.scene !== null && layer.scene !== scene) {
       problem = scene === null
         ? `"${name}" is in the scene "${layer.scene}": write this "dof" in that scene`

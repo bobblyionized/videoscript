@@ -205,8 +205,8 @@ export class Places extends Elements {
   /** Has a home stand where something stands, for as long as it is there. How it moves comes later (see `handOn`). */
   private settleHome({ layer, home }: Beside, what: Layer): void {
     const { parent, scene, start, end, slot, step, fixed, z } = what;
-    Object.assign(home, { parent, scene, start, end, step, fixed, slot: slot && { ...slot } });
-    Object.assign(layer, { scene, z });
+    Object.assign(home, { parent, scene, start, end, step, fixed, z, slot: slot && { ...slot } });
+    Object.assign(layer, { scene, fixed: fixed || layer.fixed, z: [...z, ...layer.z] });
     this.homes.push({ home, what });
   }
 

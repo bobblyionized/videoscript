@@ -48,7 +48,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
 export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "cap", "join", "dash", "taper", "wobble", "trim", "size", "radius", "shadow", "glow",
   "gradientmap", "duotone", "threshold", "posterize", "invert", "tint", "halftone", "pixelate", "scramble", "zoomblur", "displace", "grit", "reflect", "echo",
-  "turn", "clip", "flat", "mask", "step",
+  "turn", "clip", "flat", "fixed", "zindex", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll", "dof",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
@@ -186,6 +186,7 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
+    this.noHyphen(first);
     const from = this.pos;
     const own = OWN_WORDS.get(first.name);
     const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start: [], steps: [] }, span: first.span };
@@ -199,6 +200,24 @@ export class Elements extends Values {
     if (first.name === "echo" && stmt.every === undefined) this.expected('"every" and how long each copy is behind the next one, as in: echo 6 every 2f');
     this.startsAt(stmt.chain);
     return this.finish(stmt, first);
+  }
+
+  /** Reports a property that is written as in CSS, with a "-" in its name: "z-index". No name has one here. */
+  private noHyphen(first: IdentToken): void {
+    const words = [first.name];
+    let end = first.span;
+    for (let i = this.pos; isPunct(this.tokens[i]!, "-") && this.tokens[i]!.span.col === end.endCol; i += 2) {
+      const next = this.tokens[i + 1]!;
+      if (next.kind !== "ident" || next.span.col !== this.tokens[i]!.span.endCol) break;
+      words.push(next.name);
+      end = next.span;
+    }
+    if (words.length === 1) return;
+    const joined = words.join("");
+    const part = words.filter((word) => PROPERTIES.has(word)).at(-1);
+    const found = suggest(joined, [...PROPERTIES]) ?? (part === undefined ? undefined : { suggestion: part, safe: false });
+    const span = join(first.span, end);
+    this.fail(span, `unknown property "${words.join("-")}": none has a "-" in its name`, "E202", correction(span, found));
   }
 
   /** Takes one of the `words` that an effect has behind its values, with what it says. False when there is none of them here. */

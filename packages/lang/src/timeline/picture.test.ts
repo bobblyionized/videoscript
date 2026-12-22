@@ -146,7 +146,7 @@ describe("a panel's picture", () => {
   });
 
   test("depth, z and planes order what is in a picture, and what ignores the camera ignores nothing there", () => {
-    const { picture } = at([panel("p"), child("near", "p", { posZ: -50 }), child("top", "p", {}, { z: 1 }), child("far", "p", { posZ: 50 }), child("pinned", "p", {}, { fixed: true })]);
+    const { picture } = at([panel("p"), child("near", "p", { posZ: -50 }), child("top", "p", {}, { z: [1] }), child("far", "p", { posZ: 50 }), child("pinned", "p", {}, { fixed: true })]);
     const p = named(picture, "p").picture!;
     expect(p.layers.map((l) => l.id)).toEqual(["far", "pinned", "near", "top"]);
     expect(named(p, "pinned").fixed).toBe(false);

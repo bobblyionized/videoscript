@@ -202,12 +202,18 @@ describe("what is drawn over what", () => {
   const order = (layers: Layer[], over: Partial<Timeline> = {}, frame = 0): string[] => frameRecipe(piece(layers, over), frame).picture.layers.map((l) => l.id);
 
   test("a higher z is drawn later, whatever its depth", () => {
-    expect(order([box({ id: "near", z: 0 }), box({ id: "far", z: 1 }, { posZ: 500 })])).toEqual(["near", "far"]);
-    expect(order([box({ id: "over", z: 2 }), box({ id: "plain" }), box({ id: "under", z: -1 }, { posZ: -40 }), box({ id: "half", z: 0.5 })])).toEqual(["under", "plain", "half", "over"]);
+    expect(order([box({ id: "near", z: [0] }), box({ id: "far", z: [1] }, { posZ: 500 })])).toEqual(["near", "far"]);
+    expect(order([box({ id: "over", z: [2] }), box({ id: "plain" }), box({ id: "under", z: [-1] }, { posZ: -40 }), box({ id: "half", z: [0.5] })])).toEqual(["under", "plain", "half", "over"]);
+  });
+
+  test("the number of a group counts before those of what is in it", () => {
+    expect(order([box({ id: "face", z: [5] }), box({ id: "badge", z: [5, 1] }), box({ id: "back", z: [5, -1] }), box({ id: "six", z: [6] }), box({ id: "four", z: [4, 9] })])).toEqual(["four", "back", "face", "badge", "six"]);
+    // What has no number is as high as a 0, so these two are on one level.
+    expect(order([box({ id: "a", z: [5, 0] }), box({ id: "b", z: [5] }), box({ id: "c", z: [0] }), box({ id: "d" })])).toEqual(["c", "d", "a", "b"]);
   });
 
   test("what ignores the camera is over what does not, on the same z", () => {
-    expect(order([box({ id: "frame", fixed: true }, { posZ: 500 }), box({ id: "scene" }), box({ id: "top", z: 1 })])).toEqual(["scene", "frame", "top"]);
+    expect(order([box({ id: "frame", fixed: true }, { posZ: 500 }), box({ id: "scene" }), box({ id: "top", z: [1] })])).toEqual(["scene", "frame", "top"]);
     // Among themselves they go far to near as well, as seen from the camera at rest.
     const behind = { camera: { lens: 50, tracks: tracksOf({ yaw: 180 }) } };
     const pair = (fixed: boolean): Layer[] => [box({ id: "a", fixed }, { posZ: -20 }), box({ id: "b", fixed }, { posZ: 20 })];

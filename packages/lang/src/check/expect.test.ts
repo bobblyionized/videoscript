@@ -334,6 +334,12 @@ describe("expect still", () => {
     expect(codes(piece([STILL, "grain 20%"], "rect 10 10"))).toEqual(["W506 2"]);
   });
 
+  it("does not count a camera that nothing is seen with", () => {
+    const creeps = "zoom 100% -> 110% over 2s";
+    expect(codes(piece(STILL, creeps, "bg #102030", "rect 10 10:", "  fixed on"))).toEqual(["W506 2"]);
+    expect(codes(piece(STILL, creeps, "bg #102030", "rect 10 10"))).toEqual([]);
+  });
+
   it("does not count what is not seen to move", () => {
     expect(codes(piece(STILL, "rect 10 10", "rect 10 10:", "  opacity 0%", "  rotate 0deg -> 90deg over 2s"))).toEqual(["W506 2"]);
     expect(codes(piece(STILL, "ellipse 10 10", "rect 10 10:", "  rotate 20deg -> 20deg over 2s"))).toEqual(["W506 2"]);

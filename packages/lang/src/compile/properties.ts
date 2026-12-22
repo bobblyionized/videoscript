@@ -127,6 +127,8 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("echo", EVERY, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
+  element("fixed", EVERY, "on or off", ["word"], { words: ["on", "off"] }),
+  element("zindex", EVERY, "NUMBER", ["number"]),
   element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
   element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),

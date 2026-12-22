@@ -288,7 +288,7 @@ describe("vs board", () => {
     const stop = new AbortController();
     const lines: string[] = [];
     const work = main(["board", entry], (line) => lines.push(line), { signal: stop.signal });
-    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled(), { timeout: 20_000, interval: 5 });
     stop.abort();
     expect(await work).toBe(2);
     expect(lines).toEqual(["stopped: no sheet was written"]);

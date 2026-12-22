@@ -38,8 +38,8 @@ export interface OrderItem {
   depth: number;
   /** Place in the source. */
   order: number;
-  /** Drawn after everything with a lower number. */
-  z: number;
+  /** Drawn after everything with a lower number: the first one counts most (see `Layer.z`). */
+  z: readonly number[];
   /** Seen by the camera at rest. */
   fixed: boolean;
   /** The element that the layer is a piece of. */
@@ -277,13 +277,22 @@ function onOneLevel(items: OrderItem[], indices: number[], view: Mat4): number[]
   return byPlanes(units.map((unit) => (unit.length === 1 ? flats.get(unit[0]!)! : asOne(unit.map((i) => flats.get(i)!))))).flatMap((u) => units[u]!);
 }
 
+/** Which of two levels is the higher one: positive for the first, 0 when they are one. A number that is not there is 0. */
+function higher(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < a.length || i < b.length; i++) {
+    const by = (a[i] ?? 0) - (b[i] ?? 0);
+    if (by !== 0) return by;
+  }
+  return 0;
+}
+
 /**
  * The indices of `items` in the order they should be drawn. `view` is the camera's view matrix, and `rest` the one that
  * what ignores the camera is seen with.
  */
 export function drawOrder(items: OrderItem[], view: Mat4, rest: Mat4 = view): number[] {
   const bySource = items.map((_, i) => i).sort((i, j) => items[i]!.order - items[j]!.order);
-  const level = (i: number, j: number): number => items[i]!.z - items[j]!.z || Number(items[i]!.fixed) - Number(items[j]!.fixed);
+  const level = (i: number, j: number): number => higher(items[i]!.z, items[j]!.z) || Number(items[i]!.fixed) - Number(items[j]!.fixed);
   const out: number[] = [];
   const all = [...bySource].sort(level);
   for (let from = 0; from < all.length; ) {

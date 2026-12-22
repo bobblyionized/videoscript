@@ -1137,6 +1137,8 @@ function generate(seed: number): string {
     if (chance(0.3)) text = words(text, "at", pick(again.length > 1 ? ["2f", "0.1s"] : ["2f", "0.1s", "end-18f", "end - 19f"]));
     return text;
   };
+  /** The same under an element or a loop. What is in a group may be in a picture, which ignores the camera as a whole or not at all. */
+  const ownProperty = (spec: PropertySpec, depth: number): string => (spec.name === "fixed" && depth > 0 ? "fixed off" : property(spec));
   /** How something comes and goes; a text, by its letters, words or lines. The lines of a block have their own lines after them, two further in. */
   const comings = (kind: ElementKind, specs: readonly PropertySpec[]): string[] => {
     const has = (name: string): boolean => specs.some((spec) => spec.name === name);
@@ -1201,7 +1203,7 @@ function generate(seed: number): string {
     if (isUse && specs.length === 0) return emit(indent, text + tail());
     emit(indent, text + pick([":", " :"]) + tail());
     const inner = indent + int(1, 4);
-    for (const spec of specs) emit(inner, property(spec) + tail());
+    for (const spec of specs) emit(inner, ownProperty(spec, depth) + tail());
     if (chance(0.15)) emit(inner, added("group") + tail());
     const mine = named.splice(0);
     if (!isUse) for (let i = int(1, 2); i > 0; i--) element(inner, depth + 1);
@@ -1263,7 +1265,7 @@ function generate(seed: number): string {
     if (beside !== undefined) named.push(beside);
     if (!hasBody) return;
     const inner = indent + int(1, 4);
-    for (const spec of specs) emit(inner, property(spec) + tail());
+    for (const spec of specs) emit(inner, ownProperty(spec, depth) + tail());
     for (const row of rows) emit(inner, row + tail());
     for (const line of comes) emit(inner + (line.startsWith("  ") ? 2 : 0), line.trimStart() + tail());
     if (em.length > 0) {

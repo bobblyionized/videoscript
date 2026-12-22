@@ -49,9 +49,8 @@ const MANY = 3;
 function isSeen(stage: Stage, layer: Layer, pieces: Layer[], frame: number): boolean {
   if (!(stage.at(frame).opacity(layer) >= VISIBLE)) return false;
   const { tl } = stage;
-  const { viewProj } = stage.camera(frame);
   /** How much of the pieces there is on the picture, and how much in all. */
-  const [inside, all] = [false, true].map((whole) => pieces.reduce((sum, piece) => sum + areaOf(outlineOf(tl, stage.at(frame), stage.parentOf, viewProj, piece, frame, whole)), 0)) as [number, number];
+  const [inside, all] = [false, true].map((whole) => pieces.reduce((sum, piece) => sum + areaOf(outlineOf(tl, stage.at(frame), stage.parentOf, stage.viewOf(piece, frame), piece, frame, whole)), 0)) as [number, number];
   const picture = tl.width * tl.height;
   return inside > SPECK * picture && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture);
 }

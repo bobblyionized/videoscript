@@ -473,7 +473,7 @@ describe("elements", () => {
       id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, source: null,
       fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: [],
       clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     });
   });

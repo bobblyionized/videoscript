@@ -195,6 +195,15 @@ rect 30 30:  #rider
   fill warm
   pos 20px 20px -> 180px 180px ease pro over 3s
   step 5fps
+group:
+  fixed on
+  zindex 2
+  pos 160px 40px
+  rect 30 30
+  ellipse 20 20:
+    fill ink
+    zindex -1
+    pos 9px 9px -> -9px 9px over 1s
 scene one for 1.5s intent "first":
   note "words"
   palette sun #ff5b2e over 5f at 5f

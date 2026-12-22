@@ -144,7 +144,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
     id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
     shape: { kind: "rect", w, h, radius: 0 }, source: null,
     fill: { kind: "solid", color }, paintBox: null, stroke: null,
-    tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
+    tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: [],
     clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     ...over,
   };

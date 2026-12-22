@@ -475,6 +475,10 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   if (t.opacity || faded || own !== 1) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with ${beside === undefined ? "its groups" : name(beside.of)})` : ""}`, [t.opacity, t.dOpacity], frame));
   if (layer.kind === "group" && layer.shape === null && t.radius) out.push(entry(`radius ${px(at(t.radius, 0))}`, [t.radius], frame));
   if (t.turn) out.push(entry(`turn ${deg(at(t.turn, 0))}`, [t.turn], frame));
+  // Both go for all that is in a group, and are told of where they are written.
+  const group = layer.parent === null || (!layer.fixed && layer.z.length === 0) ? undefined : tl.layers.find((l) => l.id === layer.parent);
+  if (layer.fixed && group?.fixed !== true) out.push("fixed on");
+  if (layer.z.length > (group?.z.length ?? 0)) out.push(`zindex ${show(layer.z.at(-1)!)}`);
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
   if (layer.echo !== null) out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
   return out;

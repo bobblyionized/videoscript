@@ -8,7 +8,7 @@
  * when its letters fly in from all sides, no arrow could say so.
  */
 import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
-import { identity, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
+import { identity, multiply, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
 import { isPanel } from "../timeline/picture.js";
 import { isOver } from "../timeline/placement.js";
 import { evalTrack } from "../timeline/tracks.js";
@@ -53,6 +53,8 @@ interface Part {
   kids: Part[];
   /** It is the sheet of the panel that it is in. */
   sheet: boolean;
+  /** It ignores the camera, or all that is in it does. */
+  fixed: boolean;
   /** All the layers in it; for a layer itself. */
   leaves: Part[];
 }
@@ -126,11 +128,12 @@ function partsBetween(stage: Stage, from: number, to: number): Part[] {
     else kids.push(layer);
   }
   const make = (layer: Layer, parent: Part | null): Part | null => {
-    const part: Part = { layer, first: Infinity, last: -Infinity, parent, kids: [], sheet: parent?.layer === layer, leaves: [] };
+    const part: Part = { layer, first: Infinity, last: -Infinity, parent, kids: [], sheet: parent?.layer === layer, fixed: layer.fixed, leaves: [] };
     if (layer.kind === "group" && !part.sheet) {
       const own = isPanel(layer) && (layer.fill !== null || layer.stroke !== null) ? [layer] : [];
       part.kids = [...own, ...(inside.get(layer.id) ?? [])].flatMap((kid) => make(kid, part) ?? []);
       part.leaves = part.kids.flatMap((kid) => kid.leaves);
+      part.fixed = part.kids.every((kid) => kid.fixed);
       part.first = Math.min(...part.kids.map((kid) => kid.first));
       part.last = Math.max(...part.kids.map((kid) => kid.last));
       return part.kids.length > 0 ? part : null;
@@ -268,8 +271,7 @@ function crosses(tl: Timeline, from: Point, to: Point): boolean {
 export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const { tl } = stage;
   const diagonal = Math.hypot(tl.width, tl.height);
-  const { viewProj } = stage.camera(from);
-  const see = (p: Vec3): Point | null => seenAt(tl, viewProj, p);
+  const see = (part: Part, p: Vec3): Point | null => seenAt(tl, stage.viewOf(part, from), p);
 
   /** The middle of a layer's box, in its own coordinates. */
   const boxMiddle = (layer: Layer, frame: number): Vec3 => {
@@ -313,14 +315,19 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     return lo[0] <= 0 && hi[0] >= 0 && lo[1] <= 0 && hi[1] >= 0 ? [0, 0, 0] : middleOf([lo, hi]);
   };
 
+  const originOf = ({ layer }: Part): Vec3 => tl.scenes.find((s) => s.name === layer.scene)?.origin ?? [0, 0, 0];
+  /** From a part's own coordinates to the world. What ignores the camera is not where the scene is in that, and a group with nothing else in it does not say so itself. */
+  const worldOf = (part: Part, frame: number, fixed = part.fixed): Mat4 => {
+    const world = stage.at(frame).world(part.layer, frame);
+    if (!fixed || part.layer.fixed) return world;
+    const [x, y, z] = originOf(part);
+    return multiply(translation(-x, -y, -z), world);
+  };
   const scaleOf = (m: Mat4): number => Math.hypot(m[0]!, m[1]!, m[2]!) * Math.hypot(m[4]!, m[5]!, m[6]!);
   /** The world as a part's group has it: on the first of two frames, or on the last if the group is still too small on the first for anything to travel in it. */
   const groundOf = (part: Part, first: number, last: number): Mat4 => {
-    if (part.parent === null) {
-      const origin = tl.scenes.find((s) => s.name === part.layer.scene)?.origin;
-      return origin === undefined ? identity() : translation(...origin);
-    }
-    const [a, b] = [first, last].map((f) => stage.at(f).world(part.parent!.layer, f)) as [Mat4, Mat4];
+    if (part.parent === null) return part.fixed ? identity() : translation(...originOf(part));
+    const [a, b] = [first, last].map((f) => worldOf(part.parent!, f, part.fixed)) as [Mat4, Mat4];
     return scaleOf(b) > 4 * scaleOf(a) ? b : a;
   };
 
@@ -344,7 +351,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
       // Most things stand still, and one that does need not even be in front of the camera.
       if (a.some((n, i) => n !== b[i])) {
         const ground = groundOf(part, first, last);
-        const [p, q] = [see(transformPoint(ground, a)), see(transformPoint(ground, b))];
+        const [p, q] = [see(part, transformPoint(ground, a)), see(part, transformPoint(ground, b))];
         // A layer that cannot be placed at both ends has no arrow, and one in it goes by itself.
         if (p !== null && q !== null) way = minus(q, p);
         else if (part.kids.length === 0) way = [NaN, NaN];
@@ -381,7 +388,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
 
   /** Where a move starts from: the middle of what moves, where it is first seen; and how far it reaches from there, in pixels. */
   const placeOf = ({ part, leaves }: Move): { at: Point; reach: number } | null => {
-    const world = stage.at(part.first).world(part.layer, part.first);
+    const world = worldOf(part, part.first);
     let bounds: Bounds;
     if (part.kids.length === 0) {
       const { x0, y0, x1, y1 } = boxOf(stage, part.layer, part.first);
@@ -393,13 +400,13 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
       bounds = [[-far, -far, 0], [far, far, 0]];
     }
     const middle = middleOf(bounds);
-    const at = see(transformPoint(world, middle));
-    const edge = see(transformPoint(world, [bounds[1][0], bounds[1][1], middle[2]]));
+    const at = see(part, transformPoint(world, middle));
+    const edge = see(part, transformPoint(world, [bounds[1][0], bounds[1][1], middle[2]]));
     return at === null ? null : { at, reach: edge === null ? 0 : Math.hypot(edge[0] - at[0], edge[1] - at[1]) };
   };
   /** Whether what moves is in the picture at all, where it is first seen or where it is last, by the camera of that time. */
   const isSeen = ({ part, leaves }: Move): boolean => [part.first, part.last].some((frame) => leaves.some(({ layer }) => {
-    const at = seenAt(tl, stage.camera(frame).viewProj, transformPoint(stage.at(frame).world(layer, frame), boxMiddle(layer, frame)));
+    const at = seenAt(tl, stage.viewOf(layer, frame), transformPoint(stage.at(frame).world(layer, frame), boxMiddle(layer, frame)));
     return at !== null && inFrame(tl, at);
   }));
 
@@ -463,7 +470,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     // Seen from behind, or in a group that is mirrored, it turns the other way.
     const ground = groundOf(move.part, move.part.first, move.part.last);
     const centre = transformPoint(stage.at(move.part.first).local(move.part.layer, move.part.first), pivotOf(move.part, move.part.first));
-    const [p, x, y] = [[0, 0], [1, 0], [0, 1]].map(([dx, dy]) => see(transformPoint(ground, [centre[0] + dx!, centre[1] + dy!, centre[2]])));
+    const [p, x, y] = [[0, 0], [1, 0], [0, 1]].map(([dx, dy]) => see(move.part, transformPoint(ground, [centre[0] + dx!, centre[1] + dy!, centre[2]])));
     const mirrored = p && x && y ? (x[0] - p[0]) * (y[1] - p[1]) - (x[1] - p[1]) * (y[0] - p[0]) < 0 : false;
     const degrees = move.way[0]! * (mirrored ? -1 : 1);
     mark(move, place, null, degrees, (Math.abs(degrees) * Math.PI * place.reach) / 180, inFrame(tl, place.at));

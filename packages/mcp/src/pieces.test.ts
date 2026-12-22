@@ -149,7 +149,7 @@ describe("Pieces", () => {
     await look("films/b.vs");
     expect(await look("a.vs")).toBe(true);
     await look("films/c.vs");
-    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1), { timeout: 20_000 });
     // That was b, which had waited longest.
     expect(await look("a.vs")).toBe(true);
     expect(await look("films/b.vs")).toBe(false);

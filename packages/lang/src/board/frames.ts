@@ -8,7 +8,7 @@ import { PAINT_NUMBERS } from "../compile/properties.js";
 import type { NumberKind } from "../compile/units.js";
 import { coloursOf, isMove } from "../timeline/color.js";
 import { evalEase } from "../timeline/easing.js";
-import type { ColorKey, ColorTrack, EaseSpec, Key, Layer, Paint, RGBA, Track } from "../timeline/ir.js";
+import type { ColorKey, ColorTrack, EaseSpec, Key, Layer, Mat4, Paint, RGBA, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
 import type { EffectDraw, Picture } from "../timeline/picture.js";
@@ -204,9 +204,10 @@ export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): bool
 /** The same for two pictures of one group, or of the whole frame, in which a thing may be out of place by `least` pixels. */
 function samePicture(a: Picture, b: Picture, least: number): boolean {
   if (effectsDiffer(a.effects, b.effects, least)) return false;
+  const viewOf = ({ camera }: Picture, draw: DrawLayer): Mat4 => (draw.fixed ? camera.rest : camera.viewProj);
   /** The same in the pixels of a layer: a small one may be off by more of them. */
   const leastIn = (picture: Picture, draw: DrawLayer): number => {
-    const whole = outlineIn(picture, picture.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
+    const whole = outlineIn(picture, viewOf(picture, draw), draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
     const size = Math.sqrt(areaOf(whole) / (draw.width * draw.height));
     return size > 0 && Number.isFinite(size) ? least / size : least;
   };
@@ -214,7 +215,7 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
   const seen = (picture: Picture, draw: DrawLayer): Corner[] | null => {
     if (!(draw.opacity > SAME_SHADE)) return null;
     if (draw.kind === "backdrop") return [];
-    const outline = outlineIn(picture, picture.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height });
+    const outline = outlineIn(picture, viewOf(picture, draw), draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height });
     return outline.length === 0 ? null : outline;
   };
   /** The layers with the masks on them: a mask that moves shows as much as what it covers. */
@@ -242,7 +243,7 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
     // The same points of the layer, as the other frame has them. A box that has grown has them farther out.
     const [sx, sy] = [draw.width > 0 ? other.width / draw.width : 1, draw.height > 0 ? other.height / draw.height : 1];
     return outline.every(({ u, v, x, y }) => {
-      const at = seenAt(to, to.camera.viewProj, transformPoint(other.model, [u * sx, v * sy, 0]));
+      const at = seenAt(to, viewOf(to, other), transformPoint(other.model, [u * sx, v * sy, 0]));
       return at !== null && Math.hypot(at[0] - x, at[1] - y) <= least;
     });
   });

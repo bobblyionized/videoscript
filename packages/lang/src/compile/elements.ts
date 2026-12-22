@@ -11,7 +11,7 @@ import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, 
 import type { Layer } from "../timeline/ir.js";
 import { goesWith } from "../timeline/echo.js";
 import { around, isPanel, masksOf, pictureKind } from "../timeline/picture.js";
-import { restPosition } from "../timeline/placement.js";
+import { isGiven, restPosition } from "../timeline/placement.js";
 import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { EFFECTS, isEffect } from "./effects.js";
@@ -61,10 +61,11 @@ export class Elements extends Drawings {
   private laid: ReadonlyMap<Layer, readonly Layer[]> = new Map();
 
   private newLayer(id: string, block: Block, parent: string | null): Layer {
+    const group = parent === null ? undefined : this.tree.byId.get(parent);
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
       shape: null, source: null, fill: null, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: group?.fixed ?? false, z: group?.z ?? [],
       clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     };
   }
@@ -109,8 +110,9 @@ export class Elements extends Drawings {
     const line = loop ? this.copies[id]!.span : stmt.span;
     const block = this.bounds(stmt, parent, line);
     noted(parent, "element", { t0: block.t0, t1: block.t1, line, sound: block.sound, open: stmt.duration === undefined && stmt.until === undefined ? 'a "for"' : undefined, before: undefined });
-    const layer = this.newLayer(id, block, parentId);
     const beside = stmt.by !== undefined && stmt.by.word !== "hug";
+    // What goes round something is in the group of that, and in no other.
+    const layer = this.newLayer(id, block, beside ? null : parentId);
     // What has a slot counts from there. Which slot it is comes out when all of them are there.
     if (beside || (parent.holder !== undefined && isLayout(parent.holder) && !stmt.body.some(isPinLine))) layer.slot = { x: 0, y: 0, z: 0, rotate: 0 };
     const text = this.header(stmt, layer);
@@ -213,6 +215,8 @@ export class Elements extends Drawings {
 
   /** Where the echoes are written. */
   private readonly echoes = new Map<Layer, PropStmt>();
+  /** Where it is written of something that it ignores the camera. */
+  private readonly fixedBy = new Map<Layer, PropStmt>();
   /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
   private readonly masks: { layer: Layer; stmt: PropStmt; name: IdentValue; invert: boolean }[] = [];
 
@@ -254,6 +258,19 @@ export class Elements extends Drawings {
       this.findings.back(stmt.span, stmt.copy);
       this.report("E209", stmt.span, "with all the copies of this echo the piece has more than 20,000 layers: each of them has everything again that is in the group");
       return;
+    }
+  }
+
+  /** Says of what ignores the camera when it cannot: what is in a picture is seen as a part of that. Which groups are pictures is known when the masks are. */
+  protected readFixed(): void {
+    const { byId } = this.tree;
+    const masks = masksOf(this.layers);
+    for (const [layer, stmt] of this.fixedBy) {
+      const picture = around(layer, byId, (group) => pictureKind(group, masks) !== null);
+      if (picture === null || picture.fixed) continue;
+      this.findings.back(stmt.span, stmt.copy);
+      const what = `${isPanel(picture) ? "the panel" : "the group"}${isGiven(picture.id) ? ` "${picture.id}"` : ""}`;
+      this.report("E212", stmt.nameSpan, `this element is in ${what}, which the camera sees as one picture: write "fixed on" for all of that, or put this element beside it`);
     }
   }
 
@@ -618,6 +635,19 @@ export class Elements extends Drawings {
         case "flat": {
           const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, spec.name) : undefined;
           if (on !== undefined) layer[spec.name] = on === "on";
+          break;
+        }
+        case "fixed": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "fixed") : undefined;
+          // What is in a group that ignores the camera ignores it, whatever is said of it.
+          if (on !== "on") break;
+          layer.fixed = true;
+          this.fixedBy.set(layer, p);
+          break;
+        }
+        case "zindex": {
+          const level = this.numbers(spec, values);
+          if (level !== undefined) layer.z = [...layer.z, level[0]!];
           break;
         }
         case "mask": {

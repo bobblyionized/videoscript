@@ -686,6 +686,43 @@ describe("arrows", () => {
       const [back] = p.at(-2)!.arrows;
       expect(back!.to).toEqual(near(340, 960));
     });
+
+    describe("what ignores it", () => {
+      const zoom = camera({ zoom: ramp(1, 2, 0, 59) });
+      const away = camera({ lookX: ramp(3000, 4000, 0, 59) });
+      const moves = { posX: thereAndBack(440, 740, 0, 30, 59) };
+
+      test("is where it is, and no reason for a panel", () => {
+        expect(labels(boardPanels(solo([rect("mark", { fixed: true, tracks: { posX: key(140) } })], zoom)))).toEqual(["pose"]);
+        // Beside something that the camera sees, the panels are of that, and it has no arrow on them.
+        const p = boardPanels(solo([rect("side", { tracks: { posX: key(140) } }), rect("mark", { fixed: true, tracks: { posX: key(140) } })], zoom));
+        expect(labels(p)).toEqual(["start", "pose", "end"]);
+        expect(arrowsOf(p)).toEqual([]);
+      });
+
+      test("goes its own way, as large as it is without a camera", () => {
+        for (const all of [zoom, away]) {
+          const p = boardPanels(solo([rect("base"), rect("mark", { fixed: true, tracks: moves })], all));
+          expect(arrowsOf(p)).toEqual([{ name: "mark", from: near(440, 960), to: near(740, 960) }, { name: "mark", from: near(740, 960), to: near(440, 960) }]);
+        }
+      });
+
+      test("does so in a scene that is somewhere else, and in a group", () => {
+        const scenes = { scenes: [scene("s", 0, 60, { origin: [2000, 300, 0] })], ...camera({ lookX: key(2540), lookY: key(1260), zoom: ramp(1, 2, 0, 59) }) };
+        const goes = { name: "mark", from: near(440, 960), to: near(740, 960) };
+        expect(arrowsOf(boardPanels(timeline([rect("mark", { fixed: true, tracks: moves })], { duration: 60, ...scenes })))[0]).toEqual(goes);
+        // The group says nothing of the camera, and all that is in it ignores that.
+        const inGroup = [group("mark", { tracks: moves }), rect("a", { parent: "mark", fixed: true }), rect("b", { parent: "mark", fixed: true, tracks: { posX: key(90) } })];
+        const [arrow] = arrowsOf(boardPanels(timeline(inGroup, { duration: 60, ...scenes })));
+        expect([arrow!.name, arrow!.to[0] - arrow!.from[0], arrow!.to[1] - arrow!.from[1]]).toEqual(["mark", expect.closeTo(300, 2), expect.closeTo(0, 2)]);
+        expect(arrow!.from).toEqual(near(485, 960));
+      });
+
+      test("has its words among those of the scene when the camera looks somewhere else", () => {
+        const words = (fixed: boolean): string[] => boardPanels(solo([text("t", "Halo", { fixed })], away))[0]!.caption.texts;
+        expect([words(true), words(false)]).toEqual([["Halo"], []]);
+      });
+    });
   });
 
   describe("layers that cannot be placed", () => {

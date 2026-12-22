@@ -369,7 +369,7 @@ text "Slowly":
   out fade 6f
 ```
 
-**What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
+**What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole. What is `fixed on` comes after what is not, and a `zindex` goes before all of this.
 
 ## Coming and going
 
@@ -474,6 +474,8 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
 | `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |
 | `flat` | `on` or `off`; groups and layouts: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
+| `fixed` | `on` or `off`: on, it does not see the camera or the `origin` of its scene and stands still on the screen, as a frame around the picture or a watermark does. On a group it goes for all in it. One thing in a panel cannot have it, nor one in any other group that is drawn as one picture; the panel can | `off` | no |
+| `zindex` | a number, such as `2` or `-1`: drawn after everything with a lower one, whatever the depth. The number of a group is that of all in it, whose own numbers count among each other only | `0` | no |
 | `blur` | px, up to `200px`: soft focus. An edge fades over that far on both sides, and is gone at twice as far. It comes after the effects below; a mask stays sharp | `0px` | yes |
 | `motionblur` | `on` or `off`. Not on a group | `on` | no |
 | `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
@@ -499,7 +501,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `step`, `echo` and every effect.
+A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `fixed`, `zindex`, `step`, `echo` and every effect.
 
 `echo 6 every 2f fade 80%` is a trail. The copies stand where the thing was, with the size, the paint and the effects it had, and are seen by the camera of now: a camera that moves past something still leaves none. None is from before the thing's start, and behind what has come to rest there is nothing. A group is echoed as a whole. Every copy is drawn anew, with all that is in it: give a full-frame group only a few.
 
