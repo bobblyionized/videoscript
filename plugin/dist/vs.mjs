@@ -43,7 +43,7 @@ import {
   unreadable,
   writePictures,
   writeText
-} from "./chunk-O5CRP3UZ.mjs";
+} from "./chunk-UNP7FDLG.mjs";
 import "./chunk-YA3WLFMC.mjs";
 import "./chunk-K43TCBV3.mjs";
 
@@ -291,8 +291,12 @@ function printText(text, out) {
   for (const line of lines)
     out(line);
 }
+var judgedLast = (diagnostics) => {
+  const judges = (d) => d.code.startsWith("W5");
+  return [...diagnostics.filter((d) => !judges(d)), ...diagnostics.filter(judges)];
+};
 function printDiagnostics(diagnostics, out) {
-  for (const d of diagnostics)
+  for (const d of judgedLast(diagnostics))
     out(formatDiagnostic(d));
 }
 var hasErrors = (diagnostics) => diagnostics.some((d) => d.severity === "error");
@@ -320,7 +324,7 @@ async function check(args, flags, out) {
       out(`fixed ${basename2(session.entry)}`);
   }
   if (flags.json)
-    out(JSON.stringify(state.diagnostics));
+    out(JSON.stringify(judgedLast(state.diagnostics)));
   else
     printDiagnostics(state.diagnostics, out);
   return hasErrors(state.diagnostics) ? 1 : 0;

@@ -30,10 +30,10 @@ import {
   unless,
   unreadable,
   writeText
-} from "./chunk-O5CRP3UZ.mjs";
+} from "./chunk-UNP7FDLG.mjs";
 import {
   TOOLS
-} from "./chunk-OJDO2LN3.mjs";
+} from "./chunk-RUUU775K.mjs";
 import "./chunk-YA3WLFMC.mjs";
 import "./chunk-K43TCBV3.mjs";
 
@@ -392,7 +392,7 @@ function linesMoved(moved) {
 function boardInWords(panels, all) {
   const out = [];
   let scene = null;
-  for (const { caption, scene: name, index, frame, label, camera, arrows, turns, also } of panels) {
+  for (const { caption, scene: name, index, frame, label, camera, changes, arrows, turns, also } of panels) {
     if (name !== scene) {
       scene = name;
       out.push(`${caption.title}, ${caption.time.replace("\u2013", "to")}${caption.intent === null ? "" : `: ${caption.intent}`}`);
@@ -406,7 +406,10 @@ function boardInWords(panels, all) {
     const more = [...arrows, ...turns].filter((move) => move.name === null).length + also.more + moving.length - shown.length;
     const things = shown.length === 0 ? more === 0 ? "" : counted(more, "thing") : more === 0 ? listed(shown) : `${shown.join(", ")} and ${more} more`;
     const moves = things === "" ? "" : `${things} ${shown.length + more === 1 ? "moves" : "move"}`;
-    out.push(`  ${index + 1} ${label} ${frame}f: ${[...camera, ...moves === "" ? [] : [moves]].join("; ") || "nothing moves"}`);
+    const told = changes.slice(0, all ? void 0 : MOST_NAMES);
+    const others = changes.length - told.length;
+    const comings = [...told, ...others === 0 ? [] : [`${others} more ${others === 1 ? "comes or goes" : "come or go"}`]];
+    out.push(`  ${index + 1} ${label} ${frame}f: ${[...camera, ...moves === "" ? [] : [moves], ...comings].join("; ") || "nothing moves"}`);
   }
   return out;
 }

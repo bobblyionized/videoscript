@@ -124,6 +124,55 @@ What is new since then:
 
 **Compiling.** The ten-second example, 58 layers in five scenes, takes 1.9 ms, and what is drawn on one of its frames 0.08 ms. A frame on which 74 layers stand in space at once takes 0.5 ms: half of that is finding out which of them is in front of which. `vs check` of a file with one text takes 0.30 s, more than half of it for loading the font code, and 0.57 s with 60 texts.
 
+## The motion toolkit, Part 2 of Milestone 2
+
+Measured 2026-12-22 on the same laptop, stream by stream while Part 2 was built, at 1080x1920.
+
+**Effects**, one pass over a picture as large as the frame. A plain copy of it takes 0.69 ms.
+
+| Effect | | Effect | |
+|---|---|---|---|
+| `gradientmap` | 0.71 ms | `pixelate` | 0.97 to 1.25 ms |
+| `duotone` | 0.72 ms | `scramble` | 0.69 ms |
+| `threshold` | 0.83 ms | `rgbsplit` | 0.72 ms |
+| `posterize` | 1.02 ms | `zoomblur` | 2.9 to 3.0 ms |
+| `invert`, `tint` | 0.68 ms | `displace` | 1.25 ms |
+| `halftone`, 6 to 120 px | 1.42 to 1.49 ms | `grit` | 0.66 ms |
+| `halftone`, 3 px | 1.82 ms | `reflect` | 0.68 ms |
+
+**Patterns** over the whole frame: `rings`, `burst`, `stripes`, `grid` and `checker` 0.71 to 0.78 ms, `dots` 1.42 ms, `paper` 1.96 ms (drawn once), `noise` 2.32 ms with cells of 40 px and 1.52 ms with cells of 90 px.
+
+**Whole frames**, median in the preview and in a video:
+
+| One frame with | Preview | Video |
+|---|---|---|
+| nothing done to it | 2.1 ms | 3.3 ms |
+| `gradientmap`, `halftone` and grain | 2.5 ms | 5.5 ms |
+| `zoomblur` | 2.7 ms | 7.1 ms |
+| a background of `noise` | 2.5 ms | 5.0 ms |
+| a panel with `echo 8` | 3.1 ms | 6.5 ms |
+| a panel with `echo 30` | 5.5 ms | 14.7 ms |
+
+**Texts that move letter by letter**, a typical frame of a video, with the wait until the GPU is done:
+
+| The text | 60 letters | 400 letters |
+|---|---|---|
+| moves as a whole | 2.8 ms | 2.9 ms |
+| `in scatter` | 4.7 ms | 9.8 ms |
+| `in rise` | 4.1 ms | 10.1 ms |
+| `in flip` | 3.9 ms | 10.5 ms |
+| `decode` | 3.7 ms | 7.4 ms |
+| `in draw` | 2.5 ms | 2.9 ms |
+| `in focus`, all letters at once | 7.1 ms | 38.5 ms |
+
+Before that, a frame of 60 moving letters took about 6 ms and one of 400 about 20. The first frame of a text of 400 letters takes 255 ms with `in flip`, 172 ms with `decode` and under 52 ms with the others, the later ones what the table says. Texts take 10 to 63 MB of graphics memory.
+
+**Transitions**, the pass that joins two finished pictures: `blocks` 0.43 ms, `glow` 0.61, `fade` and `wipe` 0.86, `scramble` 1.01, `blur` 2.23, `zoom` 3.98.
+
+**Compiling**: 34 bars in a row 4.4 ms, 27 dots in a grid 2.1 ms, ten cards with texts on a ring 2.5 ms, a text of 400 letters at most 42 ms. The six checks of `expect` take under 0.5 s for a piece of 60 s with 180 texts.
+
+**Claude's tools**, a piece of a minute with 855 layers, on a busy machine: one word changed with `vs_apply`, saved, and 12 frames of it back in 0.4 to 0.7 s from the second time on, 3.2 s the first time; a colour of the palette 1.2 s; a sheet of the whole piece 0.2 s.
+
 ## Scene transitions
 
 Measured 2026-12-22 on the same laptop, at 1080x1920: the median of all frames of a transition, and beside it what each of its two scenes takes when it is drawn alone on the same frames. The full scenes are a printed card each, with a word, a picture in dots and some sixty small marks, which stand still in the old one and are coming in in the new one; the plain ones are a colour with a word that moves.

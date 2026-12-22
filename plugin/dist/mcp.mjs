@@ -3,7 +3,7 @@ const require = createRequireOfBundle(import.meta.url);
 import {
   INSTRUCTIONS,
   TOOLS
-} from "./chunk-OJDO2LN3.mjs";
+} from "./chunk-RUUU775K.mjs";
 import "./chunk-K43TCBV3.mjs";
 
 // packages/mcp/dist/server.js
@@ -133,7 +133,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.once(signal, () => process.stdin.destroy());
 var { data } = parseArgs({ options: { data: { type: "string" } }, strict: false }).values;
 var work = null;
-var working = () => work ??= import("./work-KLIGKIH6.mjs").then(({ Work, prepareProgram }) => {
+var working = () => work ??= import("./work-PHTS37ZS.mjs").then(({ Work, prepareProgram }) => {
   prepareProgram();
   return new Work({
     data: typeof data === "string" ? data : void 0,
