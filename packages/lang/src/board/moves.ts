@@ -401,12 +401,14 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const kept = ranked.filter((m) => m.shown).slice(0, MOST);
   const others = ranked.filter((m) => !kept.includes(m));
   kept.sort((a, b) => a.order - b.order);
-  /** A label has room for two names. Copies that go different ways have one name, which is said once. */
+  /** A label has room for two names. */
+  const namesOf = (m: Mark): string => m.names.slice(0, 2).join(", ");
+  /** Copies that go different ways have one name, which is said at the first of them. */
   const labelOf = (m: Mark): string | null => {
-    const names = m.names.slice(0, 2).join(", ");
-    return names === "" ? m.label : kept.find((k) => k.names.slice(0, 2).join(", ") === names && k.part !== m.part) === undefined || firstNamed(m, names) ? names : null;
+    const names = namesOf(m);
+    if (names === "") return m.label;
+    return kept.find((k) => namesOf(k) === names) === m ? names : null;
   };
-  const firstNamed = (m: Mark, names: string): boolean => kept.find((k) => k.names.slice(0, 2).join(", ") === names) === m;
   const said = new Set(kept.flatMap((m) => m.names.slice(0, 2)));
   const drawn = new Set(kept.map((m) => m.part));
   return {

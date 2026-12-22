@@ -310,6 +310,7 @@ describe("putting a word right", () => {
     ["for a font, which is a text", piece("", 'each f in "Anton", "Intr":\n  text "a":\n    font f'), '"Intr"', '"Inter"'],
     ["for an image", piece('image cup = "a.png"\n', "each i in cup, cupp:\n  image i"), "each i in cup, cupp", "each i in cup, cup"],
     ["in a choice", piece("", 'repeat 2:\n  text "a":\n    font pick($i, "Anton", "Intr")'), '"Intr"', '"Inter"'],
+    ["for a number of copies", piece("let three = 3\ndef p(n):\n  repeat n:\n    rect 1 1\n", "use p(2)\nuse p(thre)"), "thre)", "three)"],
     ["handed on from part to part", piece(`${styled}def u(how):\n  use t(how)\n`, "use u(rigth)"), "rigth", "right"],
   ])("is done where the word is written: %s", (_, source, wrong, right) => {
     expect(fixed(source)).toBe(source.replace(wrong, right));

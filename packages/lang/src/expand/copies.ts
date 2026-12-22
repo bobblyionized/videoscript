@@ -73,7 +73,7 @@ export function countOf(s: RepeatStmt, count: Value | SizeValue, scope: Scope, r
   const n = bare(count);
   if (n === undefined) {
     if (count.kind === "ident" && scope.what(count.name) === undefined) {
-      report("E201", at, `unknown name "${count.name}"`, correction(at, suggest(count.name, scope.names())));
+      report("E201", at, `unknown name "${count.name}"`, correction(count.span, suggest(count.name, scope.names())));
     } else report("E204", at, `"repeat" takes a plain number of copies, or COLUMNSxROWS, not ${named(count)}`);
     return null;
   }
