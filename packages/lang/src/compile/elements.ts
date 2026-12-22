@@ -11,6 +11,7 @@ import type { BgStmt, ElementStmt, EmStmt, PropStmt, Scalar, Span, StrValue, Val
 import { quoteString } from "../syntax/lexer.js";
 import type { Effect, EffectKind, Layer, RGBA } from "../timeline/ir.js";
 import { around, isPanel, pictureKind } from "../timeline/picture.js";
+import { isGiven } from "../timeline/placement.js";
 import { restPosition } from "../timeline/placement.js";
 import { effectTracks, isEffect } from "./effects.js";
 import { cutText, missingFrom, readsFromTheRight, setText, wholeShape, type Look, type Text } from "./glyphs.js";
@@ -101,9 +102,9 @@ export class Elements extends Motions {
     return this.layers.find((layer) => layer.id === name) ?? this.globalBackdrops.find((layer) => layer.id === name);
   }
 
-  /** The names an author can use for an element. One that the compiler made (`logo/2`) cannot be written. */
+  /** The names an author can use for an element. One that the compiler made cannot be written. */
   protected elementNames(): string[] {
-    return this.layers.map((layer) => layer.id).filter((id) => !id.includes("/"));
+    return this.layers.map((layer) => layer.id).filter(isGiven);
   }
 
   /** Puts the masks on their layers, those that can be drawn. */
