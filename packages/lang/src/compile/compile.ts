@@ -93,6 +93,11 @@ const EPS = 1e-6;
 const SLACK = 1 - EPS;
 /** The longest time anything may be, in frames: half a year at 60 fps. Beyond it whole frames stop being exact. */
 const MAX_FRAMES = 1e9;
+/**
+ * The most frames a piece has: more than two hours at 60 fps. Every save hashes each segment of the piece, so the time
+ * that takes grows with its length, and a slip of the finger ("for 3000s") must not stop whoever is waiting for it.
+ */
+const MAX_PIECE = 500_000;
 const MAX_SIDE = 16384;
 const MAX_FPS = 240;
 /** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
@@ -573,8 +578,9 @@ class Compiler {
         else frames = d;
       }
       const start = round(cursor);
-      if (frames !== undefined && cursor + frames > MAX_FRAMES) {
-        this.report("E209", s.duration?.span ?? s.span, "the piece is too long: a scene cannot end this late");
+      if (frames !== undefined && cursor + frames > MAX_PIECE) {
+        const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+        this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count(Math.ceil(cursor + frames))}`);
         frames = undefined;
       }
       cursor += frames ?? 0;

@@ -1472,9 +1472,11 @@ describe("a timeline holds only finite numbers", () => {
     expect(codes(`${P30}\ntempo 120\nscene s for 1s:\n  rect 1 1 at @${huge}:1\n`)).toEqual(["E209"]);
   });
 
-  test("the piece cannot be longer than whole frames can count", () => {
-    expect(codes(`${P30}\nscene a for 30000000s\nscene b for 30000000s\n`)).toEqual(["E209"]);
-    expect(codes(`${P30}\nscene a for 30000000s\n`)).toEqual([]);
+  test("the piece has at most 500,000 frames, and the scene that makes it longer is where it is said", () => {
+    expect(codes(`${P30}\nscene a for 300000f\nscene b for 200000f\n`)).toEqual([]);
+    const over = diag(`${P30}\nscene a for 300000f\nscene b for 200001f\nscene c for 1s\n`, "E209");
+    expect(over).toMatchObject({ line: 3, col: 13, message: "the piece is too long: it can have 500,000 frames, which is 277 minutes at 30 fps, and this scene ends at frame 500,001" });
+    expect(codes(`${P60}\nscene a for 16000000s\n`)).toEqual(["E209"]);
   });
 
   test("a number that is merely large is kept as it is", () => {
