@@ -8,8 +8,9 @@
  * did. The exit codes:
  *
  *   0  the command did what it was asked (`serve`: it ran until it was stopped)
- *   1  the `.vs` file needs work: it has errors, is not in canonical form, or
- *      has no scenes where a video was asked for
+ *   1  the `.vs` file needs work: it has errors, is not in canonical form, has
+ *      no scenes where a video was asked for, or uses a picture that cannot be
+ *      drawn
  *   2  the command could not be run, or not to its end: a wrong command line, a
  *      file that cannot be read or written, a toolchain that is not there, a
  *      render that was stopped
@@ -316,6 +317,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X205",
     "X205 FFmpeg could not encode. With --raw, or when the browser's own encoder is of no use, the frames of a video are encoded by FFmpeg, two seconds at a time. It ended before a part was done; the message has the frames of that part and the last thing FFmpeg said. The parts before it are kept. Render again; if the code comes back, the disk may be full, or the FFmpeg in the data directory damaged, which the setup script puts right.",
+  ],
+  [
+    "X206",
+    "X206 the piece cannot be rendered. Something in it cannot be drawn into a video, however often it is tried: a picture that is damaged or of a kind the browser cannot decode, which shows only when it is decoded and not when the file is checked, or a frame larger than this graphics card can draw. The message names it. Change it in the project and render again; the parts that were already drawn are kept.",
   ],
 ]);
 
@@ -728,7 +733,7 @@ async function dispatch(argv: string[], out: Out, run: RunOptions): Promise<numb
 }
 
 /** The exit codes of failures that are not "the command could not be run", by their code. */
-const EXITS: Readonly<Record<string, number>> = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3 };
+const EXITS: Readonly<Record<string, number>> = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3, X206: 1 };
 
 /** Prints to standard output. */
 function print(line: string): void {
