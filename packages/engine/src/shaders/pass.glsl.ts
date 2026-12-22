@@ -23,8 +23,8 @@ vec2 here() { return vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y); }`;
  * A colour on its way into eight bits: rounded up as often as it is near to the
  * next step, by a pattern that the eye does not find (Jimenez, 2014) and that is
  * the same on every frame. One number for the four channels keeps a
- * premultiplied colour under its alpha. What lies on a step but for the rounding
- * of a half float stays there, so what is even stays even.
+ * premultiplied colour under its alpha. What lies on a step but for what a half
+ * float cannot hold stays there, so what is even stays even.
  *
  * With `uEven` it is rounded to the nearest step instead: the pencil of the
  * storyboard would draw the pattern.
@@ -34,8 +34,15 @@ vec4 dithered(vec4 color, vec2 at) {
   float noise = uEven ? 0.5 : fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715))));
   vec4 steps = color * 255.0;
   vec4 whole = floor(steps + 0.5);
-  return mix(floor(steps + noise), whole, lessThan(abs(steps - whole), vec4(0.08))) / 255.0;
+  return mix(floor(steps + noise), whole, lessThan(abs(steps - whole), vec4(0.13))) / 255.0;
 }`;
+
+/**
+ * A colour on its way into half floats. A GPU may cut off what does not fit
+ * instead of rounding it. One, come out a hair too small, would then lose a step
+ * in every pass. With a quarter of a step more it stays what it is, either way.
+ */
+export const KEPT = `vec4 kept(vec4 color) { return color * (1.0 + 1.0 / 8192.0); }`;
 
 /** Coded values to light, and back: the curve of sRGB. */
 export const LIGHT = `vec3 toLight(vec3 c) { return mix(c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045))); }

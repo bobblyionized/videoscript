@@ -36,7 +36,7 @@ function recipeOf(...layers: DrawLayer[]): FrameRecipe {
   const m = identity();
   return {
     frame: 0, width: 200, height: 200, glyphs: {}, next: null, transition: null,
-    picture: { width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m, rest: m }, clip: null, edge: null, effects: [] },
+    picture: { width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m, rest: m }, clip: null, edge: null, effects: [], holdsMotion: false },
     finish: { exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0, flash: 0, flashColor: [1, 1, 1], seed: 0 },
   };
 }

@@ -125,6 +125,26 @@ test.describe("blur", () => {
     }
   });
 
+  test("what is even stays even: no blur changes a colour that is the same all round", async () => {
+    // Many passes, each into numbers that cannot hold every value: the losses must not add up to a step. All levels at once, in patches far larger than the blur.
+    const wrong: Record<number, number> = {};
+    for (const blur of [20, 60, 120, 200]) {
+      let off = 0;
+      let all = 0;
+      for (let level = 3; level < 256; level += 21) {
+        const color = rgb(level, Math.min(255, level + 7), Math.min(255, level + 14));
+        const bytes = await render(page, dark([rect("a", 4000, 4000, color, { blur })], 64), 0);
+        for (let i = 0; i < bytes.length; i++) {
+          if (i % 4 === 3) continue;
+          all++;
+          if (bytes[i] !== [level, Math.min(255, level + 7), Math.min(255, level + 14)][i % 4]) off++;
+        }
+      }
+      wrong[blur] = off / all;
+    }
+    for (const [blur, part] of Object.entries(wrong)) expect(part, `radius ${blur}: ${JSON.stringify(wrong)}`).toBeLessThan(0.005);
+  });
+
   test("is in the layer's own pixels: a layer twice as large is twice as soft, and a sheet that is tilted is blurred as a sheet", async () => {
     const wide = async (values: Values): Promise<number> => widthOf(rowOf(await render(page, dark([rect("a", 100, 100, WHITE, { posX: 200, blur: 10, ...values })], 400), 0), 200, 400).slice(0, 200));
     const plain = await wide({});

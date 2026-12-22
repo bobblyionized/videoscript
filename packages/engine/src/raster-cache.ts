@@ -2,8 +2,10 @@ import type { DrawLayer, FrameRecipe } from "@videoscript/lang";
 import { createTexture, deleteTexture } from "./gl/targets.js";
 import { Lru } from "./lru.js";
 import type { LayerTexture, SeenIn, TextureLookup } from "./layer-texture.js";
-import { cameraOf, layerHomography, onScreenScale, type Seen } from "./math.js";
-import { contentBox, contentKey, gridShift, rasterScale, rasterizeLayer } from "./raster.js";
+import { treatmentReach } from "./effects.js";
+import type { Outlines } from "./letters.js";
+import { aimHomography, cameraOf, layerHomography, onScreenScale, shiftHomography } from "./math.js";
+import { contentBox, contentKey, gridShift, rasterScale, rasterizeLayer, spill } from "./raster.js";
 import type { Quality } from "./renderer.js";
 
 /** The default budget: 512 MB of textures. */
@@ -40,9 +42,9 @@ export class RasterCache {
    * same recipe and quality.
    *
    * Each layer is rasterized at the scale it is shown at, which for a layer
-   * turned away from the camera is that of its nearest part: its on-screen
-   * scale in the recipe times `quality.scale`, or in the picture it is in times
-   * the scale of that, rounded up to a step (`rasterScale`).
+   * turned away from the camera is that of the nearest part that is drawn: its
+   * on-screen scale in the recipe times `quality.scale`, or in the picture it is
+   * in times the scale of that, rounded up to a step (`rasterScale`).
    * A layer with nothing to draw, with content that is not made of finite
    * numbers, or that the camera cannot see as an area gets `null`, and the
    * renderer skips it.
@@ -63,7 +65,10 @@ export class RasterCache {
     this.release();
     const qualityScale = quality.scale > 0 && Number.isFinite(quality.scale) ? quality.scale : 1;
 
-    return (layer, { picture, scale: size }: SeenIn = { picture: recipe.picture, scale: qualityScale }) => {
+    const { picture } = recipe;
+    const all: SeenIn = { picture, scale: qualityScale, x: 0, y: 0, width: picture.width * qualityScale, height: picture.height * qualityScale };
+
+    return (layer, seen = all) => {
       this.assertAlive();
       const box = contentBox(layer);
       if (!box) return null;
@@ -74,9 +79,9 @@ export class RasterCache {
         // A number in the content is not finite. There is no picture of that to draw.
         return null;
       }
-      const onScreen = this.onScreen(picture, layer, box);
+      const onScreen = this.onScreen(seen, layer, box, recipe.glyphs);
       if (onScreen === null) return null;
-      const scale = rasterScale(layer, onScreen * size, recipe.glyphs);
+      const scale = rasterScale(layer, onScreen, recipe.glyphs);
 
       // A placeholder is not the picture: when the image turns up, it is drawn, not the texture of its absence.
       const placeholder = layer.kind === "image" && layer.source !== null && images(layer.source) === null;
@@ -134,17 +139,21 @@ export class RasterCache {
   }
 
   /**
-   * Pixels of the picture per layer pixel, before the picture's own scale,
-   * where the layer is shown largest; `null` when the camera cannot see
-   * the layer as an area.
+   * Pixels per layer pixel where the layer is shown largest: anything of it
+   * that may have ink, so its stroke too, or when none of that is in the part
+   * that is drawn, what its effects reach. `null` when the camera cannot see the
+   * layer as an area.
    *
    * It is measured where the layer is at the frame time. Across a shutter in
    * which the scale changes, the blurred taps share that one texture.
    */
-  private onScreen(picture: Seen, layer: DrawLayer, box: { width: number; height: number }): number | null {
+  private onScreen({ picture, scale, x, y, width, height }: SeenIn, layer: DrawLayer, box: { width: number; height: number }, glyphs: Outlines): number | null {
     // A backdrop skips the camera: its box is the picture.
-    if (layer.kind === "backdrop") return 1;
+    if (layer.kind === "backdrop") return scale;
     const homography = layerHomography(cameraOf(picture, layer).viewProj, layer.model, picture.width, picture.height);
-    return homography && onScreenScale(homography, box.width, box.height, picture);
+    if (!homography) return null;
+    const past = spill(layer, glyphs);
+    const h = shiftHomography(aimHomography(homography, x / scale, y / scale), -past, -past);
+    return scale * onScreenScale(h, box.width + 2 * past, box.height + 2 * past, { width: width / scale, height: height / scale }, treatmentReach(layer));
   }
 }

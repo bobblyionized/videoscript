@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, frameRecipe, type Layer, type RGBA, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, camera, count, differing, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shape, source, sources, text, tlOf, tracksOf,
+  backdrop, camera, count, differing, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf, shape, source, sources, text, tlOf, tracksOf,
   type Picture,
 } from "./helpers.js";
 
@@ -350,6 +350,21 @@ test.describe("in motion", () => {
     });
   });
 
+  test("what stands still in a group that moves is as sharp as it is without the group's shadow, and what turns in it is blurred once", async () => {
+    const shadow = { effects: [shadowOf([0, 0, 0, 0.01], 0, 0, 0)] };
+    const things = (over: Partial<Layer>): Timeline => on([
+      // The group goes one way, and what is in it as fast the other.
+      group("g", { posX: ramp(0, 600), posY: 60 }, { ...over, motionBlur: true }), rect("a", 40, 40, WHITE, { posX: ramp(400, -200) }, { ...inside("g"), motionBlur: true }),
+      // A corner of what turns is where the group's motion and its own cancel for a moment.
+      group("h", { posX: ramp(-200, 400), posY: 140 }, { ...over, motionBlur: true }), rect("b", 60, 60, BLUE, { posZ: 30, rotate: ramp(0, 720) }, { ...inside("h"), motionBlur: true }),
+    ]);
+    const [once, plain] = [await render(page, things(shadow), 15), await render(page, things({}), 15)];
+    // Sharp: every pixel is the white of it or the red behind it, but for the edge itself.
+    expect(count(once.slice(30 * 200 * 4, 90 * 200 * 4), (r, g, b) => Math.abs(g - 127) < 100 && r > 200 && b > 20)).toBeLessThan(90);
+    expect(most(once, plain)).toBeLessThanOrEqual(24);
+    expect(differing(once, plain, 8)).toBeLessThan(40);
+  });
+
   test("a mask that moves, moves over what stands still", async () => {
     const tl = on([rect("a", 400, 400, BLUE, {}, { mask: { layer: "m", invert: false } }), rect("m", 40, 400, WHITE, { posX: ramp(0, 600) }, { motionBlur: true })]);
     const bytes = await render(page, tl, 5);
@@ -369,6 +384,15 @@ test.describe("what it costs", () => {
     expect((await rasterStats(page)).pictures - before.pictures).toBe(1);
   });
 
+  test("so is a group with a shadow, when all that is in it lies in one plane", async () => {
+    // Its plane faces the camera. Seen from elsewhere, or from farther away, what lies in that looks the same.
+    const moves = { posX: ramp(20, 180), posY: ramp(150, 60), rotate: ramp(0, 90), posZ: ramp(0, 20) };
+    const tl = on([group("g", moves, { effects: [shadowOf(rgb(0, 0, 0), 10, 5, 5)], motionBlur: true }), rect("a", 60, 40, WHITE, { posX: -10 }, inside("g")), rect("b", 20, 60, BLUE, { posX: 20, rotate: 20 }, inside("g"))], camera({ lookX: ramp(100, 120) }));
+    const before = await rasterStats(page);
+    for (let frame = 0; frame < 30; frame++) await render(page, tl, frame);
+    expect((await rasterStats(page)).pictures - before.pictures).toBe(1);
+  });
+
   test("a frame looks the same, whatever was drawn before it", async () => {
     // A card comes in and stops between two pixels. What is in it lies on the pixels from then on, which it could not before.
     const comes = (from: number, to: number): Track => ({ keys: [{ f: 0, v: from }, { f: 10, v: to, ease: LINEAR }] });
@@ -383,6 +407,15 @@ test.describe("what it costs", () => {
         expect(most(await render(page, tl, frame), played), `at ${x} ${y}, a text of ${size}, frame ${frame}`).toBe(0);
       }
     }
+  });
+
+  test("a frame that failed half way leaves nothing behind in the next", async () => {
+    // The panel and its shadow have their places by the time that the texture of the last layer cannot be made.
+    const tl = on([panel("p", 100, 100, {}, { ...solid(BLUE), effects: [shadowOf(rgb(0, 0, 0), 20, 10, 10)] }), rect("a", 40, 40, WHITE, {}, inside("p")), rect("last", 20, 20, GREEN, { posX: 180, posY: 180 })]);
+    const whole = await render(page, tl, 0);
+    await render(page, on([]), 0);
+    expect(await page.evaluate(([recipe]) => window.vsRenderFailing(recipe, "last"), [frameRecipe(tl, 0)] as const)).toContain("no room");
+    expect(await render(page, tl, 0)).toEqual(whole);
   });
 
   test("two that are alike are drawn once, and one in which something moves on every frame", async () => {
@@ -421,7 +454,10 @@ test.describe("what it costs", () => {
     const bytes = await render(page, tl, 0);
     expect(at(bytes, 100, 190)).toEqual([255, 255, 255]);
     expect(at(bytes, 100, 20)).toEqual(RED8);
-    expect((await rasterStats(page)).largest).toBeLessThanOrEqual(4096);
+    const { largest, targetBytes } = await rasterStats(page);
+    expect(largest).toBeLessThanOrEqual(4096);
+    // The near end of it is seen from close by. The frame is small all the same.
+    expect(targetBytes).toBeLessThan(8e6);
   });
 
   test("a minute of panels that change their size leaves nothing lying about", async () => {
@@ -440,8 +476,9 @@ test.describe("what it costs", () => {
         bytes = Math.max(bytes, stats.targetBytes);
       }
     }
-    expect(targets).toBeLessThan(40);
-    expect(bytes).toBeLessThan(140e6);
+    // Many, for there is one of each size that was wanted a second ago. But small.
+    expect(targets).toBeLessThan(80);
+    expect(bytes).toBeLessThan(40e6);
     // Nothing in the piece any more: after a while there is nothing in the pool either.
     for (let i = 0; i < 62; i++) await render(page, on([]), 0);
     expect(await rasterStats(page)).toMatchObject({ targets: 0, targetBytes: 0 });

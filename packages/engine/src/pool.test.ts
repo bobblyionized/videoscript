@@ -32,7 +32,7 @@ test("the room for a side is a multiple of 64, and of more for a long one", () =
 });
 
 describe("a pool of targets", () => {
-  test("lends one that is large enough, and the same one again when it is back", () => {
+  test("lends one with room for what is wanted, and the same one again when it is back", () => {
     const a = pool.borrow(100, 30);
     expect([a.width, a.height]).toEqual([128, 64]);
     const b = pool.borrow(100, 30);
@@ -42,14 +42,23 @@ describe("a pool of targets", () => {
     expect(fake.made()).toBe(2);
   });
 
-  test("lends the smallest that will do, and none that is much too large", () => {
-    const [large, small] = [pool.borrow(1000, 1000), pool.borrow(500, 500)];
-    pool.giveBack(large);
-    pool.giveBack(small);
-    expect(pool.borrow(480, 480)).toBe(small);
-    // A thousand by a thousand for something of 480 by 480 is four times what has to be cleared.
-    expect(pool.borrow(480, 480)).not.toBe(large);
-    expect(pool.borrow(800, 900)).toBe(large);
+  test("lends one of the same size whatever lies there, so that no frame depends on the ones before it", () => {
+    const sizes = [[1000, 1000], [500, 500], [130, 70], [10, 10]] as const;
+    const alone = sizes.map(([w, h]) => new TargetPool(fake.gl).borrow(w, h)).map(({ width, height }) => [width, height]);
+    const all = sizes.map(([w, h]) => pool.borrow(w, h));
+    all.forEach((target) => pool.giveBack(target));
+    expect([[960, 900], [450, 510], [190, 100], [64, 1]].map(([w, h]) => all.indexOf(pool.borrow(w!, h!)))).toEqual([0, 1, 2, 3]);
+    all.forEach((target) => pool.giveBack(target));
+    // The one of 1024 by 1024 has room for it, and is not what a pool with nothing in it would have lent.
+    expect(pool.borrow(300, 300)).toMatchObject({ width: 320, height: 320 });
+    expect(all.map(({ width, height }) => [width, height])).toEqual(alone);
+  });
+
+  test("lends no target of bytes for one of half floats", () => {
+    const bytes = pool.borrow(100, 100);
+    pool.giveBack(bytes);
+    const fine = pool.borrow(100, 100, true);
+    expect([fine === bytes, fine.fine, bytes.fine]).toEqual([false, true, false]);
   });
 
   test("frees what nobody has wanted for 60 frames", () => {

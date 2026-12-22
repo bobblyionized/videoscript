@@ -151,6 +151,9 @@ export function aimHomography(h: number[], x: number, y: number): number[] {
   ];
 }
 
+/** How far something reaches past a rectangle to each side. */
+export type Reach = readonly [left: number, top: number, right: number, bottom: number];
+
 /** A rectangle, from its least corner to its greatest. */
 export interface Rect {
   x0: number;
@@ -258,22 +261,28 @@ export function quadBounds(
  * With `frame`, the size of the output in pixels, that is the largest scale
  * over the part of the box that shows (`shownPart`): a card turned away from
  * the camera is larger at its near edge than in its middle, and a floor much
- * larger. Without it, or when no part of the box shows, the scale is taken at
- * the centre of the box.
+ * larger. When no part of the box shows, it is the same for what lies `around`
+ * the box to each side: the shadow of a card can be in the picture when the
+ * card is not. Failing that, and without a `frame`, the scale is taken at the
+ * centre of the box.
  *
  * Where the figure has no meaning (the point is at or behind the camera, or
  * the numbers are not finite) the answer is 1, the layer's own resolution:
  * always a finite, positive number.
  */
-export function onScreenScale(h: number[], w: number, hgt: number, frame?: { width: number; height: number }): number {
+export function onScreenScale(h: number[], w: number, hgt: number, frame?: { width: number; height: number }, around: Reach = [0, 0, 0, 0]): number {
   // The scale is the same everywhere on a layer that is seen square on, whatever its place and its turn.
   if (frame && !squareOn(h)) {
-    let largest = 0;
-    for (const [x, y] of shownPart(h, w, hgt, 0, frame.width, frame.height)) largest = Math.max(largest, scaleAt(h, x, y) ?? 0);
+    const [left, top, right, bottom] = around;
+    const largest = largestShown(h, w, hgt, frame) || largestShown(shiftHomography(h, -left, -top), left + w + right, top + hgt + bottom, frame);
     if (largest > 0) return largest;
   }
   return scaleAt(h, w / 2, hgt / 2) ?? 1;
 }
+
+/** The largest scale over the part of a box that shows; 0 when none does. */
+const largestShown = (h: number[], w: number, hgt: number, frame: { width: number; height: number }): number =>
+  shownPart(h, w, hgt, 0, frame.width, frame.height).reduce((largest, [x, y]) => Math.max(largest, scaleAt(h, x, y) ?? 0), 0);
 
 /** Whether a layer's plane is parallel to the picture's, so that no part of it is nearer than another. */
 const squareOn = (h: number[]): boolean => h[6] === 0 && h[7] === 0;
@@ -433,6 +442,8 @@ export function cameraOf({ camera }: Pick<Seen, "camera">, layer: DrawLayer): { 
  * - The camera is the one that sees the layer (`cameraOf`).
  * - A backdrop skips the camera and is never blurred: its one homography lays
  *   the frame on the output.
+ * - A picture that holds the motion of its group is blurred already. There is
+ *   one for it, the picture where it is at the frame.
  *
  * Returns `null` when the layer must draw nothing. One tap, or a still layer:
  * when the layer at the frame cannot be seen as an area (`layerHomography`).
@@ -461,7 +472,7 @@ export function tapHomographies(
   const atFrame = layerHomography(camera.viewProj, layer.model, width, height);
   if (!atFrame) return null;
   const count = tapCount(taps);
-  if (count === 1) return [atFrame];
+  if (count === 1 || layer.picture?.holdsMotion === true) return [atFrame];
   // A picture without its shutter matrices does not say where the layer is while the shutter is open.
   if (layer.open == null || layer.close == null || camera.open == null || camera.close == null) return null;
   if (isStill(layer.open, layer.close) && isStill(camera.open, camera.close)) return [atFrame];

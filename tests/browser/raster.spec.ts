@@ -645,6 +645,24 @@ test("a scaled-up layer is rasterized at its on-screen size", async ({ page }) =
   expect((await rasterStats(page)).bytes).toBe(200 * 200 * 4 + 162 * 162 * 4);
 });
 
+test("a tilted layer is sharp where only its outline, or only its shadow, is in the picture", async ({ page }) => {
+  // A wall that runs away from the camera to the right, 2600 long. It begins one pixel past the edge of the
+  // frame, at the depth of the frame, and its middle is five times as far off.
+  const wall = (over: Partial<Layer>): Timeline => {
+    const turn = (20 * Math.PI) / 180;
+    const middle = { posX: 201 + 1300 * Math.cos(turn), posY: 100, posZ: 1300 * Math.sin(turn), tiltY: 20 };
+    return scene([rect("w", 2600, 60, WHITE, middle, over)], { camera: { lens: 20, tracks: {} } });
+  };
+  for (const over of [{ fill: null, stroke: stroke(WHITE, 60) }, { effects: [shadowOf(WHITE, 0, -40, 0)] }]) {
+    const bytes = await render(page, wall(over), 0);
+    const row = Array.from({ length: 200 }, (_, x) => at(bytes, x, 100)[0]);
+    // Black, and then white to the edge of the frame.
+    expect(row[160]).toBe(0);
+    expect(row.slice(190)).toEqual(Array(10).fill(255));
+    expect(row.filter((v) => v > 4 && v < 251).length).toBeLessThanOrEqual(2);
+  }
+});
+
 test("a layer shown small, or at a lower quality, gets a smaller texture", async ({ page }) => {
   // 100x100 at 25% is 25x25 on screen: columns 87.5..112.5.
   const small = scene([rect("r", 100, 100, WHITE, { scaleX: 0.25, scaleY: 0.25 })]);

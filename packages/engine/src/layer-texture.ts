@@ -40,15 +40,21 @@ export interface LayerTexture {
 /** Where the layer's box begins in a texture, across and down, in texels. */
 export const cornerOf = ({ pad, shift }: LayerTexture): [x: number, y: number] => [pad + (shift?.[0] ?? 0), pad + (shift?.[1] ?? 0)];
 
-/** The camera that a layer is seen by, and how large what it sees is drawn: so many pixels to one of the picture's. */
+/** The camera that a layer is seen by, how large what it sees is drawn, and the part of that which is drawn. */
 export interface SeenIn {
   picture: Pick<Picture, "width" | "height" | "camera">;
+  /** So many pixels to one of the picture's. */
   scale: number;
+  /** Where the part begins, and how large it is, in those pixels. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /**
  * Finds the texture for a layer of the recipe being drawn. `null`: the layer
  * is skipped. `seen` says what picture the layer is in; without it, that is the
- * frame's own.
+ * frame's own, and all of it.
  */
 export type TextureLookup = (layer: DrawLayer, seen?: SeenIn) => LayerTexture | null;

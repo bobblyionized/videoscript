@@ -6,7 +6,7 @@ import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
-import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
+import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, type LayerIndex } from "./placement.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
@@ -137,6 +137,8 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
   const byId = new Map<string, Placed>();
   /** What is drawn in each picture; under null, in the frame's own. */
   const inside = new Map<Layer | null, Placed[]>();
+  /** The pictures of the groups that are pictured as they are seen. */
+  const asSeen = new Set<Picture>();
 
   /** The box of a panel on its picture's plane, at a time of the shutter. */
   const boxOn = (panel: Layer, t: number): RoundBox => {
@@ -234,6 +236,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
         return { at, open: blurred ? of(frame - SHUTTER) : at, close: blurred ? of(frame + SHUTTER) : at };
       };
       draw.picture = pictureWith(layer, look, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t)) : null);
+      if (pictureKind(layer, index.masks) === "seen") asSeen.add(draw.picture);
     }
     byId.set(layer.id, placed);
     if (index.masks.has(layer.id)) return;
@@ -293,6 +296,23 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     return drawOrder(placed.map(({ item }) => item), view, still).map((i) => placed[i]!.draw);
   };
 
+  const picture: Picture = {
+    width: tl.width,
+    height: tl.height,
+    layers: [...backdrops, ...inOrder(null, cam.view, rest.view)],
+    camera: {
+      viewProj: cam.viewProj,
+      open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
+      close: cameraPose(tl, frame + SHUTTER, frame, scene).viewProj,
+      rest: rest.viewProj,
+    },
+    clip: null,
+    edge: null,
+    effects: [],
+    holdsMotion: false,
+  };
+  settle(picture, asSeen);
+
   const f = finishTracks(tl, scene);
   const flash = evalTrack(f.flash, frame, 0);
   return {
@@ -300,20 +320,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     width: tl.width,
     height: tl.height,
     glyphs: tl.glyphs,
-    picture: {
-      width: tl.width,
-      height: tl.height,
-      layers: [...backdrops, ...inOrder(null, cam.view, rest.view)],
-      camera: {
-        viewProj: cam.viewProj,
-        open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
-        close: cameraPose(tl, frame + SHUTTER, frame, scene).viewProj,
-        rest: rest.viewProj,
-      },
-      clip: null,
-      edge: null,
-      effects: [],
-    },
+    picture,
     next: null,
     transition: null,
     finish: {

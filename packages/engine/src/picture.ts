@@ -97,6 +97,9 @@ const MARGIN = 2;
 /** A picture is drawn whole while that takes no more than so many times the pixels it is shown on. Then it need not be drawn again when it moves. */
 const WORTH_IT = 2;
 const SMALL = 512 * 512;
+/** A sheet has at most so many texels for each pixel of what it is put on, or as many as a small one may have. Only a plane in so steep a perspective asks for more that its near end alone is worth them, and then a preview would cost as much as the video does. */
+const MOST_TEXELS = 10;
+const ROOM = 1024 * 1024;
 /** Farther out than this, in its own pixels, nothing of a picture is drawn. */
 const FAR_OUT = 1e5;
 /** Lengths within this of a whole texel count as that many texels. */
@@ -116,12 +119,9 @@ interface Size {
 }
 
 /** What is drawn into: a part of what a camera sees, at some number of pixels to one of the picture's. */
-export interface View extends SeenIn, Size {
+export interface View extends SeenIn {
   /** How large all that the camera sees would be, in pixels. It need not be a whole number of them. */
   full: Size;
-  /** Where the part that is drawn begins in that. */
-  x: number;
-  y: number;
   /** How far apart the reads are that make a photograph calm on the storyboard, in pixels; 0 in a video. */
   calm: number;
 }
@@ -263,7 +263,8 @@ export class Painter {
    */
   place(view: View, layers: readonly DrawLayer[], glyphs: Outlines, textures: TextureLookup, blurTaps: number): Placed[] {
     this.frame++;
-    this.due = [];
+    // A frame that failed half way has left pictures behind that were placed and never drawn.
+    if (this.due.length > 0) this.forget();
     this.extents.clear();
     this.glyphs = glyphs;
     this.textures = textures;
@@ -406,9 +407,9 @@ export class Painter {
     const { full } = view;
     const still = layerHomography(cameraOf(view.picture, layer).viewProj, layer.model, full.width, full.height);
     if (!still) return null;
-    const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view);
-
     const reach = treatmentReach(treatment);
+    const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view, reach);
+
     const wanted = worthDrawing(reaching(all, reach), homographies, view, scaleStep(shown, 0, 0), layer.defocus);
     const part = wanted && common(all, neededFor(wanted, reach));
     if (!part || isEmpty(part)) return null;
@@ -416,12 +417,13 @@ export class Painter {
     let scale = scaleStep(shown, part.x1 - part.x0, part.y1 - part.y0);
     const { x: px, y: py, column, row } = this.gridOf(layer, picture, homographies[0]!, view, scale);
     const texels = (length: number): number => Math.ceil(length * scale - SNAP);
+    const most = Math.max(ROOM, MOST_TEXELS * view.width * view.height);
     let grid = { left: 0, top: 0, width: 0, height: 0 };
     for (;; scale /= Math.SQRT2) {
       const [left, top] = [paired(texels(px - part.x0) + MARGIN, column) - MARGIN, paired(texels(py - part.y0) + MARGIN, row) - MARGIN];
       // A sheet has its bottom row first, so an even number of rows keeps the pairs that its top row begins.
       grid = { left, top, width: Math.max(1, left + texels(part.x1 - px)) + 2 * MARGIN, height: paired(Math.max(1, top + texels(part.y1 - py)) + 2 * MARGIN, 0) };
-      if (grid.width <= MAX_TEXTURE_SIDE && grid.height <= MAX_TEXTURE_SIDE) break;
+      if (grid.width <= MAX_TEXTURE_SIDE && grid.height <= MAX_TEXTURE_SIDE && grid.width * grid.height <= most) break;
     }
 
     const calm = (view.calm * scale) / shown;
@@ -565,7 +567,8 @@ export class Painter {
     if (!own) return null;
     const all = reaching(own, treatmentReach(layer));
     const { viewProj, open, close } = cameraOf(picture, layer);
-    const times = this.taps > 1 ? ([[viewProj, layer.model], [open, layer.open], [close, layer.close]] as const) : ([[viewProj, layer.model]] as const);
+    const moves = this.taps > 1 && layer.picture?.holdsMotion !== true;
+    const times = moves ? ([[viewProj, layer.model], [open, layer.open], [close, layer.close]] as const) : ([[viewProj, layer.model]] as const);
     const reached = times.flatMap(([camera, model]) => {
       const h = layerHomography(camera, model, picture.width, picture.height);
       if (h === null) return [];
@@ -774,7 +777,7 @@ const paired = (n: number, like: number): number => n + (Math.abs(n - like) % 2)
 /** Whether neither a layer nor what sees it moves while the shutter is open. */
 const stands = (layer: DrawLayer, { camera }: SeenIn["picture"]): boolean => {
   const seen = cameraOf({ camera }, layer);
-  return isStill(layer.open, layer.close) && isStill(seen.open, seen.close);
+  return layer.picture?.holdsMotion === true || (isStill(layer.open, layer.close) && isStill(seen.open, seen.close));
 };
 
 /** Where a point of a layer lies on the target, for one that is neither turned nor tilted and is shown at `scale` exactly; else `null`. */

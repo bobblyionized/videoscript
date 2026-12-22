@@ -108,6 +108,7 @@ declare global {
     vsLoadFonts(baseUrl: string): Promise<string>;
     vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
     vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
+    vsRenderFailing(recipe: FrameRecipe, id: string, quality?: Partial<Quality>): string;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;

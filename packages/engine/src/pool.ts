@@ -5,6 +5,12 @@
  * wants the sizes of the one before. A target that nobody has wanted for a
  * second is freed; so is the one that has lain there longest, when more lie
  * there than there is room for.
+ *
+ * What somebody gets has a size that depends on what they ask for, and on
+ * nothing else. A larger one that happens to lie there would do as well, but
+ * where a picture is read between its texels, or from a coarser level near its
+ * end, the last bits depend on how large the texture is. So a frame would come
+ * out a little differently after others than by itself.
  */
 import { createTarget, deleteTarget, type Target } from "./gl/targets.js";
 
@@ -12,10 +18,6 @@ import { createTarget, deleteTarget, type Target } from "./gl/targets.js";
 const KEEP_FRAMES = 60;
 /** What may lie there unused, in bytes. A panel that grows wants a larger target every few frames, and leaves the last one behind. */
 const MOST_IDLE = 128 * 1024 * 1024;
-/** A free target is taken when it is no more than this much larger than what is wanted: it has to be cleared whole. */
-const ROOMY = 2;
-/** For something small any of the small ones will do. */
-const SMALL = 256 * 256;
 
 /** The size of a target for something of this size: a multiple of 64, and of more for a large one, so that a growing thing need not have a new one on every frame. */
 export function roomFor(side: number): number {
@@ -34,17 +36,12 @@ export class TargetPool {
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
-  /** A target at least this large, of bytes or of half floats. What was drawn into it before is still there. */
+  /** A target with room for something of this size, of bytes or of half floats. What was drawn into it before is still there. */
   borrow(width: number, height: number, fine = false): Target {
-    const most = Math.max(SMALL, ROOMY * width * height);
-    let best = -1;
-    this.idle.forEach(({ target }, i) => {
-      const area = target.width * target.height;
-      if (target.fine !== fine || target.width < width || target.height < height || area > most) return;
-      const other = this.idle[best]?.target;
-      if (other === undefined || area < other.width * other.height) best = i;
-    });
-    const target = best >= 0 ? this.idle.splice(best, 1)[0]!.target : createTarget(this.gl, roomFor(width), roomFor(height), fine);
+    const [w, h] = [roomFor(width), roomFor(height)];
+    // The one that was given back last: the others can go the sooner.
+    const at = this.idle.map(({ target }) => target.width === w && target.height === h && target.fine === fine).lastIndexOf(true);
+    const target = at >= 0 ? this.idle.splice(at, 1)[0]!.target : createTarget(this.gl, w, h, fine);
     this.lent.add(target);
     this.largest = Math.max(this.largest, target.width, target.height);
     return target;

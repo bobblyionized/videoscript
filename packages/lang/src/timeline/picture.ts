@@ -69,6 +69,8 @@ export interface Picture {
   edge: (MovingBox & { stroke: Stroke<RGBA> }) | null;
   /** Done to the finished picture of a whole frame, in this order. Those of a group are its layer's: a shadow that moves leaves the picture of the group as it is. */
   effects: EffectDraw[];
+  /** Whether the motion of the group as a whole is in it already (see `settle`). The finished picture then lies where it is at the frame, all through the shutter. */
+  holdsMotion: boolean;
 }
 
 /** A group with a box of its own. */
@@ -177,7 +179,7 @@ export function pictureWith(group: Layer, { fill, stroke }: Look, size: { width:
   const seen = (camera: Before): Mat4 => cameraBefore(camera, width, height);
   const viewProj = seen(cameras.at);
   const picture: Picture = {
-    width, height, layers: [], clip: null, edge: null, effects: [],
+    width, height, layers: [], clip: null, edge: null, effects: [], holdsMotion: false,
     camera: { viewProj, open: seen(cameras.open), close: seen(cameras.close), rest: viewProj },
   };
   if (box === null) return picture;
@@ -199,6 +201,98 @@ export function pictureWith(group: Layer, { fill, stroke }: Look, size: { width:
     model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9,
   });
   return picture;
+}
+
+/** Two places are one when no number of their matrices differs by more: nothing moves then that could be seen. */
+const STILL = 1e-4;
+const isStill = (a: Mat4, b: Mat4): boolean => a.every((v, i) => Math.abs(v - b[i]!) <= STILL);
+
+/** The layers of a picture and those that serve as masks in it, each once. */
+function allOf({ layers }: Picture): Set<DrawLayer> {
+  const all = new Set<DrawLayer>();
+  const add = (layer: DrawLayer): void => {
+    if (all.has(layer)) return;
+    all.add(layer);
+    if (layer.mask !== null) add(layer.mask.layer);
+  };
+  layers.forEach(add);
+  return all;
+}
+
+/**
+ * The way from what a camera sees to what the camera of a picture sees, for a picture whose plane lies where `plane` has
+ * it before the first camera: put before that one's matrix, it gives the place of anything it sees on the plane. A
+ * thing as far away as the plane's corner is as far from the picture's camera as the plane is. Null for a plane that is
+ * not seen.
+ */
+function onto(viewProj: Mat4, plane: Mat4, { width, height, camera }: Picture): Mat4 | null {
+  // Of a point of the plane: across, down and how far, each a sum of its two coordinates and a number.
+  const m = multiply(viewProj, plane);
+  const [a, b, c, d, e, f, g, h, i] = [m[0]!, m[4]!, m[12]!, m[1]!, m[5]!, m[13]!, m[3]!, m[7]!, m[15]!];
+  const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  const u = [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det] as const;
+  const v = [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det] as const;
+  const far = [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det] as const;
+  const distance = camera.viewProj[15]!;
+  const column = (k: 0 | 1 | 2): [number, number, number, number] => [distance * ((2 * u[k]) / width - far[k]), distance * (far[k] - (2 * v[k]) / height), 0, distance * far[k]];
+  const out: Mat4 = [...column(0), ...column(1), 0, 0, distance / i, 0, ...column(2)];
+  return i > 0 && out.every(Number.isFinite) ? out : null;
+}
+
+/** Whether a thing in a picture lies in the picture's plane, at the frame and all through the shutter. */
+const liesInPlane = ({ model, open, close }: DrawLayer): boolean => [model, open, close].every((m) => [m[2]!, m[6]!, m[14]!].every((z) => Math.abs(z) < 1e-9));
+
+const flattened = (m: Mat4): Mat4 => [...m.slice(0, 8), 0, 0, 1, 0, ...m.slice(12)];
+
+/**
+ * Settles the groups in a finished picture that are pictured as they are seen; `asSeen` holds their pictures. From the
+ * outside in, for a group is where the one around it has been put.
+ *
+ * What lies in the plane of a picture looks the same from everywhere before it. Where that is all there is in one, its
+ * camera stands still, and however the group moves, its picture is one and the same.
+ *
+ * What moves in a picture is put together with the motion of the picture. While the shutter is open the one goes on
+ * within the other; drawn like that they are blurred one after the other, every place of the first with every place of
+ * the second, and a corner that turns as fast one way as the group goes the other, and so stands still, is smeared
+ * twice over. So where there is motion of both kinds, everything in the picture is where the scene has it at each end
+ * of the shutter, and the finished picture lies still, where it is at the frame.
+ *
+ * A flat picture is a sheet of its own, that moves with what moves on it.
+ */
+export function settle(picture: Picture, asSeen: ReadonlySet<Picture>): void {
+  for (const layer of allOf(picture)) {
+    const inner = layer.picture;
+    if (inner === null) continue;
+    if (asSeen.has(inner)) {
+      const things = [...allOf(inner)];
+      if (things.every(liesInPlane)) {
+        const { width, height } = inner;
+        const still = cameraBefore({ x: width / 2, y: height / 2, distance: inner.camera.viewProj[15]! }, width, height);
+        inner.camera = { viewProj: still, open: still, close: still, rest: still };
+        // Which way is up from the plane, and how far, depends on where the group is, and nothing is drawn by it.
+        for (const thing of things) [thing.model, thing.open, thing.close] = [flattened(thing.model), flattened(thing.open), flattened(thing.close)];
+      }
+      holdMotion(picture, layer, inner, things);
+    }
+    settle(inner, asSeen);
+  }
+}
+
+/** Puts all the motion of a group into its picture, if something moves in that and it moves itself. `things` are all that is in it. */
+function holdMotion({ camera }: Picture, group: DrawLayer, inner: Picture, things: readonly DrawLayer[]): void {
+  const { viewProj, open, close } = group.fixed ? { viewProj: camera.rest, open: camera.rest, close: camera.rest } : camera;
+  if (isStill(group.open, group.close) && isStill(open, close)) return;
+  if (isStill(inner.camera.open, inner.camera.close) && things.every((thing) => isStill(thing.open, thing.close))) return;
+  const way = onto(viewProj, group.model, inner);
+  if (way === null) return;
+  const at = multiply(way, viewProj);
+  inner.camera = { viewProj: at, open: multiply(way, open), close: multiply(way, close), rest: at };
+  for (const thing of things) {
+    thing.model = multiply(group.model, thing.model);
+    thing.open = multiply(group.open, thing.open);
+    thing.close = multiply(group.close, thing.close);
+  }
+  inner.holdsMotion = true;
 }
 
 /** What some layers of a picture cover of its plane, seen by its camera; null for no layers. `whole` where that cannot be said. */

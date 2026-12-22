@@ -1,4 +1,4 @@
-import { DITHER, HERE, LIGHT, from, spread } from "./pass.glsl.js";
+import { DITHER, HERE, KEPT, LIGHT, from, spread } from "./pass.glsl.js";
 
 /** The most pairs of texels that the blur reads on each side of one. */
 export const MAX_PAIRS = 8;
@@ -23,6 +23,7 @@ precision highp float;
 ${from("Source")}
 ${HERE}
 ${LIGHT}
+${KEPT}
 uniform float uStep;
 uniform float uApart;
 uniform vec2 uCorner;
@@ -43,7 +44,7 @@ vec4 light(vec4 c) {
 void main() {
   vec2 p = here() * uStep + uCorner;
   vec2 d = vec2(uApart, -uApart);
-  outColor = 0.25 * (light(readSource(p + d.xx)) + light(readSource(p + d.xy)) + light(readSource(p + d.yx)) + light(readSource(p + d.yy)));
+  outColor = kept(0.25 * (light(readSource(p + d.xx)) + light(readSource(p + d.xy)) + light(readSource(p + d.yx)) + light(readSource(p + d.yy))));
 }
 `;
 
@@ -57,6 +58,7 @@ export const GAUSS_FRAG = `#version 300 es
 precision highp float;
 ${from("Source")}
 ${HERE}
+${KEPT}
 uniform vec2 uCorner;
 uniform vec2 uWay;
 uniform float uMiddle;
@@ -67,7 +69,7 @@ void main() {
   vec2 p = here() + uCorner;
   vec4 sum = uMiddle * readSource(p);
   for (int i = 0; i < uCount; i++) sum += uPairs[i].y * (readSource(p + uPairs[i].x * uWay) + readSource(p - uPairs[i].x * uWay));
-  outColor = sum;
+  outColor = kept(sum);
 }
 `;
 

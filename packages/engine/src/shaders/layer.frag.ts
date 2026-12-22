@@ -233,7 +233,7 @@ ${DITHER}
 const float PI = 3.141592653589793;
 /** Which part of its row a read lies at, and which part of the shutter it is taken at: so much on from the one before. */
 const float ALONG = 0.6180339887;
-const float LATER = 0.572;
+const float LATER = 0.2725;
 
 /** How many reads a disc takes that is so large, in output pixels. */
 float readsFor(float radius) { return 16.0 + 16.0 * clamp((radius - 6.0) / 34.0, 0.0, 1.0) + 16.0 * clamp((radius - 40.0) / 60.0, 0.0, 1.0); }

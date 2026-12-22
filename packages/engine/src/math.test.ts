@@ -5,7 +5,7 @@ import {
 import { timelineOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import {
-  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, reachedBy, shownPart, stretchAt,
+  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, reachedBy, shiftHomography, shownPart, stretchAt,
   tapBounds, tapHomographies,
 } from "./math.js";
 
@@ -316,6 +316,21 @@ describe("onScreenScale", () => {
       expect(onScreenScale(h, 100, 100, frame)).toBe(onScreenScale(h, 100, 100));
     });
 
+    test("is that of what lies around the box, when none of the box shows", () => {
+      // The card of "counts only what shows", moved on until all of it has left the frame. Some of what lies above it on its plane has not.
+      const h = layerHomography(vp, multiply(multiply(translation(540, 3000, 0), rotationX(60)), translation(-450, -800, 0)), 1080, 1920)!;
+      const above = shiftHomography(h, 0, -900);
+      expect(tried(h, 900, 1600)).toBe(0);
+      const scale = onScreenScale(h, 900, 1600, frame, [0, 900, 0, 0]);
+      expect(scale).toBeGreaterThan(tried(above, 900, 900) / 1.25);
+      expect(scale).toBeLessThan(tried(above, 900, 900) * 1.03);
+      expect(scale).not.toBeCloseTo(onScreenScale(h, 900, 1600, frame), 1);
+      // What lies on the other side of it shows as little, and what lies around a box that shows does not count.
+      expect(onScreenScale(h, 900, 1600, frame, [0, 0, 0, 900])).toBe(onScreenScale(h, 900, 1600));
+      const shows = centred(rotationX(60), 900, 900);
+      expect(onScreenScale(shows, 900, 900, frame, [500, 500, 500, 500])).toBe(onScreenScale(shows, 900, 900, frame));
+    });
+
     test("stays finite for a floor that runs under the camera", () => {
       const floor = layerHomography(vp, multiply(translation(540, 1400, 0), multiply(rotationX(90), translation(-2000, -4000, 0))), 1080, 1920)!;
       const scale = onScreenScale(floor, 4000, 8000, frame);
@@ -493,6 +508,13 @@ describe("tapHomographies", () => {
     const slides = { ...sliding, fixed: true };
     expect(tapHomographies(zooming(slides), slides, 12)).toEqual(tapHomographies(recipeOf(sliding), sliding, 12));
     expect(tapHomographies(zooming(sliding), sliding, 12)).not.toEqual(tapHomographies(recipeOf(sliding), sliding, 12));
+  });
+
+  test("a picture that holds the motion of its group is one tap, and one that does not is many", () => {
+    const { layers: _, ...rest } = recipeOf(sliding);
+    const inside = (holdsMotion: boolean): DrawLayer => ({ ...sliding, kind: "picture", picture: { ...rest, layers: [], holdsMotion } });
+    expect(tapHomographies(recipeOf(inside(true)), inside(true), 12)).toEqual([atFrame]);
+    expect(tapHomographies(recipeOf(inside(false)), inside(false), 12)).toEqual(tapHomographies(recipeOf(sliding), sliding, 12));
   });
 
   test("one tap is the layer at the frame, however it moves", () => {

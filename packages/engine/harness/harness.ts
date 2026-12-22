@@ -14,6 +14,8 @@
 //   vsLoadFonts(baseUrl)                 register the bundled fonts again; "" or what went wrong
 //   vsFontsInWorker(line, font, baseUrl) load the fonts in a Worker and measure a line there
 //   vsDraw(recipe, quality?)             draw a recipe and return nothing: for a test that draws hundreds
+//   vsRenderFailing(recipe, id, quality?)
+//                                        draw a recipe in which the texture of the layer `id` cannot be made; return what the renderer says
 //   vsRasterStats()                      what the page's raster cache holds and how many layers it has rasterized; how many
 //                                        pictures (panels, flat groups) its renderer has drawn, and what it holds for them
 //   vsRasterBudget(maxBytes?)            replace the page's raster cache with an empty one of that budget (the engine's default when left out)
@@ -66,6 +68,7 @@ declare global {
     vsLoadFonts(baseUrl: string): Promise<string>;
     vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
     vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
+    vsRenderFailing(recipe: FrameRecipe, id: string, quality?: Partial<Quality>): string;
     vsRasterStats(): { bytes: number; textures: number; rasters: number; pictures: number; targets: number; targetBytes: number; largest: number };
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): { vendor: string; renderer: string; software: boolean };
@@ -330,6 +333,8 @@ function drawOffscreen(recipe: FrameRecipe, quality: Partial<Quality> | undefine
   } finally {
     cache.dispose();
     renderer.dispose();
+    // A page may have 16 contexts, and one that nobody uses any more counts until it is collected. The 17th takes the oldest, which is the page's own.
+    renderer.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }
 
@@ -353,6 +358,20 @@ try {
     assertContext(renderer);
     const full = { ...QUALITY_FINAL, ...quality };
     renderer.render(recipe, cache.lookupFor(recipe, full, noImages), full);
+  };
+  window.vsRenderFailing = (recipe, id, quality) => {
+    assertContext(renderer);
+    const full = { ...QUALITY_FINAL, ...quality };
+    const lookup = cache.lookupFor(recipe, full, noImages);
+    try {
+      renderer.render(recipe, (layer, seen) => {
+        if (layer.id === id) throw new Error("there is no room for this texture");
+        return lookup(layer, seen);
+      }, full);
+      return "";
+    } catch (err) {
+      return message(err);
+    }
   };
   window.vsRasterStats = () => ({ ...cache.stats(), ...renderer.stats() });
   window.vsRasterBudget = (maxBytes) => {

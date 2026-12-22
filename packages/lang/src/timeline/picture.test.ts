@@ -244,13 +244,12 @@ describe("a group that is one picture because of a blend or an effect", () => {
 
   test("without a tilt its plane is the group's own, and moving it changes nothing inside that lies in it", () => {
     const small = { shape: { kind: "rect" as const, w: 20, h: 20, radius: 0 } };
-    const inside = (values: Record<string, number>, posZ = 0) => {
-      const { picture } = at([group("g", { tracks: keys(values), ...shadow }), child("a", "g", { posX: 40, posZ }, small)]);
-      const g = named(picture, "g").picture!;
-      return [named(g, "a"), seen(g, named(g, "a"), 0, 0)];
-    };
+    const inside = (values: Record<string, number>, posZ = 0, camera: Tracks = {}) => named(at([group("g", { tracks: keys(values), ...shadow }), child("a", "g", { posX: 40, posZ }, small)], 0, { camera: { lens: 50, tracks: camera } }).picture, "g").picture!;
     const still = inside({});
+    near(seen(still, named(still, "a"), 0.5, 0.5), [580, 960]);
+    // The whole picture, with its camera: it need not be drawn again.
     expect(inside({ posX: 123.4, posY: 77.7 })).toEqual(still);
+    expect(inside({ posX: 123.4, posZ: 300 }, 0, keys({ lookX: 200, zoom: 2 }))).toEqual(still);
     expect(inside({ rotate: 33.3 })).toEqual(still);
     expect(inside({ scaleX: 1.7, scaleY: 1.7 })).toEqual(still);
     expect(inside({ tiltY: 5 })).not.toEqual(still);
@@ -315,6 +314,93 @@ describe("a group that is one picture because of a blend or an effect", () => {
       const [x, y] = seenThrough(ring(shadow), g, named(g.picture!, "a"), u, v);
       const [px, py] = seen(plain, named(plain, "a"), u, v);
       expect(Math.hypot(x - px, y - py)).toBeLessThan(1);
+    }
+  });
+});
+
+describe("what moves in a picture that moves itself", () => {
+  const small = { shape: { kind: "rect" as const, w: 20, h: 20, radius: 0 } };
+  const shadow = { effects: [{ kind: "shadow" as const, values: [10, 0, 0], tracks: {}, colors: [[0, 0, 0, 1] as [number, number, number, number]], colorTracks: {}, every: 0, seed: 0, from: 0 }] };
+  const times = ["open", "model", "close"] as const;
+  /** Where a point is on the frame at a time of the shutter, through the pictures that are named: one that holds its motion stands where it is at the frame. */
+  const onFrame = (picture: Picture, path: string[], u: number, v: number, when: (typeof times)[number]): [number, number] => {
+    const [first, ...rest] = path as [string, ...string[]];
+    const layer = named(picture, first);
+    if (rest.length === 0) return seen(picture, layer, u, v, when);
+    const [x, y] = onFrame(layer.picture!, rest, u, v, when);
+    return seen(picture, layer, x / layer.width, y / layer.height, layer.picture!.holdsMotion ? "model" : when);
+  };
+  /** Asks of `a` and `b` in the group `g` that they are where they would be if `g` were not a picture, all through the shutter. */
+  const asWithout = (layers: (over: Partial<Layer>) => Layer[], over: Partial<Timeline> = {}, path = ["g"], plainPath: string[] = []): Picture => {
+    const [one, each] = [at(layers(shadow), 10, over).picture, at(layers({}), 10, over).picture];
+    for (const id of ["a", "b"]) {
+      for (const [u, v] of [[0, 0], [1, 1]] as const) for (const when of times) near(onFrame(one, [...path, id], u, v, when), onFrame(each, [...plainPath, id], u, v, when), 3);
+    }
+    return one;
+  };
+  const inside = [child("a", "g", { posX: -30, posZ: -100 }, small), child("b", "g", { posX: 30, posZ: 100 }, small)];
+
+  test("is blurred once: its picture holds all of the motion, and stands still", () => {
+    const moving = { tiltY: ramp(0, 90, 0, 20)!, posX: ramp(100, 700, 0, 20)!, rotate: ramp(0, 45, 0, 20)! };
+    const picture = asWithout((over) => [group("g", { ...over, tracks: { ...keys({ posY: 600 }), ...moving } }), ...inside]);
+    const g = named(picture, "g");
+    expect(g.picture!.holdsMotion).toBe(true);
+    // How far away a thing is in it is counted as it is in one that stands.
+    for (const layer of g.picture!.layers) {
+      const { viewProj } = g.picture!.camera;
+      const middle = transformPoint(layer.model, [layer.ax * layer.width, layer.ay * layer.height, 0]);
+      expect(project(viewProj, middle).w).toBeCloseTo(layer.depth, 4);
+    }
+  });
+
+  test("the same when it is the camera that moves, and when a thing in it does", () => {
+    const camera = { lens: 50, tracks: { yaw: ramp(-20, 40, 0, 20)!, lookX: ramp(300, 900, 0, 20)!, zoom: ramp(1, 2, 0, 20)! } };
+    expect(named(asWithout((over) => [group("g", over), ...inside], { camera }), "g").picture!.holdsMotion).toBe(true);
+    const slides = child("a", "g", {}, { ...small, tracks: { posX: ramp(200, -200, 0, 20)! } });
+    const against = asWithout((over) => [group("g", { ...over, tracks: { posX: ramp(300, 700, 0, 20)! } }), slides, inside[1]!]);
+    expect(named(against, "g").picture!.holdsMotion).toBe(true);
+    // It goes as fast one way as the group goes the other, and so it is sharp.
+    const [open, close] = [onFrame(against, ["g", "a"], 0, 0, "open"), onFrame(against, ["g", "a"], 0, 0, "close")];
+    near(open, close, 4);
+  });
+
+  test("a group in which nothing moves is moved as a whole, and one that stands holds what moves in it", () => {
+    const only = (tracks: Tracks, more: Layer[] = inside.map((layer) => ({ ...layer, tracks: { posX: layer.tracks.posX! } }))) => named(at([group("g", { ...shadow, tracks }), ...more], 10).picture, "g").picture!.holdsMotion;
+    expect(only({ posX: ramp(100, 700, 0, 20)!, rotate: ramp(0, 90, 0, 20)!, scaleX: ramp(1, 2, 0, 20)!, scaleY: ramp(1, 2, 0, 20)! })).toBe(false);
+    expect(only({}, [child("a", "g", {}, { tracks: { posX: ramp(0, 90, 0, 20)! } })])).toBe(false);
+    expect(only({ posX: ramp(100, 700, 0, 20)! }, [child("a", "g", {}, { tracks: { posX: ramp(0, 90, 0, 20)! } })])).toBe(true);
+    // One that is not to be blurred stays where it is all through the shutter, and one that ignores the camera stays when that moves.
+    const deep = (over: Partial<Layer>, camera: Tracks = {}) => named(at([group("g", { ...shadow, ...over }), ...inside], 10, { camera: { lens: 50, tracks: camera } }).picture, "g").picture!.holdsMotion;
+    const tiltY = ramp(0, 90, 0, 20)!;
+    const posX = ramp(100, 700, 0, 20)!;
+    expect(deep({ tracks: { tiltY, posX } })).toBe(true);
+    expect(deep({ tracks: { tiltY, posX }, motionBlur: false })).toBe(false);
+    // Its plane faces the camera. A tilt about its own point is all inside.
+    expect(deep({ tracks: { tiltY } })).toBe(false);
+    const orbit = { yaw: ramp(-20, 40, 0, 20)! };
+    expect(deep({ tracks: keys({ posX: 200 }) }, orbit)).toBe(true);
+    expect(deep({ tracks: keys({ posX: 200 }), fixed: true }, orbit)).toBe(false);
+  });
+
+  test("a picture in a picture, one in a panel, and a mask", () => {
+    const outer = (over: Partial<Layer>) => group("o", { ...over, tracks: { ...keys({ posY: 700 }), posX: ramp(200, 500, 0, 20)!, tiltX: ramp(0, 40, 0, 20)! } });
+    const g = (over: Partial<Layer>) => group("g", { parent: "o", ...over, tracks: { posX: ramp(90, 0, 0, 20)!, tiltY: ramp(80, 0, 0, 20)! } });
+    const both = asWithout((over) => [outer(over), g(over), ...inside], {}, ["o", "g"]);
+    expect(named(both, "o").picture!.holdsMotion).toBe(true);
+    expect(named(named(both, "o").picture!, "g").picture!.holdsMotion).toBe(true);
+    const inPanel = asWithout((over) => [panel("o", { tracks: { posX: ramp(200, 500, 0, 20)!, tiltX: ramp(0, 40, 0, 20)! } }), g(over), ...inside], {}, ["o", "g"], ["o"]);
+    expect(named(inPanel, "o").picture!.holdsMotion).toBe(false);
+    expect(named(named(inPanel, "o").picture!, "g").picture!.holdsMotion).toBe(true);
+
+    // Two that are cut to one thing: that one is moved once, too.
+    const m = child("m", "g", { posZ: 40 }, small);
+    const cut = (over: Partial<Layer>) => at([group("g", { ...over, tracks: { tiltY: ramp(0, 90, 0, 20)!, posX: ramp(100, 700, 0, 20)! } }), ...inside.map((layer) => ({ ...layer, mask: { layer: "m", invert: false } })), m], 10).picture;
+    const [one, each] = [cut(shadow), cut({})];
+    const held = named(one, "g").picture!;
+    expect(named(held, "a").mask!.layer).toBe(named(held, "b").mask!.layer);
+    for (const when of times) {
+      const [x, y] = seen(held, named(held, "a").mask!.layer, 0, 0, when);
+      near(seen(one, named(one, "g"), x / 1080, y / 1920), seen(each, named(each, "a").mask!.layer, 0, 0, when), 3);
     }
   });
 });

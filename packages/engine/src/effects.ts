@@ -15,7 +15,7 @@
 import { EFFECTS, sidesOf, type EffectDraw, type EffectKind, type RGBA } from "@videoscript/lang";
 import { DEVIATIONS, common, isEmpty, soften } from "./blur.js";
 import type { LayerTexture } from "./layer-texture.js";
-import type { Rect } from "./math.js";
+import type { Reach, Rect } from "./math.js";
 import type { Lent, Passes, Stage } from "./passes.js";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
 import { BLURRED_FRAG, GATHER_FRAG } from "./shaders/blur.frag.js";
@@ -90,7 +90,6 @@ export const isSound = ({ effects, blur }: Treatment): boolean =>
 /** True when nothing is to be done to a layer whose texture has so many texels to its pixels. */
 export const isUntouched = ({ effects, blur }: Treatment, scale: number): boolean => effects.length === 0 && !(BLUR * blur * scale >= LEAST);
 
-type Reach = [left: number, top: number, right: number, bottom: number];
 const reaching = (r: Rect, [left, top, right, bottom]: Reach): Rect => ({ x0: r.x0 - left, y0: r.y0 - top, x1: r.x1 + right, y1: r.y1 + bottom });
 /** What has to be there of a picture for a part of what comes out: an effect that puts something 10 px to the right needs what lies 10 px to the left. */
 export const neededFor = (part: Rect, [left, top, right, bottom]: Reach): Rect => reaching(part, [right, bottom, left, top]);
@@ -108,7 +107,7 @@ function onTexels(r: Rect): Rect {
 /** How far a treatment reaches past a layer to each side, in the layer's own pixels. */
 export function treatmentReach({ effects, blur }: Treatment): Reach {
   const soft = DEVIATIONS * BLUR * blur;
-  const out: Reach = [soft, soft, soft, soft];
+  const out: [number, number, number, number] = [soft, soft, soft, soft];
   for (const { kind, values } of effects) sidesOf(EFFECTS[kind].reach(values)).forEach((side, i) => (out[i]! += side));
   return out;
 }
@@ -123,7 +122,7 @@ export function planEffects(texture: LayerTexture, { effects, blur }: Treatment,
     const scale = texture.scale / smaller;
     const sigma = BLUR * blur * scale;
     const todo: { effect: EffectDraw | null; reach: Reach }[] = effects.map((effect) => ({
-      effect, reach: sidesOf(EFFECTS[effect.kind].reach(effect.values)).map((side) => Math.ceil(side * scale)) as Reach,
+      effect, reach: sidesOf(EFFECTS[effect.kind].reach(effect.values)).map((side) => Math.ceil(side * scale)) as [number, number, number, number],
     }));
     const soft = Math.ceil(DEVIATIONS * sigma);
     if (sigma >= LEAST) todo.push({ effect: null, reach: [soft, soft, soft, soft] });
