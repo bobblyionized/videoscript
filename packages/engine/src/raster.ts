@@ -3,7 +3,7 @@ import {
   type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type Stroke,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
-import { lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
+import { GRID, lettersInTexels, lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
 
 /**
  * The rasterizer: draws one layer's content with a 2D canvas, ready to be
@@ -212,12 +212,6 @@ function texels(length: number): number {
 }
 
 /**
- * The parts of a texel that a box can begin at. The browser rounds an edge to a quarter of a texel, and one that is a
- * little off may be rounded the other way, all along a stem: so they are much finer than anybody could see.
- */
-const GRID = 1024;
-
-/**
  * How far into its first texel a layer's box begins, across and down: 0 up to
  * 1. It is 0 for every layer but a piece of a text. That begins where the
  * texels of the whole text would have it, so that its letters fall on the
@@ -395,15 +389,15 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
  * round them and its inner half lies under the fill.
  */
 function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
-  const path = lettersPath(letters, glyphs, scale, FLATNESS);
   const [dx, dy] = gridShift(layer, scale);
-  const place = new DOMMatrix([scale, 0, 0, scale, pad + dx, pad + dy]);
+  const [left, top] = [pad + dx, pad + dy];
   const box = paintedBox(layer);
   const width = strokeWidth(layer);
   const { stroke } = layer;
   if (stroke && width > 0) {
     const { color } = stroke;
-    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, place, (on, style) => {
+    const path = lettersPath(letters, glyphs, scale, FLATNESS);
+    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, new DOMMatrix([scale, 0, 0, scale, left, top]), (on, style) => {
       takeStroke(on, stroke, width);
       on.strokeStyle = style ?? css(color);
       on.stroke(path);
@@ -411,8 +405,11 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
   }
   const { fill } = layer;
   if (inks(fill)) {
-    layInk(ctx, fill, box, letters.size * scale, place, (on, style) => {
-      if (style === null) return fillPath(on, fill, box, path);
+    // In texels: the browser would round the sum of a place and the margin, and with another margin a stem would be another one.
+    const path = lettersInTexels(letters, glyphs, scale, FLATNESS, [left, top]);
+    const over = { x: left + box.x * scale, y: top + box.y * scale, w: box.w * scale, h: box.h * scale };
+    layInk(ctx, fill, over, letters.size * scale, new DOMMatrix(), (on, style) => {
+      if (style === null) return fillPath(on, fill, over, path);
       on.fillStyle = style;
       on.fill(path);
     });
