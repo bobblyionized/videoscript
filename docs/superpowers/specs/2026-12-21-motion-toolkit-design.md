@@ -2,7 +2,7 @@
 
 This file fills in section 1's "Arriving in Milestone 2" of `2026-12-20-videoscript-design.md`: the exact syntax, what each construct means, and the data types the language and the engine share. Where the two differ, this file is newer and wins.
 
-It is argued from four things: the reference breakdown with its timings (`docs/research/references/`), the two research reports on techniques and primitives (`docs/research/round3/02` and `03`), the needs listed by the first real piece (`docs/STATUS.md`), and two trials in which a fresh agent made a piece with only the plugin.
+It is argued from five things: the reference breakdown with its timings (`docs/research/references/`), the two research reports on techniques and primitives (`docs/research/round3/02` and `03`), the needs listed by the first real piece and two trials in which a fresh agent made a piece with only the plugin (`docs/decisions/milestone-0-1.md`), and four studies, one for each family of references, written in this language before it exists (`docs/superpowers/plans/m2-studies/`). The milestone is done when the studies compile, render and hold up beside what they study.
 
 ## What has to become possible
 
@@ -14,13 +14,13 @@ Each line is something a reference does that Milestone 1 cannot, or can only do 
 - **R4:** one drawing in many palettes. Rings, bursts, dots and stripes. A frame that nothing moves.
 - **All of them:** nothing stops dead, and entrances overlap.
 
-Two rules hold for every construct. **The shortest line is the idiomatic one**, so every option has a default taken from the timings. **Nothing is a black box**: `vs explain` shows what a preset or a layout made of a line, in the language itself.
+Three rules hold for every construct. **The shortest line is the idiomatic one**, so every option has a default taken from the timings. **Nothing is a black box**: `vs explain` shows what a preset or a layout made of a line, in the language itself. **Defaults are times**: a default given in frames here is for 60 fps, so `10f` stands for a sixth of a second at any frame rate.
 
 ## 1. Values
 
 ### Brackets hold arithmetic
 
-A value is a literal, a name, a variable (`$i`), a call (`rand(-40px, 40px)`), or an expression in brackets. Operators are read only inside brackets, so a list of values stays a list of values.
+A value is a literal, a name, a variable (`$i`), a call (`rand(-40px, 40px)`), or an expression in brackets. Operators are read only inside brackets, a call's own included, so a list of values stays a list of values.
 
 ```
 rotate ($i * 30deg)
@@ -40,7 +40,7 @@ opacity (if($i == 0, 100%, 40%))
 
 ### Colours
 
-Two colours are mixed in OKLab, in animations and in `mix`. A gradient stop may carry its place, and a radial gradient its centre and size:
+Two colours are mixed in OKLab, in animations and in `mix`. A colour made from a palette colour follows it: with `fill mix(tint, ink, 35%)` the wall of a thing changes together with its face when the palette does (section 6). A gradient stop may carry its place, and a radial gradient its centre and size:
 
 ```
 fill linear(white 0%, white 35%, #aab8ff 100%, 90deg)
@@ -70,9 +70,9 @@ scene a for 2s:
     pos 50% 60%
 ```
 
-- **`def NAME[(PARAM [= DEFAULT], …)]:`** stands at the top level. A `def` with elements is a **part**: `use` makes a group of it, takes `at`, `for`, `until` and property lines like any group, and an ID inside becomes `new.pick`. A `def` made only of properties is a **style**: `use` writes its lines where it stands, and the element's own lines win over them.
-- **`repeat N [as NAME] [stagger …] [at T] [for D]:`** makes N copies of its body. Each copy is a group of its own, and property lines in the body belong to the copy. `repeat 6x4:` counts columns and rows. Copies of `#dot` are `dot.1`, `dot.2` and so on.
-- **`each NAME[, NAME …] in ITEM, ITEM, …:`** makes one copy per item. With two names an item is two values: `each word, art in "action" bolt, "intention" eye:`.
+- **`def NAME[(PARAM [= DEFAULT], …)]:`** stands at the top level. A `def` with elements is a **part**: `use` makes a group of it, takes `at`, `for`, `until` and property lines like any group, and an ID inside becomes `new.pick`. A `def` made only of properties, effects and moves (`in`, `out`, `sway` …) is a **style**: `use` writes its lines where it stands, and the element's own lines win over them.
+- **`repeat N [as NAME] [stagger …] [at T] [for D]:`** makes N copies of its body. Each copy is a group of its own, and property lines in the body belong to the copy. `repeat 6x4:` counts columns and rows. Copies of `#dot` are `dot.1`, `dot.2` and so on. `at` and `for` are each copy's own, so with `repeat 3 stagger 5f for 5f:` the copies follow each other like the pictures of a film. Inside a layout each copy is a child; the loop itself takes no slot.
+- **`each NAME[, NAME …] in ITEM, ITEM, …:`** makes one copy per item. With two names an item is two values: `each word, art in "action" bolt, "intention" eye:`. An item can be anything a value can be, and also the place of an element (`card.3`), a point (`top left`, two values) or a time.
 - **`include "parts/cards.vs"`** (top level) puts another file's statements in its place. Paths inside it are relative to the main file. A diagnostic names the file it is about.
 - Limits: 16 parts inside each other, 20,000 layers in a piece (`E209`). A part that uses itself is `E306`. A mistake inside a part or a loop is reported once, on its own line, however many copies there are.
 
@@ -97,7 +97,7 @@ The compiler shapes text with fontkit, so it knows every letter's place and ever
 - `font "assets/MyFace.ttf"`: a font of the owner's own, in TTF, OTF or WOFF2.
 - `wrap W` (break into lines no wider than `W`, as even as possible), `fit W` (the size at which the longest line is `W` wide), `leading 120%`, `figures tabular`.
 - Any paint as a text's `color`, and `trim`, `taper` and `wobble` on its outline.
-- `*…*` in the string with an `em:` block, for one word in another face:
+- `*…*` in the string with an `em:` block, for one word in another face. The block can hold moves as well, so a single word can have an entrance of its own (`em:` with `in cover signal`):
 
 ```
 text "We *need* attention":
@@ -123,11 +123,11 @@ text "Halo One":  #title
     opacity 0% -> 100% over 5f
 ```
 
-Spaces are not units. A ligature is one unit. `title.2` names the second word, or the second unit when the text has units, and can be used in `at` and `look`.
+Spaces are not units. A ligature is one unit. `each letter` followed by `in` is a loop with a name, as in section 2. `title.2` names the second word, or the second unit when the text has units, and can be used in `at` and `look`.
 
 ### Ready-made moves
 
-`in NAME D [by letter|word|line] [stagger …] [ease NAME] [at T]`, and the same with `out`, which ends at the element's end unless it has an `at`. They work on every element, and `by` on text.
+`in NAME [D] [by letter|word|line] [stagger …] [ease NAME] [at T]`, and the same with `out`, which ends at the element's end unless it has an `at`. What the table writes behind a name (a colour, an angle) stands before the duration: `in cover signal 16f by word`. They work on every element, groups included, and `by` on text.
 
 | Name | What it does | Default |
 |---|---|---|
@@ -140,6 +140,7 @@ Spaces are not units. A ligature is one unit. `title.2` names the second word, o
 | `flip` | from 90 degrees about the vertical axis | 10f, `arrive` |
 | `scatter` | each unit from its own direction, a third of the text's width away | 8f, `arrive` |
 | `cover COLOR` | a block grows over the unit and slides off it | 10f, `pro` |
+| `uncover COLOR` | the block is there from the start and narrows to its far side, down to the width of a cursor | 8f, `pro` |
 | `wipe [ANGLE]` | an edge uncovers it | 8f, `pro` |
 | `draw` | its outline draws itself (`out draw` eats it from the start) | 12f, `soft` |
 
@@ -156,20 +157,32 @@ A preset adds to the element's own place, turn and size, and never replaces them
 - `row [gap G] [align start|center|end]:` and `stack …:` (downwards). Slots are as large as the child is at its largest.
 - `grid COLS [gap GX [GY]] [cell W H]:` fills row by row.
 - `ring R [start A] [arc A] [face up|out|camera]:` spaces its children evenly. Two properties of its own can move: `radius` and `turn`. `turn` carries the children around and leaves them upright (`face up`, the default). `face camera` keeps flat pictures facing the camera in a ring that lies in depth.
-- **`panel W H [radius R]:`** is a group with a box. It clips its children, takes `fill`, `stroke`, `shadow`, and an animated `size` and `radius`. **`panel hug PX [PY] [radius R]:`** takes the size of what is in it plus a margin, which is how a button or a label is made.
-- **`pin POINT [DX [DY]]`** in place of `pos` and `anchor`: `pin bottom left 6%` puts the element's own corner that far from the frame's, and inside a `panel` from the panel's. Pinned children follow a panel that grows. The points are `center`, `top`, `bottom`, `left`, `right` and the four corners.
+- **`panel W H [radius R]:`** is a group with a box. It clips its children (`clip off` lets them out), takes `fill`, `stroke`, `shadow`, and an animated `size` and `radius`. Inside it a percent is a share of the panel's own box at that time: `size 100% 100%` fills it and goes on filling it while it grows. **`panel hug PX [PY] [radius R]:`** takes the size of what is in it plus a margin, which is how a button, a label or a selection frame is made.
+- **`pin POINT [DX [DY]]`** in place of `pos` and `anchor` puts the element's own corner, or the middle of its side, on that of the frame, and inside a `panel` on the panel's. Distances are measured inwards from the edges the point touches: `pin bottom left 48px 128px` is 48 px from the left and 128 px from the bottom, one distance counts for both, and `pin top 32px` is 32 px from the top, in the middle. The distances can move, the point cannot. A `pos` next to a `pin` is an offset from there, so a pinned thing can slide in. Pinned children follow a panel that grows. The points are `center`, `top`, `bottom`, `left`, `right` and the four corners.
+- **`rect around NAME [PX [PY]]`**, and the same with `ellipse`: a shape as large as the box of an element, or of a word (`title.2`), plus a margin. `line under NAME [GAP]` runs below the letters. It stands in the plane of what it belongs to and goes where that goes. With `wobble` and `in draw` it is a mark made by hand; written before the text and filled, it is a marker behind it.
 
 ## 6. Colour that changes
 
 `fill`, `color`, `stroke` (colour and width), `shadow` and every number of a gradient or a pattern can be animated. Both ends of a gradient's move need the same kind and the same number of stops.
 
-**A palette can change as a whole.** Inside a scene, `palette NAME COLOR, … [ease NAME] [over D] [at T]` gives the names another meaning from that moment to the end of the scene. Everything painted with the name follows, gradients, strokes, effects and the background included.
+**A palette can change as a whole.** Inside a scene, `palette NAME COLOR, … [ease NAME] [over D] [at T]` gives the names another meaning from that moment to the end of the scene. Everything painted with the name follows, gradients, strokes, effects and the background included, and so does every colour made from it.
 
 ```
 scene colours for 3s:
   palette tint moss over 6f at 0.5s
   palette tint plum over 6f at 1s
 ```
+
+**A row of palettes** is a block with one palette to a line. It goes from line to line, one every `D`, and starts again after the last until the scene ends, or `times N`. A name that a line leaves out keeps the colour it has. This is R4's look: one drawing, recoloured on the beat.
+
+```
+  palette every 0.5b:
+    back cyan, figure ink, edge white
+    back rose
+    back lime, figure white, edge ink
+```
+
+With `over D` each change takes that long, and `ease` and `at` work as they do for one: `palette over 14f every 32f times 1 at 2s:`.
 
 ## 7. One picture
 
@@ -220,10 +233,10 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 ## 9. Space and scenes
 
 - **`dof R [focus NAME]`** (camera): what is infinitely far is blurred by `R`, what is at the focus is sharp, and what is in front blurs as well. Without `focus` it is the point the camera looks at. A layer that runs into the depth is blurred by the depth of each of its points.
-- **`look NAME`** and `look title.1 -> title.2`: the place of an element, or of a word, instead of numbers. `+X Y` offsets it.
+- **A place by name.** Where `pos` and `look` take numbers they also take the name of an element, or of a word: `look title.1 -> title.2`, `pos card.1 -> card.3 ease pro over 16f`. It is where the middle of that element is when the step gets there. `+X Y` offsets it.
 - **`fixed on`**: the layer ignores the camera, for a frame or a watermark.
 - **`zindex N`**: drawn after everything with a lower number, whatever its depth. The default is 0.
-- **`transition NAME D …`** in a scene's header: the scene starts `D` before the last one ends, and both are drawn. `fade`, `blur [R]`, `wipe [ANGLE]`, `zoom`, `scramble [rows N]`, `blocks C1, C2, …` (bars that hide the change, in steps), `glow COLOR`.
+- **`transition NAME [D] …`** in a scene's header: the scene starts `D` before the last one ends, and both are drawn. `fade`, `blur [R]`, `wipe [ANGLE]`, `zoom`, `glow COLOR` (a light in that colour grows from the middle and swallows the frame), `scramble [D] [rows N] [bars C1, C2, …]` (both pictures cut into uneven rows that slide, with bars of colour among them, drawn again every 67 ms, the rows fewer towards the end), `blocks [D] C1, C2, …` (only the bars, which hide the change).
 - Each scene has its own camera, finish and palette, so two scenes on screen keep theirs.
 
 ## 10. Checks in the script
@@ -240,7 +253,8 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 ### The timeline, version 3
 
 ```ts
-type Color = RGBA | { name: string; alpha: number };          // a palette colour by name, so the palette can change
+type Color = RGBA | { name: string; alpha: number }           // a palette colour by name, so the palette can change
+  | { mix: [Color, Color]; t: number; alpha: number };        // made from others, and changing with them
 interface Track { keys: Key[]; curve?: { at: number[]; v: number[] }; moves?: Move[] }
 interface Move { kind: "wiggle" | "sway"; amount: number; period: number; from: number; seed: number }
 interface ColorTrack { keys: { f: number; c: Color; ease?: EaseSpec }[] }
@@ -268,6 +282,8 @@ interface Layer {
 - `Timeline.glyphs` maps a key to an outline as path data, 1000 units to the em, y down, origin on the baseline. The key contains a hash of the outline, so a frame that names the key says exactly what is drawn, and the table itself stays out of a segment's key.
 - Offsets from presets and units are tracks of their own (`dx dy dz dRotate dTiltX dTiltY dScale dOpacity`), added to (or multiplied with) the layer's own. A ring's slot is an angle, resolved from its parent's `radius` and `turn` tracks at each time.
 - A track `curve` maps the keys' value, from 0 to 1, onto a spline through `v` at the places `at`.
+- A share of the parent panel's box is a track of its own (`posXShare posYShare wShare hShare`), added to the pixels. `pin` compiles to a share of a half, an offset and an anchor.
+- A place by name is worked out by the compiler, in the space of the element that uses it, at the time of the key.
 
 ### The frame recipe
 

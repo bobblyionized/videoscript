@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in Milestone 1, plus `fontkit` 3.1.1 (MIT) and `clipper-lib` 6.4.2 (BSL-1.0), both used at compile time only.
 
-**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). It extends `2026-12-20-videoscript-design.md`. The numbers behind the defaults are in `docs/research/references/timings.md`.
+**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). The four studies in `m2-studies/` use its language for what the references do; they are the acceptance test of the milestone, so a task that adds syntax makes sure that their lines with it parse. It extends `2026-12-20-videoscript-design.md`. The numbers behind the defaults are in `docs/research/references/timings.md`.
 
 ## Global Constraints
 
@@ -40,14 +40,14 @@ Part 1 is this file. Part 2 is written when Tasks 1 and 2 are merged, against th
 | 1 | 3 Calculations · 4 Parts and copies · 5 Time · 6 Colour that changes | language stream, in this order |
 | 1 | 7 Text from outlines | text stream |
 | 1 | 8 One picture: panel, flat, mask · 9 Blur, focus, shadow, glow | engine stream, in this order |
-| 2 | 10 Letters, words and lines · 11 Ready-made moves, typing, decoding, counting | after 5 and 7 |
-| 2 | 12 Layouts and `pin` | after 7 and 8 |
+| 2 | 10 Letters, words and lines, moves in `em:` · 11 Ready-made moves, typing, decoding, counting | after 5 and 7 |
+| 2 | 12 Layouts, `pin`, `around` and `under` | after 7 and 8 |
 | 2 | 13 Treatments and displacements · 14 Patterns · 15 Echo and reflection | after 9 |
 | 2 | 16 Lines: caps, taper, wobble, burst, SVG, pixels | after 7 |
-| 2 | 17 Space and scenes: `look NAME`, `fixed`, `zindex`, transitions | after 6 and 8 |
+| 2 | 17 Space and scenes: places by name, `fixed`, `zindex`, transitions | after 6 and 8 |
 | 2 | 18 `expect` | after 11 |
 | 2 | 19 Ranges, drafts, single frames, and the MCP server | after 2 |
-| 2 | 20 The skill, with a study in each reference family · 21 The two demos · 22 Speed, review, close | last |
+| 2 | 20 The four studies, finished, and the skill that teaches from them · 21 The two demos · 22 Speed, review, close | last |
 
 Two streams never edit the same function. `timeline/recipe.ts` belongs to Task 2, then to the engine stream; the language stream only writes the timeline fields that Task 2 defines.
 
@@ -228,6 +228,7 @@ Design, section 2.
 - Statements: `DefStmt { kind: "def"; name; params: { name: string; default?: Value }[]; body }`, `UseStmt { kind: "use"; name; args: { name?: string; value: Value }[]; at?; duration?; until?; body }`, `RepeatStmt { kind: "repeat"; count: Scalar | SizeValue; as?: string; stagger?; at?; duration?; body }`, `EachStmt { kind: "each"; names: string[]; items: Value[][]; stagger?; at?; duration?; body }`, `IncludeStmt { kind: "include"; path: StrValue }`.
 - `expand(ast: File, includes: Record<string, File>, report: Report): File` returns a tree without any of these and without expressions. A copy's statements keep their spans; `StmtBase.copy?: string` holds the path of the copy (`dot.3`, `new`), which prefixes the ids inside.
 - `Span.file?: string`: set on statements from an included file; diagnostics and `StatementInfo` use it.
+- `RepeatStmt.at` and `duration`, and those of `each`, belong to each copy. The copies stand in the tree as siblings, without a group for the loop, so that a layout sees them as its children.
 - `CompileInput.includes?: Record<string, string>` (path to text); `collectRefs(ast).includes: string[]`.
 - `E306` a part that uses itself, `E307` a file that cannot be included (missing, or already being read).
 
@@ -256,6 +257,10 @@ it("counts copies", () => {
     .toEqual([["dot.1", 0, 0], ["dot.2", 10, 50], ["dot.3", 20, 100]]);
 });
 it("counts in two directions", () => expect(places("repeat 2x2:\n    pos ($col * 10px) ($row * 10px)\n    rect 4 4")).toEqual([[0, 0], [10, 0], [0, 10], [10, 10]]));
+it("gives each copy the time that is written on the loop", () => {
+  const tl = compileOk(piece("", "repeat 2 at 3f for 4f:  #d\n    rect 4 4"));
+  expect(tl.layers.filter((l) => l.kind === "group").map((l) => [l.parent, l.start, l.end])).toEqual([[null, 3, 7], [null, 3, 7]]);
+});
 it("goes through a list of pairs", () => expect(wordsOf(`each word, tint in "a" red, "b" blue:\n    text word:\n      color tint`)).toEqual(["a", "b"]));
 it("reports one mistake once", () => {
   expect(codesOf(piece(`def bad:\n  rect 10 10:\n    fil red\n`, "repeat 30:\n    use bad"))).toEqual(["E202 4:5"]);
@@ -354,7 +359,8 @@ Design, sections 1 (colours) and 6.
 - `resolveColor(tl: Timeline, scene: SceneInfo | null, color: Color, frame: number): RGBA`; `evalColor(tl, scene, track: ColorTrack | undefined, frame, fallback: Color): RGBA`.
 - `Stroke { color: Color; width: number; dash }`, `Shadow { color: Color; blur; x; y }`; tracks `strokeWidth`, `shadowBlur`, `shadowX`, `shadowY`; colour tracks `fill`, `stroke`, `shadow`, `fill.0`, `fill.1`…; tracks `fill.angle`, `fill.x`, `fill.y`, `fill.r`, `fill.at.0`….
 - `E215`: the two ends of a paint's move are not of the same kind.
-- `palette NAME COLOR, … [ease NAME] [over D] [at T]` inside a scene fills `SceneInfo.colors`.
+- `palette NAME COLOR, … [ease NAME] [over D] [at T]` inside a scene fills `SceneInfo.colors`. The block `palette [ease NAME] [over D] every D [times N] [at T]:` with one palette to a line fills it too: line after line, again from the first until the scene ends. A name a line leaves out keeps its colour. More than 10,000 keys are `E209`.
+- `mix` and `alpha` of a palette name whose meaning changes stay a `Color` with `mix`; everything else is worked out by the compiler.
 
 - [ ] **Step 1: Write the failing tests.** `paintOf(recipe, id)` is the colour of a layer's solid fill, or of its first gradient stop, or of its stroke when it has no fill.
 
@@ -382,6 +388,18 @@ scene b for 1s:
   const color = (id: string, f: number) => paintOf(frameRecipe(tl, f), id);
   for (const id of ["plain", "edge", "a/bg1"]) expect([color(id, 2), color(id, 6)]).toEqual([[1, 0, 0, 1], [0, 0, 1, 1]]);
   expect(color("later", 10)).toEqual([1, 0, 0, 1]);             // the next scene starts from the palette again
+});
+it("takes along the colours made from a name", () => {
+  const tl = compileOk(`project "t" 100x100 @10\npalette tint red\nscene a for 1s:\n  palette tint blue at 5f\n  rect 10 10:  #wall\n    fill mix(tint, black, 50%)\n  rect 10 10:  #veil\n    fill alpha(tint, 40%)\n`);
+  const color = (id: string, f: number) => paintOf(frameRecipe(tl, f), id);
+  expect(color("wall", 4)).toEqual(mixColor(RED, BLACK, 0.5));
+  expect(color("wall", 5)).toEqual(mixColor(BLUE, BLACK, 0.5));
+  expect(color("veil", 5)).toEqual([0, 0, 1, 0.4]);
+});
+it("goes through a row of palettes, and starts again", () => {
+  const tl = compileOk(`project "t" 100x100 @10\npalette a red, b white\nscene s for 1s:\n  palette every 2f:\n    a red, b white\n    a blue\n    b black\n  rect 10 10:  #a\n    fill a\n  rect 10 10:  #b\n    fill b\n`);
+  const both = (f: number) => ["a", "b"].map((id) => paintOf(frameRecipe(tl, f), id));
+  expect([0, 2, 4, 6].map(both)).toEqual([[RED, WHITE], [BLUE, WHITE], [BLUE, BLACK], [RED, WHITE]]);
 });
 it("moves a gradient, a stroke and a shadow", () => {
   expect(codesOf(scene(`rect 10 10:
@@ -468,7 +486,8 @@ Design, section 7 without the effects, and `panel` from section 5 (without `hug`
 
 **Interfaces:**
 - `Picture`, `FrameRecipe.picture`, `DrawLayer.picture` and `DrawLayer.mask` as in the design's section 12. `next`, `transition` and `effects` exist and are `null` or empty until their tasks.
-- Element `panel W H [radius R]`: a group with `shape` (a rect), `clip: true`, `flat: true`, `fill`, `stroke`, `shadow`, tracks `w h radius`. The stroke is drawn over the children, the fill under them. Properties `flat on|off` (groups) and `mask NAME [invert]` (every element).
+- Element `panel W H [radius R]`: a group with `shape` (a rect), `clip: true`, `flat: true`, `fill`, `stroke`, `shadow`, tracks `w h radius`. The stroke is drawn over the children, the fill under them. Properties `clip on|off` (panels), `flat on|off` (groups) and `mask NAME [invert]` (every element).
+- Inside a panel a percent in `pos` and `size` is a share of the panel's box at that time: tracks `posXShare posYShare wShare hShare`, added to the pixels, read by `placement` and wherever a layer's size is read.
 - Inside a picture the camera looks at the middle of its box from the front, with the piece's lens; a child's matrices are relative to the picture's plane.
 - `class TargetPool { borrow(width: number, height: number): Target; giveBack(t: Target): void; dispose(): void }`; targets are RGBA8 with premultiplied alpha, sizes rounded up to 64 px, freed when unused for 60 frames.
 - A picture's texture is reused when `contentKey(picture)` and its scale step are those of the frame before.
@@ -495,6 +514,8 @@ test("a panel that shrinks to nothing, or stands behind the camera, draws nothin
 test("a full-screen panel at zoom 400% stays within the texture limit", async () => { /* rasterStats: no side above 4096; the picture is still right at the centre */ });
 test("a still panel is drawn once", async () => { /* 30 frames of a moving panel with still content: one inner drawing */ });
 ```
+
+  In `compile/panel.test.ts`: `size 100% 100%` in a panel whose size goes from 100 to 200 over 10 frames is 150 wide at frame 5 of a linear move, `size 40px 40px -> 100% 100%` ends on the panel's size, and `pos 25% 0%` is a quarter of its width right of its middle.
 
   In `picture.test.ts`: a child at z 100 inside a panel is drawn smaller by F / (F + 100); a tilted child keeps its perspective; a layer that serves as a mask is not in the layer list; two frames whose recipes differ only in ids inside a picture have one segment key.
 
