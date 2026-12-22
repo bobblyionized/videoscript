@@ -172,7 +172,7 @@ Design, section 1.
 - `class Scope { constructor(parent: Scope | null, values: Record<string, Value>); get(name: string): Value | undefined }`
 - `evaluate(value: Value, scope: Scope, random: Random, report: Report): Value | null` returns a value without expressions, or reports and returns null.
 - `class Random { constructor(seed: number, path: string); next(): number }` in 0..1, from a 32-bit hash of the path.
-- `E213` "a calculation without a result": units that cannot be added, a product of two lengths, a division by zero, a function with the wrong arguments.
+- `E214` "a calculation without a result": units that cannot be added, a product of two lengths, a division by zero, a function with the wrong arguments.
 - Top-level `seed N`.
 
 - [ ] **Step 1: Write the failing tests.** `at(line)` compiles the text below and returns the layer's values at rest; `codesFor(line)` and `fixed(line)` use the same text, so the line is line 5 and starts at column 5:
@@ -195,8 +195,8 @@ it.each([
 ])("reads %s", (line, want) => expect(at(line)).toMatchObject(want));
 
 it.each([
-  ["rotate 3 * 30deg", "E110 5:14"], ["rotate (10deg + 5px)", "E213 5:12"], ["rotate (1deg / 0)", "E213 5:12"],
-  ["pos (10px * 10px) 0px", "E213 5:9"], ["rotate wobbly(3)", "E201 5:12"], ["rotate $i", "E201 5:12"],
+  ["rotate 3 * 30deg", "E110 5:14"], ["rotate (10deg + 5px)", "E214 5:12"], ["rotate (1deg / 0)", "E214 5:12"],
+  ["pos (10px * 10px) 0px", "E214 5:9"], ["rotate wobbly(3)", "E201 5:12"], ["rotate $i", "E201 5:12"],
 ])("says what is wrong with %s", (line, code) => expect(codesFor(line)).toEqual([code]));
 
 it("offers the brackets as a fix", () => expect(fixed("rotate 3 * 30deg")).toBe("rotate (3 * 30deg)"));
@@ -353,7 +353,7 @@ Design, sections 1 (colours) and 6.
 - `mixColor(a: RGBA, b: RGBA, t: number): RGBA` in OKLab, alpha linear, exact at 0 and 1, result clipped to the sRGB range.
 - `resolveColor(tl: Timeline, scene: SceneInfo | null, color: Color, frame: number): RGBA`; `evalColor(tl, scene, track: ColorTrack | undefined, frame, fallback: Color): RGBA`.
 - `Stroke { color: Color; width: number; dash }`, `Shadow { color: Color; blur; x; y }`; tracks `strokeWidth`, `shadowBlur`, `shadowX`, `shadowY`; colour tracks `fill`, `stroke`, `shadow`, `fill.0`, `fill.1`…; tracks `fill.angle`, `fill.x`, `fill.y`, `fill.r`, `fill.at.0`….
-- `E214`: the two ends of a paint's move are not of the same kind.
+- `E215`: the two ends of a paint's move are not of the same kind.
 - `palette NAME COLOR, … [ease NAME] [over D] [at T]` inside a scene fills `SceneInfo.colors`.
 
 - [ ] **Step 1: Write the failing tests.** `paintOf(recipe, id)` is the colour of a layer's solid fill, or of its first gradient stop, or of its stroke when it has no fill.
@@ -388,7 +388,7 @@ it("moves a gradient, a stroke and a shadow", () => {
     fill linear(red, blue, 0deg) -> linear(blue, red, 90deg) over 5f
     stroke white 1px -> red 9px over 5f
     shadow #00000000 0px 0px 0px -> #00000088 30px 0px 12px over 5f`))).toEqual([]);
-  expect(codesOf(scene("rect 10 10:\n    fill red -> linear(red, blue, 0deg)"))).toEqual(["E214 4:10"]);
+  expect(codesOf(scene("rect 10 10:\n    fill red -> linear(red, blue, 0deg)"))).toEqual(["E215 4:10"]);
 });
 it("puts stops where they are written", () => expect(fillOf("linear(white 0%, white 35%, blue 100%, 90deg)").stops.map((s) => s.at)).toEqual([0, 0.35, 1]));
 ```

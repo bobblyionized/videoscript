@@ -36,11 +36,11 @@ scene pour for 3s intent "the cup arrives":
 
 | Statement | Meaning |
 |---|---|
-| `project "NAME" WxH @FPS` | Required, once. Common sizes: 1080x1920, 1920x1080, 1080x1080, 1080x1350. Use even numbers, or it cannot be exported. |
-| `palette NAME COLOR, …` | Names for colours. |
+| `project "NAME" WxH @FPS` | Required, once. Common sizes: 1080x1920, 1920x1080, 1080x1080, 1080x1350. Each side is an even number. |
+| `palette NAME COLOR, …` | Names for colours. A built-in colour's name (`white`, `red`, …) is taken. |
 | `tempo BPM [offset T]` | Makes beats and bars usable. A bar is four beats. |
 | `music "PATH" [from T] [gain DB]` | One audio file, from the start of the piece. |
-| `image NAME = "PATH"` | A picture, by its path from the script. One that is missing is drawn as a crossed box, so you can board before assets exist. |
+| `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. SVG, video and paths on the network cannot be used. |
 | `let NAME = VALUE` | A value to use by name. |
 | `mark NAME at TIME` | A moment to use by name. |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
@@ -70,6 +70,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 
 - A bare time counts from the start of the block it is written in. For an element's `at`, that is its scene or its group; for a property, it is the element itself.
 - Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
+- `at` is the last thing in a statement and moves all of it: `A -> B over 20f -> C over 10f at 1s` leaves A at one second and reaches C half a second later. A step that has to wait is a statement of its own.
 - An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
 - What starts when its block is over is an error (`E302`): a property after its element, a camera move or a flash after its scene, music from past the end of its file.
 - A beat may fall between two frames. What appears, goes or jumps then (an element, a scene, a flash, a still value with `at`) does so on the nearest frame, the same one for all of them; what moves keeps the exact time.
@@ -91,6 +92,10 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 
 Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
 
+**Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
+
+**What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
+
 ## Element properties
 
 | Property | Value | Without it | Moves |
@@ -109,8 +114,8 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; everything but a group | none | no |
-| `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"` | `"Inter"` | no |
+| `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
+| `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | colour; text | `white` | no |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
@@ -124,18 +129,18 @@ An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
 
 ## Camera
 
-In a scene or at the top level. A value a scene sets goes back at the scene's end.
+In a scene or at the top level. A value a scene sets goes back at the scene's end. One that moves at the top level is the whole piece's, and no scene can set it as well (`E305`).
 
 | Property | Value | Without it |
 |---|---|---|
 | `look` | `X Y [Z]`: the point in the middle of the picture | the middle of the frame |
 | `zoom` | percent: moves the camera nearer | `100%` |
-| `orbit` | `YAW PITCH` degrees about that point | `0deg 0deg` |
+| `orbit` | `YAW PITCH` degrees about that point. Positive yaw takes the camera to the right of it, positive pitch above it, up to 89 degrees | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
 
 A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there.
 
-With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. So to put a layer 900 px back and keep its size, give it `scale 160%`.
+With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. That is also where the camera stands: F divided by the zoom, in front of the point it looks at. What comes nearer than that has gone past it. So to put a layer 900 px back and keep its size, give it `scale 160%`.
 
 ## Finish
 
@@ -184,4 +189,4 @@ A spring needs time to settle: its `over` is the whole swing, and most of the wa
 
 ## Limits
 
-Groups nest 32 deep. A number goes up to 1000000000, a scale to 100000000%. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, a scale to 100000000%. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.

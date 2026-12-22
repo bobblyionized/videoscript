@@ -1,6 +1,6 @@
 # Craft
 
-Numbers and techniques for pieces that look designed. Frames are for 60 fps; halve them for 30. Sizes are for a frame 1080 wide. Every script here has been rendered and looked at. They use the palette `ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73`; take the technique and bring your own colours, shapes and words.
+Numbers and techniques for pieces that look designed. Frames are for 60 fps; halve them for 30. Sizes are for 1080x1920 where nothing else is said. Every script here has been rendered and looked at. They use the palette `ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73`; take the technique and bring your own colours, shapes and words.
 
 ## What makes it look made by a person
 
@@ -28,14 +28,22 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 
 **On the beat.** At 120 BPM and 60 fps a beat is 30 frames. What must hit the beat is the moment that is seen: a landing, a press, a frame full of colour. Where that moment lies depends on the easing. `depart` and `m3Exit` hit at their end. `pro` is fastest in its middle, which is where a cut belongs. `arrive` and `pop` have done most of the way after a third. A hit up to 3 frames early feels right; one that is late feels wrong.
 
-**Reading.** Text stands completely still for 0.6 seconds a word, and never less than 0.8 seconds in all.
+**Reading.** Text stands completely still for 0.6 seconds a word, and never less than 0.8 seconds in all. Type that is cut to a beat is another thing: one big word at a time, 12 to 20 frames each, because a word that fills the frame is taken in at once. Let such a sentence end on a picture in which all of it can be read.
 
 ## Type and layout
 
-- **Sizes:** a headline of 160 to 300 px, a second line of 84 to 130, nothing under 48. Three sizes at most.
+- **Sizes:** three at most, and far apart. In pixels of the frame:
+
+  | Frame | Headline | Second line | Smallest | Margins |
+  |---|---|---|---|---|
+  | 1080x1920 | 160 to 300 | 84 to 130 | 48 | 80 to 100 at the sides. Words between y 270 and y 1500, clear of the buttons apps draw |
+  | 1080x1080, 1080x1350 | 140 to 260 | 76 to 120 | 44 | 80 all round |
+  | 1440x1080 | 160 to 320 | 76 to 116 | 44 | 90 all round |
+  | 1920x1080 | 140 to 260 | 64 to 100 | 40 | 120 at the sides, 80 at the top. Nothing that matters in the lowest 110, where players draw their controls |
 - **Tracking:** big bold type wants less room, about -3% of its size: `tracking -4px` at 130 px, `-8px` at 260 px.
 - **Pairs:** Inter alone does most jobs. Instrument Serif is for warmth, Anton for a shout, JetBrains Mono for small technical labels.
-- **Margins:** 80 to 100 px left and right, the same in every scene. On 1080x1920 keep words between y 270 and y 1500, clear of the buttons apps draw.
+- **Margins** are the same in every scene.
+- **Hollow letters,** a clear `color` with a `stroke`, are for Anton and Instrument Serif. Inter and JetBrains Mono build their letters from strokes that overlap, and hollow they show it.
 - **Colour:** one colour takes most of the frame, a second a good part, and the accent a tenth or less. The accent goes to what matters.
 - **Scale:** let one thing be very big. A shape that is cut off by the frame looks bolder than one that fits politely inside.
 
@@ -340,9 +348,136 @@ vignette 8%
 grain 5%
 ```
 
+### A disc with thickness
+
+Flat discs, 14 px apart, make a wall, and a tilted group shows it. Small things need steps of 8 px. Only a plain colour can change over time, so the light is a layer of its own on top: a gradient from see-through white to see-through black. The colour changes under it and the light stays where it is.
+
+```vs-scene
+group:  #puck
+  pos 50% 50%
+  tilt 58deg 0deg -> 34deg 0deg ease soft
+  ellipse 620 620:
+    fill #12344d -> #c07f12 ease soft over 16f at 1s
+    shadow #16181d59 90px 0px 70px
+  ellipse 620 620:
+    fill #12344d -> #c07f12 ease soft over 16f at 1s
+    pos 0px 0px -14px
+  ellipse 620 620:
+    fill #12344d -> #c07f12 ease soft over 16f at 1s
+    pos 0px 0px -28px
+  ellipse 620 620:
+    fill #12344d -> #c07f12 ease soft over 16f at 1s
+    pos 0px 0px -42px
+  ellipse 620 620:
+    fill #12344d -> #c07f12 ease soft over 16f at 1s
+    pos 0px 0px -56px
+  ellipse 620 620:
+    fill sea -> sun ease soft over 16f at 1s
+    pos 0px 0px -70px
+  ellipse 620 620:
+    fill linear(#ffffff66, #ffffff00, #00000040, 55deg)
+    pos 0px 0px -70px
+```
+
+### Words that stand on a floor
+
+The floor is a rect laid flat with `tilt 90deg 0deg`. At its far edge it has the colour the sky has there, so the ground has no end. A word stands on it when its anchor is the line its letters stand on, 85.3% of the box in Anton, and its `pos` lies on the floor. Its shadow is the same word laid flat and turned over at the same point, so that the two always meet. The camera goes from word to word: `look` moves to the next one while `orbit` swings to the other side.
+
+```vs-scene
+bg linear(#c4d0d6, #dcdfdb, #dcdfdb, 90deg)
+look 540px 1080px 0px -> 2050px 1080px 1500px ease pro over 80f at 46f
+orbit -16deg 22deg -> 14deg 17deg ease pro over 80f at 46f
+rect 16000 12000:  #floor
+  fill linear(#dcdfdb, paper, paper, paper, 90deg)
+  anchor 50% 0%
+  pos 540px 1200px 9000px
+  tilt 90deg 0deg
+text "Walk":
+  font "Anton"
+  size 460px
+  color #16181d1f
+  anchor 50% 85.3%
+  pos 540px 1200px
+  tilt 90deg 0deg
+  scale 100% -85%
+text "on.":
+  font "Anton"
+  size 460px
+  color #16181d1f
+  anchor 50% 85.3%
+  pos 2050px 1200px 1500px
+  tilt 90deg 0deg
+  scale 100% -85%
+text "Walk":
+  font "Anton"
+  size 460px
+  color ink
+  anchor 50% 85.3%
+  pos 540px 1200px
+text "on.":
+  font "Anton"
+  size 460px
+  color ink
+  anchor 50% 85.3%
+  pos 2050px 1200px 1500px
+```
+
+### Flying through the words
+
+Each word is 1600 px behind the last one, and higher or lower, so that the camera passes it by and does not go through a letter. The next word is in sight while this one is read, half as large. The one after that fades in later, or it would show between the letters.
+
+```vs-scene
+look 540px 800px 0px -> 540px 1500px 1600px ease pro over 44f at 24f
+look 540px 1500px 1600px -> 540px 800px 3200px ease pro over 44f at 92f
+text "Not":
+  font "Anton"
+  size 400px
+  color ink
+  pos 540px 800px
+text "one":
+  font "Anton"
+  size 400px
+  color ink
+  pos 540px 1500px 1600px
+text "more.":
+  font "Anton"
+  size 400px
+  color ink
+  pos 540px 800px 3200px
+  opacity 0% -> 100% ease soft over 14f at 50f
+```
+
+### A dark insert
+
+One word, light on dark, for twenty frames in the middle of a move, and back before it is quite understood. What stands outside the scenes would show in it, so the scene has an `origin` far away: its elements and its camera go there, and the world stays behind. Every insert of a piece comes in the same way, with the same small push.
+
+```vs-top
+rect 760 1000 radius 72:
+  fill sea
+  tilt 0deg 24deg
+text "Look":
+  font "Anton"
+  size 330px
+  color paper
+  tilt 0deg 24deg
+scene before for 1s:
+  bg paper
+  orbit -16deg 4deg -> 0deg 2deg ease soft
+scene dark for 20f origin 0px 60000px 0px:
+  bg ink
+  zoom 107% -> 100% ease arriveSoft
+  text "again":
+    font "Instrument Serif"
+    size 420px
+    color paper
+scene after for 1s:
+  bg paper
+  orbit 0deg 2deg -> 16deg 0deg ease soft
+```
+
 ### Changing what cannot animate
 
-A stroke, a gradient or a text's colour is fixed for the element's life. Lay the second state exactly over the first and fade it in.
+A stroke, a gradient or a text's colour is fixed for the element's life. Lay the second state exactly over the first and fade it in. For something with light on it, see [the disc](#a-disc-with-thickness).
 
 ```vs-scene
 ellipse 420 420:

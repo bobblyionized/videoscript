@@ -22,14 +22,15 @@ Before the first piece on a machine, see whether the tools are there:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs" --data "${CLAUDE_PLUGIN_DATA}" --only ffmpeg,playwright --check
 ```
 
-If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a browser driver, about 420 MB on disk, into the plugin's own folder, and it uses the Edge or Chrome that is already installed. With their yes, run the same line without `--check`.
+If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a browser driver, about 420 MB on disk, into the plugin's own folder, and it uses the Edge or Chrome that is already installed. With their yes, run the same line without `--check`, in the background or with a timeout of ten minutes, because the downloads can take that long. If it was stopped on the way, run it again: it goes on from where it was.
 
 | Command | What it does |
 |---|---|
 | `vs check FILE` | Lists the problems, one to a line, in a moment. Prints nothing when there are none. `--fix` applies the fixes it is sure of; a "did you mean" with no fix is for you to decide. |
 | `vs fmt FILE --write` | Rewrites the file in its one canonical form. |
 | `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
-| `vs render FILE` | Makes the MP4. The last line it prints is the path. `-o OUT.mp4` puts it elsewhere. Only the two-second parts that changed are drawn again. |
+| `vs render FILE` | Makes the MP4 and prints its path last. It is called after the `project` line, and `-o OUT.mp4` puts it elsewhere. It repeats the warnings of `check`. The first render takes one to seven times as long as the piece lasts; after that, only the two-second parts that changed are drawn again. |
+| `vs sheet FILE` | Lays the frames of the video out on one picture, each with its number, and prints the path. This is how you watch: see below. |
 | `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
 | `vs explain CODE` | What a problem code means. |
 | `vs explain FILE 2.5s` | What is on screen at that time, with every value and the line that wrote it. |
@@ -44,10 +45,10 @@ Give each piece a folder of its own. Everything made from it goes into `.videosc
 Work in this order. A mistake costs a minute in the step it belongs to and an hour in the next one.
 
 1. **Concept.** Tell the user in a few sentences: the one idea, what carries the eye from the first scene to the last, the palette (five colours or fewer), the typefaces (two or fewer), the length and the tempo. If they gave a reference, break it down first into scenes, palette, type, layout, motion and transitions. Take its techniques and its level of finish, never its footage, words or artwork. Ask only what you cannot decide well yourself.
-2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing. Run `vs check`, `vs fmt --write` and `vs board`, then open the sheet with the Read tool and judge it by the list below. Fix it and board it again until the stills work without any motion.
+2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing: what lives through a cut gets one still value for each scene, as in `pos 540px 960px at offer.start`. Run `vs check`, `vs fmt --write` and `vs board`, then open the sheet with the Read tool and judge it by the list below. Fix it and board it again until the stills work without any motion.
 3. **Show the board.** Give the user the sheet and say in a line or two what will move. Wait for their go before you animate, unless they told you not to.
 4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. Check, and board again: the panels now show start, pose and end, with arrows.
-5. **Watch it.** Render, make contact sheets, and look (see below). Write down what is wrong with frame numbers, fix it, render again. Stills hide timing, so go round at least twice, and more for a piece that matters.
+5. **Watch it.** Render, lay the frames out with `vs sheet`, and look. Write down what is wrong with frame numbers, fix it, render again. Stills hide timing, so go round at least twice, and more for a piece that matters.
 6. **Hand over.** Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
 
 **What to look for on a board**
@@ -55,7 +56,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - One thing in each panel is seen first. Squint: is it the right one?
 - Sizes differ enough to mean something. A headline is at least twice its second line.
 - The margins are the same in every panel, and there is empty space on purpose.
-- It reads at phone size. In a frame 1080 wide, no text is under 48px and the line that matters is over 110px.
+- It reads at phone size. In a frame 1080 wide, no text is under 48px and the line that matters is over 110px. The sizes and margins for other frames are in [craft.md](craft.md).
 - Text is clear of the edges where apps draw their buttons: on 1080x1920, keep it between y 270 and y 1500.
 - The panels look like one piece, and something at the end of each scene is there again at the start of the next.
 
@@ -63,22 +64,21 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 
 - Dead time: more than a second in which nothing moves and nothing is being read.
 - Everything arriving at once, or everything lasting equally long.
-- Text that still moves while it has to be read, or leaves too soon. It holds still for at least 0.6 seconds a word.
+- Text that still moves while it has to be read, or leaves too soon. It holds still for at least 0.6 seconds a word, unless it is single big words cut to a beat.
 - A jump at a cut: a shape that changes place, size or colour between two frames.
 - Something that peeks in too early or is left behind.
 - Even spacing between frames, which looks mechanical, and long stretches where only the easing's tail is left.
 - The last frame: it stands for a second, or it hands over to the first.
 
-**Contact sheets.** One command each, with the Bash tool; `tile` is columns by rows and has to hold all the frames that are selected.
+**Contact sheets.** Open each picture with the Read tool.
 
 ```bash
-# The whole piece, every 10th frame (600 frames give 60 pictures)
-"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=not(mod(n\,10)),scale=200:-2,tile=12x5" -fps_mode passthrough -frames:v 1 sheet.png
-# Every frame around a cut at frame 120
-"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=between(n\,108\,131),scale=200:-2,tile=12x2" -fps_mode passthrough -frames:v 1 cut.png
-# One frame at full size
-"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=eq(n\,245)" -frames:v 1 frame.png
+vs sheet PIECE.vs                                  # the whole piece, about 40 frames of it
+vs sheet PIECE.vs --from 108f --to 131f --every 1  # every frame around a cut at frame 120
+vs sheet PIECE.vs --at 245f                        # one frame at full size
 ```
+
+The first one shows the rhythm and the layouts. It steps over many frames, so a jump that lasts one frame is not on it: make the second one for every cut and every fast move.
 
 ## The language on one page
 
@@ -147,11 +147,12 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 - **A bare time inside an element counts from that element's own start,** not the scene's. In `text "x" at 20f:`, a property `at 10f` happens at frame 30 of the scene. Write `SCENE.start+30f` when you mean the scene's clock.
 - **`scale` scales everything,** stroke and shadow too. `size` changes the shape and leaves radius and stroke as they are. To grow a card, use `size`.
 - **What lies in one plane is drawn in the order it is written.** Elements above the scenes in the file lie under them; elements below the scenes lie over them. A negative Z brings a layer nearer.
+- **`at` is the last thing on a line and moves the whole chain,** not its last step. A step that has to wait is a statement of its own.
 - **Two animations of one property must not overlap** (`E305`). Put the steps in one chain, or let the second begin where the first has ended.
 - **Only a plain colour can animate in `fill`.** Gradients, strokes, shadows and text styles are fixed. To change one, lay a second copy over the first and animate its `opacity`.
 - **A group's `opacity` goes to each child.** While it fades, children that overlap show through each other.
 - **An ID is letters, digits and `_`,** after two spaces at the end of a line: `#my_card`. With a space after the `#`, it is a comment.
-- **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`.
+- **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`. To stand words of different sizes on one line, use `anchor 0% 80%`.
 - **`E302`** means an element or a scene-level move runs past the end of its scene, or a property starts when its element is already gone: see the first point. What has to live through a cut is written outside the scenes.
 
 ## What it cannot do yet
@@ -162,8 +163,9 @@ This is version 0.0.2, the first milestone. Say so plainly when the user asks fo
 - **No masks or clipping.** A line can rise from behind a plate in the colour of a flat background: see [craft.md](craft.md).
 - **No blur or glow effects.** A `radial(…)` fill that fades to a transparent colour passes for a glow.
 - **No layout helpers.** Rings, grids and staggers are placed and timed by hand.
+- **Four typefaces,** named in [language.md](language.md): no italics, and no font files of the user's.
 - **No designed sound.** `music` plays one audio file of the user's. Do not promise sound effects.
-- **No video clips, cutouts or 3D models.**
+- **No video clips, SVG files, cutouts or 3D models.** Pictures are PNG, JPEG, WebP, AVIF, GIF or BMP. A shape out of an SVG file can be written as a `path`.
 - **The editor is for watching.** Notes come through the conversation.
 
 ## More

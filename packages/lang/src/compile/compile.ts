@@ -1684,7 +1684,8 @@ class Compiler {
       // A scene's `look` is measured from the scene's origin, like everything else in the scene.
       m = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
       if (m !== undefined && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
-        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts: shorten it, or write it at the top level`);
+        const moved = p.chain.at !== undefined && p.chain.steps.length > 1 ? ' (its "at" moves every step, not the last one alone)' : "";
+        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts${moved}: shorten it, or write it at the top level`);
         m = undefined;
       }
       if (m !== undefined) (block.scene?.motions ?? this.pieceMotions).push(m);

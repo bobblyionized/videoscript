@@ -1583,6 +1583,13 @@ describe("diagnostics", () => {
     });
   });
 
+  test("E302 says so when an `at` moved the whole chain past the end, and not where there is nothing to say", () => {
+    const moved = 'its "at" moves every step, not the last one alone';
+    expect(diag(scene("zoom 100% -> 110% over 20f -> 120% over 5f at 10f"), "E302").message).toContain(moved);
+    expect(diag(scene("zoom 100% -> 110% over 20f -> 120% over 20f"), "E302").message).not.toContain(moved);
+    expect(diag(scene("zoom 100% -> 110% over 25f at 10f"), "E302").message).not.toContain(moved);
+  });
+
   describe("E302 a statement that starts when its block is over", () => {
     test("on an element: the message says how long that is, and what a bare time counts from", () => {
       // Meant for one second into the scene, and written as one second into an element that lasts half of one.
