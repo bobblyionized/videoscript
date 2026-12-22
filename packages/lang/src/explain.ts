@@ -11,7 +11,7 @@ import { quoteString } from "./syntax/lexer.js";
 import { DEFAULT_EASE, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
-import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
+import { frameRecipe, restPosition, type DrawLayer } from "./timeline/recipe.js";
 import { evalTrack } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
@@ -247,11 +247,11 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
 function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: number | null): string[] {
   const t = layer.tracks;
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
-  const root = layer.parent === null;
   const out: string[] = [];
   if (t.posX || t.posY || t.posZ) {
+    const rest = restPosition(layer, tl.width, tl.height);
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
-    out.push(entry(`pos ${px(at(t.posX, root ? tl.width / 2 : 0))} ${px(at(t.posY, root ? tl.height / 2 : 0))}${z}`, [t.posX, t.posY, t.posZ], frame));
+    out.push(entry(`pos ${px(at(t.posX, rest[0]))} ${px(at(t.posY, rest[1]))}${z}`, [t.posX, t.posY, t.posZ], frame));
   }
   if (t.scaleX || t.scaleY) {
     const x = at(t.scaleX, 1);

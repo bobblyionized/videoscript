@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
 import type { Key, Layer, Timeline, Tracks } from "./ir.js";
-import { identity, project, transformPoint } from "./mat.js";
+import { identity, project, transformPoint, type Vec3 } from "./mat.js";
 import { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer } from "./recipe.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
@@ -193,6 +193,22 @@ describe("layers", () => {
     expect(frameRecipe(timeline([img], { sources }), 0).layers[0]).toMatchObject({ width: 640, height: 480 });
     expect(frameRecipe(timeline([{ ...img, tracks: { w: key(320), h: key(240) } }], { sources }), 0).layers[0]).toMatchObject({ width: 320, height: 240 });
     expect(frameRecipe(timeline([{ ...img, source: "missing" }], { sources }), 0).layers[0]).toMatchObject({ width: 0, height: 0 });
+  });
+
+  test("a line without a pos is where its points say, in the frame, in a scene elsewhere and in a group", () => {
+    const line = (over: Partial<Layer> = {}): Layer => layer("l", { shape: { kind: "line", x1: 300, y1: 40, x2: 100, y2: 240 }, fill: null, ...over });
+    /** Where the box of the line begins and ends in the world. */
+    const box = (t: Timeline): Vec3[] => {
+      const d = frameRecipe(t, 0).layers.find((l) => l.id === "l")!;
+      return [transformPoint(d.model, [0, 0, 0]), transformPoint(d.model, [d.width, d.height, 0])];
+    };
+    expect(box(timeline([line()]))).toEqual([[100, 40, 0], [300, 240, 0]]);
+    // The anchor is the point it turns about, and does not push it aside.
+    expect(box(timeline([line({ anchorX: 0, anchorY: 1 })]))).toEqual([[100, 40, 0], [300, 240, 0]]);
+    // In a group the points are offsets from the group, as a child's `pos` is.
+    expect(box(timeline([layer("g", { kind: "group", shape: null, fill: null, tracks: { posX: key(500), posY: key(600) } }), line({ parent: "g" })]))).toEqual([[600, 640, 0], [800, 840, 0]]);
+    // With a pos, the line's anchor is put there, like every other element's.
+    expect(box(timeline([line({ tracks: { posX: key(540), posY: key(960) } })]))).toEqual([[440, 860, 0], [640, 1060, 0]]);
   });
 
   test("shapeBox for each kind", () => {

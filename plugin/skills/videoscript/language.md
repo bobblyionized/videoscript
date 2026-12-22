@@ -83,7 +83,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 | `ellipse W H` | W by H |
 | `poly SIDES R` | a square of twice R, first corner at the top |
 | `star POINTS R INNER` | the same |
-| `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside |
+| `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside. Without a `pos` it lies where its points say, counted from the frame's top left or, in a group, from the group |
 | `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
 | `text "…"` | the longest line by 1.2 times the size a line |
 | `image NAME` | the picture's own size |
@@ -95,7 +95,7 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 
 | Property | Value | Without it | Moves |
 |---|---|---|---|
-| `pos` | `X Y [Z]` | the middle of the frame; in a group, `0px 0px` | yes |
+| `pos` | `X Y [Z]` | the middle of the frame; in a group, `0px 0px`; a `line`, where its points are | yes |
 | `scale` | `S` or `SX SY`; negative mirrors | `100%` | yes |
 | `rotate` | degrees, clockwise | `0deg` | yes |
 | `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |

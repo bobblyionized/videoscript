@@ -42,6 +42,7 @@ import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type {
   AudioClip, EaseSpec, GradientStop, Key, Layer, Paint, RGBA, SceneInfo, Source, StatementInfo, Timeline, Tracks,
 } from "../timeline/ir.js";
+import { restPosition } from "../timeline/recipe.js";
 import { readPath } from "../timeline/path.js";
 import { suggest } from "./names.js";
 import {
@@ -1457,9 +1458,9 @@ class Compiler {
     const shape = layer.shape;
     switch (track) {
       case "posX":
-        return layer.parent === null ? this.width / 2 : 0;
+        return restPosition(layer, this.width, this.height)[0];
       case "posY":
-        return layer.parent === null ? this.height / 2 : 0;
+        return restPosition(layer, this.width, this.height)[1];
       case "scaleX":
       case "scaleY":
       case "opacity":

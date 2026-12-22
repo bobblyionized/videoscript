@@ -443,6 +443,13 @@ describe("elements", () => {
     expect(tl.layers.map((l) => l.id)).toEqual(["s/1", "s/2", "s/3", "s/4", "s/5", "s/6", "s/7", "s/8", "s/9"]);
   });
 
+  test("a line that is sent somewhere later waits where its points say", () => {
+    // The step starts from where the line is without a `pos`: the anchor's place on it, not the middle of the frame.
+    const { tracks } = element("line 100 40 300 240", "anchor 0% 50%", "pos 540px 960px at 10f");
+    expect(tracks.posX!.keys[0]).toEqual({ f: 0, v: 100 });
+    expect(tracks.posY!.keys[0]).toEqual({ f: 0, v: 140 });
+  });
+
   test("header sizes take pixels, bare or written out", () => {
     expect(element("rect 200px 100px radius 12px").shape).toEqual({ kind: "rect", w: 200, h: 100, radius: 12 });
   });

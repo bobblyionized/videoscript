@@ -122,6 +122,19 @@ function reachOf(layer: Layer): number {
   return reach;
 }
 
+/**
+ * Where a layer is that was given no `pos`, in the frame or in its group: the middle of the frame, or the group's
+ * own point. A line is where its points say. They are places already, and its box is only what lies between them.
+ */
+export function restPosition(layer: Layer, width: number, height: number): [number, number] {
+  const { shape } = layer;
+  if (shape?.kind === "line") {
+    const between = (a: number, b: number, anchor: number): number => Math.min(a, b) + anchor * Math.abs(b - a);
+    return [between(shape.x1, shape.x2, layer.anchorX), between(shape.y1, shape.y2, layer.anchorY)];
+  }
+  return layer.parent === null ? [width / 2, height / 2] : [0, 0];
+}
+
 /** The camera at time `at`, as seen from frame `from`: a cut between the two is not crossed (see `evalTrackFrom`). */
 function camera(tl: Timeline, at: number, from = at): { eye: Vec3; view: Mat4; viewProj: Mat4 } {
   const t = tl.camera.tracks;
@@ -214,13 +227,9 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
     const hit = worldCache.get(cacheKey);
     if (hit) return hit;
     const tr = layer.tracks;
-    const root = layer.parent === null;
+    const rest = restPosition(layer, tl.width, tl.height);
     const value = (track: Tracks[string] | undefined, fallback: number): number => evalTrackFrom(track, t, frame, fallback);
-    let m = translation(
-      value(tr.posX, root ? tl.width / 2 : 0),
-      value(tr.posY, root ? tl.height / 2 : 0),
-      value(tr.posZ, 0),
-    );
+    let m = translation(value(tr.posX, rest[0]), value(tr.posY, rest[1]), value(tr.posZ, 0));
     const rotate = value(tr.rotate, 0);
     const tiltY = value(tr.tiltY, 0);
     const tiltX = value(tr.tiltX, 0);
