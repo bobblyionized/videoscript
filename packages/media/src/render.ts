@@ -72,6 +72,9 @@ export interface RenderResult {
   frames: number;
   /** How long the video is. */
   seconds: number;
+  /** How large its picture is: half as large as the piece's, for a draft. */
+  width: number;
+  height: number;
   /** The GPU that drew, by its name; empty when nothing had to be drawn. */
   renderer: string;
   /** How many segments were drawn, and how many were in the cache. */
@@ -181,6 +184,7 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
   const { signal, onProgress } = opts;
   const { fontsDir, editorDir } = { ...assetFolders(), ...(opts.editorDir === undefined ? {} : { editorDir: opts.editorDir }) };
   const { bitrate, part } = wantedOf(session, opts);
+  const size = videoSize(compiled(session), part.scale);
   const mode = encoder === null ? "encode" : "raw";
 
   // Any free port: the one of `vs serve` may be in use, by the same project.
@@ -232,7 +236,7 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
       onProgress?.({ phase: "joining", total: all.length });
       try {
         const { output, frames, seconds } = await server.exports.finish(jobId, opts.out);
-        return { output, frames, seconds, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
+        return { output, frames, seconds, ...size, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
       } catch (error) {
         // Segments of the cache that are no good have been taken out of it. The next attempt draws them.
         if (!(error instanceof VsError) || error.code !== "X101" || attempt === ATTEMPTS) throw error;

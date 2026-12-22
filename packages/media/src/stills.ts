@@ -29,11 +29,13 @@ export interface StillsOptions extends Omit<OpenOptions, "signal"> {
   editorDir?: string;
 }
 
-/** Several frames on one picture. */
-export interface Sheet {
+export interface Picture {
   picture: Buffer;
-  /** A PNG, or a JPEG when that would be more than a megabyte. */
   type: "image/png" | "image/jpeg";
+}
+
+/** Several frames on one picture: a PNG, or a JPEG when that would be more than a megabyte. */
+export interface Sheet extends Picture {
   width: number;
   height: number;
   /** Where the frames are on it: in rows, the first one first. */
@@ -113,7 +115,7 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 }
 
 /** What `work` comes to, unless the signal aborts first: then its reason, and nobody waits for the work any more. */
-function unless<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+export function unless<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = (): void => reject(signal.reason as Error);
     if (signal.aborted) abort();

@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, explainAt, explainCode, explainElement, format, formatDiagnostic, parse, unknownElement, videoSize,
+  ALL_CODES, applyFixes, explainAt, explainCode, explainElement, format, formatDiagnostic, parse, unknownElement,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
@@ -35,12 +35,12 @@ import { exportFileName } from "./export.js";
 import { BROWSERS, type BrowserName } from "./browser.js";
 import { sameFile } from "./disk.js";
 import { assetFolders } from "./folders.js";
-import { startServer } from "./server.js";
 import { renderProject, type RenderProgress } from "./render.js";
 import { Session, unreadable } from "./session.js";
 import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt } from "./sheet.js";
 import { refuseTheirs, writePictures } from "./sheets.js";
 import { StillsPage } from "./stills.js";
+import { openEditor } from "./editors.js";
 import { writeText } from "./textfile.js";
 import { TimeProblem, frameAt, frameIn, shownTime } from "./times.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
@@ -519,8 +519,7 @@ function render(args: string[], flags: Flags, out: Out, run: RunOptions): Promis
         out: flags.out, from: frameOf(flags.from), to: frameOf(flags.to), draft: flags.draft, headed: flags.headed, browser, allowSoftware: flags["allow-software"], mode: flags.raw ? "raw" : undefined, signal, onProgress: teller(out),
       });
       const by = made.rendered === 0 ? "" : `, encoded by ${made.encoder === null ? "the browser" : `FFmpeg (${made.encoder})`}`;
-      const size = videoSize(timeline, 0.5);
-      const as = flags.draft ? ` as a draft of ${size.width}x${size.height}` : "";
+      const as = flags.draft ? ` as a draft of ${made.width}x${made.height}` : "";
       out(`rendered ${count(made.frames, "frame")} (${oneDecimal(made.seconds)} s)${as} in ${oneDecimal((performance.now() - began) / 1000)} s: ${count(made.rendered, "segment")} drawn, ${made.reused} reused${by}`);
       // Last and alone, so that a program finds it.
       out(made.output);
@@ -629,16 +628,13 @@ async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): P
     port = /^\d{1,5}$/.test(flags.port) ? Number(flags.port) : Number.NaN;
     if (!(port <= 65535)) throw new UsageError(`"--port" takes a number from 0 to 65535, not "${flags.port}"`);
   }
-  // The version of the engine is part of every segment's name: one that an older engine drew is drawn again.
-  const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
-  const folders = assetFolders();
-  const server = await startServer({ session, port, watch: flags["no-watch"] !== true, ...folders });
+  const editor = await openEditor(args[0]!, toolchain(flags), { port, watch: flags["no-watch"] !== true });
   try {
-    out(`serving ${basename(session.entry)} at ${server.url}`);
-    if (!existsSync(join(folders.editorDir, "index.html"))) out("the editor is not built: this address serves the project's state and media, and no page");
+    out(`serving ${basename(args[0]!)} at ${editor.url}`);
+    if (!existsSync(join(assetFolders().editorDir, "index.html"))) out("the editor is not built: this address serves the project's state and media, and no page");
     await interruptible(run.signal, aborted);
   } finally {
-    await server.close();
+    await editor.close();
   }
   return 0;
 }

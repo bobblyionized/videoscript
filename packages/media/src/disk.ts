@@ -74,7 +74,8 @@ export async function sameFile(a: string, b: string): Promise<boolean> {
   return one != null && other != null && one.dev === other.dev && one.ino === other.ino;
 }
 
-function isAlive(pid: number): boolean {
+/** Whether there is a process with this number. */
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0); // asks, and sends nothing
     return true;
