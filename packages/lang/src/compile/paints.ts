@@ -1,7 +1,7 @@
 /**
- * Paints: what has a colour in it, standing still or changing over time. A
- * fill, which can be a gradient, a stroke, a shadow, the colour of a text, and
- * the background.
+ * Paints: what something is painted with, standing still or changing over time.
+ * A fill, which can be a gradient, a stroke, the colour of a text, and the
+ * background.
  *
  * Built on motion.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). A paint is taken apart into parts, one for each
@@ -12,7 +12,7 @@
  */
 import type { PaintValue, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
 import { fewColours } from "../syntax/parse/values.js";
-import type { Color, ColorKey, GradientStop, Key, Layer, Paint, RGBA, Shadow, Stroke } from "../timeline/ir.js";
+import type { Color, ColorKey, GradientStop, Key, Layer, Paint, RGBA, Stroke } from "../timeline/ir.js";
 import { lineOf } from "./findings.js";
 import { Motions, same, type Motion, type Point, type PointKey } from "./motion.js";
 import { GRADIENTS, type PropertySpec } from "./properties.js";
@@ -21,24 +21,24 @@ import { tidy } from "./units.js";
 import { isNone } from "./values.js";
 
 const WHITE: RGBA = [1, 1, 1, 1];
-/** The properties with a colour in them, in the order their tracks are written in. */
-export const PAINTED: readonly string[] = ["fill", "color", "stroke", "shadow"];
+/** The properties that say what something is painted with, in the order their tracks are written in. */
+export const PAINTED: readonly string[] = ["fill", "color", "stroke"];
 
 /** What a layer is painted with: what each paint is at first, and the tracks of what changes. */
-export type Painting = Pick<Layer, "fill" | "stroke" | "shadow" | "tracks" | "colors">;
-export const isPaintTrack = (track: string): boolean => /^(fill|stroke|shadow)/.test(track);
+export type Painting = Pick<Layer, "fill" | "stroke" | "tracks" | "colors">;
+export const isPaintTrack = (track: string): boolean => /^(fill|stroke)/.test(track);
 /** The tracks of one of the paints: the name of each begins with that of the paint. */
-export function tracksOfPaint({ tracks, colors }: Painting, paint: "fill" | "stroke" | "shadow"): Pick<Painting, "tracks" | "colors"> {
+export function tracksOfPaint({ tracks, colors }: Painting, paint: "fill" | "stroke"): Pick<Painting, "tracks" | "colors"> {
   const own = <T>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith(paint)));
   return { tracks: own(tracks), colors: own(colors) };
 }
 
 /** What a painted property comes to: null for `none`. */
-type Look = { fill: Paint | null } | { stroke: Omit<Stroke, "dash"> | null } | { shadow: Shadow | null };
+type Look = { fill: Paint | null } | { stroke: Omit<Stroke, "dash"> | null };
 
 /** A look taken apart: what kind it is, and the point that each of its tracks has. */
 interface Parts {
-  /** `solid`, or the name of a gradient, and how many colours it has. A stroke and a shadow have one kind each. */
+  /** `solid`, or the name of a gradient, and how many colours it has. A stroke has a kind of its own. */
   kind: string;
   colors: number;
   points: [track: string, point: Point][];
@@ -46,10 +46,6 @@ interface Parts {
 
 function partsOf(look: Look): Parts | null {
   if ("stroke" in look) return look.stroke && { kind: "stroke", colors: 1, points: [["stroke", look.stroke.color], ["strokeWidth", look.stroke.width]] };
-  if ("shadow" in look) {
-    const s = look.shadow;
-    return s && { kind: "shadow", colors: 1, points: [["shadow", s.color], ["shadowBlur", s.blur], ["shadowX", s.x], ["shadowY", s.y]] };
-  }
   const { fill } = look;
   if (fill === null) return null;
   if (fill.kind === "solid") return { kind: "solid", colors: 1, points: [["fill", fill.color]] };
@@ -69,7 +65,6 @@ function lookOf(like: Look, part: ReadonlyMap<string, Point>): Look {
   const number = (name: string): number => part.get(name) as number;
   const color = (name: string): Color => part.get(name) as Color;
   if ("stroke" in like) return { stroke: { color: color("stroke"), width: number("strokeWidth") } };
-  if ("shadow" in like) return { shadow: { color: color("shadow"), blur: number("shadowBlur"), x: number("shadowX"), y: number("shadowY") } };
   const fill = like.fill!;
   if (fill.kind === "solid") return { fill: { kind: "solid", color: color("fill") } };
   return {
@@ -81,13 +76,13 @@ function lookOf(like: Look, part: ReadonlyMap<string, Point>): Look {
   };
 }
 
-/** What is there before the first statement of a look that only comes later: what is painted `under` it, or else a white shape, no stroke, and a shadow that nobody sees. */
-function before(track: string, first: Point, under: Painting | undefined): Point {
+/** What is there before the first statement of a look that only comes later: what is painted `under` it, or else no stroke, and a fill that is white, or nobody sees where there is none of its own accord. */
+function before(track: string, first: Point, under: Painting | undefined, isEmpty: boolean): Point {
   if (track === "strokeWidth") return under?.stroke?.width ?? 0;
   if (track === "stroke") return under?.stroke?.color ?? first;
   if (track === "fill" && under?.fill?.kind === "solid") return under.fill.color;
   if (typeof first === "number") return first;
-  if (track === "shadow") return Array.isArray(first) ? [first[0], first[1], first[2], 0] : { ...first, alpha: 0 };
+  if (isEmpty) return Array.isArray(first) ? [first[0], first[1], first[2], 0] : { ...first, alpha: 0 };
   return WHITE;
 }
 
@@ -115,7 +110,6 @@ function unlikeLines(first: Parts, own: Parts, line: string): string {
 const INSTEAD_OF_NONE: Readonly<Record<string, string>> = {
   fill: '"none" has no colour that could change: for something that cannot be seen yet, write a colour without any of its own, as in alpha(red, 0%)',
   stroke: '"none" has nothing that could change: for a stroke that is not there yet, write a width of 0px',
-  shadow: '"none" has nothing that could change: for a shadow that cannot be seen yet, write a colour without any of its own, as in alpha(black, 0%)',
 };
 
 /** One statement on something painted that changes. */
@@ -224,7 +218,7 @@ export class Paints extends Motions {
   /** What the values of a painted property come to. The colour of a text is a fill too: that of its letters. */
   protected look(spec: PropertySpec, values: readonly Value[]): Look | undefined {
     const { name } = spec;
-    if ((name === "stroke" || name === "shadow") && values.length === 1 && isNone(values[0])) return name === "stroke" ? { stroke: null } : { shadow: null };
+    if (name === "stroke" && values.length === 1 && isNone(values[0])) return { stroke: null };
     if (!this.count(spec, values)) return undefined;
     if (name === "fill" || name === "bg") {
       const fill = this.paint(values[0]!, `"${name}"`);
@@ -233,17 +227,11 @@ export class Paints extends Motions {
     const color = this.color(values[0]!, name === "color" ? '"color"' : `the colour of "${name}"`);
     if (color === undefined) return undefined;
     if (name === "color") return { fill: { kind: "solid", color } };
-    const n: number[] = [];
-    for (const [i, what] of (name === "stroke" ? ["width"] : ["blur", "X", "Y"]).entries()) {
-      const v = this.number(values[i + 1]!, "length", `the ${what} of "${name}"`);
-      if (v === undefined) return undefined;
-      if (i === 0 && v < 0) {
-        this.report("E209", values[1]!.span, name === "stroke" ? "the width of a stroke cannot be negative" : "the blur of a shadow cannot be negative");
-        return undefined;
-      }
-      n.push(v);
-    }
-    return name === "stroke" ? { stroke: { color, width: n[0]! } } : { shadow: { color, blur: n[0]!, x: n[1]!, y: n[2]! } };
+    const width = this.number(values[1]!, "length", 'the width of "stroke"');
+    if (width === undefined) return undefined;
+    if (width >= 0) return { stroke: { color, width } };
+    this.report("E209", values[1]!.span, "the width of a stroke cannot be negative");
+    return undefined;
   }
 
   // ---- what changes ----
@@ -272,7 +260,7 @@ export class Paints extends Motions {
       },
       tracks: () => first!.parts.points.map(([track]) => track),
       isAngle: (part) => first!.parts.points[part]![0] === "fill.angle",
-      smooth: false,
+      smooth: () => false,
     });
     return motion && { motion, ...first! };
   }
@@ -282,6 +270,8 @@ export class Paints extends Motions {
    * tracks, and everything as it is at first. `under` is what is seen until then.
    */
   protected paintLayer(layer: Painting, all: readonly Painted[], block: Block, under?: Painting): void {
+    /** A panel has no fill until it says so. */
+    const isEmpty = layer.fill === null;
     const [first, ...others] = all;
     if (first === undefined) return;
     const alike = others.filter(({ motion: { stmt }, parts }) => {
@@ -293,7 +283,7 @@ export class Paints extends Motions {
     const kept = [first, ...alike];
     // What is there before the earliest of them has its places and its angle, whichever is written first.
     const earliest = new Map(kept.reduce((a, b) => (b.motion.t0 < a.motion.t0 ? b : a)).parts.points);
-    const keys = this.keysOf([kept.map(({ motion }) => motion)], block, (track) => before(track, earliest.get(track)!, under));
+    const keys = this.keysOf([kept.map(({ motion }) => motion)], block, (track) => before(track, earliest.get(track)!, under, isEmpty));
     const start = new Map<string, Point>();
     for (const [track, { keys: own }] of keys) {
       start.set(track, own[0]!.v);
@@ -306,8 +296,7 @@ export class Paints extends Motions {
 
   /** Puts a look on a layer. */
   protected lay(layer: Painting, look: Look): void {
-    if ("shadow" in look) layer.shadow = look.shadow;
-    else if ("stroke" in look) layer.stroke = look.stroke && { ...look.stroke, dash: null };
+    if ("stroke" in look) layer.stroke = look.stroke && { ...look.stroke, dash: null };
     else layer.fill = look.fill;
   }
 }

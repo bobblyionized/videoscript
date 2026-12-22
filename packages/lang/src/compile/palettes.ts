@@ -2,7 +2,7 @@
  * Palettes that change: what a scene gives the names of the piece's palette
  * for another meaning, and when.
  *
- * Built on elements.ts, as one of the classes that make up the compiler
+ * Built on focus.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). All scenes are gone through before anything in them
  * is read, since a colour that is made from a name which changes keeps the
  * name, and every other colour is worked out at once.
@@ -14,8 +14,8 @@
  */
 import type { PaletteEntry, PaletteStmt, PalettesStmt, Span, Value } from "../syntax/ast.js";
 import type { Color, ColorTracks, EaseSpec, RGBA } from "../timeline/ir.js";
-import { Elements } from "./elements.js";
 import { lineOf } from "./findings.js";
+import { Focusing } from "./focus.js";
 import { MAX_KEYS, copyEase, hold, jump, same, type PointKey } from "./motion.js";
 import { colorKeys } from "./paints.js";
 import { put } from "./scope.js";
@@ -38,7 +38,7 @@ interface Change {
   t1: number;
 }
 
-export class Palettes extends Elements {
+export class Palettes extends Focusing {
   protected readonly scenes: SceneRec[] = [];
 
   protected sceneBlock(rec: SceneRec): Block {

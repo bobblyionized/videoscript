@@ -447,7 +447,8 @@ class Expansion {
   }
 
   private element(s: ElementStmt, place: Place, path: string): ElementStmt | null {
-    if (s.element === "group" && this.tooDeep(s.span, place)) return null;
+    const holds = s.element === "group" || s.element === "panel";
+    if (holds && this.tooDeep(s.span, place)) return null;
     this.layer(s.span);
     this.unnamed.next(place.scene, place.copy);
     const at: At = { scope: place.scope, random: new Random(this.seed, path) };
@@ -456,7 +457,7 @@ class Expansion {
     const radius = this.optional(s.radius, at);
     const { start, duration, until } = this.times(s, at);
     const worked = !(args === s.args && radius === s.radius && start === s.at && duration === s.duration && until === s.until);
-    const body = this.block(s.body, { ...place, path, depth: place.depth + 1, holds: s.element === "group" }) as BlockStmt[];
+    const body = this.block(s.body, { ...place, path, depth: place.depth + 1, holds }) as BlockStmt[];
     if (!worked && body === s.body && place.copy === undefined) return s;
     return this.stamped({ ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), ...(until && { until }), body }, worked, place);
   }

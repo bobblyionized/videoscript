@@ -1,4 +1,4 @@
-import { multiply, type DrawLayer, type FrameRecipe, type Mat4 } from "@videoscript/lang";
+import { multiply, type DrawLayer, type Mat4, type Picture } from "@videoscript/lang";
 
 /**
  * Plane geometry for the compositor.
@@ -128,6 +128,53 @@ export function layerHomography(viewProj: Mat4, model: Mat4, frameW: number, fra
 }
 
 /**
+ * The homography of a layer whose content is moved by (`dx`, `dy`) layer
+ * pixels within its own plane: `h` applied after that shift.
+ *
+ * What is drawn into a texture of its own is placed this way: a group that is
+ * a picture, or a layer with a glow, begins farther out than the layer's box.
+ */
+export function shiftHomography(h: number[], dx: number, dy: number): number[] {
+  return [
+    h[0]!, h[1]!, h[0]! * dx + h[1]! * dy + h[2]!,
+    h[3]!, h[4]!, h[3]! * dx + h[4]! * dy + h[5]!,
+    h[6]!, h[7]!, h[6]! * dx + h[7]! * dy + h[8]!,
+  ];
+}
+
+/** The homography onto a part of the output, whose corner lies at (`x`, `y`): `h`, and then counted from there. */
+export function aimHomography(h: number[], x: number, y: number): number[] {
+  return [
+    h[0]! - x * h[6]!, h[1]! - x * h[7]!, h[2]! - x * h[8]!,
+    h[3]! - y * h[6]!, h[4]! - y * h[7]!, h[5]! - y * h[8]!,
+    h[6]!, h[7]!, h[8]!,
+  ];
+}
+
+/** A rectangle, from its least corner to its greatest. */
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The least rectangle around what a layer's rectangle covers of the output. One that reaches to the camera has no end: it is everywhere. */
+export function reachedBy(h: number[], { x0, y0, x1, y1 }: Rect): Rect {
+  const reached: Rect = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const) {
+    const depth = h[6]! * x + h[7]! * y + h[8]!;
+    if (!(depth > MIN_DEPTH)) return { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
+    const [px, py] = [(h[0]! * x + h[1]! * y + h[2]!) / depth, (h[3]! * x + h[4]! * y + h[5]!) / depth];
+    reached.x0 = Math.min(reached.x0, px);
+    reached.y0 = Math.min(reached.y0, py);
+    reached.x1 = Math.max(reached.x1, px);
+    reached.y1 = Math.max(reached.y1, py);
+  }
+  return reached;
+}
+
+/**
  * Inverse of a 3x3 matrix, or `null` when it has none (singular, or singular
  * but for rounding noise, or not finite).
  *
@@ -155,7 +202,7 @@ export function invert3(m: number[]): number[] | null {
  *
  * `h` is the layer's homography, `w` x `hgt` its box in layer pixels, and
  * `pad` a margin in layer pixels added on every side (a texture is larger than
- * the box by its transparent margin, where shadows and strokes spill).
+ * the box by its transparent margin, where strokes spill).
  *
  * Returns whole-pixel bounds clipped to the frame, `x0`/`y0` inclusive and
  * `x1`/`y1` exclusive; `"full"` when the layer crosses the plane of the camera
@@ -327,7 +374,7 @@ export function shownPart(h: number[], w: number, hgt: number, pad: number, fram
 }
 
 /** Whether no element of two 4x4 matrices differs by more than `STILL`. Matrices that are not made of numbers are never still. */
-function still(a: Mat4, b: Mat4): boolean {
+export function isStill(a: Mat4, b: Mat4): boolean {
   for (let i = 0; i < 16; i++) {
     if (!(Math.abs(a[i]! - b[i]!) <= STILL)) return false;
   }
@@ -356,8 +403,11 @@ function tapCount(taps: number): number {
   return whole >= 1 ? Math.min(whole, MAX_BLUR_TAPS) : 1;
 }
 
-/** The camera that sees a layer: the frame's, or for a layer that ignores it the one at rest, which stands still all through the shutter. */
-export function cameraOf({ camera }: FrameRecipe, layer: DrawLayer): { viewProj: Mat4; open: Mat4; close: Mat4 } {
+/** What a camera sees: a whole frame, or a group that is drawn as one picture. */
+export type Seen = Pick<Picture, "width" | "height" | "camera">;
+
+/** The camera that sees a layer: the picture's, or for a layer that ignores it the one at rest, which stands still all through the shutter. */
+export function cameraOf({ camera }: Pick<Seen, "camera">, layer: DrawLayer): { viewProj: Mat4; open: Mat4; close: Mat4 } {
   return layer.fixed ? { viewProj: camera.rest, open: camera.rest, close: camera.rest } : camera;
 }
 
@@ -368,7 +418,7 @@ export function cameraOf({ camera }: FrameRecipe, layer: DrawLayer): { viewProj:
  *
  * Each maps a layer pixel to an output pixel and is one `layerHomography`
  * accepts: none is singular. `output` is the size of the output in pixels,
- * the recipe's own size when left out.
+ * the picture's own size when left out.
  *
  * - With `taps` 1, or when neither the layer nor the camera moves during the
  *   shutter (their `open` and `close` are equal to within 1e-4, element by
@@ -397,24 +447,24 @@ export function cameraOf({ camera }: FrameRecipe, layer: DrawLayer): { viewProj:
  * comes to reach through it, is drawn: each tap is cut at the plane.
  */
 export function tapHomographies(
-  recipe: FrameRecipe, layer: DrawLayer, taps: number, output?: { width: number; height: number },
+  picture: Seen, layer: DrawLayer, taps: number, output?: { width: number; height: number },
 ): number[][] | null {
-  const width = output ? output.width : recipe.width;
-  const height = output ? output.height : recipe.height;
+  const width = output ? output.width : picture.width;
+  const height = output ? output.height : picture.height;
   if (layer.kind === "backdrop") {
-    const sx = width / recipe.width;
-    const sy = height / recipe.height;
+    const sx = width / picture.width;
+    const sy = height / picture.height;
     return sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy) ? [[sx, 0, 0, 0, sy, 0, 0, 0, 1]] : null;
   }
 
-  const camera = cameraOf(recipe, layer);
+  const camera = cameraOf(picture, layer);
   const atFrame = layerHomography(camera.viewProj, layer.model, width, height);
   if (!atFrame) return null;
   const count = tapCount(taps);
   if (count === 1) return [atFrame];
-  // A recipe without its shutter matrices does not say where the layer is while the shutter is open.
+  // A picture without its shutter matrices does not say where the layer is while the shutter is open.
   if (layer.open == null || layer.close == null || camera.open == null || camera.close == null) return null;
-  if (still(layer.open, layer.close) && still(camera.open, camera.close)) return [atFrame];
+  if (isStill(layer.open, layer.close) && isStill(camera.open, camera.close)) return [atFrame];
 
   // The layer's size on screen is followed at the centre of its box, for as long as the whole box is in front of the camera.
   const cx = layer.width / 2;

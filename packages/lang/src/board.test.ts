@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { boardPanels, hasMotion, type Panel } from "./board.js";
 import { compile, type SourceMeta } from "./compile/compile.js";
 import { formatDiagnostic } from "./diagnostics.js";
-import { inputOf, layerOf, lettersOf, sceneOf as scene, timelineOf } from "./testing.js";
+import { compileOk, inputOf, layerOf, lettersOf, sceneOf as scene, timelineOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
 import type { Layer, SceneInfo, Timeline, Tracks } from "./timeline/ir.js";
 import { project } from "./timeline/mat.js";
@@ -751,6 +751,84 @@ describe("arrows", () => {
 // Turns
 // ---------------------------------------------------------------------------
 
+describe("panels and masks", () => {
+  /** A panel in the language's sense: 400 x 200, white, in the middle of the frame. */
+  const card = (id: string, over: Partial<Layer> = {}): Layer =>
+    group(id, { shape: { kind: "rect", w: 400, h: 200, radius: 0 }, fill: { kind: "solid", color: [1, 1, 1, 1] }, clip: true, flat: true, ...over });
+  const at = (x: number, y: number): Tracks => ({ posX: key(x), posY: key(y) });
+
+  test("a panel that travels with what is in it is one arrow, by its name", () => {
+    const layers = [card("card", { tracks: { posX: ramp(200, 800, 0, 59), posY: key(960) } }), rect("a", { parent: "card" }), text("b", "Halo", { parent: "card" })];
+    expect(arrowsOf(boardPanels(solo(layers))).map((a) => a.name)).toEqual(["card", "card"]);
+  });
+
+  test("so is one with nothing in it, as long as it can be seen", () => {
+    const tracks = { posX: ramp(200, 800, 0, 59), posY: key(960) };
+    expect(arrowsOf(boardPanels(solo([card("card", { tracks })]))).map((a) => a.name)).toEqual(["card", "card"]);
+    expect(arrowsOf(boardPanels(solo([card("card", { tracks, fill: null })])))).toEqual([]);
+  });
+
+  test("what moves in a panel that stands still has its own arrow", () => {
+    const layers = [card("card", { tracks: at(540, 960), shape: { kind: "rect", w: 1000, h: 800, radius: 0 } }), rect("ball", { parent: "card", tracks: { posX: ramp(-300, 300, 0, 59) } })];
+    expect(arrowsOf(boardPanels(solo(layers))).map((a) => a.name)).toEqual(["ball", "ball"]);
+  });
+
+  test("the arrow of a panel starts at the middle of its box, however far what is in it reaches", () => {
+    const layers = [card("card", { tracks: { posX: ramp(300, 700, 0, 59), posY: key(500) } }), rect("wide", { parent: "card", tracks: at(900, 900) })];
+    const { from, to } = arrowsOf(boardPanels(solo(layers)))[0]!;
+    expect([from[1], to[1]]).toEqual([500, 500]);
+    expect(from[0]).toBe(300);
+  });
+
+  test("words that a panel cuts off are not among those that can be read", () => {
+    const words = (over: Partial<Layer>, x: number): string[] => boardPanels(solo([card("card", over), text("t", "Halo", { parent: "card", tracks: at(x, 0) })]))[0]!.caption.texts;
+    expect(words({}, 0)).toEqual(["Halo"]);
+    expect(words({}, 400)).toEqual([]);
+    expect(words({ clip: false }, 400)).toEqual(["Halo"]);
+    // A word that comes into the panel is read when it is there.
+    const comes = [card("card"), text("t", "Halo", { parent: "card", tracks: { posX: ramp(400, 0, 0, 59) } })];
+    expect(boardPanels(solo(comes))[0]!.caption.texts).toEqual(["Halo"]);
+    // A tilted panel cuts too, and so does the one around it.
+    expect(boardPanels(solo([card("card", { tracks: { tiltY: key(50) } }), group("g", { parent: "card" }), text("t", "Halo", { parent: "g", tracks: at(400, 0) })]))[0]!.caption.texts).toEqual([]);
+  });
+
+  test("a text in pieces is one text on the board, with an effect and without", () => {
+    const boardOf = (words: string, ...lines: string[]): Panel[] => boardPanels(compileOk(['project "t" 1080x1920 @30', "scene s for 2s:", "  panel 600 300:", "    fill blue", `    text "${words}":  #t`, ...lines.map((line) => `      ${line}`), ""].join("\n")));
+    const board = (...lines: string[]): Panel[] => boardOf("Halo *you*", ...lines, "em:", "  color red");
+    for (const effect of [[], ["shadow black 10px 0px 4px"], ["blur 0px -> 20px"]]) {
+      expect(board(...effect)[0]!.caption.texts, effect.join()).toEqual(["Halo you"]);
+      expect(board(...effect, "pos 0px 400px").flatMap((p) => p.caption.texts), effect.join()).toEqual([]);
+      const moving = board(...effect, "pos -200px 0px -> 200px 0px");
+      expect(arrowsOf(moving).map((a) => a.name), effect.join()).toContain("t");
+      expect(moving, effect.join()).toEqual(boardOf("Halo you", ...effect, "pos -200px 0px -> 200px 0px"));
+    }
+  });
+
+  test("words that something is cut to, or that are cut out of something, are read", () => {
+    const layers = (invert: boolean) => [rect("plate", { mask: { layer: "t", invert } }), text("t", "Halo")];
+    for (const invert of [false, true]) expect(boardPanels(solo(layers(invert)))[0]!.caption.texts).toEqual(["Halo"]);
+  });
+
+  test("a mask that travels has no arrow, and is a new picture all the same", () => {
+    const layers = [rect("plate", { mask: { layer: "hole", invert: false } }), rect("hole", { tracks: { posX: ramp(200, 800, 0, 59) } })];
+    const panels = boardPanels(solo(layers));
+    expect(arrowsOf(panels)).toEqual([]);
+    expect(labels(panels)).toEqual(["start", "pose", "end"]);
+    expect(labels(boardPanels(solo([rect("plate", { mask: { layer: "hole", invert: false } }), rect("hole")])))).toEqual(["pose"]);
+  });
+
+  test("a move inside a panel is a new picture, however deep, and noise in one is not", () => {
+    const deep = (x: Tracks[string]) => [card("a"), card("b", { parent: "a", fill: null }), group("g", { parent: "b", blend: "multiply" }), rect("ball", { parent: "g", tracks: { posX: x }, shape: { kind: "rect", w: 20, h: 20, radius: 0 } })];
+    expect(labels(boardPanels(solo(deep(ramp(-80, 80, 0, 59)))))).toEqual(["start", "pose", "end"]);
+    expect(labels(boardPanels(solo(deep(ramp(0, 0.5, 0, 59)))))).toEqual(["pose"]);
+  });
+
+  test("a panel that grows is a new picture", () => {
+    expect(labels(boardPanels(solo([card("card", { tracks: { w: ramp(400, 800, 0, 59) } }), rect("a", { parent: "card" })])))).toEqual(["start", "pose", "end"]);
+    expect(labels(boardPanels(solo([card("card", { tracks: { radius: ramp(0, 100, 0, 59) } }), rect("a", { parent: "card" })])))).toEqual(["start", "pose", "end"]);
+  });
+});
+
 describe("turns", () => {
   const turns = (t: Timeline): Panel["turns"][] => boardPanels(t).map((x) => x.turns);
   const turned = (name: string | null, at: [number, number], degrees: number): unknown => ({ name, at, degrees, reach: expect.any(Number) });
@@ -833,7 +911,7 @@ describe("camera words", () => {
   /** What the first panel says of a camera that goes from one place to another, and where a point is seen before and after. */
   const says = (tracks: Tracks): string[] => boardPanels(solo([rect("r"), rect("low", { tracks: { posY: key(1500), posZ: key(-400) } })], camera(tracks)))[0]!.camera;
   const seen = (tracks: Tracks, frame: number, p: [number, number, number] = [540, 960, 0]): [number, number] => {
-    const at = project(frameRecipe(solo([], camera(tracks)), frame).camera.viewProj, p);
+    const at = project(frameRecipe(solo([], camera(tracks)), frame).picture.camera.viewProj, p);
     return [((at.x + 1) / 2) * 1080, ((1 - at.y) / 2) * 1920];
   };
   const go = (name: string, from: number, to: number): Tracks => ({ [name]: ramp(from, to, 0, 30) });

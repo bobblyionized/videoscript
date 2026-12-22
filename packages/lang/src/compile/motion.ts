@@ -15,17 +15,19 @@
  */
 import { correction } from "../diagnostics.js";
 import { Random } from "../expand/random.js";
+import { partsOf, sumOf } from "../expand/sums.js";
 import type { Chain, MovePropStmt, Moving, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
 import { sameColor } from "../timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "../timeline/easing.js";
 import type { Color, EaseSpec, Move, Track, Tracks } from "../timeline/ir.js";
 import { arcSpline } from "../timeline/spline.js";
 import { evalTrack } from "../timeline/tracks.js";
+import { isEffect } from "./effects.js";
 import { lineOf } from "./findings.js";
 import { fullId } from "./ids.js";
-import type { PropertyPlace, PropertySpec } from "./properties.js";
+import { SHARE_TRACKS, type PropertyPlace, type PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, nearOf, noted, round, type Block, type Kind } from "./times.js";
-import { tidy } from "./units.js";
+import { hundredth, tidy, type NumberKind } from "./units.js";
 
 /** The most keys one line may ask for, and all that go on by themselves together: each counts once for every track it is on, and so does each point of a curve. */
 export const MAX_KEYS = 10_000;
@@ -81,8 +83,10 @@ export interface Reader<V extends Point> {
   tracks(parts: number): readonly string[];
   /** Whether a part is an angle, which is the same to the eye after a whole turn. */
   isAngle(part: number): boolean;
-  /** Whether the values are places or numbers, which a smooth line can go through. */
-  smooth: boolean;
+  /** Whether a tuple of `parts` parts is places or numbers and nothing else, which a smooth line can go through. */
+  smooth(parts: number): boolean;
+  /** For each of the parts that a tuple has at its end beside those that are written, how many pixels one of it is. */
+  extra?: readonly number[];
 }
 
 /** One `wiggle` or `sway`, resolved: what it adds to each track that it moves. */
@@ -209,6 +213,18 @@ function straightened(m: Motion): Motion {
   return { ...rest, keys };
 }
 
+/**
+ * The line of a `smooth` move. How far two places are apart is measured in pixels, and `extra` says how many of them one
+ * of each of the last parts is.
+ */
+function lineThrough(places: readonly (readonly number[])[], extra: readonly number[]): { at: number[]; points: number[][] } {
+  const pixels = (part: number, parts: number): number => extra[part - parts + extra.length] || 1;
+  const { at, points } = arcSpline(places.map((place) => place.map((v, part) => v * pixels(part, place.length))));
+  return { at: at.map(tidy), points: points.map((point) => point.map((v, part) => tidy(v / pixels(part, point.length)))) };
+}
+
+const isNothing = ({ keys, curve }: PointTrack<number>): boolean => (curve === undefined ? keys.every(({ v }) => v === 0) : curve.v.every((v) => v === 0));
+
 /** Whether the eye sees no jump from the end of a chain to its start: every value is the same there, or a whole number of turns further. */
 const isSeamless = <V extends Point>(start: readonly V[], end: readonly V[], isAngle: (part: number) => boolean): boolean =>
   start.every((v, i) => same(v, end[i]!) || (isAngle(i) && ((end[i] as number) - (v as number)) % 360 === 0));
@@ -267,8 +283,54 @@ export class Motions extends Times {
     return undefined;
   }
 
-  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`. */
-  private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined): number[] | undefined {
+  private isPercent(value: Value): boolean {
+    const v = this.deref(value);
+    return v?.kind === "num" && partsOf(v).some(({ unit }) => unit === "%");
+  }
+
+  /**
+   * A tuple of a place or a size inside a panel: all its numbers in pixels, and then, for each that can be a share of the
+   * panel's box, the share. A percent is one there, and `(100% - 40px)` is both.
+   */
+  private withShares(spec: PropertySpec, many: number, values: readonly Value[]): number[] | undefined {
+    if (!this.count(spec, values)) return undefined;
+    const pixels: number[] = [];
+    const shares: number[] = [];
+    for (const [i, value] of values.entries()) {
+      const v = i < many ? this.deref(value) : undefined;
+      const parts = v?.kind === "num" ? partsOf(v) : [];
+      const percent = parts.filter(({ unit }) => unit === "%");
+      const n = this.number(percent.length === 0 ? value : sumOf(parts.filter(({ unit }) => unit !== "%"), value.span), spec.slots[i] as NumberKind, `"${spec.name}"`);
+      if (n === undefined) return undefined;
+      const share = tidy(percent.reduce((sum, part) => sum + hundredth(part.value), 0));
+      // What is less than nothing in a panel of every size. In one that is large enough `(100% - 40px)` is something.
+      if (spec.range !== undefined && spec.range[0] === 0 && n <= 0 && share <= 0 && n + share < 0) {
+        this.report("E209", value.span, `"${spec.name}" is ${spec.rangeText ?? "out of range"}`);
+        return undefined;
+      }
+      pixels.push(n);
+      if (i < many) shares.push(share);
+    }
+    return [...pixels, ...shares];
+  }
+
+  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`, and `shares` is how many of the values can be a share of a panel. */
+  private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined, shares: number): number[] | undefined {
+    // What the camera is focused on is no number: see focus.ts.
+    if (spec.name === "dof") {
+      const [first] = values;
+      if (first?.kind === "ident" && first.name === "focus") {
+        this.report("E110", first.span, 'before "focus", "dof" takes how soft things far away are, as in "dof 40px focus card"');
+        return undefined;
+      }
+      return this.count(spec, values) ? this.numbers(spec, values.slice(0, 1)) : undefined;
+    }
+    if (shares > 0) return this.withShares(spec, shares, values);
+    const lost = spec.shares === undefined ? undefined : values.find((value, i) => spec.slots[i] === "length" && i < spec.shares!.length && this.isPercent(value));
+    if (lost !== undefined) {
+      this.report("E204", lost.span, `"${spec.name}" takes pixels here: a percent is a share of the panel that an element is inside of, and this one is not inside a panel`);
+      return undefined;
+    }
     const out = this.numbers(spec, values);
     if (out === undefined) return undefined;
     // One scale is the scale of both axes.
@@ -284,11 +346,15 @@ export class Motions extends Times {
    * its easings, and when each key falls. Notes it for the animation after it.
    */
   protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[]): Motion | undefined {
+    const { panel } = block;
+    /** The tracks behind those of the property, for the shares. All its statements in a panel write them: one in pixels ends the share of the one before it. */
+    const shares = panel === undefined ? [] : (spec.shares ?? []);
     return this.animation(p, block, {
-      tuple: (values) => this.tuple(spec, values, origin),
-      tracks: (parts) => spec.tracks!.slice(0, parts),
+      tuple: (values) => this.tuple(spec, values, origin, shares.length),
+      tracks: (parts) => [...spec.tracks!.slice(0, parts - shares.length), ...shares],
       isAngle: () => spec.slots[0] === "angle",
-      smooth: true,
+      smooth: () => true,
+      ...(panel !== undefined && shares.length > 0 && { extra: [panel.w, panel.h] }),
     });
   }
 
@@ -307,12 +373,12 @@ export class Motions extends Times {
     const { chain } = p;
     // That there is no more room has been said, once.
     if (this.allKeys > MAX_ALL_KEYS && (chain.smooth || chain.every !== undefined || chain.loop)) return undefined;
-    if (chain.smooth && !reader.smooth) {
+    const start = reader.tuple(chain.start);
+    if (start === undefined) return undefined;
+    if (chain.smooth && !reader.smooth(start.length)) {
       this.report("E212", p.nameSpan, 'a "smooth" move is a line through places or numbers, and a colour has neither');
       return undefined;
     }
-    const start = reader.tuple(chain.start);
-    if (start === undefined) return undefined;
     // Most lines are one still value.
     if (chain.steps.length === 0) {
       const t = chain.at === undefined ? block.t0 : this.begins(chain.at, `"${p.name}"`, p.span, block);
@@ -327,9 +393,10 @@ export class Motions extends Times {
       tuples.push(t);
     }
     const parts = start.length;
+    const extra = reader.extra ?? [];
     const odd = tuples.findIndex((t) => t.length !== parts);
     if (odd > 0) {
-      this.report("E110", chain.steps[odd - 1]!.span, `"${p.name}" starts with ${parts} values, so every step needs ${parts} too`);
+      this.report("E110", chain.steps[odd - 1]!.span, `"${p.name}" starts with ${parts - extra.length} values, so every step needs ${parts - extra.length} too`);
       return undefined;
     }
     const eases: EaseSpec[] = [];
@@ -359,11 +426,7 @@ export class Motions extends Times {
     }
 
     // Only what has numbers throughout is smooth: the reader has said so.
-    const curve = chain.smooth ? arcSpline(tuples as number[][]) : undefined;
-    if (curve !== undefined) {
-      curve.at = curve.at.map(tidy);
-      curve.points = curve.points.map((point) => point.map(tidy));
-    }
+    const curve = chain.smooth ? lineThrough(tuples as number[][], extra) : undefined;
     const stops = curve === undefined ? tuples : ([start.map(() => 0), start.map(() => 1)] as V[][]);
     const runs = this.runs(p, t0, length, period, block);
     if (runs === undefined) return undefined;
@@ -485,9 +548,17 @@ export class Motions extends Times {
       this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has ${spec.painted ? "a colour in it" : "none"}`);
       return undefined;
     }
+    if (isEffect(spec.name)) {
+      this.report("E212", s.nameSpan, `"${s.move}" adds to a place, a size or another number of what is drawn, and "${s.name}" is an effect: give it steps, with "->"`);
+      return undefined;
+    }
     // The range of a property is one for its value, and this is no value of it.
     const { range: _, ...free } = spec;
-    const amounts = this.numbers(free, s.amounts);
+    const shares = block.panel === undefined ? [] : (spec.shares ?? []);
+    // Of `dof` it is the radius that moves, and not what the camera is focused on.
+    const amounts = spec.name === "dof" ? this.numbers({ ...free, usage: "R", slots: free.slots.slice(0, 1) }, s.amounts)
+      : shares.length > 0 ? this.withShares(free, shares.length, s.amounts)
+      : this.numbers(free, s.amounts);
     if (amounts === undefined) return undefined;
     const period = this.period(s.every, "one turn takes longer than zero");
     if (period === undefined) return undefined;
@@ -501,10 +572,11 @@ export class Motions extends Times {
       if (s.move === "sway") return 0;
       return Math.floor(2 ** 31 * new Random(this.seed, `${own === undefined ? place : `=${own}`} ${together ? s.name : track}`).next());
     };
-    return spec.tracks.flatMap((track, i): Added => {
-      const amount = together ? amounts[0]! : (amounts[i] ?? 0);
-      return amount === 0 ? [] : [[track, { kind: s.move, amount, period: tidy(period), from: tidy(from), seed: seedOf(track) }]];
-    });
+    const written = amounts.length - shares.length;
+    const moved = spec.tracks.map((track, i) => ({ track, amount: together ? amounts[0]! : i < written ? amounts[i]! : 0, seed: seedOf(track) }));
+    // A share goes the way that pixels would.
+    shares.forEach((track, i) => moved.push({ ...moved[i]!, track, amount: amounts[written + i]! }));
+    return moved.flatMap(({ track, amount, seed }): Added => (amount === 0 ? [] : [[track, { kind: s.move, amount, period: tidy(period), from: tidy(from), seed }]]));
   }
 
   /**
@@ -603,7 +675,8 @@ export class Motions extends Times {
     const tracks: Tracks = {};
     for (const name of names) {
       const own = built.get(name);
-      if (own !== undefined) tracks[name] = own;
+      // A share that is nothing all along says nothing.
+      if (own !== undefined && !(SHARE_TRACKS.has(name) && isNothing(own))) tracks[name] = own;
       if (added.length === 0) continue;
       const more = added.flatMap((one) => one.filter(([track]) => track === name).map(([, move]) => move));
       if (more.length === 0) continue;

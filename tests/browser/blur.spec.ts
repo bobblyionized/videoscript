@@ -130,7 +130,7 @@ test("a moving edge becomes a ramp", async ({ page }) => {
   // 40x40 white square in 200x200, open 10 px left of model, close 10 px right, taps 12.
   const tl = scene([slider()]);
   const recipe = frameRecipe(tl, FRAME);
-  const sq = recipe.layers[1]!;
+  const sq = recipe.picture.layers[1]!;
   expect([sq.open[12], sq.model[12], sq.close[12]]).toEqual([expect.closeTo(70, 9), expect.closeTo(80, 9), expect.closeTo(90, 9)]);
 
   const bytes = await render(page, tl, FRAME, BLURRED);
@@ -195,9 +195,9 @@ test("a camera push smears away from the centre", async ({ page }) => {
     camera({ zoom: through(1.1, 0.4) }),
   );
   const recipe = frameRecipe(tl, FRAME);
-  const zoomed = (zoom: number) => frameRecipe(scene([], camera({ zoom })), 0).camera.viewProj;
-  recipe.camera.open.forEach((v, i) => expect(v).toBeCloseTo(zoomed(1)[i]!, 9));
-  recipe.camera.close.forEach((v, i) => expect(v).toBeCloseTo(zoomed(1.2)[i]!, 9));
+  const zoomed = (zoom: number) => frameRecipe(scene([], camera({ zoom })), 0).picture.camera.viewProj;
+  recipe.picture.camera.open.forEach((v, i) => expect(v).toBeCloseTo(zoomed(1)[i]!, 9));
+  recipe.picture.camera.close.forEach((v, i) => expect(v).toBeCloseTo(zoomed(1.2)[i]!, 9));
 
   const sharp = await render(page, tl, FRAME, SHARP);
   const blurred = await render(page, tl, FRAME, BLURRED);
@@ -398,7 +398,7 @@ test("a layer with its own blur off still blurs with the camera", async ({ page 
   // The camera's look point slides 40 px a frame to the left, so the picture slides 20 px to the
   // right during the shutter. The square has motion blur off: its open and close are its model.
   const tl = scene([rect("sq", 40, 40, WHITE)], camera({ lookX: through(100, -40) }));
-  const sq = frameRecipe(tl, FRAME).layers[1]!;
+  const sq = frameRecipe(tl, FRAME).picture.layers[1]!;
   expect(sq.open).toEqual(sq.model);
   expect(sq.close).toEqual(sq.model);
 
@@ -432,8 +432,8 @@ test("a backdrop is never blurred", async ({ page }) => {
 
   // Not even one whose matrices say it moves, which no timeline produces.
   const recipe = frameRecipe(tl, FRAME);
-  recipe.layers[0]!.open = translation(-40, 0, 0);
-  recipe.layers[0]!.close = translation(40, 0, 0);
+  recipe.picture.layers[0]!.open = translation(-40, 0, 0);
+  recipe.picture.layers[0]!.close = translation(40, 0, 0);
   expect(differing(await renderRecipe(page, recipe, BLURRED), sharp)).toBe(0);
 
   // A layer over it blurs; the backdrop behind the smear stays as it was.
@@ -491,10 +491,10 @@ test("open and close within 1e-4 of each other draw one tap, the layer at the fr
 
   const layerEnds = (apart: number): FrameRecipe => {
     const recipe = base();
-    recipe.layers[1]!.open = boxAt(130, 100, 40, 40);
+    recipe.picture.layers[1]!.open = boxAt(130, 100, 40, 40);
     const close = boxAt(130, 100, 40, 40);
     close[12] = close[12]! + apart;
-    recipe.layers[1]!.close = close;
+    recipe.picture.layers[1]!.close = close;
     return recipe;
   };
   // Equal, and within 1e-4: one tap, whatever the tap count.
@@ -512,12 +512,12 @@ test("open and close within 1e-4 of each other draw one tap, the layer at the fr
 
   // The camera is held to the same measure. Its matrix at open and close looks 30 px to the left
   // of where it looks at the frame, which puts the square 30 px to the right.
-  const panned = frameRecipe(scene([], camera({ lookX: 70 })), 0).camera.viewProj;
+  const panned = frameRecipe(scene([], camera({ lookX: 70 })), 0).picture.camera.viewProj;
   const cameraEnds = (apart: number): FrameRecipe => {
     const recipe = base();
-    recipe.camera.open = [...panned];
-    recipe.camera.close = [...panned];
-    recipe.camera.close[12] = panned[12]! + apart;
+    recipe.picture.camera.open = [...panned];
+    recipe.picture.camera.close = [...panned];
+    recipe.picture.camera.close[12] = panned[12]! + apart;
     return recipe;
   };
   for (const apart of [0, 0.5e-4]) expect(differing(await renderRecipe(page, cameraEnds(apart), BLURRED), atFrame), `camera ${apart} apart`).toBe(0);
@@ -525,9 +525,9 @@ test("open and close within 1e-4 of each other draw one tap, the layer at the fr
 
   // Both must be still: a still layer under a camera that is not, or the reverse, is blurred.
   const mixed = layerEnds(0);
-  mixed.camera.open = [...panned];
-  mixed.camera.close = [...panned];
-  mixed.camera.close[12] = panned[12]! + 2e-4;
+  mixed.picture.camera.open = [...panned];
+  mixed.picture.camera.close = [...panned];
+  mixed.picture.camera.close[12] = panned[12]! + 2e-4;
   expect(bounds(await renderRecipe(page, mixed, BLURRED), SIZE, lit)).toEqual({ x0: 140, y0: 80, x1: 179, y1: 119 });
 });
 
@@ -772,7 +772,7 @@ test.describe("degenerate geometry inside the shutter draws nothing", () => {
     // The square flips over during the shutter: at open it faces one way, at close it is mirrored.
     // Halfway its width is nothing. Three taps put one exactly there; twelve do not.
     const flip = withSquare();
-    flip.layers[1]!.close = boxAt(100, 100, 40, 40, -1, 1);
+    flip.picture.layers[1]!.close = boxAt(100, 100, 40, 40, -1, 1);
     expect(differing(await renderRecipe(page, flip, { blurTaps: 3 }), backdropOnly)).toBe(0);
     const twelve = await renderRecipe(page, flip, BLURRED);
     expect(count(twelve, (r, g, b, a) => !isNavy(r, g, b, a))).toBeGreaterThan(1000);
@@ -836,7 +836,7 @@ test.describe("degenerate geometry inside the shutter draws nothing", () => {
       const tl = scene([rect("sq", 40, 40, WHITE, {}, BLUR)], camera({ zoom: across(open, close) }), NAVY);
       const label = `zoom ${open} to ${close}`;
       const recipe = frameRecipe(tl, FRAME);
-      expect([...recipe.camera.open, ...recipe.camera.close, ...recipe.camera.viewProj].every(Number.isFinite), label).toBe(true);
+      expect([...recipe.picture.camera.open, ...recipe.picture.camera.close, ...recipe.picture.camera.viewProj].every(Number.isFinite), label).toBe(true);
       expect(differing(await render(page, tl, FRAME, BLURRED), backdropOnly), label).toBe(0);
       expect(differing(await render(page, tl, FRAME, { blurTaps: 2 }), backdropOnly), label).toBe(0);
     }
@@ -853,7 +853,7 @@ test.describe("degenerate geometry inside the shutter draws nothing", () => {
     const stuck = multiply(perspective(FOCAL, SIZE, SIZE, 1, 1e6), lookAt([100, 100, 0], [100, 100, 0], [0, -1, 0]));
     for (const end of ["open", "close"] as const) {
       const recipe = withSquare();
-      recipe.camera[end] = stuck;
+      recipe.picture.camera[end] = stuck;
       expect(differing(await renderRecipe(page, recipe, BLURRED), backdropOnly), `the eye on its look point at ${end}`).toBe(0);
     }
   });
@@ -861,25 +861,25 @@ test.describe("degenerate geometry inside the shutter draws nothing", () => {
   test("matrices that are not finite, or not there, at one end of the shutter", async ({ page }) => {
     const backdropOnly = await plain(page);
     const cases: Record<string, (recipe: FrameRecipe) => void> = {
-      "NaN in a layer's open": (r) => { r.layers[1]!.open[12] = Number.NaN; },
-      "NaN in a layer's close": (r) => { r.layers[1]!.close[0] = Number.NaN; },
-      "Infinity in a layer's open": (r) => { r.layers[1]!.open[5] = Number.POSITIVE_INFINITY; },
-      "Infinity in a layer's close": (r) => { r.layers[1]!.close[13] = Number.NEGATIVE_INFINITY; },
-      "NaN in the camera's open": (r) => { r.camera.open[5] = Number.NaN; },
-      "NaN in the camera's close": (r) => { r.camera.close[15] = Number.NaN; },
-      "Infinity in the camera's close": (r) => { r.camera.close[0] = Number.POSITIVE_INFINITY; },
-      "a layer's open that is no matrix": (r) => { r.layers[1]!.open = []; },
-      "a camera's close that is no matrix": (r) => { r.camera.close = [1, 2, 3]; },
-      "a layer with no open": (r) => { delete (r.layers[1] as Partial<DrawLayer>).open; },
-      "a camera with no close": (r) => { delete (r.camera as Partial<FrameRecipe["camera"]>).close; },
+      "NaN in a layer's open": (r) => { r.picture.layers[1]!.open[12] = Number.NaN; },
+      "NaN in a layer's close": (r) => { r.picture.layers[1]!.close[0] = Number.NaN; },
+      "Infinity in a layer's open": (r) => { r.picture.layers[1]!.open[5] = Number.POSITIVE_INFINITY; },
+      "Infinity in a layer's close": (r) => { r.picture.layers[1]!.close[13] = Number.NEGATIVE_INFINITY; },
+      "NaN in the camera's open": (r) => { r.picture.camera.open[5] = Number.NaN; },
+      "NaN in the camera's close": (r) => { r.picture.camera.close[15] = Number.NaN; },
+      "Infinity in the camera's close": (r) => { r.picture.camera.close[0] = Number.POSITIVE_INFINITY; },
+      "a layer's open that is no matrix": (r) => { r.picture.layers[1]!.open = []; },
+      "a camera's close that is no matrix": (r) => { r.picture.camera.close = [1, 2, 3]; },
+      "a layer with no open": (r) => { delete (r.picture.layers[1] as Partial<DrawLayer>).open; },
+      "a camera with no close": (r) => { delete (r.picture.camera as Partial<FrameRecipe["picture"]["camera"]>).close; },
     };
     for (const [name, spoil] of Object.entries(cases)) {
       const recipe = withSquare();
       // Fresh arrays: the recipe's open and close may be the model's own.
-      recipe.layers[1]!.open = [...recipe.layers[1]!.open];
-      recipe.layers[1]!.close = [...recipe.layers[1]!.close];
-      recipe.camera.open = [...recipe.camera.open];
-      recipe.camera.close = [...recipe.camera.close];
+      recipe.picture.layers[1]!.open = [...recipe.picture.layers[1]!.open];
+      recipe.picture.layers[1]!.close = [...recipe.picture.layers[1]!.close];
+      recipe.picture.camera.open = [...recipe.picture.camera.open];
+      recipe.picture.camera.close = [...recipe.picture.camera.close];
       spoil(recipe);
       expect(differing(await renderRecipe(page, recipe, BLURRED), backdropOnly), name).toBe(0);
     }

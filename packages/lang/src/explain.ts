@@ -4,6 +4,7 @@
  * Both answers are plain text for a terminal, and both are pure: the same
  * question always gets the same answer.
  */
+import { EFFECTS } from "./compile/effects.js";
 import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
@@ -12,9 +13,11 @@ import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Timeline, Track } from "./timeline/ir.js";
-import { isGiven, layersAt, restPosition, shapeBox } from "./timeline/placement.js";
+import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
+import type { EffectDraw } from "./timeline/picture.js";
+import { isGiven, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
+import { focusOf } from "./timeline/soft.js";
 import { evalTrack, nextKey } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
@@ -51,11 +54,11 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E110", "unexpected token",
-        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
+        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group or a panel), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -87,7 +90,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur", "align" or "figures", groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1), a word that is not one of the choices of "blend", "motionblur", "clip", "flat", "align" or "figures", a mask that cannot be one (the element itself, a group around it, something in another panel, something that is never there at the same time), groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -99,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, and when a "smooth", a "wiggle" or a "sway" is asked of a colour. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -111,7 +114,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E215", "two paints that cannot turn into each other",
-        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three. The same holds for all the "fill" lines of one element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
+        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
       ],
       [
         "E301", "scene needs a duration",
@@ -164,6 +167,10 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "W407", "right-to-left text",
         'A text has letters of a script that is read from right to left, such as Hebrew or Arabic. Videoscript sets every line from left to right, so its words come out in the wrong order and its letters unjoined. Until it can do better, set such a line in another program and use it as an image.',
+      ],
+      [
+        "W408", "motion blur has a switch of its own",
+        '"blur on" and "blur off" were the switch for motion blur. "blur" is a soft focus now and takes pixels, as in "blur 12px", and the switch is "motionblur on" or "motionblur off". It is a warning: the old line still means what it did. "vs fmt" and "vs check --fix" write it the new way.',
       ],
     ] as const
   ).map(([code, title, body]): [string, string] => [code, `${code} ${title}. ${body}`]),
@@ -282,9 +289,20 @@ function origin(tl: Timeline, id: string): string {
   return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)}${copy.d === undefined ? "" : `, $d ${copy.d}`})`;
 }
 
+/** The radius of a rect or a panel, where the drawing has one. */
+function radiusOf({ shape, picture }: DrawLayer): number | undefined {
+  const drawn = shape ?? picture?.layers[0]?.shape ?? null;
+  return (picture?.clip ?? picture?.edge)?.at.radius ?? (drawn?.kind === "rect" ? drawn.radius : undefined);
+}
+
 /** What a drawn layer is, in the words of its header. */
 function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
   if (draw.kind === "backdrop") return "bg";
+  if (draw.kind === "picture") {
+    if (layer.shape?.kind !== "rect") return ["group", origin(tl, layer.id), "drawn as one picture"].filter((part) => part !== "").join(", ");
+    const radius = radiusOf(draw) ?? layer.shape.radius;
+    return `panel ${show(draw.width)}x${show(draw.height)}${radius === 0 ? "" : ` radius ${show(radius)}`}`;
+  }
   if (draw.kind === "text") return `text ${quoted(layer.words ?? "")} ${show(draw.width)}x${show(draw.height)}`;
   if (draw.kind === "image") {
     const source = layer.source !== null && Object.hasOwn(tl.sources, layer.source) ? tl.sources[layer.source] : undefined;
@@ -310,20 +328,28 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
   }
 }
 
+/** In brackets, what a place or a size is of the panel around it, when it was written as a share of that. */
+function shared(shares: readonly (Track | undefined)[], pixels: readonly (Track | undefined)[], now: number): string {
+  if (shares.every((track) => track === undefined)) return "";
+  const at = (track: Track | undefined): number => evalTrack(track, now, 0);
+  return ` (${shares.map((track) => percent(at(track))).join(" ")} of its panel${pixels.some((track) => at(track) !== 0) ? " and some pixels" : ""})`;
+}
+
 /**
  * The placement of a layer at a frame: the properties written for it (those
  * that have a track), in the units of the language. What is not listed is at
  * its default. `now` is the time it is read at, which for what moves in steps
  * is a little before the frame.
  */
-function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawnOpacity: number | null): string[] {
+function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawnOpacity: number | null, panel: Share): string[] {
   const t = layer.tracks;
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, now, fallback);
   const out: string[] = [];
   if (t.posX || t.posY || t.posZ) {
     const rest = restPosition(layer, tl.width, tl.height);
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
-    out.push(entry(`pos ${px(at(t.posX, rest[0]))} ${px(at(t.posY, rest[1]))}${z}`, [t.posX, t.posY, t.posZ], frame));
+    const [x, y] = [at(t.posX, rest[0]) + at(t.posXShare, 0) * panel.width, at(t.posY, rest[1]) + at(t.posYShare, 0) * panel.height];
+    out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame));
   }
   if (t.scaleX || t.scaleY) {
     const x = at(t.scaleX, 1);
@@ -340,26 +366,45 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   return out;
 }
 
-/** Writes something with colours in it, each of which comes with the name of its track, and with the tracks of its numbers. */
-type Painted = (what: string, colors: readonly (readonly [track: string, still: Color])[], numbers: readonly string[]) => string;
+/**
+ * Writes something with colours in it, of which each comes with its track, if it has one, and what it is without; and with the
+ * tracks of its numbers.
+ */
+type Painted = (what: string, colors: readonly (readonly [track: ColorTrack | undefined, still: Color])[], numbers?: readonly (Track | undefined)[]) => string;
 
 /** `changing` is what the layer's scene makes of the palette. */
-const paintedOn = ({ tracks, colors: own }: Layer, frame: number, changing: SceneInfo["colors"]): Painted => (what, colors, numbers) => entry(
-  what, [...numbers.map((n) => tracks[n]), ...colors.map(([n]) => own[n])], frame,
-  colors.flatMap(([n, still]) => partsAt(own[n], still, frame)).flatMap((c) => namesIn(c, changing)),
+const paintedAt = (frame: number, changing: SceneInfo["colors"]): Painted => (what, colors, numbers = []) => entry(
+  what, [...numbers, ...colors.map(([track]) => track)], frame,
+  colors.flatMap(([track, still]) => partsAt(track, still, frame)).flatMap((c) => namesIn(c, changing)),
 );
 
-/** What a layer is filled with, `as` a fill or as the colour of letters. */
-function filled(as: "fill" | "color", { fill }: Layer, draw: DrawLayer, painted: Painted): string {
-  const what = `${as} ${paint(draw.fill)}`;
-  if (fill === null || fill.kind === "solid") return painted(what, fill === null ? [] : [["fill", fill.color]], []);
-  return painted(what, fill.stops.map((s, i) => [`fill.${i}`, s.color] as const), [...Object.keys(fill.values).map((n) => `fill.${n}`), ...fill.stops.map((_, i) => `fill.at.${i}`)]);
+/** What a layer is filled with, `as` a fill or as the colour of letters; `now` is what that is at the frame. */
+function filled(as: "fill" | "color", { fill, tracks, colors }: Layer, now: Paint<RGBA> | null, painted: Painted): string {
+  const what = `${as} ${paint(now)}`;
+  if (fill === null) return painted(what, []);
+  if (fill.kind === "solid") return painted(what, [[colors.fill, fill.color]]);
+  return painted(
+    what, fill.stops.map((s, i) => [colors[`fill.${i}`], s.color] as const),
+    [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...fill.stops.map((_, i) => tracks[`fill.at.${i}`])],
+  );
 }
 
-/** The stroke of a layer that has one. */
-function edged({ stroke }: Layer, draw: DrawLayer, painted: Painted): string {
-  const { color, width, dash } = draw.stroke!;
-  return painted(`stroke ${hex(color)} ${px(width)}${dash === null ? "" : ` dash ${dash.map(px).join(" ")}`}`, [["stroke", stroke!.color]], ["strokeWidth"]);
+/** The stroke of a layer that has one, as it is `now`. */
+function edged({ stroke, tracks, colors }: Layer, now: Stroke<RGBA>, painted: Painted): string {
+  const dash = now.dash === null ? "" : ` dash ${now.dash.map(px).join(" ")}`;
+  return painted(`stroke ${hex(now.color)} ${px(now.width)}${dash}`, [[colors.stroke, stroke!.color]], [tracks.strokeWidth]);
+}
+
+/** An effect as it would be written with what it has `now`. */
+function effect({ effects }: Layer, { kind, values, colors }: EffectDraw, painted: Painted): string {
+  const [numbers, paints] = [[...values], [...colors]];
+  const parts = EFFECTS[kind].slots.map((slot) => {
+    if (slot.kind === "color") return paints.length === 0 ? "" : hex(paints.shift()!);
+    const v = numbers.shift() ?? 0;
+    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : show(v);
+  });
+  const own = effects.find((other) => other.kind === kind);
+  return painted([kind, ...parts].filter((part) => part !== "").join(" "), (own?.colors ?? []).map((still, i) => [own!.colorTracks[i], still] as const), Object.values(own?.tracks ?? {}));
 }
 
 /** How the letters of a text look: its font, its colour, its stroke. */
@@ -371,8 +416,8 @@ function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
   if (font !== undefined) out.push(`font ${quoteString(font)}`);
   out.push(`size ${px(draw.shape.size)}`);
   if (weight !== undefined) out.push(`weight ${weight}`);
-  out.push(filled("color", layer, draw, painted));
-  if (draw.stroke !== null) out.push(edged(layer, draw, painted));
+  out.push(filled("color", layer, draw.fill, painted));
+  if (draw.stroke !== null) out.push(edged(layer, draw.stroke, painted));
   return out;
 }
 
@@ -387,20 +432,28 @@ function around(pieces: readonly Layer[]): { width: number; height: number } {
   return { width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
 }
 
-/** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. */
-function appearance(layer: Layer, draw: DrawLayer, frame: number, painted: Painted): string[] {
+/** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. `now` is as in `placement`. */
+function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, painted: Painted): string[] {
   const t = layer.tracks;
   const out: string[] = [];
-  if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}`, [t.w, t.h], frame));
-  if (t.radius && draw.shape?.kind === "rect") out.push(entry(`radius ${px(draw.shape.radius)}`, [t.radius], frame));
+  if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}${shared([t.wShare, t.hShare], [t.w, t.h], now)}`, [t.w, t.h, t.wShare, t.hShare], frame));
+  const radius = radiusOf(draw);
+  if (t.radius && radius !== undefined) out.push(entry(`radius ${px(radius)}`, [t.radius], frame));
   if (draw.trim !== null) out.push(entry(`trim ${percent(draw.trim[0])} ${percent(draw.trim[1])}`, [t.trimStart, t.trimEnd], frame));
-  if (draw.kind === "shape" || draw.kind === "backdrop") out.push(filled("fill", layer, draw, painted));
-  if (draw.stroke !== null && draw.kind !== "text") out.push(edged(layer, draw, painted));
-  if (draw.shadow !== null) out.push(painted(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`, [["shadow", layer.shadow!.color]], ["shadowBlur", "shadowX", "shadowY"]));
+  // What a panel is painted with is the first thing in its picture.
+  const own = draw.kind === "picture" ? draw.picture?.layers.find((l) => l.id === draw.id) : draw;
+  if (own !== undefined && (own.kind === "shape" || own.kind === "backdrop")) out.push(filled("fill", layer, own.fill, painted));
+  const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
+  if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
+  for (const e of draw.effects) out.push(effect(layer, e, painted));
+  if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur], frame));
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);
-    if (!layer.motionBlur) out.push("blur off");
+    if (layer.kind === "group" && layer.shape !== null && !layer.clip) out.push("clip off");
+    if (layer.kind === "group" && layer.shape === null && layer.flat) out.push("flat on");
+    if (draw.mask !== null) out.push(`mask ${draw.mask.layer.id}${draw.mask.invert ? " invert" : ""}`);
+    if (!layer.motionBlur) out.push("motionblur off");
   }
   return out;
 }
@@ -458,11 +511,18 @@ export function explainAt(tl: Timeline, frame: number): string {
   // The defaults are those of `camera.ts` and `recipe.ts`.
   const cam = cameraTracks(tl, scene);
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
+  /** `dof` with the thing in focus, or with the two that the focus is on its way between. */
+  const focus = (): string => {
+    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
+    const names = things.map(({ of }) => (of === null ? "the point it looks at" : name(of)));
+    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
+  };
   lines.push(`camera: ${[
     entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
     entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
     entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
     entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
+    ...(at(cam.dof, 0) === 0 ? [] : [focus()]),
   ].join(", ")}`);
 
   const recipe = frameRecipe(tl, frame);
@@ -480,8 +540,8 @@ export function explainAt(tl: Timeline, frame: number): string {
   lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
-  const { clock } = layersAt(tl, frame);
-  const paints = (layer: Layer): Painted => paintedOn(layer, frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
+  const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);
+  const paints = (layer: Layer): Painted => paintedAt(frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
   const shown = new Set<string>();
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
@@ -493,11 +553,14 @@ export function explainAt(tl: Timeline, frame: number): string {
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
     for (const line of more) lines.push(`    ${line}`);
   };
-  /** A text in pieces is one text to whoever wrote it: it is told of once, where its first piece is, and then how its words look, if they do not all look the same. */
-  const describeText = (whole: Layer): void => {
-    const pieces = tl.layers.filter((l) => l.of === whole.id);
+  /**
+   * A text in pieces is one text to whoever wrote it: it is told of once, where its first piece is, and then how its
+   * words look, if they do not all look the same. `whole` is its picture, when it is drawn as one.
+   */
+  const describeText = (text: Layer, whole: DrawLayer | null, among: readonly DrawLayer[]): void => {
+    const pieces = tl.layers.filter((l) => l.of === text.id);
     const drawn = pieces.flatMap((piece) => {
-      const draw = recipe.layers.find((l) => l.id === piece.id);
+      const draw = among.find((l) => l.id === piece.id);
       return draw === undefined ? [] : [{ piece, draw }];
     });
     const looks = new Map<string, string[]>();
@@ -505,32 +568,47 @@ export function explainAt(tl: Timeline, frame: number): string {
       const look = lettering(piece, draw, paints(piece)).join(", ");
       looks.set(look, [...(looks.get(look) ?? []), quoted(piece.words ?? "")]);
     }
-    const { width, height } = around(pieces);
-    const [first] = drawn as [(typeof drawn)[number]];
-    describe(whole, what(tl, whole, { ...first.draw, width, height }), [
-      ...placement(tl, whole, frame, clock(whole, frame), Math.max(...drawn.map(({ draw }) => draw.opacity))),
+    const one = drawn[0]!.draw;
+    const opacity = (whole?.opacity ?? 1) * Math.max(...drawn.map(({ draw }) => draw.opacity));
+    const now = clock(text, frame);
+    describe(text, what(tl, text, { ...one, ...around(pieces) }), [
+      ...placement(tl, text, frame, now, opacity, panel(text, frame)),
       ...(looks.size === 1 ? looks.keys() : []),
-      // What is done to a picture is done to that of each piece.
-      ...appearance(first.piece, { ...first.draw, ax: whole.anchorX, ay: whole.anchorY }, frame, paints(first.piece)),
+      ...appearance(text, { ...(whole ?? one), ax: text.anchorX, ay: text.anchorY }, frame, now, paints(text)),
     ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
   };
 
-  if (recipe.layers.length === 0) lines.push("drawn: nothing");
-  else lines.push("drawn, back to front:");
-  for (const draw of recipe.layers) {
-    const layer = byId.get(draw.id);
-    if (layer === undefined || shown.has(layer.of ?? "")) continue;
-    const whole = layer.of === null ? undefined : byId.get(layer.of);
-    if (whole !== undefined) {
-      describeText(whole);
-      continue;
+  const masks = new Map<string, DrawLayer>();
+  /** The layers of one picture. What is in a picture among them comes after it. */
+  const tell = (layers: readonly DrawLayer[]): void => {
+    for (const draw of layers) {
+      const layer = byId.get(draw.id);
+      if (layer === undefined || shown.has(layer.of ?? "")) continue;
+      if (draw.mask !== null) masks.set(draw.mask.layer.id, draw.mask.layer);
+      const whole = layer.of === null ? undefined : byId.get(layer.of);
+      if (whole !== undefined) {
+        describeText(whole, null, layers);
+        continue;
+      }
+      if (draw.picture !== null && layer.words !== null) {
+        describeText(layer, draw, draw.picture.layers);
+        continue;
+      }
+      const [now, painted] = [clock(layer, frame), paints(layer)];
+      const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, now, draw.opacity, panel(layer, frame));
+      describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, now, painted)]);
+      // The first may be the fill of the group itself, which has been named.
+      if (draw.picture !== null) tell(draw.picture.layers.filter((child) => child.id !== draw.id));
     }
-    const painted = paints(layer);
-    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, clock(layer, frame), draw.opacity);
-    describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, painted)]);
-  }
+  };
+  if (recipe.picture.layers.length === 0) lines.push("drawn: nothing");
+  else lines.push("drawn, back to front:");
+  tell(recipe.picture.layers);
+  if (masks.size > 0) lines.push("masks, which are not drawn themselves:");
+  // A mask may have a mask, and then the list grows while it is read.
+  for (const mask of masks.values()) tell([mask]);
 
-  // A group is not drawn, but what is written for it moves everything inside it.
+  // Any other group is not drawn, but what is written for it moves everything inside it.
   const alive = (layer: Layer): boolean => {
     let cur: Layer | undefined = layer;
     for (let i = 0; cur !== undefined && i < 64; i++) {
@@ -539,9 +617,9 @@ export function explainAt(tl: Timeline, frame: number): string {
     }
     return true;
   };
-  const groups = tl.layers.filter((l) => l.kind === "group" && !shown.has(l.id) && alive(l));
+  const groups = tl.layers.filter((l) => l.kind === "group" && alive(l) && !shown.has(l.id));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null));
+  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;

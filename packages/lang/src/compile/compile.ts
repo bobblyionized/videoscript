@@ -15,9 +15,11 @@
  *   values.ts     what a written value stands for, and what a property takes
  *   times.ts      the frame a time falls on; how time is handled is told there
  *   motion.ts     the steps of a property to keys, and keys to tracks
- *   paints.ts     what has a colour in it, still or changing
+ *   paints.ts     what something is painted with, still or changing
+ *   effect-lines.ts  what is done to its picture, still or changing
  *   texts.ts      texts and their marked words to the layers their letters are in
  *   elements.ts   elements to layers
+ *   focus.ts      what the camera is focused on
  *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
  *   this file     the order in which all of that happens, and the timeline
@@ -126,10 +128,11 @@ class Compiler extends Piece {
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
     this.readPalettes();
     this.walk(body);
+    this.readMasks();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);
     this.readMusic();
-    const { camera, finish } = this.pieceTracks();
+    const { camera, finish, focus } = this.pieceTracks();
     if (this.scenes.length === 0) {
       this.report("W404", this.project?.span ?? FIRST, 'the piece has no scenes, so it has no length: add one, such as "scene one for 2s:"');
     }
@@ -149,7 +152,7 @@ class Compiler extends Piece {
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
       glyphs: this.glyphs,
-      camera: { lens: this.lens, tracks: camera },
+      camera: { lens: this.lens, tracks: camera, ...(focus.length === 0 ? {} : { focus }) },
       finish,
       audio: this.audio,
       marks,

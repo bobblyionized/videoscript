@@ -17,7 +17,9 @@ export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type Path
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
 export { cameraAt } from "./timeline/camera.js";
 export { shapeBox } from "./timeline/placement.js";
-export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe } from "./timeline/recipe.js";
+export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";
+export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";
+export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe, type TransitionDraw } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
 export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
@@ -25,6 +27,7 @@ export type * from "./syntax/ast.js";
 export type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./fonts/types.js";
 export { parse } from "./syntax/parser.js";
 export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta, type SourceProblem } from "./compile/compile.js";
+export { EFFECTS, reachOfEffects, sidesOf, type EffectSpec, type Sides } from "./compile/effects.js";
 export { nearest } from "./compile/names.js";
 export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 export { format } from "./fmt.js";

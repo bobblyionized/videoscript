@@ -17,8 +17,9 @@
  *     `blank` and `comment`.
  *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
  *     scene's body, and a `palette` says when and how only in a scene.
- *   - an element has other elements in its body only when it is a `group`; so
- *     has a `def`, a `repeat` and an `each`, and they count as elements here.
+ *   - an element has other elements in its body only when it is a `group` or a
+ *     `panel`; so has a `def`, a `repeat` and an `each`, and they count as
+ *     elements here.
  *   - `em` appears only directly in the body of a text, or of a `def` that is
  *     used in one.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
@@ -428,12 +429,12 @@ export interface Stagger {
   span: Span;
 }
 
-export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+export type ElementKind = "group" | "panel" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
 
 /**
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
- *   group (none) · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
+ *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
  *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
  * Numbers may be names or calculations (`Scalar`), and so may the string of
  * `path` and `text`; the argument of `image` is always a name.
@@ -442,7 +443,7 @@ export interface ElementStmt extends StmtBase, Timed {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
-  /** `radius R` in a `rect` header. */
+  /** `radius R` in the header of a `rect` or a `panel`. */
   radius?: Scalar;
   body: BlockStmt[];
 }

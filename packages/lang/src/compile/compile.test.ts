@@ -6,7 +6,7 @@ import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import type { Layer, Timeline, Tracks } from "../timeline/ir.js";
 import { project, transformPoint } from "../timeline/mat.js";
-import { cameraPose, cameraTracks } from "../timeline/camera.js";
+import { cameraPose } from "../timeline/camera.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { boxFonts } from "../fonts/boxes.js";
 import { inputOf, layerOf, sceneOf } from "../testing.js";
@@ -304,9 +304,9 @@ describe("top-level statements", () => {
   test("an image layer takes its size from the file", () => {
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic\n`);
     expect(tl.sources).toEqual({ aaaaaaaaaaaaaaaa: { id: "aaaaaaaaaaaaaaaa", kind: "image", path: "a.png", duration: 0, width: 1920, height: 1080 } });
-    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, words: null, fill: null, stroke: null, shadow: null });
+    expect(tl.layers[0]).toMatchObject({ id: "s/1", kind: "image", source: "aaaaaaaaaaaaaaaa", shape: null, words: null, fill: null, stroke: null, effects: [] });
     expect(tl.layers[0]!.tracks).toEqual({});
-    expect(frameRecipe(tl, 0).layers[0]).toMatchObject({ kind: "image", width: 1920, height: 1080 });
+    expect(frameRecipe(tl, 0).picture.layers[0]).toMatchObject({ kind: "image", width: 1920, height: 1080 });
   });
 
   test("two names for one file share one source", () => {
@@ -370,8 +370,8 @@ scene s for 2s:
     expect(tl.layers.map((l) => [l.id, l.kind, l.scene, l.start, l.end])).toEqual([
       ["top/bg1", "backdrop", null, 0, 60], ["one/bg1", "backdrop", "one", 0, 30], ["one/1", "shape", "one", 0, 30]]);
     expect(tl.layers[1]!.fill).toEqual({ kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], values: { x: 0.5, y: 0.5, r: 0.5 } });
-    expect(frameRecipe(tl, 0).layers.map((l) => l.id)).toEqual(["top/bg1", "one/bg1", "one/1"]);
-    expect(frameRecipe(tl, 45).layers.map((l) => l.id)).toEqual(["top/bg1"]);
+    expect(frameRecipe(tl, 0).picture.layers.map((l) => l.id)).toEqual(["top/bg1", "one/bg1", "one/1"]);
+    expect(frameRecipe(tl, 45).picture.layers.map((l) => l.id)).toEqual(["top/bg1"]);
   });
 });
 
@@ -429,8 +429,8 @@ describe("scenes", () => {
     const tl = clean(`${P30}\nscene one for 1s origin 2000 0 500:\n  rect 100 100\n`);
     const r = frameRecipe(tl, 0);
     // The layer is at the frame centre shifted by the origin, and the camera looks straight at it.
-    expect(r.layers[0]!.model[12]).toBe(2000 + 540 - 50);
-    expect(r.layers[0]!.model[14]).toBe(500);
+    expect(r.picture.layers[0]!.model[12]).toBe(2000 + 540 - 50);
+    expect(r.picture.layers[0]!.model[14]).toBe(500);
     expect(tl.scenes[0]!.camera).toEqual(still({ lookX: 2540, lookZ: 500 }));
     expect(looks(tl, 0)).toEqual([[2540, 960, 500]]);
   });
@@ -471,7 +471,7 @@ describe("elements", () => {
     expect(element("rect 200 100")).toEqual({
       id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     });
@@ -541,8 +541,8 @@ describe("element properties", () => {
     expect(keys(tl.layers[1]!, "posY")).toEqual([{ f: 0, v: 192 }]);
     expect(tl.layers[2]!.tracks).toEqual({}); // 0px 0px 0px from the group, by default
     const r = frameRecipe(tl, 0);
-    expect(r.layers.find((l) => l.id === "s/3")!.model[12]).toBe(100 - 5);
-    expect(r.layers.find((l) => l.id === "s/2")!.model[12]).toBe(100 + 540 - 5);
+    expect(r.picture.layers.find((l) => l.id === "s/3")!.model[12]).toBe(100 - 5);
+    expect(r.picture.layers.find((l) => l.id === "s/2")!.model[12]).toBe(100 + 540 - 5);
   });
 
   test("pos: a Z that is left out is 0 until a statement says otherwise, and then stays as it was", () => {
@@ -550,7 +550,7 @@ describe("element properties", () => {
     expect(keys(later.layers[0]!, "posZ")).toEqual([{ f: 0, v: 0 }, { f: 60, v: 1500, ease: HOLD }, { f: 70, v: 0, ease: EASINGS.pro }]);
     // At depth 0 it is drawn exactly as written: 400 px wide, until the statement with the Z starts.
     const width = (f: number): number => {
-      const { camera, layers } = frameRecipe(later, f);
+      const { camera, layers } = frameRecipe(later, f).picture;
       const x = (corner: number): number => project(camera.viewProj, transformPoint(layers[0]!.model, [corner, 0, 0])).x * 540;
       return x(400) - x(0);
     };
@@ -584,12 +584,12 @@ describe("element properties", () => {
     expect(element("rect 1 1", "opacity 0.25").tracks).toEqual({ opacity: { keys: [{ f: 0, v: 0.25 }] } });
   });
 
-  test("anchor, blend and blur are fixed for the element", () => {
+  test("anchor, blend and motionblur are fixed for the element", () => {
     expect(element("rect 1 1", "anchor 0% 100%")).toMatchObject({ anchorX: 0, anchorY: 1, tracks: {} });
     expect(element("rect 1 1", "anchor 0.25 150%")).toMatchObject({ anchorX: 0.25, anchorY: 1.5 });
     for (const mode of ["normal", "add", "screen", "multiply"]) expect(element("rect 1 1", `blend ${mode}`).blend).toBe(mode);
-    expect(element("rect 1 1", "blur off").motionBlur).toBe(false);
-    expect(element("rect 1 1", "blur on").motionBlur).toBe(true);
+    expect(element("rect 1 1", "motionblur off").motionBlur).toBe(false);
+    expect(element("rect 1 1", "motionblur on").motionBlur).toBe(true);
   });
 
   test("fill: every kind of paint", () => {
@@ -631,16 +631,16 @@ describe("element properties", () => {
   test("size on an image", () => {
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    size 960 540\n`);
     expect(tl.layers[0]!.tracks).toEqual({ w: { keys: [{ f: 0, v: 960 }] }, h: { keys: [{ f: 0, v: 540 }] } });
-    expect(frameRecipe(tl, 0).layers[0]).toMatchObject({ width: 960, height: 540 });
+    expect(frameRecipe(tl, 0).picture.layers[0]).toMatchObject({ width: 960, height: 540 });
   });
 
   test("shadow on shapes, text and images", () => {
-    const shadow = { color: [0, 0, 0, 0.2], blur: 60, x: 0, y: 24 };
-    expect(element("rect 1 1", "shadow #00000033 60px 0px 24px").shadow).toEqual(shadow);
-    expect(element('text "x"', "shadow #00000033 60 0 24").shadow).toEqual(shadow);
+    const shadow = [{ kind: "shadow", values: [60, 0, 24], tracks: {}, colors: [[0, 0, 0, 0.2]], colorTracks: {}, every: 0, seed: 0, from: 0 }];
+    expect(element("rect 1 1", "shadow #00000033 60px 0px 24px").effects).toEqual(shadow);
+    expect(element('text "x"', "shadow #00000033 60 0 24").effects).toEqual(shadow);
     const tl = clean(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    shadow black 10 -4 4\n`);
-    expect(tl.layers[0]!.shadow).toEqual({ color: [0, 0, 0, 1], blur: 10, x: -4, y: 4 });
-    expect(element("rect 1 1", "shadow none").shadow).toBeNull();
+    expect(tl.layers[0]!.effects).toEqual([{ ...shadow[0], values: [10, -4, 4], colors: [[0, 0, 0, 1]] }]);
+    expect(element("rect 1 1", "shadow none").effects).toEqual([]);
   });
 
   test("text properties", () => {
@@ -677,9 +677,10 @@ describe("element properties", () => {
     const layer = element("rect 1 1", "shadow red 1 2 3 -> blue 4 5 6", "stroke red 1 -> blue 2", "fill linear(red, blue, 0deg) -> linear(blue 10%, red 90%, 9deg)", "trim 0% 100%", "radius 2", "size 1 1", "opacity 1", "tilt 0 0", "rotate 0", "scale 1", "pos 0 0 0");
     expect(Object.keys(layer.tracks)).toEqual([
       "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd",
-      "fill.angle", "fill.at.0", "fill.at.1", "strokeWidth", "shadowBlur", "shadowX", "shadowY",
+      "fill.angle", "fill.at.0", "fill.at.1", "strokeWidth",
     ]);
-    expect(Object.keys(layer.colors)).toEqual(["fill.0", "fill.1", "stroke", "shadow"]);
+    expect(Object.keys(layer.colors)).toEqual(["fill.0", "fill.1", "stroke"]);
+    expect(layer.effects.map((e) => [Object.keys(e.tracks), Object.keys(e.colorTracks)])).toEqual([[["0", "1", "2"], ["0"]]]);
   });
 });
 
@@ -709,7 +710,7 @@ describe("camera and finish", () => {
     expect(tl.scenes[0]!.camera).toEqual(still({ zoom: 1.5, yaw: 20, pitch: -10, roll: 3 }));
     expect(tl.scenes[0]!.finish).toEqual(still({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 }));
     const plain = clean(`${P30}\nscene one for 1s\nscene two for 1s\n`);
-    expect(frameRecipe(tl, 29).camera.viewProj).not.toEqual(frameRecipe(plain, 29).camera.viewProj);
+    expect(frameRecipe(tl, 29).picture.camera.viewProj).not.toEqual(frameRecipe(plain, 29).picture.camera.viewProj);
     expect(frameRecipe(tl, 29).finish).toMatchObject({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 });
     expect(frameRecipe(tl, 30)).toEqual(frameRecipe(plain, 30));
   });
@@ -717,8 +718,8 @@ describe("camera and finish", () => {
   test("a scene-level animation steps in at the scene start and reverts at its end", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  zoom 100% -> 106% ease soft\nscene two for 2s\n`);
     expect(tl.scenes.map((s) => s.camera)).toEqual([{ zoom: { keys: [{ f: 0, v: 1 }, { f: 60, v: 1.06, ease: EASINGS.soft }] } }, {}]);
-    expect(frameRecipe(tl, 59).camera.viewProj).not.toEqual(frameRecipe(tl, 60).camera.viewProj);
-    expect(frameRecipe(tl, 60).camera.viewProj).toEqual(frameRecipe(tl, 100).camera.viewProj);
+    expect(frameRecipe(tl, 59).picture.camera.viewProj).not.toEqual(frameRecipe(tl, 60).picture.camera.viewProj);
+    expect(frameRecipe(tl, 60).picture.camera.viewProj).toEqual(frameRecipe(tl, 100).picture.camera.viewProj);
   });
 
   test("a value set in a later scene does not leak into the scenes before it", () => {
@@ -918,10 +919,10 @@ describe("animation", () => {
     ] } });
     expect(layer.tracks).toEqual({});
     const tl = clean(scene("rect 1 1:", "  fill red", "  fill blue at 10f", "  fill blue -> #00ff0080 over 5f at 20f"));
-    expect(frameRecipe(tl, 5).layers[0]!.fill).toEqual({ kind: "solid", color: [1, 0, 0, 1] });
-    expect(frameRecipe(tl, 15).layers[0]!.fill).toEqual({ kind: "solid", color: [0, 0, 1, 1] });
-    expect(frameRecipe(tl, 19).layers[0]!.fill).toEqual({ kind: "solid", color: [0, 0, 1, 1] });
-    expect(frameRecipe(tl, 25).layers[0]!.fill).toEqual({ kind: "solid", color: [0, 1, 0, 128 / 255] });
+    expect(frameRecipe(tl, 5).picture.layers[0]!.fill).toEqual({ kind: "solid", color: [1, 0, 0, 1] });
+    expect(frameRecipe(tl, 15).picture.layers[0]!.fill).toEqual({ kind: "solid", color: [0, 0, 1, 1] });
+    expect(frameRecipe(tl, 19).picture.layers[0]!.fill).toEqual({ kind: "solid", color: [0, 0, 1, 1] });
+    expect(frameRecipe(tl, 25).picture.layers[0]!.fill).toEqual({ kind: "solid", color: [0, 1, 0, 128 / 255] });
   });
 
   test("an animation may run past the end of its element: it is simply cut", () => {
@@ -1050,7 +1051,7 @@ describe("beats that fall between frames", () => {
     expect([value(late, "opacity", 126), value(late, "opacity", 127)]).toEqual([1, 0]);
     // One that rounds to the start of its block is there from the first frame.
     const early = clean(scene("rect 1 1:", "  opacity 0% at 0.3f", "saturation 0% at 0.3f"));
-    expect(frameRecipe(early, 0).layers[0]!.opacity).toBe(0);
+    expect(frameRecipe(early, 0).picture.layers[0]!.opacity).toBe(0);
     expect(frameRecipe(early, 0).finish.saturation).toBe(0);
   });
 
@@ -1337,7 +1338,7 @@ describe("diagnostics", () => {
       expect(offered(diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intro1.start\n`, "E205"))).toEqual(["intro.start", undefined]);
     });
     test("not between two words that are as likely", () => {
-      expect(offered(diag(scene("rect 1 1:", "  blur of"), "E209"))).toEqual(["off", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  motionblur of"), "E209"))).toEqual(["off", undefined]);
     });
     test("not for a number whose name differs in a digit", () => {
       expect(offered(diag(`${P30}\nlet gap1 = 200\nscene s for 1s:\n  rect gap2 10\n`, "E201"))).toEqual(["gap1", undefined]);
@@ -1503,7 +1504,7 @@ describe("diagnostics", () => {
     test("properties", () => {
       expect(diag(scene("group:", "  scale 1000001"), "E209").message).toBe('"scale" is between -100000000% and 100000000%');
       expect(codes(scene("rect 1 1:", "  scale -1000000"))).toEqual([]);
-      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
+      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "motionblur maybe", "blur 201", "blur -1", "glow -1", "glow 4 -10%",
         "opacity 0% -> 150% over 5f"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E209"]);
       }
@@ -1565,8 +1566,8 @@ describe("diagnostics", () => {
     test("to this kind of element", () => {
       expect(diag(scene("ellipse 1 1:", "  radius 4"), "E212")).toMatchObject({ line: 4, col: 5, endCol: 11 });
       const wrong: [string, string[]][] = [
-        ["group", ["anchor 0% 0%", "blend add", "blur off", "fill red", "stroke red 1", "shadow red 1 0 0", "size 1 1", "font \"Inter\""]],
-        ["rect 1 1", ["font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
+        ["group", ["anchor 0% 0%", "radius 2", "clip off", "motionblur off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
+        ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
         ["ellipse 1 1", ["radius 2"]],
         ["poly 5 10", ["size 1 1", "radius 2"]],
         ["star 5 10 4", ["size 1 1"]],
@@ -1583,14 +1584,14 @@ describe("diagnostics", () => {
       }
     });
     test("element properties do not belong in a scene or at the top level", () => {
-      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "blur off", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
+      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "blur 1", "glow 1", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
         "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);
       }
     });
     test("a property that cannot change over time", () => {
-      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "blur on at 10f", "dash 1 1 -> 2 2"]) {
+      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "motionblur on at 10f", "dash 1 1 -> 2 2"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
       for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "align left -> right", "tracking 0 -> 4 over 5f", "leading 1 -> 2", "wrap 1 -> 2", "fit 1 at 5f", "figures normal -> tabular"]) {
@@ -1816,14 +1817,14 @@ describe("awkward asset files", () => {
     const r = compile(input(`${P30}\nimage huge = "huge.png"\nscene s for 1s:\n  image huge:\n    scale 10%\n`, { sources: { "huge.png": meta } }));
     expect(r.diagnostics).toEqual([]);
     expect(r.timeline!.sources.dddddddddddddddd).toMatchObject({ width: 8000, height: 6000 });
-    expect(frameRecipe(r.timeline!, 0).layers[0]).toMatchObject({ width: 8000, height: 6000 });
+    expect(frameRecipe(r.timeline!, 0).picture.layers[0]).toMatchObject({ width: 8000, height: 6000 });
   });
 
   test("a missing image: one placeholder source per name, 400 x 400 unless a size is given", () => {
     const r = compile(input(`${P30}\nimage m = "missing.png"\nscene s for 1s:\n  image m\n  image m:\n    size 200 100\n`));
     expect(r.diagnostics.map((d) => [d.code, d.severity, d.line, d.col, d.endCol])).toEqual([["W405", "warning", 2, 11, 24]]);
     expect(r.timeline!.sources).toEqual({ "missing:m": { id: "missing:m", kind: "image", path: "missing.png", duration: 0, width: 400, height: 400 } });
-    const [whole, sized] = frameRecipe(r.timeline!, 0).layers;
+    const [whole, sized] = frameRecipe(r.timeline!, 0).picture.layers;
     expect(whole).toMatchObject({ source: "missing:m", width: 400, height: 400 });
     expect(sized).toMatchObject({ source: "missing:m", width: 200, height: 100 });
   });
@@ -1844,14 +1845,14 @@ describe("empty and out of range", () => {
   test("a project with no scenes can still be asked for any frame", () => {
     const tl = ok(`${P30}\nbg black\nrect 10 10\n`);
     expect(tl.duration).toBe(0);
-    for (const frame of [0, 1, 99, -5]) expect(frameRecipe(tl, frame).layers, String(frame)).toEqual([]);
+    for (const frame of [0, 1, 99, -5]) expect(frameRecipe(tl, frame).picture.layers, String(frame)).toEqual([]);
   });
 
   test("a seek past the end draws nothing and does not throw", () => {
     const tl = clean(`${P30}\nscene s for 1s:\n  rect 10 10\n`);
-    expect(frameRecipe(tl, 29).layers).toHaveLength(1);
-    expect(frameRecipe(tl, 30).layers).toEqual([]);
-    expect(frameRecipe(tl, 1e6).layers).toEqual([]);
+    expect(frameRecipe(tl, 29).picture.layers).toHaveLength(1);
+    expect(frameRecipe(tl, 30).picture.layers).toEqual([]);
+    expect(frameRecipe(tl, 1e6).picture.layers).toEqual([]);
   });
 
   test("compile never throws, whatever the text", () => {
@@ -1888,7 +1889,7 @@ describe("names and nesting at the edges", () => {
     const tl = clean(nest(32));
     expect(tl.layers).toHaveLength(33);
     expect(tl.layers[32]!.parent).toBe("s/32");
-    expect(frameRecipe(tl, 0).layers.map((l) => l.id)).toEqual(["s/33"]);
+    expect(frameRecipe(tl, 0).picture.layers.map((l) => l.id)).toEqual(["s/33"]);
     expect(codes(nest(33))).toEqual(["E209"]);
     expect(codes(nest(400))).toEqual(["E209"]);
   });
@@ -2037,7 +2038,7 @@ describe("the example of the language reference", () => {
       tiltX: { keys: [{ f: 120, v: 0 }, { f: 156, v: 0, ease: EASINGS["spring.default"] }] },
       tiltY: { keys: [{ f: 120, v: 28 }, { f: 156, v: 0, ease: EASINGS["spring.default"] }] },
     });
-    expect(face).toMatchObject({ shape: { kind: "rect", w: 760, h: 940, radius: 72 }, fill: { kind: "solid", color: WHITE }, shadow: { color: [0, 0, 0, 0.2], blur: 60, x: 0, y: 24 }, tracks: {} });
+    expect(face).toMatchObject({ shape: { kind: "rect", w: 760, h: 940, radius: 72 }, fill: { kind: "solid", color: WHITE }, effects: [{ kind: "shadow", values: [60, 0, 24], colors: [[0, 0, 0, 0.2]] }], tracks: {} });
     expect(badge).toMatchObject({ source: "2222222222222222", tracks: { posX: { keys: [{ f: 120, v: 0 }] }, posY: { keys: [{ f: 120, v: -90 }] } } });
     expect(title).toMatchObject({ words: "Halo One", shape: { kind: "glyphs", size: 65.28, w: 313.344, h: 78.336 }, fill: { kind: "solid", color: ink }, stroke: null });
     expect(lettersOf(title)).toEqual({ font: "Inter", weight: 700, size: 65.28 });
@@ -2058,11 +2059,11 @@ describe("the example of the language reference", () => {
   test("every frame of it can be drawn", () => {
     for (let f = 0; f < tl.duration; f += 7) {
       const r = frameRecipe(tl, f);
-      const ids = r.layers.map((l) => l.id);
+      const ids = r.picture.layers.map((l) => l.id);
       expect(ids[0]).toBe("top/bg1");
       expect(ids.includes("dot")).toBe(f < 120);
       expect(ids.includes("card/4")).toBe(f >= 132);
-      for (const l of r.layers) for (const n of l.model) expect(Number.isFinite(n)).toBe(true);
+      for (const l of r.picture.layers) for (const n of l.model) expect(Number.isFinite(n)).toBe(true);
     }
   });
 });
@@ -2097,7 +2098,7 @@ describe("determinism", () => {
       "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "glyphs", "camera", "finish", "audio", "marks", "scenes", "statements",
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
-      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "source", "fill", "paintBox", "stroke", "shadow", "tracks", "colors", "slot",
+      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "source", "fill", "paintBox", "stroke", "tracks", "colors", "slot",
       "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
     ]);
     expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "colors", "effects", "transition"]);
@@ -2174,18 +2175,18 @@ scene two for 1s origin 3000px 0px 0px:
 `);
     for (const f of [0, 29, 30, 59]) {
       const r = frameRecipe(tl, f);
-      expect(r.camera.open, `open at ${f}`).toEqual(r.camera.viewProj);
-      expect(r.camera.close, `close at ${f}`).toEqual(r.camera.viewProj);
+      expect(r.picture.camera.open, `open at ${f}`).toEqual(r.picture.camera.viewProj);
+      expect(r.picture.camera.close, `close at ${f}`).toEqual(r.picture.camera.viewProj);
     }
-    expect(frameRecipe(tl, 29).camera.viewProj).not.toEqual(frameRecipe(tl, 30).camera.viewProj);
+    expect(frameRecipe(tl, 29).picture.camera.viewProj).not.toEqual(frameRecipe(tl, 30).picture.camera.viewProj);
     // The step of `pos ... at 10f` (frame 40) does not smear either: at both ends of the shutter the layer's position
     // (its anchor, the middle of its 200 x 200 box) is where the step put it. The scale, which is really moving, does blur.
-    const b = frameRecipe(tl, 40).layers.find((l) => l.id === "b")!;
+    const b = frameRecipe(tl, 40).picture.layers.find((l) => l.id === "b")!;
     const anchor = (m: number[]): number[] => [m[0]! * 100 + m[4]! * 100 + m[12]!, m[1]! * 100 + m[5]! * 100 + m[13]!];
     expect(anchor(b.model)[0]).toBeCloseTo(3000 + 756, 9);
     expect(anchor(b.open)[0]).toBeCloseTo(3000 + 756, 9);
     expect(anchor(b.close)[0]).toBeCloseTo(3000 + 756, 9);
-    const moving = frameRecipe(tl, 35).layers.find((l) => l.id === "b")!;
+    const moving = frameRecipe(tl, 35).picture.layers.find((l) => l.id === "b")!;
     expect(moving.open).not.toEqual(moving.model);
   });
 
@@ -2201,21 +2202,21 @@ scene two for 1s origin 3000px 0px 0px:
     ];
     for (const [i, tl] of hits.entries()) {
       const first = frameRecipe(tl, 60);
-      expect(first.camera.open, String(i)).toEqual(first.camera.viewProj);
+      expect(first.picture.camera.open, String(i)).toEqual(first.picture.camera.viewProj);
       const last = frameRecipe(tl, 59);
-      expect(last.camera.open, String(i)).not.toEqual(last.camera.viewProj);
+      expect(last.picture.camera.open, String(i)).not.toEqual(last.picture.camera.viewProj);
     }
     // The second scene's own move still blurs its first frame on the other side.
     const first = frameRecipe(hits[0]!, 60);
-    expect(first.camera.close).not.toEqual(first.camera.viewProj);
+    expect(first.picture.camera.close).not.toEqual(first.picture.camera.viewProj);
   });
 
   test("two statements that meet at the same value are one move, and blur through", () => {
     const tl = clean(`${P60}\nscene s for 1s:\n  rect 10 10:\n    pos 0 0 -> 200 0 ease depart over 20f\n    pos 200 0 -> 400 0 ease arrive over 20f at 20f\n  zoom 100% -> 200% ease depart over 20f\n  zoom 200% -> 300% ease arrive over 20f at 20f\n`);
     const r = frameRecipe(tl, 20);
-    expect(r.layers[0]!.open).not.toEqual(r.layers[0]!.model);
-    expect(r.layers[0]!.close).not.toEqual(r.layers[0]!.model);
-    expect(r.camera.open).not.toEqual(r.camera.viewProj);
-    expect(r.camera.close).not.toEqual(r.camera.viewProj);
+    expect(r.picture.layers[0]!.open).not.toEqual(r.picture.layers[0]!.model);
+    expect(r.picture.layers[0]!.close).not.toEqual(r.picture.layers[0]!.model);
+    expect(r.picture.camera.open).not.toEqual(r.picture.camera.viewProj);
+    expect(r.picture.camera.close).not.toEqual(r.picture.camera.viewProj);
   });
 });

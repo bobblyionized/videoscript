@@ -5,7 +5,7 @@
  * it matters which letters a font has, they are the bundled ones.
  */
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, test } from "vitest";
+import { describe, expect, it } from "vitest";
 import { formatDiagnostic } from "../diagnostics.js";
 import { explainAt } from "../explain.js";
 import { format } from "../fmt.js";
@@ -13,6 +13,7 @@ import { boxFonts } from "../fonts/boxes.js";
 import type { FontBook } from "../fonts/types.js";
 import { bundledFonts } from "../node/fonts.js";
 import { codesOf, compileOk } from "../testing.js";
+import { mixColor } from "../timeline/color.js";
 import type { Layer, Paint, ShapeSpec, Timeline } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { layersAt, shapeBox } from "../timeline/placement.js";
@@ -77,7 +78,7 @@ describe("the box of a text", () => {
 
   it("stands with its anchor at its pos", () => {
     const tl = compileOk(scene('text "abc":\n    size 100px\n    pos 500px 700px\n    anchor 0% 50%'));
-    const { model, width, height } = frameRecipe(tl, 0).layers[0]!;
+    const { model, width, height } = frameRecipe(tl, 0).picture.layers[0]!;
     expect([width, height]).toEqual([180, 120]);
     expect(transformPoint(model, [0, 60, 0])).toEqual([500, 700, 0]);
   });
@@ -157,14 +158,14 @@ describe("one word in another face", () => {
     expect(parts.map((l) => l.slot)).toEqual([{ x: 30, y: 0, z: 0, rotate: 0 }, { x: 150, y: 0, z: 0, rotate: 0 }, { x: 270, y: 0, z: 0, rotate: 0 }]);
     expect(parts.map((l) => shapeBox(l.shape!))).toEqual([{ w: 60, h: 120 }, { w: 60, h: 120 }, { w: 60, h: 120 }]);
     expect(parts.map((l) => glyphsOf(l).at)).toEqual([{ x: 0, y: 0 }, { x: 120, y: 0 }, { x: 240, y: 0 }]);
-    const corners = frameRecipe(tl, 0).layers.map((l) => transformPoint(l.model, [0, 0, 0]));
+    const corners = frameRecipe(tl, 0).picture.layers.map((l) => transformPoint(l.model, [0, 0, 0]));
     expect(corners).toEqual([[500, 640, 0], [620, 640, 0], [740, 640, 0]]);
   });
 
   it("stands where it would without the marks when only its colour is another", () => {
     const at = (body: string): number[][] => {
       const tl = compileOk(scene(body), { fonts: real });
-      return frameRecipe(tl, 0).layers.flatMap((l) => glyphsOf(tl.layers.find((x) => x.id === l.id)!).glyphs.map((g) => transformPoint(l.model, [g.x, g.y, 0]).map((v) => Math.round(v * 100) / 100)));
+      return frameRecipe(tl, 0).picture.layers.flatMap((l) => glyphsOf(tl.layers.find((x) => x.id === l.id)!).glyphs.map((g) => transformPoint(l.model, [g.x, g.y, 0]).map((v) => Math.round(v * 100) / 100)));
     };
     expect(at('text "We *need* it, AVA\\nor *two\\nlines*":\n    em:\n      color red')).toEqual(at('text "We need it, AVA\\nor two\\nlines"'));
   });
@@ -175,16 +176,37 @@ describe("one word in another face", () => {
       "  em:", '    font "Anton"', "    size 200px", "    weight 900", "    color red", "    stroke white 6px", "    tracking 10px", "    figures tabular",
     ].join("\n  ")));
     const [a, b] = piecesOf(tl, "t");
-    expect(a).toMatchObject({ fill: WHITE, stroke: { color: [1, 0, 0, 1], width: 2 }, blend: "add", shadow: { blur: 10, x: 0, y: 4 }, shape: { size: 100 } });
+    expect(a).toMatchObject({ fill: WHITE, stroke: { color: [1, 0, 0, 1], width: 2 }, shape: { size: 100 } });
     expect(glyphsOf(a!).glyphs[0]!.g).toMatch(/^Inter:400:/);
-    expect(b).toMatchObject({ fill: RED, stroke: { color: [1, 1, 1, 1], width: 6 }, blend: "add", shadow: { blur: 10, x: 0, y: 4 }, shape: { size: 200, w: 250 } });
+    expect(b).toMatchObject({ fill: RED, stroke: { color: [1, 1, 1, 1], width: 6 }, shape: { size: 200, w: 250 } });
     expect(glyphsOf(b!).glyphs[0]!.g).toMatch(/^Anton:900:/);
     expect(piecesOf(compileOk(scene('text "a *b*":  #t\n    stroke red 2px\n    em:\n      stroke none')), "t").map((l) => l.stroke?.width ?? null)).toEqual([2, null]);
   });
 
+  it("has its effects, its blur and its blend on the whole and none on its pieces", () => {
+    const tl = compileOk(scene('text "ab *cd*":  #t\n    shadow #00000080 10px 0px 4px\n    blend screen\n    em:\n      color red'));
+    expect(tl.layers[0]).toMatchObject({ id: "t", kind: "group", blend: "screen", effects: [{ kind: "shadow", values: [10, 0, 4] }] });
+    expect(piecesOf(tl, "t").map(({ blend, effects }) => ({ blend, effects }))).toEqual([{ blend: "normal", effects: [] }, { blend: "normal", effects: [] }]);
+    // One picture, laid down once; the letters are in it, on nothing and without a shadow of their own.
+    const [drawn, ...others] = frameRecipe(tl, 0).picture.layers;
+    expect(others).toEqual([]);
+    expect(drawn).toMatchObject({ id: "t", kind: "picture", blend: "screen", effects: [{ kind: "shadow" }] });
+    expect(drawn!.picture!.layers.map(({ id, blend, effects }) => ({ id, blend, effects }))).toEqual([{ id: "t:1", blend: "normal", effects: [] }, { id: "t:2", blend: "normal", effects: [] }]);
+
+    // What changes over time, and a mask, are the whole's as well.
+    const more = compileOk(scene('text "ab *cd*":  #t\n    glow 40px 0% -> 40px 100% over 0.5s\n    blur 0px -> 20px over 0.5s\n    mask hole\n    em:\n      color red\n  ellipse 50 50  #hole'));
+    expect(more.layers[0]).toMatchObject({ id: "t", mask: { layer: "hole" }, effects: [{ kind: "glow" }] });
+    expect(more.layers[0]!.tracks.blur).toBeDefined();
+    for (const piece of piecesOf(more, "t")) expect(piece).toMatchObject({ effects: [], mask: null, tracks: {} });
+    // And so are those of a text that is in pieces only because it is long.
+    const long = compileOk(scene(`text "${"word ".repeat(40).trim()}":  #t\n    size 160px\n    glow 40px`));
+    expect(long.layers[0]).toMatchObject({ kind: "group", effects: [{ kind: "glow" }] });
+    for (const piece of piecesOf(long, "t")) expect(piece.effects).toEqual([]);
+  });
+
   it("looks, before anything moves, as the text in one layer does", () => {
     /** Every letter: its outline, its size, and where in the world its outline begins. */
-    const letters = (tl: Timeline): unknown[] => frameRecipe(tl, 0).layers.flatMap((l) => (l.shape as Glyphs).glyphs.map((g) => [g.g, (l.shape as Glyphs).size, ...transformPoint(l.model, [g.x, g.y, 0]).map((v) => Math.round(v * 1e6) / 1e6)]));
+    const letters = (tl: Timeline): unknown[] => frameRecipe(tl, 0).picture.layers.flatMap((l) => (l.shape as Glyphs).glyphs.map((g) => [g.g, (l.shape as Glyphs).size, ...transformPoint(l.model, [g.x, g.y, 0]).map((v) => Math.round(v * 1e6) / 1e6)]));
     const words = "We need AVA,\\nor *3.14* Tolstoys\\nTo (fi) *Wa*ve";
     for (const more of [[], ["tracking -8px"], ["tracking 12px", "align left"], ["align right", "anchor 0% 100%", "leading 90%"], ["wrap 500px", "pos 333.333px 77.7px"], ["fit 700px", 'font "Instrument Serif"'], ["figures tabular", 'font "JetBrains Mono"']]) {
       const lines = ["size 120px", ...more].map((line) => `\n    ${line}`).join("");
@@ -203,7 +225,7 @@ describe("one word in another face", () => {
     expect(piecesOf(tl, "t").map((l) => l.paintBox)).toEqual([
       { x: 0, y: 0, w: 180, h: 240 }, { x: -120, y: 0, w: 180, h: 240 }, { x: 0, y: -120, w: 180, h: 240 }, { x: -120, y: -120, w: 180, h: 240 },
     ]);
-    expect(frameRecipe(tl, 0).layers.map((l) => l.paintBox)).toEqual(piecesOf(tl, "t").map((l) => l.paintBox));
+    expect(frameRecipe(tl, 0).picture.layers.map((l) => l.paintBox)).toEqual(piecesOf(tl, "t").map((l) => l.paintBox));
     expect(tl.layers[0]!.paintBox).toBeNull();
     const own = compileOk(scene('text "a *b*":  #t\n    size 100px\n    em:\n      color red'));
     expect(piecesOf(own, "t").map((l) => l.paintBox)).toEqual([{ x: 0, y: 0, w: 180, h: 120 }, null]);
@@ -211,11 +233,11 @@ describe("one word in another face", () => {
   });
 
   it("moves as one text", () => {
-    const tl = compileOk(scene('text "a *b*":  #t\n    size 100px\n    pos 0px 0px -> 100px 0px\n    opacity 50%\n    blur off\n    em:\n      color red'));
+    const tl = compileOk(scene('text "a *b*":  #t\n    size 100px\n    pos 0px 0px -> 100px 0px\n    opacity 50%\n    motionblur off\n    em:\n      color red'));
     expect(Object.keys(tl.layers[0]!.tracks)).toEqual(["posX", "posY", "opacity"]);
     expect(piecesOf(tl, "t").map((l) => l.tracks)).toEqual([{}, {}]);
     expect(piecesOf(tl, "t").map((l) => l.motionBlur)).toEqual([false, false]);
-    expect(frameRecipe(tl, 0).layers.map((l) => l.opacity)).toEqual([0.5, 0.5]);
+    expect(frameRecipe(tl, 0).picture.layers.map((l) => l.opacity)).toEqual([0.5, 0.5]);
   });
 
   it("goes from star to star, and only next to a letter", () => {
@@ -265,7 +287,7 @@ describe("the colours of a text that change", () => {
   const BLUE: Paint = { kind: "solid", color: [0, 0, 1, 1] };
   /** What the pieces of the text `t` are filled with on a frame, and the widths of their strokes. */
   const seen = (tl: Timeline, frame: number): [string, unknown, number | null][] =>
-    frameRecipe(tl, frame).layers.filter((l) => l.id.startsWith("t")).map((l) => [l.id, l.fill?.kind === "solid" ? l.fill.color : l.fill, l.stroke?.width ?? null]);
+    frameRecipe(tl, frame).picture.layers.filter((l) => l.id.startsWith("t")).map((l) => [l.id, l.fill?.kind === "solid" ? l.fill.color : l.fill, l.stroke?.width ?? null]);
   const [white, red, blue] = [WHITE, RED, BLUE].map((p) => (p as { color: unknown }).color);
 
   it("change in every piece, and in the marked words as their em says", () => {
@@ -287,27 +309,30 @@ describe("the colours of a text that change", () => {
     expect(seen(compileOk(scene('text "a *b*":  #t\n    em:\n      color red at 6f')), 5)).toEqual([["t:1", white, null], ["t:2", white, null]]);
   });
 
-  it("move a shadow with every piece", () => {
-    const tl = compileOk(scene('text "a *b*":  #t\n    shadow black 0px 0px 0px -> black 20px 0px 10px over 10f ease linear\n    em:\n      color red'));
-    expect(frameRecipe(tl, 5).layers.map((l) => l.shadow)).toEqual([0, 1].map(() => ({ color: [0, 0, 0, 1], blur: 10, x: 0, y: 5 })));
+  it("have one shadow for the whole text, which can change too", () => {
+    const tl = compileOk(scene('text "a *b*":  #t\n    shadow black 0px 0px 0px -> #0000ff 20px 0px 10px over 10f ease linear\n    em:\n      color red'));
+    const { layers } = frameRecipe(tl, 5).picture;
+    expect(layers.map((l) => [l.id, l.kind, l.effects.map((e) => [e.kind, e.values])])).toEqual([["t", "picture", [["shadow", [10, 0, 5]]]]]);
+    expect(layers[0]!.effects[0]!.colors).toEqual([mixColor([0, 0, 0, 1], [0, 0, 1, 1], 0.5)]);
+    expect(layers[0]!.picture!.layers.map((l) => [l.id, l.fill, l.effects])).toEqual([["t:1", WHITE, []], ["t:2", RED, []]]);
   });
 
   it("follow the palette in one layer and in several, by their colour and their stroke", () => {
     const text = (em: string): string => `project "t" 1080x1920 @30\npalette tint red, edge white\nscene s for 1s:\n  palette tint #0000ff, edge red at 9f\n  text "a *b* c":  #t\n    color tint\n    stroke edge 2px\n${em}`;
     for (const [em, pieces] of [["", 1], ["    em:\n      weight 900\n", 3], ["    em:\n      color mix(tint, tint, 50%)\n", 3]] as const) {
       const tl = compileOk(text(em));
-      const paints = (frame: number): unknown[] => frameRecipe(tl, frame).layers.map((l) => [l.fill, l.stroke!.color]);
+      const paints = (frame: number): unknown[] => frameRecipe(tl, frame).picture.layers.map((l) => [l.fill, l.stroke!.color]);
       expect(paints(8), em).toEqual(Array.from({ length: pieces }, () => [RED, white]));
       expect(paints(9), em).toEqual(Array.from({ length: pieces }, () => [BLUE, red]));
     }
   });
 
   it("are explained for each piece, with what they follow", () => {
-    const tl = compileOk('project "t" 1080x1920 @30\npalette tint red\nscene s for 1s:\n  palette tint #0000ff over 10f at 5f\n  text "a *b*":  #t\n    shadow black 4px 0px 0px -> black 8px 0px 0px over 10f\n    blur off\n    em:\n      color tint\n');
+    const tl = compileOk('project "t" 1080x1920 @30\npalette tint red\nscene s for 1s:\n  palette tint #0000ff over 10f at 5f\n  text "a *b*":  #t\n    shadow black 4px 0px 0px -> black 8px 0px 0px over 10f\n    motionblur off\n    em:\n      color tint\n');
     const text = explainAt(tl, 6);
     expect(text).toMatch(/"b": .*color #[0-9a-f]{6} \(follows tint\)/);
     expect(text).toMatch(/"a": .*color #ffffff(\n|$)/m);
-    expect(text).toMatch(/shadow #000000 .*moving until frame 10\), blur off/);
+    expect(text).toMatch(/shadow #000000 .*moving until frame 10\), motionblur off/);
   });
 });
 
@@ -375,7 +400,7 @@ describe("a text too wide for a picture", () => {
     for (const piece of pieces) expect(shapeBox(piece.shape!).w).toBeLessThan(3000);
     expect(tl.layers[0]).toMatchObject({ id: "t", kind: "group", words: WORDS });
     // 199 letters of 96 px, 19104 in all, about the middle of the frame.
-    const starts = frameRecipe(tl, 0).layers.flatMap((l) => (l.shape as Glyphs).glyphs.map((g) => transformPoint(l.model, [g.x, 0, 0])[0]));
+    const starts = frameRecipe(tl, 0).picture.layers.flatMap((l) => (l.shape as Glyphs).glyphs.map((g) => transformPoint(l.model, [g.x, 0, 0])[0]));
     expect(starts[0]).toBeCloseTo(540 - 19104 / 2, 6);
     expect(starts[starts.length - 1]).toBeCloseTo(540 + 19104 / 2 - 96, 6);
   });

@@ -17,7 +17,7 @@ const messagesOf = (text: string): string[] => compile(inputOf(text)).diagnostic
 
 /** The colour of a layer's solid fill, or of its first stop, or of its stroke when it has no fill. */
 function paintOf(recipe: FrameRecipe, id: string): RGBA {
-  const { fill, stroke } = recipe.layers.find((l) => l.id === id)!;
+  const { fill, stroke } = recipe.picture.layers.find((l) => l.id === id)!;
   if (fill === null) return stroke!.color;
   return fill.kind === "solid" ? fill.color : fill.stops[0]!.color;
 }
@@ -25,7 +25,7 @@ type Gradient = Exclude<Paint<RGBA>, { kind: "solid" }>;
 /** The layer of a rect with these lines in it. */
 const rectWith = (...lines: string[]): Layer => compileOk(scene(["rect 10 10:", ...lines.map((l) => `    ${l}`)].join("\n"))).layers[0]!;
 const fillOf = (paint: string): Gradient => rectWith(`fill ${paint}`).fill as Gradient;
-const drawn = (tl: Timeline, frame: number, id = tl.layers.at(-1)!.id) => frameRecipe(tl, frame).layers.find((l) => l.id === id)!;
+const drawn = (tl: Timeline, frame: number, id = tl.layers.at(-1)!.id) => frameRecipe(tl, frame).picture.layers.find((l) => l.id === id)!;
 /** The rect of a scene with these lines in it, as it is drawn on a frame. */
 const rectAt = (frame: number, ...lines: string[]) => drawn(compileOk(scene(["rect 10 10:", ...lines.map((l) => `    ${l}`)].join("\n"))), frame);
 /** As exact as a colour needs to be: an eased move, a linear one too, is a hair away from the sum. */
@@ -157,8 +157,9 @@ describe("a colour that moves", () => {
     const stroke = rectWith("stroke white 1px -> white 9px over 5f", "dash 2 3");
     expect(stroke).toMatchObject({ stroke: { color: WHITE, width: 1, dash: [2, 3] }, colors: {} });
     expect(Object.keys(stroke.tracks)).toEqual(["strokeWidth"]);
-    const shadow = rectWith("shadow black 5px 0px 0px -> #00000000 5px 0px 12px over 5f");
-    expect([Object.keys(shadow.tracks), Object.keys(shadow.colors)]).toEqual([["shadowY"], ["shadow"]]);
+    // An effect has its own, under the number of the value and of the colour.
+    const { tracks, colors, effects } = rectWith("shadow black 5px 0px 0px -> #00000000 5px 0px 12px over 5f");
+    expect([tracks, colors, effects.map((e) => [e.values, e.colors, Object.keys(e.tracks), Object.keys(e.colorTracks)])]).toEqual([{}, {}, [[[5, 0, 0], [BLACK], ["2"], ["0"]]]]);
     const paint = rectWith("fill radial(white, red, blue, x=20%) -> radial(white, black 30%, blue, x=80%) over 5f");
     expect([Object.keys(paint.tracks), Object.keys(paint.colors)]).toEqual([["fill.x", "fill.at.1"], ["fill.1"]]);
     expect(rectWith("fill red -> red over 5f")).toMatchObject({ fill: { kind: "solid", color: RED }, tracks: {}, colors: {} });
@@ -171,10 +172,10 @@ describe("a colour that moves", () => {
   });
   it("draws a stroke and a shadow on their way, and nothing before the first there is", () => {
     const at = (f: number) => rectAt(f, "stroke red 1px -> blue 9px over 4f ease linear", "dash 3 4", "shadow black 10px 0px 0px -> white 30px 4px 8px over 4f ease linear");
-    expect(at(2)).toMatchObject({ stroke: { color: mixColor(RED, BLUE, 0.5), width: 5, dash: [3, 4] }, shadow: { color: mixColor(BLACK, WHITE, 0.5), blur: 20, x: 2, y: 4 } });
+    expect(at(2)).toMatchObject({ stroke: { color: mixColor(RED, BLUE, 0.5), width: 5, dash: [3, 4] }, effects: [{ kind: "shadow", values: [20, 2, 4], colors: [mixColor(BLACK, WHITE, 0.5)] }] });
     const later = (f: number) => rectAt(f, "stroke red 4px at 5f", "shadow black 10px 1px 2px at 5f");
-    expect([later(4).stroke!.width, later(4).shadow!.color[3]]).toEqual([0, 0]);
-    expect(later(5)).toMatchObject({ stroke: { color: RED, width: 4 }, shadow: { color: BLACK, blur: 10, x: 1, y: 2 } });
+    expect([later(4).stroke!.width, later(4).effects]).toEqual([0, []]);
+    expect(later(5)).toMatchObject({ stroke: { color: RED, width: 4 }, effects: [{ kind: "shadow", values: [10, 1, 2], colors: [BLACK] }] });
   });
   it("moves the colour and the stroke of a text", () => {
     const tl = compileOk(scene('text "Hi":\n    color red -> blue over 4f ease linear\n    stroke black 0px -> white 4px over 4f ease linear'));
@@ -195,8 +196,8 @@ describe("a colour that moves", () => {
   });
   it("does not wait for the next picture of a thing that moves in steps to follow the palette", () => {
     const tl = compileOk(scene("palette tint blue at 5f\n  rect 1 1:\n    step 2fps\n    fill tint\n  rect 1 1:\n    step 2fps\n    fill red -> black over 8f ease linear", "palette tint red\n"));
-    expect(frameRecipe(tl, 4).layers.map((l) => (l.fill as { color: RGBA }).color)).toEqual([RED, RED]);
-    expect(about(frameRecipe(tl, 6).layers.map((l) => (l.fill as { color: RGBA }).color))).toEqual(about([BLUE, mixColor(RED, BLACK, 5 / 8)]));
+    expect(frameRecipe(tl, 4).picture.layers.map((l) => (l.fill as { color: RGBA }).color)).toEqual([RED, RED]);
+    expect(about(frameRecipe(tl, 6).picture.layers.map((l) => (l.fill as { color: RGBA }).color))).toEqual(about([BLUE, mixColor(RED, BLACK, 5 / 8)]));
     const late = compileOk(scene("palette tint blue at 7f\n  rect 1 1:\n    step 2fps\n    fill tint", "palette tint red\n"));
     expect([6, 7].map((f) => paintOf(frameRecipe(late, f), "a/1"))).toEqual([RED, BLUE]);
   });
@@ -207,7 +208,7 @@ describe("a colour that moves", () => {
     ["fill radial(red, blue) -> red", "E215 4:10", "a gradient cannot turn into a colour: write the colour as a gradient too, whose colours are all the same, as in radial(red, red)"],
     ["fill none -> red", "E212 4:10", '"none" has no colour that could change: for something that cannot be seen yet, write a colour without any of its own, as in alpha(red, 0%)'],
     ["stroke none -> red 2px", "E212 4:12", '"none" has nothing that could change: for a stroke that is not there yet, write a width of 0px'],
-    ["shadow black 9px 0px 0px -> none", "E212 4:33", '"none" has nothing that could change: for a shadow that cannot be seen yet, write a colour without any of its own, as in alpha(black, 0%)'],
+    ["shadow black 9px 0px 0px -> none", "E212 4:33", '"shadow none" is for the whole element: for one that comes or goes, write "shadow alpha(black, 0%) 0px 0px 0px" where there is none, or give the line that has it an "at"'],
     ["stroke red 2px -> red -1px", "E209 4:27", "the width of a stroke cannot be negative"],
     ["shadow red 2px 0px 0px -> red -1px 0px 0px", "E209 4:35", "the blur of a shadow cannot be negative"],
     ["stroke red -> red 2px", "E110 4:12", '"stroke" takes COLOR WIDTH: one value is not enough'],
@@ -280,7 +281,7 @@ describe("a palette that changes", () => {
   it("is followed by a colour on its way, by a text, a shadow and a flash", () => {
     const tl = tint("palette tint blue at 5f", 'rect 1 1:  #r\n    fill tint -> white over 8f ease linear\n    shadow alpha(tint, 50%) 4px 0px 0px\n  text "x":  #t\n    color mix(tint, white, 20%)\n    stroke tint 1px\n  flash tint 2f at 2f\n  flash tint 2f at 6f');
     expect(about(colors(tl, [4, 6]))).toEqual(about([mixColor(RED, WHITE, 0.5), mixColor(BLUE, WHITE, 0.75)]));
-    expect([4, 5].map((f) => drawn(tl, f, "r").shadow!.color)).toEqual([[1, 0, 0, 0.5], [0, 0, 1, 0.5]]);
+    expect([4, 5].map((f) => drawn(tl, f, "r").effects[0]!.colors)).toEqual([[[1, 0, 0, 0.5]], [[0, 0, 1, 0.5]]]);
     expect([4, 5].map((f) => paintOf(frameRecipe(tl, f), "t"))).toEqual([mixColor(RED, WHITE, 0.2), mixColor(BLUE, WHITE, 0.2)]);
     expect([4, 5].map((f) => drawn(tl, f, "t").stroke!.color)).toEqual([RED, BLUE]);
     expect([2, 6].map((f) => frameRecipe(tl, f).finish.flashColor)).toEqual([[1, 0, 0], [0, 0, 1]]);

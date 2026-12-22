@@ -56,7 +56,7 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 
 | Kind | Written |
 |---|---|
-| Length | `40px`, or a percent of the frame: X of its width, Y of its height |
+| Length | `40px`, or a percent of the frame: X of its width, Y of its height. For `pos` and `size` inside a panel, of the panel |
 | Percent | `80%`, or the ratio `0.8` |
 | Angle | `15deg`, clockwise |
 | Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
@@ -179,8 +179,32 @@ rect 300 300:
 | `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |
+| `panel W H [radius R]` | W by H: a group with a box, for a card, a window or a screen |
 
 Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
+
+**In a panel.** What is in a panel is cut to its box, round corners and all, and is placed from the middle of it. A percent in a `pos` or a `size` in there is of the panel, through any groups between: `size 100% 100%` fills it, `size (100% - 80px) 40%` leaves 40 px on each side, `pos -50% -50%` is its top left corner. When its `size` moves, what is in it keeps its own, unless it was given in percent. A panel is one flat picture: it tilts like a sheet and fades as a whole. It has no fill until you give it one.
+
+```vs-scene
+panel 640 860 radius 48:  #card
+  fill #202326
+  size 640px 860px -> 960px 1240px over 40f
+  image pic:
+    size 100% 60%
+    pos 0% -20%
+  text "Slow down":
+    pos 0% 30%
+```
+
+**Masks.** `mask NAME` shows an element only where another one is, and `mask NAME invert` only where it is not. The other one is named by its `#name`, stands in the same panel or in none as well, and is not drawn itself. It can be anything, a group too, and moves like anything else. Where it is half see-through, half shows. In a part or a loop, `NAME` is the element of the same copy, or else one outside of it.
+
+```vs-scene
+rect 900 500:
+  fill linear(sun, ink, 30deg)
+  mask word
+text "COFFEE":  #word
+  size 200px
+```
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
@@ -254,15 +278,20 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |
 | `opacity` | percent | `100%` | yes |
 | `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about | `50% 50%` | no |
-| `blend` | `normal`, `add`, `screen`, `multiply` | `normal` | no |
-| `blur` | `on` or `off`: motion blur | `on` | no |
-| `fill` | paint; shapes | `white` | yes |
-| `stroke` | `COLOR WIDTH`, centred on the outline; shapes and text | none | yes |
+| `blend` | `normal`, `add`, `screen`, `multiply`; of a group, of all in it as one | `normal` | no |
+| `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
+| `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |
+| `flat` | `on` or `off`; group: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
+| `blur` | px, up to `200px`: soft focus. An edge fades over that far on both sides, and is gone at twice as far. It comes after the effects below; a mask stays sharp | `0px` | yes |
+| `motionblur` | `on` or `off`. Not on a group | `on` | no |
+| `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
+| `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | yes |
 | `dash` | `ON OFF` in px; shapes | none | no |
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
-| `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
-| `radius` | px; rect | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
+| `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
+| `radius` | px; rect and panel | from the header, else `0px` | yes |
+| `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
+| `glow` | `R [STRENGTH] [COLOR]`: light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given. `STRENGTH` is `100%` when left out | none | yes, with a colour at both ends or at neither |
 | `step` | pictures a second: `12fps` | every frame | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
@@ -274,7 +303,9 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity` and `step`.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
+
+`shadow` and `glow` are effects. They act in the order they are written, each on what the one before it left: a glow after a shadow lights the shadow's edge too. With one value and an `at`, as in `glow 40px at hit`, an effect begins then. A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
@@ -290,6 +321,7 @@ In a scene or at the top level. What a scene sets holds for that scene, whatever
 | `zoom` | percent: moves the camera nearer | `100%` |
 | `orbit` | `YAW PITCH` degrees about that point. Positive yaw takes the camera to the right of it, positive pitch above it, up to 89 degrees | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
+| `dof` | `R [focus NAME]`, depth of field: things infinitely far away are blurred by `R` px, up to `200px`, things in focus not at all, things nearer than that again. In focus is the point the camera looks at, or an element: `dof 40px focus a -> 40px focus b` pulls the focus | `0px` |
 
 A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own.
 

@@ -3,10 +3,11 @@
  * from there in the world. The frame recipe draws from this, and the
  * storyboard follows a layer from frame to frame with it.
  */
-import { cameraAtRest, cameraPose, sceneAt, type CameraPose } from "./camera.js";
+import { cameraAtRest, cameraPose, focalOf, sceneAt, type CameraPose } from "./camera.js";
 import type { Layer, Mat4, SceneInfo, ShapeSpec, Slot, Timeline, Track } from "./ir.js";
 import { multiply, rotationX, rotationY, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
 import { pathBounds } from "./path.js";
+import { around as nearestAround, isPanel, masksOf, pictureKind, planeSeen, viewBefore, type Before } from "./picture.js";
 import { evalTrack, evalTrackFrom } from "./tracks.js";
 
 const RAD = Math.PI / 180;
@@ -45,20 +46,30 @@ export interface Resolved {
   height: number;
 }
 
+/** The size of the panel around a layer, that a percent in the layer is a share of. */
+export interface Share {
+  width: number;
+  height: number;
+}
+const NO_PANEL: Share = { width: 0, height: 0 };
+
 /** Shape numbers and box size at time `at`, as seen from frame `from`. */
-function resolveBox(tl: Timeline, layer: Layer, at: number, from: number): Resolved {
+function resolveBox(tl: Timeline, layer: Layer, at: number, from: number, panel: Share): Resolved {
   const value = (track: Track | undefined, fallback: number): number => evalTrackFrom(track, at, from, fallback);
-  if ((layer.kind === "shape" || layer.kind === "text") && layer.shape) {
+  const { w, h, wShare, hShare } = layer.tracks;
+  const wide = (fallback: number): number => value(w, fallback) + (wShare === undefined ? 0 : value(wShare, 0) * panel.width);
+  const high = (fallback: number): number => value(h, fallback) + (hShare === undefined ? 0 : value(hShare, 0) * panel.height);
+  if ((layer.kind === "shape" || layer.kind === "text" || layer.kind === "group") && layer.shape) {
     let shape = layer.shape;
     if (shape.kind === "rect") {
       shape = {
         kind: "rect",
-        w: value(layer.tracks.w, shape.w),
-        h: value(layer.tracks.h, shape.h),
+        w: wide(shape.w),
+        h: high(shape.h),
         radius: value(layer.tracks.radius, shape.radius),
       };
     } else if (shape.kind === "ellipse") {
-      shape = { kind: "ellipse", w: value(layer.tracks.w, shape.w), h: value(layer.tracks.h, shape.h) };
+      shape = { kind: "ellipse", w: wide(shape.w), h: high(shape.h) };
     }
     const box = shapeBox(shape);
     return { shape, width: box.w, height: box.h };
@@ -67,8 +78,8 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from: number): Resol
     const src = layer.source ? tl.sources[layer.source] : undefined;
     return {
       shape: null,
-      width: value(layer.tracks.w, src?.width ?? 0),
-      height: value(layer.tracks.h, src?.height ?? 0),
+      width: wide(src?.width ?? 0),
+      height: high(src?.height ?? 0),
     };
   }
   return { shape: null, width: 0, height: 0 };
@@ -79,7 +90,8 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from: number): Resol
 // ---------------------------------------------------------------------------
 
 /**
- * Where a layer is that was given no `pos`: the middle of the frame, or in a group the group's own point, or its slot.
+ * Where a layer is that was given no `pos`: the middle of the frame, or in a group the group's own point, which for a
+ * panel is the middle of its box, or its slot.
  * A line that has no slot is where its points say. They are places already, and its box is only what lies between them.
  */
 export function restPosition(layer: Layer, width: number, height: number): [number, number] {
@@ -95,14 +107,16 @@ export function restPosition(layer: Layer, width: number, height: number): [numb
 /**
  * What a layer says itself of its place, turn and size at time `at`, as seen from frame `from`, with the offsets that
  * others have added: from its own coordinates, before its anchor is taken off, to those of its slot, its parent or its
- * scene, whichever is nearest around it.
+ * scene, whichever is nearest around it. `panel` is the box that the shares in its place are of.
  */
-export function placement(tl: Timeline, layer: Layer, at: number, from: number): Mat4 {
+export function placement(tl: Timeline, layer: Layer, at: number, from: number, panel: Share = NO_PANEL): Mat4 {
   const t = layer.tracks;
   const rest = restPosition(layer, tl.width, tl.height);
   // Most layers have few of these.
   const value = (track: Track | undefined, fallback: number): number => (track === undefined ? fallback : evalTrackFrom(track, at, from, fallback));
-  let m = translation(value(t.posX, rest[0]) + value(t.dx, 0), value(t.posY, rest[1]) + value(t.dy, 0), value(t.posZ, 0) + value(t.dz, 0));
+  const x = value(t.posX, rest[0]) + value(t.dx, 0) + (t.posXShare === undefined ? 0 : value(t.posXShare, 0) * panel.width);
+  const y = value(t.posY, rest[1]) + value(t.dy, 0) + (t.posYShare === undefined ? 0 : value(t.posYShare, 0) * panel.height);
+  let m = translation(x, y, value(t.posZ, 0) + value(t.dz, 0));
   const rotate = value(t.rotate, 0) + value(t.dRotate, 0);
   const tiltY = value(t.tiltY, 0) + value(t.dTiltY, 0);
   const tiltX = value(t.tiltX, 0) + value(t.dTiltX, 0);
@@ -125,12 +139,28 @@ export interface LayerIndex {
   origins: Map<string, Vec3>;
   /** Whether anything in the piece moves in steps. */
   steps: boolean;
+  /** The layers that serve as a mask, by their IDs. */
+  masks: ReadonlySet<string>;
+  /** The group whose picture a layer is drawn in; null for the frame's own. */
+  home(layer: Layer): Layer | null;
 }
-export const layerIndex = (tl: Timeline): LayerIndex => ({
-  byId: new Map(tl.layers.map((l) => [l.id, l] as const)),
-  origins: new Map(tl.scenes.map((s) => [s.name, s.origin] as const)),
-  steps: tl.layers.some((l) => l.step !== null),
-});
+export function layerIndex(tl: Timeline): LayerIndex {
+  const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const masks = masksOf(tl.layers);
+  // Asked for when it is needed: a long piece has thousands of layers, and few of them are there on any one frame.
+  const homes = new Map<Layer, Layer | null>();
+  return {
+    byId, masks,
+    origins: new Map(tl.scenes.map((s) => [s.name, s.origin] as const)),
+    steps: tl.layers.some((l) => l.step !== null),
+    home: (layer) => {
+      if (layer.parent === null) return null;
+      let home = homes.get(layer);
+      if (home === undefined) homes.set(layer, (home = nearestAround(layer, byId, (group) => pictureKind(group, masks) !== null)));
+      return home;
+    },
+  };
+}
 
 /**
  * Where the layers are at one frame, and how much of them shows. Where a time `t` is asked for, it is the frame or an end
@@ -139,21 +169,34 @@ export const layerIndex = (tl: Timeline): LayerIndex => ({
 export interface LayersAt {
   /** Whether the frame lies in the layer's life, and in those of all the groups around it. */
   alive(layer: Layer): boolean;
-  /** Its opacity with those of the groups around it, 0 to 1. */
-  opacity(layer: Layer): number;
+  /** Its opacity with those of the groups around it, 0 to 1; with `inPicture`, of those only that are in the same picture as it. */
+  opacity(layer: Layer, inPicture?: boolean): number;
   /** Whether its time, or that of a group around it, moves in steps. */
   stepped(layer: Layer): boolean;
   /** The time its tracks are read at: `t` itself, or for what moves in steps the start of the step that the frame is in. */
   clock(layer: Layer, t: number): number;
   /** Shape numbers and box size; at the frame, unless a time is given. */
   box(layer: Layer, t?: number): Resolved;
+  /** The box of the nearest panel around the layer, which a percent in it is a share of. */
+  panel(layer: Layer, t: number): Share;
   /** From the layer's own coordinates, before its anchor is taken off, to those of its parent. */
   local(layer: Layer, t: number): Mat4;
   /** From the layer's own coordinates, before its anchor is taken off, to the world: for a layer that ignores the camera, the world as the camera at rest has it. */
   world(layer: Layer, t: number): Mat4;
+  /**
+   * The same as far as the picture that the layer is drawn in: to the coordinates of the picture's plane, or to the
+   * world for one that is drawn in the frame's own. A picture that is one as it is seen has its plane here in place of
+   * the group's own coordinates (see `planeSeen`).
+   */
+  inPicture(layer: Layer, t: number): Mat4;
+  /** For a picture, where on its plane the group's own point is: a panel's box starts at (0, 0) there, and another picture is as large as the frame, with the point in its middle. */
+  pointOf(picture: Layer): [number, number];
+  /** For a picture, where its own camera stands. */
+  before(picture: Layer, t: number): Before;
 }
 
-export function layersAt(tl: Timeline, frame: number, { byId, origins, steps }: LayerIndex = layerIndex(tl), scene: SceneInfo | null = sceneAt(tl, frame)): LayersAt {
+export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, masks, home }: LayerIndex = layerIndex(tl), scene: SceneInfo | null = sceneAt(tl, frame)): LayersAt {
+  const focal = focalOf(tl);
   const parentOf = (layer: Layer): Layer | undefined => (layer.parent === null ? undefined : byId.get(layer.parent));
 
   const alive = (layer: Layer): boolean => {
@@ -180,7 +223,14 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps }: 
     return beat === undefined ? t : beat.start + Math.floor((frame - beat.start) / beat.step! + 1e-9) * beat.step!;
   };
 
-  const own = (layer: Layer, t: number): Mat4 => placement(tl, layer, clock(layer, t), clock(layer, frame));
+  const box = (layer: Layer, t: number, depth = 0): Resolved => resolveBox(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t, depth));
+  const panel = (layer: Layer, t: number, depth = 0): Share => {
+    const { posXShare, posYShare, wShare, hShare } = layer.tracks;
+    if (posXShare === undefined && posYShare === undefined && wShare === undefined && hShare === undefined) return NO_PANEL;
+    const whole = depth < MAX_PARENT_DEPTH ? nearestAround(layer, byId, isPanel) : null;
+    return whole === null ? NO_PANEL : box(whole, t, depth + 1);
+  };
+  const own = (layer: Layer, t: number): Mat4 => placement(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t));
 
   /** Where in its parent a slot is, and how far the layer in it is turned. */
   const spotOf = (slot: Slot, parent: Layer | undefined, t: number): { point: Vec3; turned: number } => {
@@ -198,54 +248,112 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps }: 
   };
 
   const cameras = new Map<number, CameraPose>();
+  /** The scene's camera, as a layer that is drawn in the frame's own picture has it. */
+  const sceneView = (layer: Layer, t: number): Mat4 => {
+    const key = layer.fixed ? Number.NaN : t;
+    let camera = cameras.get(key);
+    if (camera === undefined) cameras.set(key, (camera = layer.fixed ? cameraAtRest(tl) : cameraPose(tl, t, frame, scene)));
+    return camera.view;
+  };
+
+  /** Where a picture has the group's own point on its plane. It stays there while a panel's box grows about it. */
+  const pointOf = (picture: Layer): [number, number] => {
+    if (!isPanel(picture)) return [tl.width / 2, tl.height / 2];
+    const { width, height } = box(picture, frame);
+    return [picture.anchorX * width, picture.anchorY * height];
+  };
+  /** From a panel's own point to the middle of its box, where its children are and its camera is. */
+  const middleOf = (group: Layer, t: number): [number, number] => {
+    if (!isPanel(group) || (group.anchorX === 0.5 && group.anchorY === 0.5)) return [0, 0];
+    const { width, height } = box(group, t);
+    return [(0.5 - group.anchorX) * width, (0.5 - group.anchorY) * height];
+  };
+  const before = (picture: Layer, t: number): Before => {
+    const [px, py] = pointOf(picture);
+    const [dx, dy] = pictureKind(picture, masks) === "seen" ? seen(picture, t).eye : middleOf(picture, t);
+    return { x: px + dx, y: py + dy, distance: focal };
+  };
+  const viewIn = (picture: Layer | null, layer: Layer, t: number): Mat4 => (picture === null ? sceneView(layer, t) : viewBefore(before(picture, t)));
+
   /**
    * What a layer has around it that is to face the camera: its slot's place in the parent and the parent's size, but
    * the camera's own directions.
    */
-  const facing = (layer: Layer, slot: Slot, parent: Layer, around: Mat4, t: number): Mat4 => {
-    let camera = cameras.get(layer.fixed ? Number.NaN : t);
-    if (camera === undefined) cameras.set(layer.fixed ? Number.NaN : t, (camera = layer.fixed ? cameraAtRest(tl) : cameraPose(tl, t, frame, scene)));
-    const v = camera.view;
+  const facing = (slot: Slot, parent: Layer, around: Mat4, view: Mat4, t: number): Mat4 => {
     const size = Math.hypot(around[0]!, around[1]!, around[2]!);
     const [x, y, z] = transformPoint(around, spotOf(slot, parent, t).point);
     return [
-      v[0]! * size, v[4]! * size, v[8]! * size, 0,
-      v[1]! * size, v[5]! * size, v[9]! * size, 0,
-      v[2]! * size, v[6]! * size, v[10]! * size, 0,
+      view[0]! * size, view[4]! * size, view[8]! * size, 0,
+      view[1]! * size, view[5]! * size, view[9]! * size, 0,
+      view[2]! * size, view[6]! * size, view[10]! * size, 0,
       x, y, z, 1,
     ];
   };
 
-  const placed = new Map<number, Map<Layer, Mat4>>();
-  /** To the coordinates of the layer's scene. */
-  const inScene = (layer: Layer, t: number, depth = 0): Mat4 => {
-    let known = placed.get(t);
-    if (known === undefined) placed.set(t, (known = new Map()));
-    let m = known.get(layer);
+  const known = new Map<Layer | null, Map<number, Map<Layer, Mat4>>>();
+  /** From a layer's own coordinates to those of a picture it is in, near or far; null is the world, without the scene's place in it. */
+  const within = (picture: Layer | null, layer: Layer, t: number, depth = 0): Mat4 => {
+    let times = known.get(picture);
+    if (times === undefined) known.set(picture, (times = new Map()));
+    let placed = times.get(t);
+    if (placed === undefined) times.set(t, (placed = new Map()));
+    let m = placed.get(layer);
     if (m !== undefined) return m;
     const parent = depth < MAX_PARENT_DEPTH ? parentOf(layer) : undefined;
     if (parent === undefined) m = local(layer, t);
     else {
-      const around = inScene(parent, t, depth + 1);
+      const [dx, dy] = middleOf(parent, t);
+      let around: Mat4;
+      if (parent !== picture) around = within(picture, parent, t, depth + 1);
+      else {
+        const [px, py] = pointOf(parent);
+        around = translation(px, py, 0);
+        if (pictureKind(parent, masks) === "seen") around = multiply(around, seen(parent, t).inside);
+      }
+      if (dx !== 0 || dy !== 0) around = multiply(around, translation(dx, dy, 0));
       const { slot } = layer;
-      m = slot !== null && "ring" in slot && slot.face === "camera"
-        ? multiply(facing(layer, slot, parent, around, t), own(layer, t))
-        : multiply(around, local(layer, t));
+      if (slot === null || !("ring" in slot) || slot.face !== "camera") m = multiply(around, local(layer, t));
+      else if (picture !== null && pictureKind(picture, masks) === "seen") {
+        // It faces the camera that the picture faces too: where it is there, taken to the picture's plane.
+        const [px, py] = pointOf(picture);
+        m = multiply(translation(px, py, 0), multiply(seen(picture, t).back, placedIn(home(picture), layer, t)));
+      } else m = multiply(facing(slot, parent, around, viewIn(picture, layer, t), t), own(layer, t));
     }
-    known.set(layer, m);
+    placed.set(layer, m);
     return m;
   };
-  const world = (layer: Layer, t: number): Mat4 => {
-    const m = inScene(layer, t);
+  /** The same with the scene's place in the world. */
+  const placedIn = (picture: Layer | null, layer: Layer, t: number): Mat4 => {
+    const m = within(picture, layer, t);
     // What ignores the camera is not where the scene is in the world, but where the picture is.
-    const o = layer.scene === null || layer.fixed ? undefined : origins.get(layer.scene);
+    const o = picture !== null || layer.scene === null || layer.fixed ? undefined : origins.get(layer.scene);
     return o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? multiply(translation(o[0], o[1], o[2]), m) : m;
   };
 
-  const opacity = (layer: Layer): number => {
+  const planes = new Map<Layer, Map<number, ReturnType<typeof planeSeen>>>();
+  /** The plane of a group that is pictured as it is seen, in the coordinates of the picture that it is in. */
+  const seen = (group: Layer, t: number): ReturnType<typeof planeSeen> => {
+    let times = planes.get(group);
+    if (times === undefined) planes.set(group, (times = new Map()));
+    let plane = times.get(t);
+    if (plane !== undefined) return plane;
+    const outside = home(group);
+    const { rotate, dRotate } = group.tracks;
+    const turn = (track: Track | undefined): number => evalTrackFrom(track, clock(group, t), clock(group, frame), 0);
+    const turned = group.slot === null ? 0 : spotOf(group.slot, parentOf(group), t).turned;
+    plane = planeSeen(placedIn(outside, group, t), viewIn(outside, group, t), turn(rotate) + turn(dRotate) + turned, focal);
+    times.set(t, plane);
+    return plane;
+  };
+
+  const world = (layer: Layer, t: number): Mat4 => placedIn(null, layer, t);
+  const inPicture = (layer: Layer, t: number): Mat4 => (pictureKind(layer, masks) === "seen" ? seen(layer, t).plane : placedIn(home(layer), layer, t));
+
+  const opacity = (layer: Layer, inPicture = false): number => {
     let o = 1;
+    const end = inPicture ? home(layer) : null;
     let cur: Layer | undefined = layer;
-    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+    for (let i = 0; cur && cur !== end && i < MAX_PARENT_DEPTH; i++) {
       const now = clock(cur, frame);
       o *= clamp(evalTrack(cur.tracks.opacity, now, 1), 0, 1);
       if (cur.tracks.dOpacity !== undefined) o *= clamp(evalTrack(cur.tracks.dOpacity, now, 1), 0, 1);
@@ -255,8 +363,8 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps }: 
   };
 
   return {
-    alive, opacity, clock, local, world,
+    alive, opacity, clock, panel, local, world, inPicture, pointOf, before,
     stepped: (layer) => beatOf(layer) !== undefined,
-    box: (layer, t = frame) => resolveBox(tl, layer, clock(layer, t), clock(layer, frame)),
+    box: (layer, t = frame) => box(layer, t),
   };
 }

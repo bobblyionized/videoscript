@@ -6,21 +6,33 @@
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
-import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue } from "../syntax/ast.js";
-import type { Layer } from "../timeline/ir.js";
+import type { BgStmt, ElementStmt, IdentValue, PropStmt, Scalar, Span, StrValue } from "../syntax/ast.js";
+import type { Layer, Track } from "../timeline/ir.js";
+import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
+import type { EffectLines } from "./effect-lines.js";
+import { isEffect } from "./effects.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import type { Added, Motion } from "./motion.js";
 import { PAINTED, type Painted } from "./paints.js";
-import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, type PropertySpec } from "./properties.js";
+import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { Texts, changesIn } from "./texts.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
+import { describeValue } from "./values.js";
 
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
+
+/** How large a panel gets, for what has one number for as long as it is there: an outer panel's size, where a share of that is in it, counts the same way. */
+function largest({ shape, tracks }: Layer, outer: Block["panel"]): { w: number; h: number } {
+  const most = (track: Track | undefined, atRest: number): number =>
+    track === undefined ? atRest : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
+  const { w, h } = shape !== null && "w" in shape ? shape : { w: 0, h: 0 };
+  return { w: most(tracks.w, w) + most(tracks.wShare, 0) * (outer?.w ?? 0), h: most(tracks.h, h) + most(tracks.hShare, 0) * (outer?.h ?? 0) };
+}
 
 export class Elements extends Texts {
   private readonly unnamed = new Numbers();
@@ -33,7 +45,7 @@ export class Elements extends Texts {
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
-      shape: null, source: null, fill: null, paintBox: null, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
+      shape: null, source: null, fill: null, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     };
@@ -78,9 +90,68 @@ export class Elements extends Texts {
     this.statement(id, stmt, block.start, block.end);
     this.properties(stmt, layer, block, text);
     if (text !== null) this.layers.push(...this.letters(stmt, text, layer, block));
-    if (stmt.element !== "group") return;
+    if (stmt.element !== "group" && stmt.element !== "panel") return;
+    const within: Block = { ...block, holder: stmt.element, panel: stmt.element === "panel" ? largest(layer, parent.panel) : parent.panel };
     for (const child of stmt.body) {
-      if (child.kind === "element") this.element(child, block, id);
+      if (child.kind === "element") this.element(child, within, id);
+    }
+  }
+
+  /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
+  private readonly masks: { layer: Layer; stmt: PropStmt; name: IdentValue; invert: boolean }[] = [];
+  /** All layers by their IDs, made when every element is there. */
+  private everyLayer: ReadonlyMap<string, Layer> | undefined;
+  private get byId(): ReadonlyMap<string, Layer> {
+    return (this.everyLayer ??= new Map([...this.globalBackdrops, ...this.layers].map((layer) => [layer.id, layer])));
+  }
+
+  /** The element that a statement names, as `mask` does, or the background; `undefined` when there is none. */
+  protected elementNamed(name: IdentValue, by: PropStmt): Layer | undefined {
+    const id = this.find(name, by);
+    return id === null ? undefined : this.byId.get(id);
+  }
+
+  /** Puts the masks on their layers, those that can be drawn. */
+  protected readMasks(): void {
+    const { byId } = this;
+    const asked = this.masks.flatMap(({ layer, stmt, name: named, invert }) => {
+      this.findings.at(stmt.span, stmt.copy);
+      const { name, span: at } = named;
+      const mask = this.elementNamed(named, stmt);
+      if (mask === undefined) {
+        const example = `ellipse 200 200  #${name}`;
+        this.unknownName("E201", at, `there is no element called "${name}": a mask is another element, by the ID at the end of its line, as in "${example}"`, name, this.elementNames(stmt));
+        return [];
+      }
+      const inside = (what: Layer, group: Layer): boolean => around(what, byId, (g) => g === group) !== null;
+      let problem: string | undefined;
+      if (mask.kind === "backdrop") problem = `"${name}" is a background, which covers everything: a mask is an element`;
+      else if (mask === layer) problem = "an element cannot be the mask of itself";
+      else if (inside(layer, mask)) problem = `"${name}" is around this element: a mask stands beside what it covers, not around it`;
+      else if (inside(mask, layer)) problem = `"${name}" is inside what it would cover: write it beside the ${isPanel(layer) ? "panel" : "group"}, not in it`;
+      else if (mask.start >= layer.end || layer.start >= mask.end) problem = `"${name}" and this element are never there at the same time, so nothing of this element would be seen`;
+      if (problem !== undefined) {
+        this.report("E209", at, problem);
+        return [];
+      }
+      return [{ layer, stmt, name, at, invert, mask }];
+    });
+    const ids = new Set(asked.map(({ mask }) => mask.id));
+    // A mask makes a picture of its group, so whose picture an element is in is known only when all the masks are.
+    for (const { layer, mask, invert } of asked) layer.mask = { layer: mask.id, invert };
+    const home = (layer: Layer): Layer | null => around(layer, byId, (group) => pictureKind(group, ids) !== null);
+    for (const { layer, mask, stmt, name, at } of asked) {
+      this.findings.back(stmt.span, stmt.copy);
+      if (home(layer) !== home(mask)) {
+        layer.mask = null;
+        this.report("E209", at, `"${name}" is not in the same picture as this element: a panel, a flat group and a group that has a mask or is one are pictures of their own, and a mask has to be in the same one as what it covers`);
+        continue;
+      }
+      let next: Layer | undefined = mask;
+      for (let i = 0; next !== undefined && next !== layer && i < asked.length; i++) next = next.mask === null ? undefined : byId.get(next.mask.layer);
+      if (next !== layer) continue;
+      layer.mask = null;
+      this.report("E209", at, `"${name}" and this element are masks of each other: one of them has to be drawn by itself`);
     }
   }
 
@@ -88,8 +159,7 @@ export class Elements extends Texts {
   private bounds(stmt: ElementStmt, parent: Block, line: Span): Block {
     let { t0, t1, sound } = parent;
     const near = stmt.at === undefined && stmt.until === undefined ? undefined : nearOf(parent, "element", line);
-    // Only a group has elements in it.
-    const home = parent.kind === "element" ? "the group it is in" : this.where(parent);
+    const home = parent.holder !== undefined ? `the ${parent.holder} it is in` : this.where(parent);
     if (stmt.at !== undefined) {
       const t = this.time(stmt.at, parent, '"at"', near);
       if (t === undefined || this.waitsForEver(stmt.at, t, parent, near!)) sound = false;
@@ -132,7 +202,7 @@ export class Elements extends Texts {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound, last: {} };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", panel: parent.panel, sound, last: {} };
   }
 
   /** What the header of an element says it is: a shape with its numbers, a text, which comes back as it is until its properties say more, or an image. */
@@ -164,6 +234,13 @@ export class Elements extends Texts {
     switch (stmt.element) {
       case "group":
         return null;
+      case "panel": {
+        const w = size(args[0], "the width of a panel");
+        const h = size(args[1], "the height of a panel");
+        layer.shape = { kind: "rect", w, h, radius: stmt.radius === undefined ? 0 : size(stmt.radius, "the radius of a panel") };
+        layer.clip = layer.flat = true;
+        return null;
+      }
       case "rect": {
         const w = size(args[0], "the width of a rect");
         const h = size(args[1], "the height of a rect");
@@ -229,21 +306,25 @@ export class Elements extends Texts {
     const fixed = new Map<string, PropStmt>();
     /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
     const painted = new Map<string, Painted[]>();
+    const effects: EffectLines = new Map();
     let dash: number[] | null = null;
 
     let additions = 0;
-    for (const p of stmt.body) {
-      if (p.kind === "moveProp") {
-        const more = this.moveProp(p, stmt.element, block, `${layer.id} ${additions++}`);
+    for (const s of stmt.body) {
+      if (s.kind === "moveProp") {
+        const more = this.moveProp(s, stmt.element, block, `${layer.id} ${additions++}`);
         if (more !== undefined) added.push(more);
       }
       // Only a style can bring it to something else than a text.
-      if (p.kind === "em" && text === null) {
-        this.findings.at(p.span, p.copy);
-        this.report("E212", p.span, `"em" says how the marked words of a text look, and this is a ${stmt.element}`);
+      if (s.kind === "em" && text === null) {
+        this.findings.at(s.span, s.copy);
+        this.report("E212", s.span, `"em" says how the marked words of a text look, and this is a ${stmt.element}`);
       }
-      if (p.kind !== "prop") continue;
-      this.findings.at(p.span, p.copy);
+      if (s.kind !== "prop") continue;
+      this.findings.at(s.span, s.copy);
+      // `blur on` is what `motionblur on` was called before `blur` was a soft focus.
+      const isOld = isOldSwitch(s.name, s.chain.start);
+      const p: PropStmt = isOld ? { ...s, name: "motionblur" } : s;
       const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
       const paints = spec?.painted && changesIn(stmt.body, p.name);
@@ -253,7 +334,8 @@ export class Elements extends Texts {
           const one = this.painted(p, spec, block);
           if (one !== undefined) painted.set(p.name, [...(painted.get(p.name) ?? []), one]);
           m = one?.motion;
-        } else {
+        } else if (isEffect(spec.name)) m = this.effectLine(p, spec, spec.name, block, effects);
+        else {
           const one = this.motion(p, spec, block);
           if (one !== undefined) motions.push(one);
           m = one;
@@ -280,14 +362,19 @@ export class Elements extends Texts {
           if (mode !== undefined) layer.blend = mode;
           break;
         }
-        case "blur": {
-          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "blur") : undefined;
-          if (on !== undefined) layer.motionBlur = on === "on";
+        case "motionblur": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "motionblur") : undefined;
+          if (on === undefined) break;
+          layer.motionBlur = on === "on";
+          if (!isOld) break;
+          const { line, col, endLine, endCol } = p.nameSpan;
+          this.report("W408", p.nameSpan, `the switch for motion blur is "motionblur ${on}": "blur" is a soft focus now, and takes pixels`, {
+            suggestion: "motionblur", fix: { line, col, endLine, endCol, text: "motionblur" },
+          });
           break;
         }
         case "fill":
         case "stroke":
-        case "shadow":
         case "color": {
           const look = this.look(spec, values);
           if (look !== undefined) this.lay(layer, look);
@@ -302,6 +389,29 @@ export class Elements extends Texts {
         case "dash":
           dash = this.numbers(spec, values) ?? null;
           break;
+        case "clip":
+        case "flat": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, spec.name) : undefined;
+          if (on !== undefined) layer[spec.name] = on === "on";
+          break;
+        }
+        case "mask": {
+          if (!this.count(spec, values)) break;
+          const [name, how] = values;
+          if (name!.kind !== "ident") {
+            this.report("E204", name!.span, `"mask" takes the name of an element, the ID at the end of its line, not ${describeValue(name!)}`);
+            break;
+          }
+          const invert = how !== undefined && how.kind === "ident" && how.name === "invert";
+          if (how !== undefined && !invert) {
+            const message = '"mask" takes the name of an element, and after it only "invert"';
+            if (how.kind === "ident") this.misspelt("E209", how.span, message, how.name, ["invert"]);
+            else this.report("E204", how.span, message);
+            break;
+          }
+          this.masks.push({ layer, stmt: p, name: name!, invert });
+          break;
+        }
         case "align": {
           const align = this.count(spec, values) ? this.word(values[0]!, ALIGNMENTS, "align") : undefined;
           if (align !== undefined && text !== null) text.align = align;
@@ -320,6 +430,7 @@ export class Elements extends Texts {
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
     if (layer.stroke !== null) layer.stroke.dash = dash;
+    layer.effects = this.effects(effects, block);
   }
 
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */

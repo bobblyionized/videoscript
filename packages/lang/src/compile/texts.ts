@@ -3,7 +3,7 @@
  * layers that its letters are drawn in, and what is said of those that no font
  * has.
  *
- * Built on paints.ts, as one of the classes that make up the compiler
+ * Built on effect-lines.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). How the letters are cut into layers is worked out in
  * glyphs.ts, and where they stand in text.ts. It owns the table of outlines.
  */
@@ -12,11 +12,12 @@ import { MAX_LAYERS } from "../expand/expand.js";
 import type { ElementStmt, EmStmt, PropStmt, Stmt, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { Layer } from "../timeline/ir.js";
+import { Effects } from "./effect-lines.js";
 import { lineOf } from "./findings.js";
 import { cutText, missingFrom, readsFromTheRight, setText, wholeShape, type Emphasis, type Look, type Text } from "./glyphs.js";
 import { fullId } from "./ids.js";
 import { suggest } from "./names.js";
-import { PAINTED, Paints, isPaintTrack, type Painted } from "./paints.js";
+import { PAINTED, isPaintTrack, type Painted } from "./paints.js";
 import { isFontFile } from "./paths.js";
 import { EM_PROPERTIES, FIGURES, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
@@ -39,7 +40,7 @@ const MOST_NAMED = 5;
 export const changesIn = (body: readonly Stmt[], name: string): boolean =>
   body.some((s) => s.kind === "prop" && s.name === name && (s.chain.steps.length > 0 || s.chain.at !== undefined));
 
-export class Texts extends Paints {
+export class Texts extends Effects {
   /** The outlines of the letters of all layers, by their keys. */
   protected readonly glyphs: Record<string, string> = {};
   /** How many letters the texts have, and how many layers they have been cut into. */
@@ -99,7 +100,7 @@ export class Texts extends Paints {
       this.report("E305", s.span, `the marked words already have their "em" on ${lineOf(first.span, s.span)}: a text has one`);
     }
     if (first.id !== undefined) this.statement(fullId(first.copy, first.id), first, block.start, block.end);
-    const em: Emphasis = { look: {}, paint: { fill: null, stroke: null, shadow: null, tracks: {}, colors: {} }, says: new Set() };
+    const em: Emphasis = { look: {}, paint: { fill: null, stroke: null, tracks: {}, colors: {} }, says: new Set() };
     const fixed = new Map<string, PropStmt>();
     const painted = new Map<string, Painted[]>();
     for (const p of first.body) {
@@ -160,8 +161,8 @@ export class Texts extends Paints {
     if (this.amount.pieces > MAX_LAYERS) return this.tooMuch(stmt, "the piece has more than 20,000 layers: a text with marked words, or a very long one, is drawn in several");
     const pieces = cutText(layer, layout, cuts, text.em);
     pieces.forEach((piece, i) => this.statement(piece.id, marks !== null && cuts[i]!.marked ? marks.stmt : stmt, block.start, block.end));
-    // What is done to a picture is done to those of the pieces: a group has none.
-    Object.assign(layer, { kind: "group", fill: null, stroke: null, shadow: null, blend: "normal", motionBlur: true, colors: {} });
+    // What it is painted with is on the pieces now, and what is done to the picture of the whole on the group.
+    Object.assign(layer, { kind: "group", fill: null, stroke: null, colors: {} });
     layer.tracks = Object.fromEntries(Object.entries(layer.tracks).filter(([name]) => !isPaintTrack(name)));
     return pieces;
   }

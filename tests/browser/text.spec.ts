@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { BUNDLED_FONTS, compile, pathBounds, type Layer, type Paint, type RGBA, type Shadow, type Timeline } from "@videoscript/lang";
+import { BUNDLED_FONTS, compile, pathBounds, type Layer, type Paint, type RGBA, type Timeline } from "@videoscript/lang";
 import type { TextLayout } from "../../packages/lang/src/compile/text.js";
 import {
-  backdrop, bounds, boundsIn, camera, centreOfLight, count, coverage, differing, expectGolden, fonts, golden, openHarness, px, rasterStats, rect, renderPicture, rgb,
+  backdrop, bounds, boundsIn, camera, centreOfLight, count, coverage, differing, expectGolden, fonts, golden, openHarness, px, rasterStats, rect, renderPicture, rgb, shadowOf,
   text, textBox, textLayout, tlOf, type Picture,
 } from "./helpers.js";
 
@@ -178,10 +178,10 @@ test("the faces are the bundled ones, measured as their files say", () => {
 
 test("stroke and shadow", async ({ page }) => {
   const stroke = { color: BLACK, width: 6 };
-  const shadow: Shadow = { color: rgb(0, 0, 0, 153), blur: 30, x: 0, y: 18 };
+  const shadow = shadowOf(rgb(0, 0, 0, 153), 30, 0, 18);
   const plain = await draw(page, [text("t", "Halo One", { size: SIZE })], {}, GREY);
   const stroked = await draw(page, [text("t", "Halo One", { size: SIZE, stroke })], {}, GREY);
-  const both = await draw(page, [text("t", "Halo One", { size: SIZE, stroke }, {}, { shadow })], {}, GREY);
+  const both = await draw(page, [text("t", "Halo One", { size: SIZE, stroke }, {}, { effects: [shadow] })], {}, GREY);
   expectGolden("text-stroke.png", both.bytes, W, H);
 
   // The stroke lies under the fill: the letters keep the white they had. (Not to the pixel: at an
@@ -590,16 +590,16 @@ test("a very long line is drawn from a texture that fits", async ({ page }) => {
 test("ink that reaches past the line box is not cut off", async ({ page }) => {
   // Rings above capitals, descenders, a hook that starts left of its letter, and Anton, whose letters
   // are taller than a 1.2 line: all of it can lie outside the text's box, in the margin of the
-  // texture. A black shadow on a black backdrop changes nothing that can be seen but widens that
-  // margin by 150 px: if the two pictures differ, the narrower margin was cutting ink off.
-  const far: Shadow = { color: BLACK, blur: 100, x: 0, y: 0 };
+  // texture. A black stroke under the letters on a black backdrop changes nothing that can be seen but
+  // widens that margin by 150 px: if the two pictures differ, the narrower margin was cutting ink off.
+  const far = { color: BLACK, width: 300 };
   const small = (layers: Layer[]) => renderPicture(page, tlOf(900, 700, [backdrop(BLACK), ...layers]), 0);
   for (const font of BUNDLED_FONTS) {
     for (const value of ["Ågjpqy", "fjÅ\nÇyg", "j"]) {
       // Small light letters are made up for at their edges, and with those the rounding of a pixel that they hardly touch.
       for (const [size, rounding, dots] of [[200, 1, 0], [150, 16, 3]] as const) {
         const plain = await small([text("t", value, { font, size })]);
-        const roomy = await small([text("t", value, { font, size }, {}, { shadow: far })]);
+        const roomy = await small([text("t", value, { font, size, stroke: far })]);
         expect(count(plain.bytes, full), `${font} ${JSON.stringify(value)} at ${size}`).toBeGreaterThan(800);
         expect(differing(roomy.bytes, plain.bytes, rounding), `${font} ${JSON.stringify(value)} at ${size}`).toBeLessThanOrEqual(dots);
       }
@@ -644,7 +644,7 @@ test("colour, alpha and opacity", async ({ page }) => {
 test("a shadow falls where its offset puts it", async ({ page }) => {
   // A hard white shadow of a black H on black: the H itself cannot be seen, its shadow can.
   const plain = inkOf(await draw(page, [text("t", "H", { size: SIZE })]));
-  const cast = (x: number, y: number) => draw(page, [text("t", "H", { size: SIZE, color: BLACK }, {}, { shadow: { color: WHITE, blur: 0, x, y } })]);
+  const cast = (x: number, y: number) => draw(page, [text("t", "H", { size: SIZE, color: BLACK }, {}, { effects: [shadowOf(WHITE, 0, x, y)] })]);
   const right = inkOf(await cast(300, 0));
   expect(right.x1 - plain.x1).toBe(300);
   expect(right.y0).toBe(plain.y0);
@@ -653,7 +653,7 @@ test("a shadow falls where its offset puts it", async ({ page }) => {
   expect(down.y1 - plain.y1).toBe(400);
   expect(down.x0 - plain.x0).toBe(-120);
   // The letters lie over their shadow.
-  const over = await draw(page, [text("t", "H", { size: SIZE, color: RED }, {}, { shadow: { color: WHITE, blur: 0, x: 20, y: 20 } })]);
+  const over = await draw(page, [text("t", "H", { size: SIZE, color: RED }, {}, { effects: [shadowOf(WHITE, 0, 20, 20)] })]);
   expect(at(over, CX - 60, CY)).toEqual([255, 0, 0, 255]);
   expect(count(over.bytes, isWhite)).toBeGreaterThan(2000);
 });
@@ -764,6 +764,48 @@ test("a paint runs over the whole of a text, also when that is in pieces", async
     const cut = await frameOf(page, painted(piece('text "Make *AVA*\\nfly *now*":  #t', "  size 200px", "  em:", "    weight 700")));
     expect(count(whole.bytes, (r, g, b) => r + g + b > 300)).toBeGreaterThan(20000);
     expect(differing(cut.bytes, whole.bytes, 8), fill.kind).toBeLessThanOrEqual(5);
+  }
+});
+
+test("what is done to the picture of a text is done once, also when that is in pieces", async ({ page }) => {
+  // So large that nothing is made up for at the edges of light letters, which there is less of in red. The letters are so
+  // close that the shadow of each would fall on the next.
+  const words = (line: string, ...more: string[]) => frameOf(page, piece("rect 1080 1920:", "  fill #808080", `text "${line}":  #t`, "  size 200px", "  tracking -8px", ...more));
+  const isGround = (picture: Picture, i: number): boolean => [0, 1, 2].every((c) => picture.bytes[i + c] === 128);
+  const letters = await words("abcd");
+  for (const [name, reach, ...effect] of [
+    ["shadow", 20000, "  shadow #000000cc 40px 0px 30px"], ["see-through shadow", 20000, "  shadow #000000cc 40px 0px 30px", "  opacity 50%"],
+    ["glow", 20000, "  glow 60px 100% #40ff80"], ["shadow under a screen", 20000, "  shadow #000000 30px 20px 20px", "  blend screen"],
+  ] as [string, number, ...string[]][]) {
+    const [whole, red] = [await words("abcd", ...effect), await words("ab*cd*", ...effect, "  em:", "    color red")];
+    let [outside, worst, darker] = [0, 0, 0];
+    for (let i = 0; i < letters.bytes.length; i += 4) {
+      if (isGround(letters, i)) {
+        if (!isGround(whole, i)) outside++;
+        for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(whole.bytes[i + c]! - red.bytes[i + c]!));
+      } else if ([0, 4, -4, 4 * W, -4 * W].every((to) => letters.bytes[i + to] === 255)) {
+        // White or red, there is as much red light inside the letters: nothing has fallen on them.
+        darker = Math.max(darker, Math.abs(whole.bytes[i]! - red.bytes[i]!));
+      }
+    }
+    if (name !== "shadow under a screen") expect(outside, name).toBeGreaterThan(reach);
+    expect(worst, `${name}: beside the letters`).toBeLessThanOrEqual(2);
+    expect(darker, `${name}: on the letters`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a text with an effect is as sharp as one without, in one layer and in pieces", async ({ page }) => {
+  // A shadow that is not to be seen: all that it does is that the text goes through a picture of its own.
+  for (const [size, at] of [[200, "540px 960px"], [64, "540.3px 959.6px"]] as const) {
+    const words = (line: string, ...more: string[]) => frameOf(page, piece(`text "${line}":  #t`, `  size ${size}px`, `  pos ${at}`, ...more));
+    const whole = await words("Make AVA fly");
+    const pictured = await words("Make AVA fly", "  shadow #00000000 0px 0px 0px");
+    const cut = await words("Make *AVA* fly", "  shadow #00000000 0px 0px 0px", "  em:", "    color #fff");
+    for (const [name, picture] of [["whole", pictured], ["in pieces", cut]] as const) {
+      expect(Math.abs(coverage(picture.bytes) / coverage(whole.bytes) - 1), `${size} px, ${name}`).toBeLessThanOrEqual(0.0025);
+      expect(differing(picture.bytes, whole.bytes, 16), `${size} px, ${name}`).toBeLessThanOrEqual(300);
+      expect(differing(picture.bytes, whole.bytes, 64), `${size} px, ${name}`).toBe(0);
+    }
   }
 });
 

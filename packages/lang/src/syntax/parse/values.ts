@@ -7,7 +7,7 @@
  * lists them). Each method reads one thing from the current token on, or
  * reports what it expected there and abandons the line.
  */
-import type { ColorLike, ExprValue, IdentValue, PaintValue, Scalar, Span, StrValue, TimeExpr, Value } from "../ast.js";
+import type { ColorLike, ExprNode, ExprValue, IdentValue, PaintValue, Scalar, Span, StrValue, TimeExpr, Value } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, join } from "./cursor.js";
 import { Expressions, RESERVED, isHexColor, num, unsigned } from "./expressions.js";
@@ -20,20 +20,41 @@ export const fewColours = (paint: PaintValue["paint"]): string => `${paint}() ne
 /** The value as one that has to be worked out, for a place where a plain one of its kind cannot stand: what it says there is for a later stage to find wrong. */
 const asExpr = (v: Value): ExprValue => (v.kind === "expr" ? v : { kind: "expr", node: v, span: v.span });
 
+/** The colours that a row of values may end with: from which place on one can stand, and how many of them. */
+export interface LastColors {
+  from: number;
+  most: number;
+}
+
+/** Whether a value may turn out to be a colour. A name can stand for one, and so can what a loop gives. */
+function mayBeColor(n: ExprNode): boolean {
+  if (!("op" in n)) return n.kind === "expr" ? mayBeColor(n.node) : n.kind !== "num";
+  if (n.op !== "call") return false;
+  // What these two come to is one of the values after the first.
+  if (n.name === "pick" || n.name === "if") return n.args.slice(1).some(mayBeColor);
+  return n.name === "mix" || n.name === "alpha";
+}
+
+/** Whether another colour may follow these values. */
+const awaits = (colors: LastColors | undefined, values: readonly Value[]): boolean =>
+  colors !== undefined && values.length >= colors.from && values.slice(colors.from).filter(mayBeColor).length < colors.most;
+
 export class Values extends Expressions {
   /**
    * One or more values in a row: `50% 42%`. Stops at the first token that
    * cannot be a value, and at one of the words `ends`, which go on with the line.
    * Those are not reserved: in the first place such a word is still a name.
+   * `colors` is for a property whose last values are colours.
    */
-  protected tuple(what: string, ends?: ReadonlySet<string>): Value[] {
+  protected tuple(what: string, ends?: ReadonlySet<string>, colors?: LastColors): Value[] {
     const values: Value[] = [];
     for (;;) {
       const t = this.tok;
       if (t.kind === "ident" && values.length > 0 && ends?.has(t.name) && !this.computes()) break;
       if (t.kind === "hash" && values.length > 0) {
-        // After a complete value, a `#word` that ends the line is the statement's ID, not one more colour.
-        if (this.endsLine(1)) break;
+        // After a complete value, a `#word` that ends the line is the statement's ID, not one more colour: unless a
+        // colour is what is still to come, as in `glow 40px #ffcc00`.
+        if (this.endsLine(1) && !(isHexColor(t.name) && awaits(colors, values))) break;
         if (!isHexColor(t.name)) this.strayHash(t, false);
       }
       if (!this.startsValue(t)) break;

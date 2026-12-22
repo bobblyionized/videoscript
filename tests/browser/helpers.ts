@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Quality } from "@videoscript/engine";
 import {
-  frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type Timeline, type Track, type Tracks,
+  frameRecipe, type Effect, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type Timeline, type Track, type Tracks,
 } from "@videoscript/lang";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
@@ -30,6 +30,11 @@ export interface RasterStats {
   bytes: number;
   textures: number;
   rasters: number;
+  /** How many groups the page's renderer has drawn as pictures, what it holds for them, and the longest side any has had. */
+  pictures: number;
+  targets: number;
+  targetBytes: number;
+  largest: number;
 }
 
 /** What a throwaway renderer on an OffscreenCanvas drew, and what it said when asked to draw after `dispose`. */
@@ -93,7 +98,7 @@ declare global {
   interface Window {
     vsReady?: boolean;
     vsError?: string;
-    vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]>;
+    vsRender(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsRenderFlat(recipe: FrameRecipe, quality?: Partial<Quality>, texture?: FlatTexture): Promise<number[]>;
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
     vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
@@ -102,6 +107,7 @@ declare global {
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
     vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
+    vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;
@@ -116,6 +122,12 @@ export function tracksOf(values: Record<string, number | Track>): Tracks {
   return Object.fromEntries(Object.entries(values).map(([name, v]) => [name, typeof v === "number" ? key(v) : v]));
 }
 
+/** The effect that casts a shadow, as `over` wants it: `{ effects: [shadowOf(BLACK, 20, 0, 8)] }`. */
+export const shadowOf = (color: RGBA, blur: number, x = 0, y = 0): Effect => ({ kind: "shadow", values: [blur, x, y], tracks: {}, colors: [color], colorTracks: {}, every: 0, seed: 0, from: 0 });
+
+/** The effect that makes a layer glow, by the light of its own bright parts or in one colour. */
+export const glowOf = (radius: number, strength = 1, color: RGBA | null = null): Effect => ({ kind: "glow", values: [radius, strength], tracks: {}, colors: color ? [color] : [], colorTracks: {}, every: 0, seed: 0, from: 0 });
+
 /** A colour from 0..255 channels. */
 export const rgb = (r: number, g: number, b: number, a = 255): RGBA => [r / 255, g / 255, b / 255, a / 255];
 
@@ -124,7 +136,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
   return {
     id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
     shape: { kind: "rect", w, h, radius: 0 }, source: null,
-    fill: { kind: "solid", color }, paintBox: null, stroke: null, shadow: null,
+    fill: { kind: "solid", color }, paintBox: null, stroke: null,
     tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,
@@ -133,7 +145,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
 
 /**
  * Any shape, lasting the whole test timeline and anchored at the centre of its box.
- * White fill, no stroke and no shadow unless `over` says otherwise.
+ * White fill and no stroke unless `over` says otherwise.
  */
 export function shape(id: string, spec: ShapeSpec, over: Partial<Layer> = {}, tracks: Record<string, number | Track> = {}): Layer {
   return { ...rect(id, 0, 0, [1, 1, 1, 1], tracks), shape: spec, ...over };
@@ -266,9 +278,15 @@ export async function openHarness(page: Page, path = "/"): Promise<void> {
   if (error) throw new Error(`the harness failed to start: ${error}`);
 }
 
+function unpacked({ width, height, rgba }: PackedPicture): Picture {
+  const bytes = Buffer.from(rgba, "base64");
+  if (bytes.length !== width * height * 4) throw new Error(`the page sent ${bytes.length} bytes for a ${width}x${height} picture`);
+  return { width, height, bytes };
+}
+
 /** Renders a hand-built recipe in the page. Returns RGBA bytes, top row first. */
-export function renderRecipe(page: Page, recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]> {
-  return page.evaluate(([r, q]) => window.vsRender(r, q), [recipe, quality] as const);
+export async function renderRecipe(page: Page, recipe: FrameRecipe, quality?: Partial<Quality>): Promise<number[]> {
+  return [...unpacked(await page.evaluate(([r, q]) => window.vsRender(r, q), [recipe, quality] as const)).bytes];
 }
 
 /** Renders one frame of a timeline in the page. Returns RGBA bytes, top row first. */
@@ -296,14 +314,10 @@ export function renderOffscreen(page: Page, tl: Timeline, frame: number, quality
  * Renders one frame of a timeline with the images in `assets` (source ID to URL) loaded first; a
  * source with no URL, or one that does not load, is missing.
  *
- * The picture comes back packed, so this is also the way to render a large frame: a full
- * 1080x1920 frame as an array of numbers takes the page longer than a test may run.
+ * The bytes come back in a buffer, so this is also the way to render a large frame.
  */
 export async function renderPicture(page: Page, tl: Timeline, frame: number, assets: Record<string, string> = {}, quality?: Partial<Quality>): Promise<Picture> {
-  const packed = await page.evaluate(([r, a, q]) => window.vsRenderWithAssets(r, a, q), [frameRecipe(tl, frame), assets, quality] as const);
-  const bytes = Buffer.from(packed.rgba, "base64");
-  if (bytes.length !== packed.width * packed.height * 4) throw new Error(`the page sent ${bytes.length} bytes for a ${packed.width}x${packed.height} picture`);
-  return { width: packed.width, height: packed.height, bytes };
+  return unpacked(await page.evaluate(([r, a, q]) => window.vsRenderWithAssets(r, a, q), [frameRecipe(tl, frame), assets, quality] as const));
 }
 
 /**

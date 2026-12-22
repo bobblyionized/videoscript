@@ -133,7 +133,7 @@ export class Declarations {
   protected readonly images = new Map<string, ImageRec>();
   /** Statement IDs, with the place where each was first written. */
   private readonly ids = new Map<string, Span>();
-  /** The IDs of all elements, each in full. */
+  /** The IDs of all elements and backgrounds, each in full. */
   private readonly elementIds = new Set<string>();
 
   protected readonly sources: Record<string, Source> = {};
@@ -183,7 +183,7 @@ export class Declarations {
     for (const s of everyStatement(body)) {
       if (s.id === undefined) continue;
       const id = fullId(s.copy, s.id);
-      if (s.kind === "element") this.elementIds.add(id);
+      if (s.kind === "element" || s.kind === "bg") this.elementIds.add(id);
       const at = s.idSpan ?? s.span;
       // The copies of a loop have its ID with a number, which is the only thing with a dot in it here.
       const own = s.id.split(".")[0]!;
@@ -202,11 +202,36 @@ export class Declarations {
    * written.
    */
   protected find(name: IdentValue, by: StmtBase): string | null {
-    for (let copy: string | undefined = name.copy ?? by.copy ?? ""; copy !== undefined; copy = copy === "" ? undefined : (this.copies[copy]?.outer ?? "")) {
-      const id = fullId(copy === "" ? undefined : copy, name.name);
+    for (const copy of this.outwards(name.copy ?? by.copy)) {
+      const id = fullId(copy, name.name);
       if (this.elementIds.has(id)) return id;
     }
     return null;
+  }
+
+  /** A copy, the one around it, and so on; and last the piece, which is in none. */
+  private *outwards(copy: string | undefined): Generator<string | undefined> {
+    for (let at = copy; at !== undefined; at = this.copies[at]?.outer) yield at;
+    yield undefined;
+  }
+
+  /** The names in each line for which `find` would have found something, as candidates for a suggestion. */
+  private readonly within = new Map<Span, string[]>();
+  protected elementNames(by: StmtBase): string[] {
+    let names = this.within.get(by.span);
+    if (names === undefined) {
+      names = [];
+      for (const copy of this.outwards(by.copy)) {
+        const before = copy === undefined ? "" : `${copy}.`;
+        for (const id of this.elementIds) {
+          const own = id.slice(before.length);
+          // One with a dot in it is in another copy, or is a copy itself.
+          if (id.startsWith(before) && !own.includes(".") && !names.includes(own)) names.push(own);
+        }
+      }
+      this.within.set(by.span, names);
+    }
+    return names;
   }
 
   /** What a name is that a let, a palette colour or a mark could have; undefined when it is nothing. */

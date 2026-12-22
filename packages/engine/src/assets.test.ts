@@ -1,6 +1,6 @@
 import { identity, type DrawLayer, type FrameRecipe } from "@videoscript/lang";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { AssetPool } from "./assets.js";
+import { AssetPool, imagesIn } from "./assets.js";
 
 // The pool's bookkeeping, with stand-ins for the browser's fetch and decoder. Loading real
 // files is tested in a real browser: tests/browser/images.spec.ts.
@@ -27,7 +27,7 @@ function bitmap(width: number, height: number, from: unknown): FakeBitmap {
 function layerOf(id: string, source: string | null, kind: DrawLayer["kind"] = "image"): DrawLayer {
   const m = identity();
   return {
-    id, kind, opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, shadow: null, trim: null, paintBox: null, source,
+    id, kind, opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, trim: null, paintBox: null, source, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
   };
 }
@@ -35,7 +35,8 @@ function layerOf(id: string, source: string | null, kind: DrawLayer["kind"] = "i
 function recipeOf(...layers: DrawLayer[]): FrameRecipe {
   const m = identity();
   return {
-    frame: 0, width: 200, height: 200, glyphs: {}, layers, camera: { viewProj: m, open: m, close: m, rest: m },
+    frame: 0, width: 200, height: 200, glyphs: {}, next: null, transition: null,
+    picture: { width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m, rest: m }, clip: null, edge: null, effects: [] },
     finish: { exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0, flash: 0, flashColor: [1, 1, 1], seed: 0 },
   };
 }
@@ -102,6 +103,16 @@ describe("AssetPool", () => {
     expect(assets.image("b")).toMatchObject({ width: 10, height: 20 });
     expect(assets.image("c")).toBeNull();
     expect(assets.image("never heard of it")).toBeNull();
+  });
+
+  test("also those that are in a panel, in a panel in one, or in a mask", async () => {
+    const server = serve({ "/media/a": { size: [1, 1] }, "/media/b": { size: [1, 1] }, "/media/c": { size: [1, 1] }, "/media/d": { size: [1, 1] } });
+    const holding = (...layers: DrawLayer[]): DrawLayer => ({ ...layerOf("p", null, "picture"), picture: recipeOf(...layers).picture });
+    const masked: DrawLayer = { ...layerOf("4", "c"), mask: { layer: holding(layerOf("5", "d")), invert: false } };
+    const recipe = recipeOf(holding(layerOf("1", "a"), holding(layerOf("2", "b"), layerOf("3", "a"))), masked);
+    expect([...imagesIn(recipe.picture)]).toEqual(["a", "b", "c", "d"]);
+    await pool().prepare(recipe);
+    expect(server.requests.sort()).toEqual(["/media/a", "/media/b", "/media/c", "/media/d"]);
   });
 
   test("a recipe with no images is ready at once", async () => {

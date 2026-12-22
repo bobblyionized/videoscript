@@ -93,7 +93,7 @@ export class Statements extends Parts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text") this.fail(t.span, "only a group can contain other elements");
+    if (context === "leaf" || context === "text") this.fail(t.span, "only a group or a panel can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 

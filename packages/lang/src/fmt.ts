@@ -39,7 +39,7 @@
  * is ever lost. The last is not left to the printer being right: `format` reads
  * its own output back and hands over the original text if the two trees differ.
  */
-import { GRADIENTS, PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
+import { GRADIENTS, PROPERTIES, findProperty, isOldSwitch, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
 import {
   isHeader, type Chain, type ExprNode, type File, type Header, type MposValue, type Moving, type NumValue, type PaintValue, type PaletteEntry, type Scalar, type Stagger, type Stmt,
@@ -165,13 +165,14 @@ function slotsOf(name: string, place: PropertyPlace | null): readonly (SlotKind 
   return slots;
 }
 
-/** Rewrites, in place, every bare number of a tree that has a canonical unit. A loop, not recursion: blocks nest as deep as the author likes. */
+/** Rewrites, in place, every bare number of a tree that has a canonical unit, and what has another name today. A loop, not recursion: blocks nest as deep as the author likes. */
 function settleUnits(file: File): void {
   const stack: { body: readonly Stmt[]; place: PropertyPlace | null }[] = [{ body: file.body, place: "scene" }];
   for (let block = stack.pop(); block !== undefined; block = stack.pop()) {
     for (const s of block.body) {
       switch (s.kind) {
         case "prop": {
+          if (block.place !== "scene" && isOldSwitch(s.name, s.chain.start)) s.name = "motionblur";
           const slots = slotsOf(s.name, block.place);
           for (const tuple of tuplesOf(s.chain)) {
             tuple.forEach((v, i) => settle(v, slots[i]));

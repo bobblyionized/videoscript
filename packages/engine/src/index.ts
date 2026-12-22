@@ -12,10 +12,11 @@
  */
 export {
   BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, finishUniforms, outputSize,
-  type FinishUniforms, type LayerTexture, type Quality, type TextureLookup,
+  type FinishUniforms, type Quality,
 } from "./renderer.js";
+export type { LayerTexture, SeenIn, TextureLookup } from "./layer-texture.js";
 export {
-  MAX_BLUR_TAPS, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shownPart, stretchAt, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
 } from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";
@@ -25,7 +26,7 @@ export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rast
 export { RasterCache } from "./raster-cache.js";
 export { Lru } from "./lru.js";
 export { FONT_WEIGHTS, loadFonts } from "./fonts.js";
-export { AssetPool, MISSING_PREFIX } from "./assets.js";
+export { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 export { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
 export { PANELS_PER_SHEET, composeSheet, composeSheets, panelsOf, planSheets, type PieceFacts, type Sheet, type SheetPlan } from "./board-sheet.js";
 export { Player, type PlayerEvent, type PlayerInfo } from "./player.js";

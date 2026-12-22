@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
+import { EFFECTS, isEffect } from "./compile/effects.js";
 import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
@@ -338,11 +339,11 @@ describe("statements inside a scene", () => {
 describe("properties", () => {
   test("a shape: bare numbers take the unit of the place they are in", () => {
     expect(under("rect 10 10",
-      "pos 5 6", "pos 5 6 7", "scale 1.05", "scale 1.05 0.5", "rotate 15", "tilt 0 28", "opacity 0.5", "anchor 0 1", "blend add", "blur off",
-      "fill #fff", "stroke red 4", "dash 4 2", "trim 0 0.5", "size 40 30", "radius 8", "shadow #00000033 60 0 24",
+      "pos 5 6", "pos 5 6 7", "scale 1.05", "scale 1.05 0.5", "rotate 15", "tilt 0 28", "opacity 0.5", "anchor 0 1", "blend add", "blur 12", "motionblur off",
+      "fill #fff", "stroke red 4", "dash 4 2", "trim 0 0.5", "size 40 30", "radius 8", "shadow #00000033 60 0 24", "glow 40 0.6 red",
     )).toEqual([
-      "pos 5px 6px", "pos 5px 6px 7px", "scale 105%", "scale 105% 50%", "rotate 15deg", "tilt 0deg 28deg", "opacity 50%", "anchor 0% 100%", "blend add", "blur off",
-      "fill #fff", "stroke red 4px", "dash 4px 2px", "trim 0% 50%", "size 40px 30px", "radius 8px", "shadow #00000033 60px 0px 24px",
+      "pos 5px 6px", "pos 5px 6px 7px", "scale 105%", "scale 105% 50%", "rotate 15deg", "tilt 0deg 28deg", "opacity 50%", "anchor 0% 100%", "blend add", "blur 12px", "motionblur off",
+      "fill #fff", "stroke red 4px", "dash 4px 2px", "trim 0% 50%", "size 40px 30px", "radius 8px", "shadow #00000033 60px 0px 24px", "glow 40px 60% red",
     ]);
   });
 
@@ -381,11 +382,12 @@ describe("properties", () => {
     color: { bare: "#abc", canonical: "#abc" },
     paint: { bare: "#abc", canonical: "#abc" },
     word: { bare: "left", canonical: "left" },
+    element: { bare: "cutout", canonical: "cutout" },
     string: { bare: '"Inter"', canonical: '"Inter"' },
   };
   const place = (spec: PropertySpec): PropertyPlace => spec.elements[0] ?? "scene";
   const header = (kind: ElementKind): string =>
-    ({ group: "group", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", path: 'path "M0 0"', text: 'text "x"', image: "image a" })[kind];
+    ({ group: "group", panel: "panel 1 1", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", path: 'path "M0 0"', text: 'text "x"', image: "image a" })[kind];
 
   test.each(PROPERTIES.map((spec) => [`${spec.name} (${place(spec)})`, spec] as const))("the table of properties decides the units: %s", (_, spec) => {
     const where = place(spec);
@@ -979,23 +981,28 @@ function generate(seed: number): string {
   };
   /** What the paints of one line are: both ends of a move are of one kind. */
   let form: () => string = colour;
-  const value = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
-    const plain = plainValue(spec, kind, slot, moving);
-    // A gradient is no part of a calculation but as a whole.
-    return chance(0.8) || (kind === "paint" && plain.includes("(")) ? plain : calculated(kind, plain);
+  /** The elements that have been named, by a mask or a focus, and are yet to be written beside whatever names them. */
+  const named: string[] = [];
+  let names = 0;
+  /** Whether what is being written is inside a panel, where a size may be a share of it. */
+  let inPanel = false;
+  const value = (spec: PropertySpec, kind: SlotKind, slot: number): string => {
+    const plain = plainValue(spec, kind, slot);
+    // A gradient is no part of a calculation but as a whole, and the name of an element is none at all.
+    return chance(0.8) || kind === "element" || (kind === "paint" && plain.includes("(")) ? plain : calculated(kind, plain);
   };
-  const plainValue = (spec: PropertySpec, kind: SlotKind, slot: number, moving: boolean): string => {
-    const [lo, hi] = spec.range ?? [-Infinity, Infinity];
+  const plainValue = (spec: PropertySpec, kind: SlotKind, slot: number): string => {
+    const [lo, hi] = (isEffect(spec.name) ? EFFECTS[spec.name].slots[slot]!.range : spec.range) ?? [-Infinity, Infinity];
     switch (kind) {
       case "percent":
         return percent(lo > 0 ? 1 : Math.max(0, lo * 100), Math.min(200, hi * 100));
       case "length":
       case "lengthX":
       case "lengthY": {
-        // A size is more than nothing, and the blur of a shadow is not negative.
+        // A size is more than nothing.
         const least = lo > 0 ? 1 : 0;
-        if (kind !== "length" && chance(0.3)) return `${int(least, 100)}%`;
-        const n = int(lo >= 0 || (spec.name === "shadow" && slot === 1) ? least : -300, 600);
+        if ((kind !== "length" || (inPanel && spec.name === "size")) && chance(0.3)) return `${int(least, 100)}%`;
+        const n = int(lo >= 0 ? least : -300, Math.min(600, hi));
         return chance(0.5) ? `${n}` : `${n}px`;
       }
       case "angle":
@@ -1012,17 +1019,23 @@ function generate(seed: number): string {
         return form();
       case "word":
         return pick(spec.words!);
+      case "element":
+        named.push(`thing${++names}`);
+        return named.at(-1)!;
       case "string":
         return `"${pick(BUNDLED_FONTS)}"`;
     }
   };
   /** One property line: a still value, or an animation that fits in twenty frames. */
   const property = (spec: PropertySpec): string => {
-    const count = int(spec.min, spec.slots.length);
+    const some = int(spec.min, spec.slots.length);
+    // The word that a name comes after does not stand without it.
+    const count = some > 0 && spec.slots[some] === "element" ? some + 1 : some;
+    const slots = spec.slots.slice(0, count);
     const moving = (spec.tracks !== null || spec.painted === true) && chance(0.4);
     const [kind, colours] = [pick(["linear", "radial"] as const), int(2, 4)];
     form = chance(0.5) ? colour : () => gradient(kind, colours);
-    const tuple = (): string => words(...spec.slots.slice(0, count).map((k, i) => value(spec, k, i, moving)));
+    const tuple = (): string => words(...slots.map((k, i) => value(spec, k, i)));
     let text = words(spec.name, tuple());
     if (!moving) return text;
     const steps = int(1, 3);
@@ -1030,7 +1043,7 @@ function generate(seed: number): string {
     const holds = steps < 3 ? 0.3 : 0;
     const arrow = (): string => pick([" -> ", "->", " ->", "-> "]);
     const ease = (): string => words("ease", chance(0.8) ? pick(Object.keys(EASINGS)) : pick(["spring(.4)", "spring( 1/2 )", "bezier(.2, 0,1 ,1.5)", "steps( 3 )"]));
-    const smooth = !spec.painted && chance(0.15);
+    const smooth = !spec.painted && !slots.some((k) => k === "color" || k === "element") && chance(0.15);
     // What starts again has to be over by then, and has to have an end.
     const again = chance(0.25) ? pick([["loop"], ["loop", "times 2"], ["every 20f"], ["every (1s - 10f)", "times  1"]]) : [];
     for (let i = 1; i <= steps; i++) {
@@ -1049,8 +1062,8 @@ function generate(seed: number): string {
   };
   /** A motion on top of a property. */
   const added = (place: PropertyPlace): string => {
-    const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && findProperty(p.name, place) === p));
-    const amounts = spec.slots.slice(0, int(spec.min, spec.slots.length)).map((k, i) => value(spec, k, i, true));
+    const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && !isEffect(p.name) && findProperty(p.name, place) === p));
+    const amounts = spec.slots.slice(0, int(spec.min, spec.slots.length)).flatMap((k, i) => (k === "word" || k === "element" ? [] : [value(spec, k, i)]));
     const move = pick(["wiggle", "sway"]);
     const clauses = [words("every", pick(["1s", "20f", "(2 * .5b)"])), ...(move === "wiggle" && chance(0.3) ? [words("seed", pick(["4", "(1+2)"]))] : [])];
     return words(move, spec.name, ...amounts, ...shuffle(clauses), ...(chance(0.2) ? ["at", pick(["2f", "end-18f"])] : []));
@@ -1086,15 +1099,18 @@ function generate(seed: number): string {
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
     if (chance(0.15)) emit(inner, added("group") + tail());
+    const mine = named.splice(0);
     if (!isUse) for (let i = int(1, 2); i > 0; i--) element(inner, depth + 1);
+    for (const id of mine) emit(indent, words("rect 10 10", `#${id}`));
   };
 
   const element = (indent: number, depth: number): void => {
     if (depth < 2 && chance(0.25)) return copies(indent, depth);
-    const kind = pick<ElementKind>(depth < 2 ? ["group", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
+    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
     const size = (): string => `${int(1, 400)}${chance(0.2) ? "px" : ""}`;
     const args: Record<ElementKind, () => string[]> = {
       group: () => [],
+      panel: () => [size(), size()],
       rect: () => [size(), size()],
       ellipse: () => [size(), size()],
       poly: () => [String(int(3, 8)), size()],
@@ -1105,12 +1121,12 @@ function generate(seed: number): string {
       image: () => ["pic"],
     };
     const clauses: string[] = [];
-    if (kind === "rect" && chance(0.4)) clauses.push(words("radius", size()));
+    if ((kind === "rect" || kind === "panel") && chance(0.4)) clauses.push(words("radius", size()));
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
     if (depth === 0 && chance(0.3)) clauses.push(pick(["for 20f", "for  1s", "for 40f", "until 45f", "until  end-5f"]));
     const specs = propertiesOf(kind);
-    const children = kind === "group" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
+    const children = kind === "group" || kind === "panel" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
     const hasBody = specs.length + children + em.length > 0;
     emit(indent, words(kind, ...args[kind](), ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
@@ -1122,8 +1138,13 @@ function generate(seed: number): string {
       for (const spec of em) emit(inner + 2, property(spec) + tail());
     }
     if (specs.length > 0 && chance(0.15)) emit(inner, added(kind) + tail());
-    if (kind !== "group" && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
+    if (kind !== "group" && kind !== "panel" && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
+    const mine = named.splice(0);
+    const outside = inPanel;
+    if (kind === "panel") inPanel = true;
     for (let i = 0; i < children; i++) element(inner, depth + 1);
+    inPanel = outside;
+    for (const id of mine) emit(indent, words("ellipse", size(), size(), `#${id}`));
   };
 
   emit(0, words("project", '"fuzz"', ...shuffle(["1080x1920", "@30"])) + tail());
@@ -1154,7 +1175,7 @@ function generate(seed: number): string {
     if (chance(0.4)) {
       const entries = (): string => ["c1", "c2"].slice(int(0, 1)).map((name) => words(name, chance(0.7) ? colour() : pick(["mix(c1,white,20%)", "alpha( c2, .5)", "(red)"]))).join(pick([",", ", ", " , "]));
       const over = chance(0.5) ? shuffle([words("over", pick(["3f", "0.1s", "(1f+2f)"])), ...(chance(0.5) ? [words("ease", pick(["linear", "spring(.4)", "bezier(.2, 0,1 ,1.5)"]))] : [])]) : [];
-      const at = chance(0.4) ? ["at", pick(["5f", ".2s", "end - 15f"])] : [];
+      const at = chance(0.4) ? ["at", pick(["5f", ".2s", "end - 24f"])] : [];
       if (chance(0.5)) emit(inner, words("palette", entries(), ...over, ...at) + tail());
       else {
         const lines = int(1, 3);
@@ -1165,6 +1186,7 @@ function generate(seed: number): string {
     for (let k = int(1, 3); k > 0; k--) element(inner, 0);
     for (const spec of propertiesOf("scene").slice(0, 3)) emit(inner, property(spec) + tail());
     if (chance(0.15)) emit(inner, added("scene") + tail());
+    for (const id of named.splice(0)) emit(inner, words("ellipse 10 10", `#${id}`));
     if (chance(0.3)) emit(inner, words("flash", colour(), pick(["2f", "0.1s"]), ...(chance(0.5) ? ["at", pick(["5f", "end-10f"])] : [])) + tail());
   }
   if (chance(0.3)) out.push("", "   ", "# the end");

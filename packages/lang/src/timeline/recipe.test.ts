@@ -35,7 +35,7 @@ const withCamera = (cam: Record<string, number>, opts: { cardScale?: number } = 
 
 describe("camera", () => {
   test("the default camera maps the frame one to one", () => {
-    const vp = frameRecipe(tl, 0).camera.viewProj; // f = 50 x 1080 / 36 = 1500
+    const vp = frameRecipe(tl, 0).picture.camera.viewProj; // f = 50 x 1080 / 36 = 1500
     const a = project(vp, [0, 0, 0]);
     expect(a.x).toBeCloseTo(-1, 6);
     expect(a.y).toBeCloseTo(1, 6);
@@ -46,15 +46,15 @@ describe("camera", () => {
   });
 
   test("a layer at depth f appears at half size", () => {
-    expect(project(frameRecipe(tl, 0).camera.viewProj, [1080, 960, 1500]).x).toBeCloseTo(0.5, 6);
+    expect(project(frameRecipe(tl, 0).picture.camera.viewProj, [1080, 960, 1500]).x).toBeCloseTo(0.5, 6);
   });
 
   test("zoom 200% doubles a depth-0 layer", () => {
-    expect(project(frameRecipe(withCamera({ zoom: 2 }), 0).camera.viewProj, [810, 960, 0]).x).toBeCloseTo(1, 6);
+    expect(project(frameRecipe(withCamera({ zoom: 2 }), 0).picture.camera.viewProj, [810, 960, 0]).x).toBeCloseTo(1, 6);
   });
 
   test("look moves what is centred", () => {
-    const p = project(frameRecipe(withCamera({ lookX: 200, lookY: 300 }), 0).camera.viewProj, [200, 300, 0]);
+    const p = project(frameRecipe(withCamera({ lookX: 200, lookY: 300 }), 0).picture.camera.viewProj, [200, 300, 0]);
     expect(p.x).toBeCloseTo(0, 6);
     expect(p.y).toBeCloseTo(0, 6);
   });
@@ -65,14 +65,14 @@ describe("camera", () => {
     expect(side[1]).toBeCloseTo(960, 4);
     expect(side[2]).toBeCloseTo(0, 4);
     expect(cameraAt(withCamera({ pitch: 30 }), 0).eye[1]).toBeCloseTo(960 - 750, 4);
-    const p = project(frameRecipe(withCamera({ roll: 90 }), 0).camera.viewProj, [1080, 960, 0]);
+    const p = project(frameRecipe(withCamera({ roll: 90 }), 0).picture.camera.viewProj, [1080, 960, 0]);
     expect(p.x).toBeCloseTo(0, 6);
     expect(p.y).toBeCloseTo(-0.5625, 6);
   });
 
   test("pitch is clamped so the camera never looks straight down its own up vector", () => {
     const r = frameRecipe(withCamera({ pitch: 90 }), 0);
-    expect(r.camera.viewProj.every(Number.isFinite)).toBe(true);
+    expect(r.picture.camera.viewProj.every(Number.isFinite)).toBe(true);
     expect(cameraAt(withCamera({ pitch: 500 }), 0).eye).toEqual(cameraAt(withCamera({ pitch: 89 }), 0).eye);
   });
 });
@@ -80,15 +80,15 @@ describe("camera", () => {
 describe("layers", () => {
   test("layers active at the frame, far to near, source order on ties", () => {
     const r = frameRecipe(tl, 15);
-    expect(r.layers.map((l) => l.id)).toEqual(["bg", "far", "card", "kid"]);
-    expect(r.layers[0]).toMatchObject({ kind: "backdrop", width: 1080, height: 1920, model: identity() });
+    expect(r.picture.layers.map((l) => l.id)).toEqual(["bg", "far", "card", "kid"]);
+    expect(r.picture.layers[0]).toMatchObject({ kind: "backdrop", width: 1080, height: 1920, model: identity() });
     // The card belongs to a scene that ends at frame 60.
-    expect(frameRecipe(tl, 60).layers.map((l) => l.id)).toEqual(["bg", "far", "kid"]);
+    expect(frameRecipe(tl, 60).picture.layers.map((l) => l.id)).toEqual(["bg", "far", "kid"]);
   });
 
   test("model, shutter open and shutter close", () => {
     expect(SHUTTER).toBe(0.25);
-    const card = frameRecipe(tl, 15).layers.find((l) => l.id === "card")!;
+    const card = frameRecipe(tl, 15).picture.layers.find((l) => l.id === "card")!;
     const centre = transformPoint(card.model, [200, 150, 0]);
     expect(centre[0]).toBeCloseTo(300, 6);
     expect(centre[1]).toBeCloseTo(960, 6);
@@ -101,7 +101,7 @@ describe("layers", () => {
   });
 
   test("groups move and fade their children and are not drawn", () => {
-    const kid = frameRecipe(tl, 15).layers.find((l) => l.id === "kid")!;
+    const kid = frameRecipe(tl, 15).picture.layers.find((l) => l.id === "kid")!;
     const centre = transformPoint(kid.model, [25, 25, 0]);
     expect(centre[0]).toBeCloseTo(540, 6);
     expect(centre[1]).toBeCloseTo(1060, 6);
@@ -114,22 +114,22 @@ describe("layers", () => {
       layer("g", { kind: "group", shape: null, fill: null, start: 30, end: 60 }),
       layer("child", { parent: "g" }),
     ]);
-    expect(frameRecipe(t, 10).layers).toEqual([]);
-    expect(frameRecipe(t, 40).layers.map((l) => l.id)).toEqual(["child"]);
+    expect(frameRecipe(t, 10).picture.layers).toEqual([]);
+    expect(frameRecipe(t, 40).picture.layers.map((l) => l.id)).toEqual(["child"]);
   });
 
   test("a scene origin shifts its elements", () => {
     const t = timeline([layer("a", { scene: "s1", shape: { kind: "rect", w: 400, h: 300, radius: 0 } })], {
       scenes: [sceneOf("s1", 0, 60, { origin: [2000, 0, 0] })],
     });
-    const centre = transformPoint(frameRecipe(t, 0).layers[0]!.model, [200, 150, 0]);
+    const centre = transformPoint(frameRecipe(t, 0).picture.layers[0]!.model, [200, 150, 0]);
     expect(centre[0]).toBeCloseTo(2540, 6);
     expect(centre[1]).toBeCloseTo(960, 6);
     expect(centre[2]).toBeCloseTo(0, 6);
   });
 
   test("rotation, tilt and scale turn about the anchor", () => {
-    const m = frameRecipe(timeline([layer("a", { tracks: { posX: key(300), posY: key(400), rotate: key(90), scaleX: key(2), scaleY: key(2) } })]), 0).layers[0]!.model;
+    const m = frameRecipe(timeline([layer("a", { tracks: { posX: key(300), posY: key(400), rotate: key(90), scaleX: key(2), scaleY: key(2) } })]), 0).picture.layers[0]!.model;
     // The box centre (100, 50) is the anchor, so it lands on the position whatever the rotation and scale.
     const centre = transformPoint(m, [100, 50, 0]);
     expect(centre[0]).toBeCloseTo(300, 6);
@@ -139,20 +139,20 @@ describe("layers", () => {
     expect(right[0]).toBeCloseTo(300, 6);
     expect(right[1]).toBeCloseTo(420, 6);
     // Positive tilt about the vertical axis sends the right edge away from the viewer.
-    const tilted = frameRecipe(timeline([layer("a", { tracks: { tiltY: key(90) } })]), 0).layers[0]!.model;
+    const tilted = frameRecipe(timeline([layer("a", { tracks: { tiltY: key(90) } })]), 0).picture.layers[0]!.model;
     expect(transformPoint(tilted, [200, 50, 0])[2]).toBeCloseTo(100, 6);
   });
 
   test("motionBlur off pins open and close to the frame", () => {
     const t = timeline(fixture().map((l) => (l.id === "card" ? { ...l, motionBlur: false } : l)));
-    const card = frameRecipe(t, 15).layers.find((l) => l.id === "card")!;
+    const card = frameRecipe(t, 15).picture.layers.find((l) => l.id === "card")!;
     expect(card.open).toEqual(card.model);
     expect(card.close).toEqual(card.model);
   });
 
   test("animated shape numbers and fill are resolved in the recipe", () => {
     const [blue, sky]: [RGBA, RGBA] = [[0, 0, 1, 1], [0, 0.5, 1, 1]];
-    const a = frameRecipe(timeline([layer("a", { tracks: { w: ramp(100, 200, 0, 30) }, colors: { fill: { keys: [{ f: 0, c: blue }, { f: 15, c: sky, ease: { kind: "hold" } }] } } })]), 15).layers[0]!;
+    const a = frameRecipe(timeline([layer("a", { tracks: { w: ramp(100, 200, 0, 30) }, colors: { fill: { keys: [{ f: 0, c: blue }, { f: 15, c: sky, ease: { kind: "hold" } }] } } })]), 15).picture.layers[0]!;
     expect(a.shape).toEqual({ kind: "rect", w: 150, h: 100, radius: 0 });
     expect(a.width).toBe(150);
     expect(a.fill).toEqual({ kind: "solid", color: [0, 0.5, 1, 1] });
@@ -161,15 +161,15 @@ describe("layers", () => {
   });
 
   test("trim tracks become a range; without them the whole outline is drawn", () => {
-    const a = frameRecipe(timeline([layer("a", { tracks: { trimStart: key(0.25), trimEnd: key(0.75) } })]), 0).layers[0]!;
+    const a = frameRecipe(timeline([layer("a", { tracks: { trimStart: key(0.25), trimEnd: key(0.75) } })]), 0).picture.layers[0]!;
     expect(a.trim).toEqual([0.25, 0.75]);
-    expect(frameRecipe(timeline([layer("b")]), 0).layers[0]!.trim).toBeNull();
+    expect(frameRecipe(timeline([layer("b")]), 0).picture.layers[0]!.trim).toBeNull();
   });
 
   test("a text has the box that the compiler gave it, and its model shifts by the anchor as a shape's does", () => {
     const t = timeline([textOf("t", "hi"), textOf("corner", "hi", { anchorX: 0, anchorY: 1 })], { glyphs: { a: "M0 0" } });
     const recipe = frameRecipe(t, 0);
-    const [middle, corner] = recipe.layers as [DrawLayer, DrawLayer];
+    const [middle, corner] = recipe.picture.layers as [DrawLayer, DrawLayer];
     expect([middle.width, middle.height]).toEqual([96, 96]);
     expect(transformPoint(middle.model, [0, 0, 0])).toEqual([492, 912, 0]);
     expect(transformPoint(corner.model, [0, 0, 0])).toEqual([540, 864, 0]);
@@ -180,16 +180,16 @@ describe("layers", () => {
   test("an image uses its source size unless it has size tracks", () => {
     const sources = { abc: { id: "abc", kind: "image" as const, path: "a.png", duration: 0, width: 640, height: 480 } };
     const img = layer("i", { kind: "image", shape: null, fill: null, source: "abc" });
-    expect(frameRecipe(timeline([img], { sources }), 0).layers[0]).toMatchObject({ width: 640, height: 480 });
-    expect(frameRecipe(timeline([{ ...img, tracks: { w: key(320), h: key(240) } }], { sources }), 0).layers[0]).toMatchObject({ width: 320, height: 240 });
-    expect(frameRecipe(timeline([{ ...img, source: "missing" }], { sources }), 0).layers[0]).toMatchObject({ width: 0, height: 0 });
+    expect(frameRecipe(timeline([img], { sources }), 0).picture.layers[0]).toMatchObject({ width: 640, height: 480 });
+    expect(frameRecipe(timeline([{ ...img, tracks: { w: key(320), h: key(240) } }], { sources }), 0).picture.layers[0]).toMatchObject({ width: 320, height: 240 });
+    expect(frameRecipe(timeline([{ ...img, source: "missing" }], { sources }), 0).picture.layers[0]).toMatchObject({ width: 0, height: 0 });
   });
 
   test("a line without a pos is where its points say, in the frame, in a scene elsewhere and in a group", () => {
     const line = (over: Partial<Layer> = {}): Layer => layer("l", { shape: { kind: "line", x1: 300, y1: 40, x2: 100, y2: 240 }, fill: null, ...over });
     /** Where the box of the line begins and ends in the world. */
     const box = (t: Timeline): Vec3[] => {
-      const d = frameRecipe(t, 0).layers.find((l) => l.id === "l")!;
+      const d = frameRecipe(t, 0).picture.layers.find((l) => l.id === "l")!;
       return [transformPoint(d.model, [0, 0, 0]), transformPoint(d.model, [d.width, d.height, 0])];
     };
     expect(box(timeline([line()]))).toEqual([[100, 40, 0], [300, 240, 0]]);
@@ -213,15 +213,15 @@ describe("layers", () => {
 
 describe("robustness", () => {
   test("out of range frames give an empty recipe instead of throwing", () => {
-    expect(frameRecipe(tl, -5).layers).toEqual([]);
-    expect(frameRecipe(tl, 100000).layers).toEqual([]);
+    expect(frameRecipe(tl, -5).picture.layers).toEqual([]);
+    expect(frameRecipe(tl, 100000).picture.layers).toEqual([]);
   });
 
   test("degenerate values never produce NaN or Infinity", () => {
     for (const cam of [{ zoom: 0 }, { zoom: -3 }, { zoom: 1e9 }]) {
       for (const scale of [0, 1]) {
         const r = frameRecipe(withCamera(cam, { cardScale: scale }), 15);
-        const nums = [...r.camera.viewProj, ...r.camera.open, ...r.camera.close, ...r.layers.flatMap((l) => [...l.model, ...l.open, ...l.close, l.depth])];
+        const nums = [...r.picture.camera.viewProj, ...r.picture.camera.open, ...r.picture.camera.close, ...r.picture.layers.flatMap((l) => [...l.model, ...l.open, ...l.close, l.depth])];
         expect(nums.every(Number.isFinite)).toBe(true);
         expect(() => canonicalJson(r)).not.toThrow();
       }
@@ -229,7 +229,7 @@ describe("robustness", () => {
   });
 
   test("a layer behind the camera has a negative depth and finite matrices", () => {
-    const d = frameRecipe(timeline([layer("a", { tracks: { posZ: key(-99999) } })]), 0).layers[0]!;
+    const d = frameRecipe(timeline([layer("a", { tracks: { posZ: key(-99999) } })]), 0).picture.layers[0]!;
     expect(d.depth).toBeLessThan(0);
     expect(d.model.every(Number.isFinite)).toBe(true);
   });
@@ -258,8 +258,8 @@ describe("finish", () => {
     const r = frameRecipe(t, 5);
     expect(r.finish.saturation).toBeCloseTo(0.5, 6);
     expect(r.finish).toMatchObject({ flash: expect.closeTo(0.5, 6), flashColor: [1, 0, 0] });
-    expect(r.camera.open).not.toEqual(r.camera.viewProj);
-    expect(r.camera.close).not.toEqual(r.camera.viewProj);
+    expect(r.picture.camera.open).not.toEqual(r.picture.camera.viewProj);
+    expect(r.picture.camera.close).not.toEqual(r.picture.camera.viewProj);
   });
 });
 
@@ -271,7 +271,7 @@ test("a flash has a colour only while there is one to see", () => {
 });
 
 describe("draw order", () => {
-  const ids = (t: Timeline, f = 0): string[] => frameRecipe(t, f).layers.map((l) => l.id);
+  const ids = (t: Timeline, f = 0): string[] => frameRecipe(t, f).picture.layers.map((l) => l.id);
   const group = (tracks: Tracks): Layer => layer("g", { kind: "group", shape: null, fill: null, tracks });
   const card = (over: Partial<Layer> = {}): Layer => layer("card", { parent: "g", shape: { kind: "rect", w: 760, h: 940, radius: 0 }, ...over });
   const bar = (id: string, x: number, y: number): Layer =>
@@ -364,7 +364,7 @@ describe("draw order", () => {
     const first = ids(t);
     expect([...first].sort()).toEqual(layers.map((l) => l.id).sort());
     expect(ids(t)).toEqual(first);
-    for (const l of frameRecipe(t, 0).layers) expect(Number.isFinite(l.depth)).toBe(true);
+    for (const l of frameRecipe(t, 0).picture.layers) expect(Number.isFinite(l.depth)).toBe(true);
   });
 
   test("a flat piece of many layers is simply in source order", () => {
@@ -380,21 +380,21 @@ describe("the shutter does not cross a cut", () => {
   test("on the first frame after a camera cut, the shutter opens in the new shot", () => {
     const t = timeline([layer("a")], { camera: { lens: 50, tracks: { zoom: step(1, 2, 30), lookX: step(540, 2540, 30) } } });
     const r = frameRecipe(t, 30);
-    expect(r.camera.open).toEqual(r.camera.viewProj);
-    expect(r.camera.close).toEqual(r.camera.viewProj);
+    expect(r.picture.camera.open).toEqual(r.picture.camera.viewProj);
+    expect(r.picture.camera.close).toEqual(r.picture.camera.viewProj);
     // The frame before the cut is wholly in the old shot.
     const before = frameRecipe(t, 29);
-    expect(before.camera.open).toEqual(before.camera.viewProj);
-    expect(before.camera.close).toEqual(before.camera.viewProj);
-    expect(before.camera.viewProj).not.toEqual(r.camera.viewProj);
+    expect(before.picture.camera.open).toEqual(before.picture.camera.viewProj);
+    expect(before.picture.camera.close).toEqual(before.picture.camera.viewProj);
+    expect(before.picture.camera.viewProj).not.toEqual(r.picture.camera.viewProj);
   });
 
   test("a layer that steps is not smeared from where it was", () => {
     const t = timeline([layer("a", { tracks: { posX: step(0, 600, 30), rotate: step(0, 90, 30), scaleX: step(1, 3, 30) } })]);
-    const r = frameRecipe(t, 30).layers[0]!;
+    const r = frameRecipe(t, 30).picture.layers[0]!;
     expect(r.open).toEqual(r.model);
     expect(r.close).toEqual(r.model);
-    const before = frameRecipe(t, 29).layers[0]!;
+    const before = frameRecipe(t, 29).picture.layers[0]!;
     expect(before.open).toEqual(before.model);
     expect(before.close).toEqual(before.model);
   });
@@ -404,7 +404,7 @@ describe("the shutter does not cross a cut", () => {
       layer("g", { kind: "group", shape: null, fill: null, tracks: { posX: step(100, 900, 30) } }),
       layer("kid", { parent: "g", shape: { kind: "rect", w: 100, h: 100, radius: 0 }, tracks: { w: step(100, 400, 30) } }),
     ]);
-    const r = frameRecipe(t, 30).layers[0]!;
+    const r = frameRecipe(t, 30).picture.layers[0]!;
     expect(r.width).toBe(400);
     expect(r.open).toEqual(r.model);
     expect(r.close).toEqual(r.model);
@@ -412,18 +412,18 @@ describe("the shutter does not cross a cut", () => {
 
   test("a cut between frames: the frame before it closes before it, the frame after opens after it", () => {
     const t = timeline([layer("a", { tracks: { posX: step(0, 600, 30.1) } })]);
-    const at30 = frameRecipe(t, 30).layers[0]!;
+    const at30 = frameRecipe(t, 30).picture.layers[0]!;
     expect(transformPoint(at30.model, [100, 50, 0])[0]).toBeCloseTo(0, 9);
     expect(at30.close).toEqual(at30.model);
     expect(at30.open).toEqual(at30.model);
-    const at31 = frameRecipe(t, 31).layers[0]!;
+    const at31 = frameRecipe(t, 31).picture.layers[0]!;
     expect(transformPoint(at31.model, [100, 50, 0])[0]).toBeCloseTo(600, 9);
     expect(at31.open).toEqual(at31.model);
   });
 
   test("a step into a move: the shutter opens on the step and closes along the move", () => {
     const t = timeline([layer("a", { tracks: { posX: { keys: [{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 100, ease: HOLD }, { f: 40, v: 200, ease: EASINGS.linear! }] } } })]);
-    const r = frameRecipe(t, 30).layers[0]!;
+    const r = frameRecipe(t, 30).picture.layers[0]!;
     expect(r.open).toEqual(r.model);
     expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(100 + 10 * SHUTTER, 6);
   });
@@ -433,26 +433,26 @@ describe("the shutter does not cross a cut", () => {
     const zoom = { keys: [{ f: 0, v: 1, ease: HOLD }, { f: 60, v: 1.2, ease: EASINGS.linear! }, { f: 60, v: 1, ease: HOLD }] };
     const t = timeline([layer("a")], { camera: { lens: 50, tracks: { zoom } } });
     const last = frameRecipe(t, 59);
-    expect(last.camera.open).not.toEqual(last.camera.viewProj);
-    expect(last.camera.close).not.toEqual(last.camera.viewProj);
+    expect(last.picture.camera.open).not.toEqual(last.picture.camera.viewProj);
+    expect(last.picture.camera.close).not.toEqual(last.picture.camera.viewProj);
     const next = frameRecipe(t, 60);
-    expect(next.camera.open).toEqual(next.camera.viewProj);
-    expect(next.camera.close).toEqual(next.camera.viewProj);
-    expect(next.camera.viewProj).toEqual(frameRecipe(t, 0).camera.viewProj);
+    expect(next.picture.camera.open).toEqual(next.picture.camera.viewProj);
+    expect(next.picture.camera.close).toEqual(next.picture.camera.viewProj);
+    expect(next.picture.camera.viewProj).toEqual(frameRecipe(t, 0).picture.camera.viewProj);
   });
 
   test("a real move is still blurred", () => {
     const t = timeline([layer("a", { tracks: { posX: ramp(0, 600, 0, 30) } })], { camera: { lens: 50, tracks: { zoom: ramp(1, 2, 0, 30) } } });
     const r = frameRecipe(t, 15);
-    expect(transformPoint(r.layers[0]!.open, [100, 50, 0])[0]).toBeCloseTo(300 - 20 * SHUTTER, 6);
-    expect(transformPoint(r.layers[0]!.close, [100, 50, 0])[0]).toBeCloseTo(300 + 20 * SHUTTER, 6);
-    expect(r.camera.open).not.toEqual(r.camera.viewProj);
+    expect(transformPoint(r.picture.layers[0]!.open, [100, 50, 0])[0]).toBeCloseTo(300 - 20 * SHUTTER, 6);
+    expect(transformPoint(r.picture.layers[0]!.close, [100, 50, 0])[0]).toBeCloseTo(300 + 20 * SHUTTER, 6);
+    expect(r.picture.camera.open).not.toEqual(r.picture.camera.viewProj);
   });
 
   test("one key where two moves meet is no cut; a second key on its frame makes it one, though the value is the same", () => {
     const meet = (...extra: Key[]): DrawLayer => {
       const posX = { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, ...extra, { f: 60, v: 600, ease: EASINGS.linear! }] };
-      return frameRecipe(timeline([layer("a", { tracks: { posX } })]), 30).layers[0]!;
+      return frameRecipe(timeline([layer("a", { tracks: { posX } })]), 30).picture.layers[0]!;
     };
     const through = meet();
     expect(transformPoint(through.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
@@ -471,7 +471,7 @@ describe("the shutter of a layer whose size moves", () => {
   const grow = (over: Partial<Layer> = {}): Timeline => timeline([layer("a", { shape: { kind: "ellipse", w: 100, h: 100 }, tracks: { posX: key(500), posY: key(500), w: ramp(100, 400, 0, 30), h: ramp(100, 250, 0, 30) }, ...over })]);
 
   test("the texture of the frame is stretched to the size at that time, about the anchor: growth blurs evenly on every side", () => {
-    const l = frameRecipe(grow(), 15).layers[0]!;
+    const l = frameRecipe(grow(), 15).picture.layers[0]!;
     expect([l.width, l.height]).toEqual([expect.closeTo(250, 6), expect.closeTo(175, 6)]);
     // A quarter of a frame earlier the box is 2.5 px narrower and 1.25 px lower, still centred on (500, 500).
     const at = (w: number, h: number): unknown[] => [[500 - w / 2, 500 - h / 2], [500 + w / 2, 500 - h / 2], [500 + w / 2, 500 + h / 2], [500 - w / 2, 500 + h / 2]].map((p) => p.map((v) => expect.closeTo(v, 5)));
@@ -481,7 +481,7 @@ describe("the shutter of a layer whose size moves", () => {
   });
 
   test("with another anchor, the anchored side stays where it is", () => {
-    const l = frameRecipe(grow({ anchorX: 0, anchorY: 1 }), 15).layers[0]!;
+    const l = frameRecipe(grow({ anchorX: 0, anchorY: 1 }), 15).picture.layers[0]!;
     for (const m of [l.open, l.model, l.close]) {
       const [topLeft, , , bottomLeft] = corners(l, m);
       expect(bottomLeft).toEqual([expect.closeTo(500, 5), expect.closeTo(500, 5)]);
@@ -491,13 +491,13 @@ describe("the shutter of a layer whose size moves", () => {
   });
 
   test("a size that rests, and one that steps, leave the shutter alone", () => {
-    const still = frameRecipe(timeline([layer("a", { tracks: { w: key(300), h: key(80) } })]), 10).layers[0]!;
+    const still = frameRecipe(timeline([layer("a", { tracks: { w: key(300), h: key(80) } })]), 10).picture.layers[0]!;
     expect(still.open).toEqual(still.model);
     expect(still.close).toEqual(still.model);
   });
 
   test("a box with no size at the frame gives finite matrices", () => {
-    const l = frameRecipe(timeline([layer("a", { tracks: { w: ramp(0, 300, 10, 40), h: ramp(0, 300, 10, 40) } })]), 10).layers[0]!;
+    const l = frameRecipe(timeline([layer("a", { tracks: { w: ramp(0, 300, 10, 40), h: ramp(0, 300, 10, 40) } })]), 10).picture.layers[0]!;
     expect([l.width, l.height]).toEqual([0, 0]);
     for (const v of [...l.open, ...l.model, ...l.close]) expect(Number.isFinite(v)).toBe(true);
   });
@@ -505,7 +505,7 @@ describe("the shutter of a layer whose size moves", () => {
 
 describe("the draw order of a text", () => {
   const words = (text: string, size: number, x: number, y: number, over: Partial<Layer> = {}): Layer => textOf("text", text, { tracks: { posX: key(x), posY: key(y) }, ...over }, size);
-  const ids = (t: Timeline): string[] => frameRecipe(t, 0).layers.map((l) => l.id);
+  const ids = (t: Timeline): string[] => frameRecipe(t, 0).picture.layers.map((l) => l.id);
 
   test("a text that crosses a tilted layer is ordered as a rect in its place would be", () => {
     // The text's position is behind the plane of the tilted card, and its letters run through it to the other side.

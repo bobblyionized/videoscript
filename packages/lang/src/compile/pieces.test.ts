@@ -11,7 +11,7 @@ const boxes = boxFonts();
 const real = bundledFonts(fileURLToPath(new URL("../../../engine/assets/fonts", import.meta.url)));
 const LOOK: Look = { family: "Inter", weight: 400, size: 100, tracking: 0, tabular: false };
 /** An `em` that says this of how the marked words are set, and nothing of their paint. */
-const em = (look: Partial<Look> = {}): Emphasis => ({ look, paint: { fill: null, stroke: null, shadow: null, tracks: {}, colors: {} }, says: new Set() });
+const em = (look: Partial<Look> = {}): Emphasis => ({ look, paint: { fill: null, stroke: null, tracks: {}, colors: {} }, says: new Set() });
 
 /** The units of a text whose words between stars are marked. */
 function units(words: string, by: UnitKind, over: Partial<Text> = {}, fonts: FontBook = boxes): Unit[] {

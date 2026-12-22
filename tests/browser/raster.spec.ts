@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { frameRecipe, type ColorTrack, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
+import { frameRecipe, type ColorTrack, type DrawLayer, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
 import {
-  backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shape, tlOf,
+  backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shadowOf, shape, tlOf,
 } from "./helpers.js";
 
 // What the rasterizer draws into a layer's texture, seen through the compositor.
@@ -314,9 +314,9 @@ test("a stop lies where it is put, and a gradient turns on its way", async ({ pa
 
 test("a stroke and a shadow are drawn as they are on the frame", async ({ page }) => {
   const layer = shape("r", RECT_100, {
-    stroke: stroke(RED, 0), shadow: { color: [0, 0, 1, 0], blur: 0, x: 0, y: 0 },
-    colors: { stroke: { keys: [{ f: 0, c: RED }, { f: 30, c: GREEN, ease: { kind: "hold" } }] }, shadow: { keys: [{ f: 0, c: [0, 0, 1, 0] }, { f: 30, c: BLUE }] } },
-  }, { strokeWidth: ramp(0, 20), shadowX: ramp(0, 40) });
+    stroke: stroke(RED, 0), colors: { stroke: { keys: [{ f: 0, c: RED }, { f: 30, c: GREEN, ease: { kind: "hold" } }] } },
+    effects: [{ ...shadowOf([0, 0, 1, 0], 0), tracks: { 1: ramp(0, 40) }, colorTracks: { 0: { keys: [{ f: 0, c: [0, 0, 1, 0] }, { f: 30, c: BLUE }] } } }],
+  }, { strokeWidth: ramp(0, 20) });
   const tl = scene([layer]);
   // Nothing to see of either.
   const before = await render(page, tl, 0);
@@ -493,8 +493,8 @@ test("trim", async ({ page }) => {
 
 test("shadow", async ({ page }) => {
   // A white square on white, visible only by its shadow, which falls 20 px below it.
-  const soft = { color: rgb(0, 0, 0, 204), blur: 20, x: 0, y: 20 };
-  const bytes = await render(page, scene([shape("r", { kind: "rect", w: 80, h: 80, radius: 0 }, { shadow: soft })], {}, WHITE), 0);
+  const soft = shadowOf(rgb(0, 0, 0, 204), 20, 0, 20);
+  const bytes = await render(page, scene([shape("r", { kind: "rect", w: 80, h: 80, radius: 0 }, { effects: [soft] })], {}, WHITE), 0);
   expect(at(bytes, 100, 155)[0]).toBeLessThan(235);
   expect(at(bytes, 100, 20)).toEqual(OPAQUE_WHITE);
   // The square itself covers its shadow.
@@ -514,7 +514,7 @@ test("shadow", async ({ page }) => {
   for (let y = 142; y < 199; y++) expect(Math.abs(at(bytes, 100, y)[0] - at(bytes, 100, y + 1)[0]), `rows ${y} and ${y + 1}`).toBeLessThanOrEqual(12);
 
   // No blur: a hard copy of the shape, moved.
-  const hard = await render(page, scene([shape("r", { kind: "rect", w: 60, h: 60, radius: 0 }, { shadow: { color: BLACK, blur: 0, x: 20, y: 10 } })], {}, WHITE), 0);
+  const hard = await render(page, scene([shape("r", { kind: "rect", w: 60, h: 60, radius: 0 }, { effects: [shadowOf(BLACK, 0, 20, 10)] })], {}, WHITE), 0);
   expect(at(hard, 100, 100)).toEqual(OPAQUE_WHITE);
   expect(at(hard, 140, 100)).toEqual(OPAQUE_BLACK);
   expect(at(hard, 100, 135)).toEqual(OPAQUE_BLACK);
@@ -523,8 +523,8 @@ test("shadow", async ({ page }) => {
   expect(count(hard, (r) => r === 0)).toBe(60 * 60 - 40 * 50);
 
   // A filled and stroked shape casts one shadow, of its whole silhouette: the stroke does not shade the fill.
-  const halo = { color: BLACK, blur: 10, x: 0, y: 0 };
-  const both = await render(page, scene([shape("r", { kind: "rect", w: 80, h: 80, radius: 0 }, { stroke: stroke(WHITE, 10), shadow: halo })], {}, WHITE), 0);
+  const halo = shadowOf(BLACK, 10);
+  const both = await render(page, scene([shape("r", { kind: "rect", w: 80, h: 80, radius: 0 }, { stroke: stroke(WHITE, 10), effects: [halo] })], {}, WHITE), 0);
   expect(at(both, 100, 100)).toEqual(OPAQUE_WHITE);
   expect(at(both, 70, 100)).toEqual(OPAQUE_WHITE);
   expect(at(both, 66, 66)).toEqual(OPAQUE_WHITE);
@@ -536,7 +536,7 @@ test("a solid fill animates without a new raster for unchanged content", async (
   // From blue to magenta over 30 frames.
   const tl = scene([rect("r", 100, 100, BLUE, {}, { colors: { fill: { keys: [{ f: 0, c: BLUE }, { f: 30, c: rgb(255, 0, 255) }] } } })]);
   const before = await rasterStats(page);
-  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0 });
+  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
 
   // The first frame rasterizes the backdrop and the square.
   expect(at(await render(page, tl, 0), 100, 100)).toEqual([0, 0, 255, 255]);
@@ -719,7 +719,7 @@ test("the cache evicts past its byte budget and keeps drawing", async ({ page })
     expect((await rasterStats(page)).bytes, `after square ${i}`).toBeLessThanOrEqual(300_000);
   }
   // Every square was rasterized once, the backdrop once: it is used every frame, so it is never the one to go.
-  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13 });
+  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
 
   // The latest squares are still there...
   expect(at(await render(page, withSquare(colours[11]!), 0), 100, 100)).toEqual(byte(colours[11]!));
@@ -773,23 +773,25 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
   }
 
   // Recipes no timeline produces, with numbers that are not numbers in what is drawn: the layer is skipped.
-  const withSquare = (): FrameRecipe => frameRecipe(scene([shape("s", RECT_100, { stroke: stroke(RED, 6), shadow: { color: BLACK, blur: 8, x: 2, y: 2 } })], {}, NAVY), 0);
+  const withSquare = (): FrameRecipe => frameRecipe(scene([shape("s", RECT_100, { stroke: stroke(RED, 6), effects: [shadowOf(BLACK, 8, 2, 2)] })], {}, NAVY), 0);
   const visible = await renderRecipe(page, withSquare());
   expect(at(visible, 100, 100)).toEqual(OPAQUE_WHITE);
-  const broken: Record<string, (layer: FrameRecipe["layers"][number]) => void> = {
+  const broken: Record<string, (layer: DrawLayer) => void> = {
     "a width that is not a number": (l) => { l.width = Number.NaN; },
     "an infinite height": (l) => { l.height = Number.POSITIVE_INFINITY; },
     "a radius that is not a number": (l) => { l.shape = { kind: "rect", w: 100, h: 100, radius: Number.NaN }; },
     "a colour that is not a number": (l) => { l.fill = { kind: "solid", color: [Number.NaN, 0, 0, 1] }; },
     "a stroke of infinite width": (l) => { l.stroke = { color: [1, 0, 0, 1], width: Number.POSITIVE_INFINITY, dash: null }; },
-    "a shadow whose blur is not a number": (l) => { l.shadow = { color: [0, 0, 0, 1], blur: Number.NaN, x: 2, y: 2 }; },
+    "a shadow whose blur is not a number": (l) => { l.effects[0]!.values = [Number.NaN, 2, 2]; },
+    "a shadow whose colour is not one": (l) => { l.effects[0]!.colors = [[0, 0, 0, Number.NaN]]; },
+    "a blur that is not a number": (l) => { l.blur = Number.NaN; },
     "a trim that is not a number": (l) => { l.trim = [Number.NaN, 1]; },
     "a gradient stop that is not a number": (l) => { l.fill = { kind: "linear", values: { angle: 0 }, stops: [{ at: Number.NaN, color: [1, 1, 1, 1] }, { at: 1, color: [0, 0, 0, 1] }] }; },
     "no shape at all": (l) => { l.shape = null; },
   };
   for (const [name, breakIt] of Object.entries(broken)) {
     const recipe = withSquare();
-    breakIt(recipe.layers[1]!);
+    breakIt(recipe.picture.layers[1]!);
     expect(differing(await renderRecipe(page, recipe), plain), name).toBe(0);
   }
 

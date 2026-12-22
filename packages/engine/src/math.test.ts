@@ -1,11 +1,12 @@
 import {
-  frameRecipe, identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, translation, type DrawLayer, type FrameRecipe,
-  type Mat4, type Timeline,
+  frameRecipe, identity, lookAt, multiply, perspective, rotationX, rotationY, rotationZ, scaling, translation, type DrawLayer, type Mat4,
+  type Picture, type Timeline,
 } from "@videoscript/lang";
 import { timelineOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import {
-  MAX_BLUR_TAPS, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shownPart, stretchAt, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, reachedBy, shownPart, stretchAt,
+  tapBounds, tapHomographies,
 } from "./math.js";
 
 const W = 1080;
@@ -14,7 +15,7 @@ const H = 1920;
 const empty: Timeline = timelineOf([], { width: W, height: H });
 
 /** The default camera: focal length 1500 px, eye at (540, 960, -1500), looking down +Z. */
-const vp = frameRecipe(empty, 0).camera.viewProj;
+const vp = frameRecipe(empty, 0).picture.camera.viewProj;
 
 /** The output pixel a layer point lands on: the homography applied, then the divide. */
 const apply = (h: number[], x: number, y: number): [number, number] => {
@@ -233,7 +234,7 @@ describe("onScreenScale", () => {
   });
 
   test("follows the camera zoom", () => {
-    const zoomed = frameRecipe({ ...empty, camera: { lens: 50, tracks: { zoom: { keys: [{ f: 0, v: 2 }] } } } }, 0).camera.viewProj;
+    const zoomed = frameRecipe({ ...empty, camera: { lens: 50, tracks: { zoom: { keys: [{ f: 0, v: 2 }] } } } }, 0).picture.camera.viewProj;
     const h = layerHomography(zoomed, translation(490, 910, 0), 1080, 1920)!;
     expect(onScreenScale(h, 100, 100)).toBeCloseTo(2, 6);
   });
@@ -422,19 +423,48 @@ describe("filterReads", () => {
   });
 });
 
+describe("a part of the output", () => {
+  const h = layerHomography(vp, multiply(translation(300, 700, 0), rotationX(50)), 1080, 1920)!;
+  const seen = (m: number[], x: number, y: number): [number, number] => {
+    const w = m[6]! * x + m[7]! * y + m[8]!;
+    return [(m[0]! * x + m[1]! * y + m[2]!) / w, (m[3]! * x + m[4]! * y + m[5]!) / w];
+  };
+
+  test("aimed at it, a layer is seen from its corner", () => {
+    for (const [x, y] of [[0, 0], [100, 50], [-30, 20]] as const) {
+      const [[a, b], [c, d]] = [seen(h, x, y), seen(aimHomography(h, 120, -40.5), x, y)];
+      expect(c).toBeCloseTo(a - 120, 9);
+      expect(d).toBeCloseTo(b + 40.5, 9);
+    }
+  });
+
+  test("what a rectangle covers of the output is the box round its corners", () => {
+    const corners = ([[-10, 5], [90, 5], [90, 60], [-10, 60]] as const).map(([x, y]) => seen(h, x, y));
+    const { x0, y0, x1, y1 } = reachedBy(h, { x0: -10, y0: 5, x1: 90, y1: 60 });
+    expect([x0, y0, x1, y1]).toEqual([
+      Math.min(...corners.map(([x]) => x)), Math.min(...corners.map(([, y]) => y)), Math.max(...corners.map(([x]) => x)), Math.max(...corners.map(([, y]) => y)),
+    ]);
+  });
+
+  test("and everything, for one that reaches to the camera", () => {
+    const floor = layerHomography(vp, multiply(translation(540, 960, 0), rotationX(-80)), 1080, 1920)!;
+    expect(reachedBy(floor, { x0: -100, y0: -5000, x1: 100, y1: 5000 })).toEqual({ x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity });
+  });
+});
+
 describe("tapHomographies", () => {
   /** A 400x300 layer: `model` at the frame, and at shutter open and close unless `over` says otherwise. */
   const layerOf = (model: Mat4, over: Partial<DrawLayer> = {}): DrawLayer => ({
     id: "l", kind: "shape", opacity: 1, blend: "normal", shape: { kind: "rect", w: 400, h: 300, radius: 0 },
-    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, trim: null, paintBox: null, source: null,
+    fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, trim: null, paintBox: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: 400, height: 300, ax: 0.5, ay: 0.5, model, open: model, close: model, fixed: false, depth: 1500, ...over,
   });
-  /** A recipe of one layer under the default camera, still unless `ends` says otherwise. */
-  const recipeOf = (layer: DrawLayer, ends: Partial<FrameRecipe["camera"]> = {}): FrameRecipe =>
-    ({ ...frameRecipe(empty, 0), layers: [layer], camera: { viewProj: vp, open: vp, close: vp, rest: vp, ...ends } });
+  /** A picture of one layer under the default camera, still unless `ends` says otherwise. */
+  const recipeOf = (layer: DrawLayer, ends: Partial<Picture["camera"]> = {}): Picture =>
+    ({ ...frameRecipe(empty, 0).picture, layers: [layer], camera: { viewProj: vp, open: vp, close: vp, rest: vp, ...ends } });
   /** The camera matrix with some of its tracks held at a value. */
   const cameraWith = (values: Record<string, number>): Mat4 =>
-    frameRecipe({ ...empty, camera: { lens: 50, tracks: Object.fromEntries(Object.entries(values).map(([name, v]) => [name, { keys: [{ f: 0, v }] }])) } }, 0).camera.viewProj;
+    frameRecipe({ ...empty, camera: { lens: 50, tracks: Object.fromEntries(Object.entries(values).map(([name, v]) => [name, { keys: [{ f: 0, v }] }])) } }, 0).picture.camera.viewProj;
   const mix = (a: Mat4, b: Mat4, t: number): Mat4 => a.map((v, i) => v + (b[i]! - v) * t);
   const expectSame = (actual: number[], expected: number[]): void => {
     expect(actual).toHaveLength(expected.length);
@@ -455,7 +485,7 @@ describe("tapHomographies", () => {
   });
 
   test("a layer that ignores the camera is seen by the one at rest, which does not move", () => {
-    const zooming = (layer: DrawLayer): FrameRecipe => recipeOf(layer, { viewProj: cameraWith({ zoom: 3 }), open: cameraWith({ zoom: 0.5 }), close: cameraWith({ zoom: 2 }) });
+    const zooming = (layer: DrawLayer): Picture => recipeOf(layer, { viewProj: cameraWith({ zoom: 3 }), open: cameraWith({ zoom: 0.5 }), close: cameraWith({ zoom: 2 }) });
     const fixed = layerOf(at(100), { fixed: true });
     expect(cameraOf(zooming(fixed), fixed)).toEqual({ viewProj: vp, open: vp, close: vp });
     expect(tapHomographies(zooming(fixed), fixed, 12)).toEqual([atFrame]);
@@ -628,7 +658,7 @@ describe("tapHomographies", () => {
       return m;
     };
     const still = layerOf(at(100));
-    const cases: [string, FrameRecipe, DrawLayer][] = [
+    const cases: [string, Picture, DrawLayer][] = [
       ["NaN in open", recipeOf(sliding), { ...sliding, open: spoilt(12, Number.NaN) }],
       ["NaN in close", recipeOf(sliding), { ...sliding, close: spoilt(0, Number.NaN) }],
       ["NaN in open and close alike", recipeOf(still), { ...still, open: spoilt(12, Number.NaN), close: spoilt(12, Number.NaN) }],
@@ -647,7 +677,7 @@ describe("tapHomographies", () => {
   test("a recipe without its shutter matrices draws nothing blurred, and does not throw", () => {
     const missing = undefined as unknown as Mat4;
     const still = layerOf(at(100));
-    const cases: [string, FrameRecipe, DrawLayer][] = [
+    const cases: [string, Picture, DrawLayer][] = [
       ["no open", recipeOf(sliding), { ...sliding, open: missing }],
       ["no close", recipeOf(sliding), { ...sliding, close: missing }],
       ["neither", recipeOf(still), { ...still, open: missing, close: missing }],

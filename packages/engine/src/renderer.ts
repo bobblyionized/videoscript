@@ -1,10 +1,11 @@
-import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript/lang";
+import type { FinishDraw, FrameRecipe } from "@videoscript/lang";
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
-import { createTarget, deleteTarget, makeLevels, resizeTarget, type Target } from "./gl/targets.js";
-import { MAX_BLUR_TAPS, filterReads, invert3, tapBounds, tapHomographies } from "./math.js";
+import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
+import type { TextureLookup } from "./layer-texture.js";
+import { Painter, frameView, sketchReach } from "./picture.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
-import { CALM_LAYER_FRAG, LAYER_FRAG } from "./shaders/layer.frag.js";
+import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 
 /**
@@ -13,13 +14,17 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
  * The preview, the storyboard and the exporter all draw through this one class
  * with the same shaders; they differ only in the `Quality` they ask for.
  *
- * Raw WebGL calls live here and in `gl/`. What is drawn (the shader sources,
+ * This is the canvas, the frame's own target and the finish. How layers are
+ * drawn, and groups that are pictures of their own, is in "picture.ts".
+ *
+ * Raw WebGL calls live here, there and in `gl/`. What is drawn (the shader sources,
  * the order of the passes, the blend factors, the finish values) is plain
  * data, so another backend can draw the same thing.
  */
 
 /** Part of every export segment's key. It lives in version.ts, which Node code can import without loading the renderer. */
 export { ENGINE_VERSION } from "./version.js";
+export { BLEND_FACTORS, sketchReach } from "./picture.js";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
@@ -49,33 +54,6 @@ export const QUALITY_PLAY: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, gr
 /** Storyboard panels. */
 export const QUALITY_BOARD: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
 
-/** A layer's content as a texture with premultiplied alpha, top row at v = 0. */
-export interface LayerTexture {
-  tex: WebGLTexture;
-  /** Texture size in texels. */
-  width: number;
-  height: number;
-  /** Texels per layer pixel. */
-  scale: number;
-  /** The transparent margin, in texels, on every side of the layer's box. */
-  pad: number;
-  /** How much farther in than its margin the box begins, across and down, in parts of a texel: 0 up to 1. Not at all when it is left out. */
-  shift?: readonly [x: number, y: number];
-  /**
-   * Whether the coarser levels of the texture have been made. The renderer
-   * makes them, and notes it here, the first time a layer is squeezed so far
-   * that it needs them, or is a picture on a storyboard: most layers never do,
-   * and they take a third more memory. Who changes the texture's picture has to
-   * clear this.
-   */
-  levels?: boolean;
-  /** Whether it is a picture from a file: the storyboard draws those without their grain. */
-  picture?: boolean;
-}
-
-/** Finds the texture for a layer of the recipe being drawn. `null`: the layer is skipped. */
-export type TextureLookup = (layer: DrawLayer) => LayerTexture | null;
-
 /**
  * The passes of one frame, in order. Layers are composited into the scene
  * target (RGBA8, premultiplied alpha, cleared to opaque black); the finish
@@ -87,27 +65,6 @@ export const PASSES = [
 ] as const;
 
 type PassName = (typeof PASSES)[number]["name"];
-type BlendFactor = "ONE" | "DST_COLOR" | "ONE_MINUS_SRC_ALPHA" | "ONE_MINUS_SRC_COLOR";
-
-/**
- * Blend factors for the colour channels, as the names of GL constants:
- * result = source x first + destination x second. The source is premultiplied
- * and the destination opaque, so with layer colour s, coverage a and
- * destination d:
- *
- *   normal    s·a + d·(1 - a)
- *   add       s·a + d
- *   screen    s·a + d·(1 - s·a)      which is 1 - (1 - d)(1 - s) at full coverage
- *   multiply  s·a·d + d·(1 - a)      which is s·d at full coverage
- *
- * Destination alpha is never written: the frame stays opaque.
- */
-export const BLEND_FACTORS: Record<BlendMode, readonly [source: BlendFactor, destination: BlendFactor]> = {
-  normal: ["ONE", "ONE_MINUS_SRC_ALPHA"],
-  add: ["ONE", "ONE"],
-  screen: ["ONE", "ONE_MINUS_SRC_COLOR"],
-  multiply: ["DST_COLOR", "ONE_MINUS_SRC_ALPHA"],
-};
 
 /** Exposure beyond this many stops either way changes nothing more: the picture is already white or black. */
 const MAX_STOPS = 16;
@@ -179,62 +136,9 @@ export function finishUniforms(finish: FinishDraw, quality: Quality, pxScale: nu
   };
 }
 
-/**
- * Writes a 3x3 row-major matrix into `out` at `offset` as the nine floats
- * WebGL wants, column by column, scaled so its largest entry is 1. The map is
- * the same (the scale is positive, so the sign of the depth term is kept), and
- * the numbers stay inside what a 32-bit float in the shader can hold.
- */
-function writeNormalized(out: Float32Array, offset: number, m: number[]): void {
-  let largest = 0;
-  for (const v of m) largest = Math.max(largest, Math.abs(v));
-  const d = largest > 0 ? largest : 1;
-  out[offset] = m[0]! / d;
-  out[offset + 1] = m[3]! / d;
-  out[offset + 2] = m[6]! / d;
-  out[offset + 3] = m[1]! / d;
-  out[offset + 4] = m[4]! / d;
-  out[offset + 5] = m[7]! / d;
-  out[offset + 6] = m[2]! / d;
-  out[offset + 7] = m[5]! / d;
-  out[offset + 8] = m[8]! / d;
-}
-
-/** A sketch line is a pixel thick for each time this many output pixels go into the width of the frame. */
-const SKETCH_WIDTH = 270;
-/** How far apart the reads are that take the grain out of a picture, in widths of a line. Five of them make a row. */
-const CALM = 1.5;
-
-/**
- * How thick the sketch's lines are, in output pixels, on a frame that many
- * pixels wide, and how far its edge filter reaches. Every panel is shown at
- * the same width, so a frame drawn larger needs thicker lines to look the same
- * there: a little over a pixel on a panel 320 px wide.
- */
-export function sketchReach(width: number): number {
-  return Number.isFinite(width) ? Math.max(1, Math.round(width / SKETCH_WIDTH)) : 1;
-}
-
 interface Size {
   width: number;
   height: number;
-}
-
-/** One draw of pass 1. */
-interface PlacedLayer {
-  texture: LayerTexture;
-  opacity: number;
-  blend: BlendMode;
-  /** x0, y0, x1, y1 in output pixels: the part of the output the draw covers. */
-  rect: [number, number, number, number];
-  /** How many times the layer is sampled across the shutter: 1 when it is not blurred. */
-  taps: number;
-  /** How many reads of the texture each of those samples takes along the way the layer is squeezed; 0 for a plain one. */
-  reads: number;
-  /** How far apart the reads are that the storyboard makes a picture calm with, in output pixels; 0 for every other layer. */
-  calm: number;
-  /** Output pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
-  inverses: Float32Array;
 }
 
 export class Renderer {
@@ -243,8 +147,7 @@ export class Renderer {
   private readonly gpu: GpuInfo;
   private readonly maxSize: number;
   private readonly programs: Record<PassName, Program>;
-  /** Draws the pictures of a storyboard. Made when the first of them is: an export never needs it. */
-  private calmLayers: Program | null = null;
+  private readonly painter: Painter;
   private readonly corners: { vertexArray: WebGLVertexArrayObject; buffer: WebGLBuffer };
   /** Where layers are composited before the finish pass. Stored bottom row first, as WebGL draws. */
   private readonly scene: Target;
@@ -266,6 +169,7 @@ export class Renderer {
     const programs = {} as Record<PassName, Program>;
     for (const pass of PASSES) programs[pass.name] = createProgram(gl, pass.name, pass.vert, pass.frag, QUAD_ATTRIBUTES);
     this.programs = programs;
+    this.painter = new Painter(gl, programs.layers);
 
     // The unit square, as a strip. Every draw is this square placed by the vertex shader.
     const vertexArray = gl.createVertexArray();
@@ -321,7 +225,8 @@ export class Renderer {
     // Textures are looked up before anything is drawn. A lookup may rasterize
     // and upload, and is free to leave the context in whatever state it likes:
     // everything the draws depend on is set after it, here.
-    const placed = this.placeLayers(recipe, textures, quality, size);
+    const { painter } = this;
+    const placed = painter.place(frameView(recipe.picture, size, quality), recipe.picture.layers, recipe.glyphs, textures, quality.blurTaps);
     gl.bindVertexArray(this.corners.vertexArray);
     gl.activeTexture(gl.TEXTURE0);
     gl.disable(gl.DEPTH_TEST);
@@ -330,10 +235,14 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DITHER);
     gl.colorMask(true, true, true, true);
-    gl.viewport(0, 0, size.width, size.height);
 
-    this.drawLayers(placed, size);
+    painter.drawSheets();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.framebuffer);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    painter.draw(placed, this.scene.framebuffer, size, true);
     this.drawFinish(recipe, quality, size);
+    painter.done();
 
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindVertexArray(null);
@@ -382,122 +291,28 @@ export class Renderer {
     this.disposed = true;
     const gl = this.gl;
     for (const program of Object.values(this.programs)) deleteProgram(gl, program);
-    if (this.calmLayers) deleteProgram(gl, this.calmLayers);
+    this.painter.dispose();
     gl.deleteVertexArray(this.corners.vertexArray);
     gl.deleteBuffer(this.corners.buffer);
     deleteTarget(gl, this.scene);
   }
 
+  /** Lets go of the pictures that are kept from the last frame. For when a texture they were drawn from was not what it should have been. */
+  forget(): void {
+    this.painter.forget();
+  }
+
+  /**
+   * How many pictures (panels, flat groups) have been drawn since the renderer
+   * was made, and what is held for them: the number of targets, their bytes,
+   * and the longest side that any has had.
+   */
+  stats(): { pictures: number; targets: number; targetBytes: number; largest: number } {
+    return this.painter.stats();
+  }
+
   private assertAlive(): void {
     if (this.disposed) throw new Error("this Renderer has been disposed");
-  }
-
-  /**
-   * Works out what pass 1 will draw: for each layer that shows, its texture,
-   * a rectangle of output pixels that covers it, and the way back from an
-   * output pixel to a layer pixel for every tap of its motion blur. Layers
-   * that draw nothing are left out, and a layer whose geometry already rules
-   * it out is never looked up.
-   */
-  private placeLayers(recipe: FrameRecipe, textures: TextureLookup, quality: Quality, size: Size): PlacedLayer[] {
-    const placed: PlacedLayer[] = [];
-    for (const layer of recipe.layers) {
-      const opacity = Math.min(1, layer.opacity);
-      if (!(opacity > 0)) continue;
-      // One homography for a layer that is still, for a backdrop, and at one tap; one for every tap otherwise.
-      const homographies = tapHomographies(recipe, layer, quality.blurTaps, size);
-      if (!homographies) continue;
-      const texture = textures(layer);
-      if (!texture) continue;
-      const cover = this.cover(homographies, texture, size);
-      if (!cover) continue;
-      const calm = quality.look === "sketch" && texture.picture === true ? CALM * sketchReach(size.width) : 0;
-      if (calm > 0) this.level(texture);
-      placed.push({ texture, opacity, blend: layer.blend, calm, ...cover });
-    }
-    return placed;
-  }
-
-  /**
-   * The output rectangle a texture covers when it is drawn through each of
-   * `homographies` (the union of what each covers), and the inverses of them
-   * all; `null` when nothing of it shows, or when one of them has no inverse.
-   *
-   * The layer's box is taken from the texture, not from the recipe: the
-   * texture is what is drawn.
-   */
-  private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "taps" | "reads" | "inverses"> | null {
-    if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
-    // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
-    // every texel that may have ink in it is covered.
-    const boxWidth = (texture.width - 2 * texture.pad) / texture.scale;
-    const boxHeight = (texture.height - 2 * texture.pad) / texture.scale;
-    const bounds = tapBounds(homographies, boxWidth, boxHeight, size.width, size.height, texture.pad / texture.scale);
-    if (!bounds) return null;
-    const taps = Math.min(homographies.length, MAX_BLUR_TAPS);
-    const inverses = new Float32Array(taps * 9);
-    for (let i = 0; i < taps; i++) {
-      const inverse = invert3(homographies[i]!);
-      // One tap that cannot be mapped back spoils the average: the layer is left out whole.
-      if (!inverse) return null;
-      writeNormalized(inverses, i * 9, inverse);
-    }
-    const { reads, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
-    if (levels) this.level(texture);
-    // A pixel whose middle lies just outside a squeezed layer still covers a part of it.
-    const spare = reads > 0 ? 1 : 0;
-    return {
-      rect: bounds === "full" ? [0, 0, size.width, size.height] : [
-        Math.max(0, bounds.x0 - spare), Math.max(0, bounds.y0 - spare), Math.min(size.width, bounds.x1 + spare), Math.min(size.height, bounds.y1 + spare),
-      ],
-      taps,
-      reads,
-      inverses,
-    };
-  }
-
-  /** Makes the coarser levels of a texture that has none yet. */
-  private level(texture: LayerTexture): void {
-    if (texture.levels) return;
-    makeLevels(this.gl, texture.tex);
-    texture.levels = true;
-  }
-
-  /** Pass 1: every placed layer, in order, into the scene target. */
-  private drawLayers(placed: PlacedLayer[], size: Size): void {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.framebuffer);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    let program: Program | null = null;
-    for (const { texture, opacity, blend, rect, taps, reads, calm, inverses } of placed) {
-      const its = calm > 0 ? (this.calmLayers ??= createProgram(gl, "calm layers", QUAD_VERT, CALM_LAYER_FRAG, QUAD_ATTRIBUTES)) : this.programs.layers;
-      if (its !== program) {
-        program = its;
-        gl.useProgram(program.handle);
-        gl.uniform1i(uniform(program, "uTexture"), 0);
-        gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
-      }
-      const [source, destination] = BLEND_FACTORS[blend] ?? BLEND_FACTORS.normal;
-      gl.blendFuncSeparate(gl[source], gl[destination], gl.ZERO, gl.ONE);
-      gl.bindTexture(gl.TEXTURE_2D, texture.tex);
-      // The first `taps` entries of the shader's array; it reads no further.
-      gl.uniformMatrix3fv(uniform(program, "uInverse"), false, inverses);
-      gl.uniform1i(uniform(program, "uTaps"), taps);
-      gl.uniform1i(uniform(program, "uReads"), reads);
-      gl.uniform1f(uniform(program, "uCalm"), calm);
-      const [dx, dy] = texture.shift ?? [0, 0];
-      gl.uniform4f(
-        uniform(program, "uTexel"),
-        texture.scale / texture.width, texture.scale / texture.height, (texture.pad + dx) / texture.width, (texture.pad + dy) / texture.height,
-      );
-      gl.uniform4f(uniform(program, "uRect"), rect[0], rect[1], rect[2], rect[3]);
-      gl.uniform1f(uniform(program, "uOpacity"), opacity);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-    gl.disable(gl.BLEND);
   }
 
   /** Pass 2: the scene target through the finish shader onto the canvas. */
@@ -506,6 +321,7 @@ export class Renderer {
     const program = this.programs.finish;
     const u = finishUniforms(recipe.finish, quality, size.width / recipe.width);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, size.width, size.height);
     gl.useProgram(program.handle);
     gl.bindTexture(gl.TEXTURE_2D, this.scene.texture);
     gl.uniform1i(uniform(program, "uScene"), 0);

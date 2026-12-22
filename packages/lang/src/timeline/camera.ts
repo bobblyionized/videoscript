@@ -42,6 +42,9 @@ export interface CameraPose {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+/** The focal length of the piece's lens, in output pixels: how far from the camera a thing is seen as large as it is. */
+export const focalOf = (tl: Timeline): number => (tl.camera.lens * tl.width) / 36;
+
 function poseOf(tl: Timeline, t: Tracks, at: number, from: number): CameraPose {
   const value = (track: Track | undefined, fallback: number): number => evalTrackFrom(track, at, from, fallback);
   const look: Vec3 = [value(t.lookX, tl.width / 2), value(t.lookY, tl.height / 2), value(t.lookZ, 0)];
@@ -49,7 +52,7 @@ function poseOf(tl: Timeline, t: Tracks, at: number, from: number): CameraPose {
   const yaw = value(t.yaw, 0) * RAD;
   const pitch = clamp(value(t.pitch, 0), -MAX_PITCH, MAX_PITCH) * RAD;
   const roll = value(t.roll, 0) * RAD;
-  const f = (tl.camera.lens * tl.width) / 36;
+  const f = focalOf(tl);
   const d = f / zoom;
   const eye: Vec3 = [
     look[0] + d * Math.sin(yaw) * Math.cos(pitch),

@@ -11,12 +11,13 @@ import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, Move
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
-import { Values } from "./values.js";
+import { Values, type LastColors } from "./values.js";
 
 /** What each element takes after its keyword, named the way a message asks for it. */
 export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly string[] }> = new Map(
   ([
     ["group", []],
+    ["panel", ["a width", "a height"]],
     ["rect", ["a width", "a height"]],
     ["ellipse", ["a width", "a height"]],
     ["poly", ["a number of sides", "a radius"]],
@@ -36,11 +37,15 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  * property, and the compiler decides whether it exists (E202).
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
-  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "step",
+  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "glow",
+  "clip", "flat", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
-  "look", "zoom", "orbit", "roll",
+  "look", "zoom", "orbit", "roll", "dof",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
 ]);
+
+/** The properties whose last values are colours that may be left out: from which place on one can stand, and how many of them. In these a `#` and digits at the end of the line are a colour, and not an ID. */
+const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1, most: 1 }]]);
 
 /** The words that can follow the values of a step. */
 const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
@@ -84,7 +89,7 @@ export class Elements extends Values {
     }
     for (;;) {
       const t = this.tok;
-      if (kind === "rect" && isWord(t, "radius")) {
+      if ((kind === "rect" || kind === "panel") && isWord(t, "radius")) {
         this.once(t, stmt.radius);
         this.pos++;
         stmt.radius = this.scalar('a corner radius after "radius"');
@@ -104,17 +109,17 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
-    const chain = this.steps(`a value for "${first.name}"`);
+    const chain = this.steps(`a value for "${first.name}"`, LAST_COLORS.get(first.name));
     this.startsAt(chain);
     return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
   }
 
   /** The values of a chain, its steps and how it starts again: all but its `at`. */
-  protected steps(what: string): Chain {
-    const chain: Chain = { start: this.tuple(what, AFTER_VALUES), steps: [] };
+  protected steps(what: string, colors?: LastColors): Chain {
+    const chain: Chain = { start: this.tuple(what, AFTER_VALUES, colors), steps: [] };
     while (isPunct(this.tok, "->")) {
       if (chain.smooth) this.fail(this.tok.span, '"smooth" goes after the last value: it makes one move of all the steps');
-      chain.steps.push(this.step(chain));
+      chain.steps.push(this.step(chain, colors));
     }
     // Most lines end here, or go on with their "at".
     if (this.tok.kind === "ident" && this.tok.name !== "at") this.again(chain);
@@ -133,7 +138,7 @@ export class Elements extends Values {
   }
 
   /** One step from its arrow on: values with their easing and duration, or a time in which nothing changes. */
-  private step(chain: Chain): MoveStep | HoldStep {
+  private step(chain: Chain, colors: LastColors | undefined): MoveStep | HoldStep {
     const arrow = this.tok;
     this.pos++;
     if (isWord(this.tok, "hold") && this.isHold(this.peek(1))) {
@@ -143,7 +148,7 @@ export class Elements extends Values {
       if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `nothing changes in a "hold", so it has no "${t.text}": write how long it is, as in "hold 20f"`);
       return { hold, span: join(arrow.span, this.prevSpan()) };
     }
-    const step: MoveStep = { values: this.tuple('a value after "->"', AFTER_VALUES), span: arrow.span };
+    const step: MoveStep = { values: this.tuple('a value after "->"', AFTER_VALUES, colors), span: arrow.span };
     for (;;) {
       const t = this.tok;
       if (isWord(t, "ease")) {

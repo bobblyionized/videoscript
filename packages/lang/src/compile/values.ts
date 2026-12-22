@@ -254,6 +254,7 @@ export class Values extends Declarations {
     } else {
       const takers = [...new Set(PROPERTIES.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
       message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
+      if (p.name === "flat" && place === "panel") message = 'a panel is always flat: its children are one picture, and "flat on" is for a group';
       if (p.name === "fill" && place === "text") message += '; the colour of a text is "color"';
       if (p.name === "color" && place !== "group" && place !== "image") message += '; the colour of a shape is "fill"';
     }

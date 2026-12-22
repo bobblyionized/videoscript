@@ -118,13 +118,6 @@ export interface Stroke<C = Color> {
   dash: number[] | null;
 }
 
-export interface Shadow<C = Color> {
-  color: C;
-  blur: number;
-  x: number;
-  y: number;
-}
-
 export interface Source {
   id: string;
   kind: "image" | "audio";
@@ -158,21 +151,27 @@ export interface Effect {
   /** Those that change over time, by their place in `values`. */
   tracks: Record<number, Track>;
   colors: Color[];
+  /** The same for the colours. */
+  colorTracks: Record<number, ColorTrack>;
   /** After how many frames what is random about it is drawn again; 0 for never. */
   every: number;
   seed: number;
+  /** It acts from this frame on; 0 for all along. */
+  from: number;
 }
 
 /**
  * Track names on a layer:
- *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity
+ *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity blur
+ *   inside a panel also: posXShare posYShare wShare hShare, shares of the panel's box, added to posX posY w h
  *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
+ *   a panel, which is a group with a shape, also: w h radius
  *   shapes also: w h radius trimStart trimEnd
  *   a ring, which is a group: radius turn
  *   a gradient: fill.angle, or fill.x fill.y fill.r, and fill.at.0 fill.at.1 ... for the places of its stops
- *   a stroke: strokeWidth, and a shadow: shadowBlur shadowX shadowY
- * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient, stroke
- * and shadow. What has no track stays as `fill`, `stroke`, `shadow` and `text` say.
+ *   a stroke: strokeWidth
+ * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient, and
+ * stroke. What has no track stays as `fill` and `stroke` say. An effect has its tracks itself.
  */
 export interface Layer {
   id: string;
@@ -196,7 +195,6 @@ export interface Layer {
   /** What the fill runs over, from the left and the top of the layer's own box, when that is not the box itself: the whole text for a piece of it. */
   paintBox: Box | null;
   stroke: Stroke | null;
-  shadow: Shadow | null;
   tracks: Tracks;
   colors: ColorTracks;
   /** Null for a layer whose place is all its own. */
@@ -212,7 +210,7 @@ export interface Layer {
   fixed: boolean;
   /** Drawn after everything with a lower number, whatever its depth. */
   z: number;
-  /** For a group: nothing of what is in it is drawn outside its shape. */
+  /** For a panel: nothing of what is in it is drawn outside its shape. */
   clip: boolean;
   /** For a group: what is in it is drawn as one flat picture, which is then placed in the scene. */
   flat: boolean;
@@ -264,6 +262,8 @@ export interface SceneInfo {
    * they are then, in the frames of the piece. They change for this scene only.
    */
   colors: ColorTracks;
+  /** What its camera is focused on, for a scene that has a `dof` of its own. */
+  focus?: Focus[];
   /** Effects on its whole picture. */
   effects: Effect[];
   transition: Transition | null;
@@ -281,10 +281,19 @@ export interface StatementInfo {
   copy?: { part?: string; i?: number; n?: number; t?: number; d?: string };
 }
 
-/** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */
+/** One of the things the camera is focused on, and how much it counts among them at a time. */
+export interface Focus {
+  /** ID of an element; null for the point the camera looks at. */
+  of: string | null;
+  weight: Track;
+}
+
+/** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll dof. */
 export interface CameraSpec {
   lens: number;
   tracks: Tracks;
+  /** Left out when it is always the point the camera looks at. */
+  focus?: Focus[];
 }
 
 export interface Timeline {

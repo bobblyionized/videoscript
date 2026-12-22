@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Layer, RGBA, Timeline } from "@videoscript/lang";
 import { PNG } from "pngjs";
 import {
-  assetReport, backdrop, bounds, boundsIn, count, differing, expectGolden, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb,
+  assetReport, backdrop, bounds, boundsIn, count, differing, expectGolden, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb, shadowOf,
   source, sources, tlOf, type Picture,
 } from "./helpers.js";
 
@@ -484,14 +484,14 @@ test("an image takes a shadow, opacity and blending like any layer", async ({ pa
   const isBlue = (r: number, g: number, b: number) => r === 0 && g === 0 && b === 255;
 
   // A hard black shadow, 30 px right and 40 down: the image on rows and columns 250..349, the shadow beyond.
-  const cast = await renderPicture(page, small([image("i", "blue", {}, { shadow: { color: BLACK, blur: 0, x: 30, y: 40 } })], list), 0, assets);
+  const cast = await renderPicture(page, small([image("i", "blue", {}, { effects: [shadowOf(BLACK, 0, 30, 40)] })], list), 0, assets);
   expect(count(cast.bytes, isBlue)).toBe(100 * 100);
   expect(bounds(cast.bytes, 600, isBlue)).toEqual({ x0: 250, y0: 250, x1: 349, y1: 349 });
   expect(bounds(cast.bytes, 600, (r, g, b) => r === 0 && g === 0 && b === 0)).toEqual({ x0: 280, y0: 290, x1: 379, y1: 389 });
   expect(at(cast, 370, 380)).toEqual(OPAQUE_BLACK);
   expect(at(cast, 300, 300)).toEqual([0, 0, 255, 255]);
   // A soft one fades, and is not cut off where the image's box ends.
-  const soft = await renderPicture(page, small([image("i", "blue", {}, { shadow: { color: BLACK, blur: 40, x: 0, y: 0 } })], list), 0, assets);
+  const soft = await renderPicture(page, small([image("i", "blue", {}, { effects: [shadowOf(BLACK, 40)] })], list), 0, assets);
   expect(at(soft, 240, 300)[0]).toBeLessThan(200);
   expect(at(soft, 205, 300)[0]).toBeGreaterThan(at(soft, 225, 300)[0]);
   expect(at(soft, 225, 300)[0]).toBeGreaterThan(at(soft, 245, 300)[0]);

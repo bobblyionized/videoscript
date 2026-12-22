@@ -81,6 +81,7 @@ const TITLES: Record<string, string> = {
   W405: "file not found (an image draws as a placeholder; music is silent)",
   W406: "character not in the font",
   W407: "right-to-left text",
+  W408: "motion blur has a switch of its own",
 };
 
 describe("the plan's tests", () => {
@@ -289,6 +290,22 @@ scene s for 1s:
     expect(text).toMatch(/^ {4}fill radial\(#ff0000, #0000ff\)$/m);
   });
 
+  test("the camera's depth of field, and what it is focused on", () => {
+    const tl = timeline(`project "t" 1080x1920 @30
+scene s for 3s:
+  dof 40px focus near -> 20px focus far ease linear over 1s at 1s
+  rect 10 10  #near
+  rect 10 10  #far
+scene plain for 1s:
+  dof 12px
+`);
+    const camera = (frame: number): string => explainAt(tl, frame).split("\n").find((line) => line.startsWith("camera: "))!.replace(/.*roll 0deg/, "");
+    expect(camera(0)).toBe(", dof 40px focus #near");
+    expect(camera(45)).toBe(", dof 30px focus between #near and #far (moving until frame 60)");
+    expect(camera(80)).toBe(", dof 20px focus #far");
+    expect(camera(100)).toBe(", dof 12px");
+  });
+
   test("the values of a layer are those written for it, at this frame, in the units of the language", () => {
     const moving = timeline(`project "t" 1080x1920 @30
 scene s for 2s:
@@ -307,7 +324,9 @@ scene s for 2s:
     shadow #00000080 10px 2px 4px
     anchor 0% 100%
     blend add
-    blur off
+    motionblur off
+    blur 0px -> 8px ease linear over 2s
+    glow 40px 60% #ffcc00
   text "x":
     font "Anton"
     size 100px
@@ -323,11 +342,57 @@ scene s for 2s:
     expect(at("  s/1 ")).toBe([
       "    pos 540px 960px 100px (moving until frame 60)", "scale 100% 50%", "rotate 45deg (moving until frame 60)", "tilt 10deg 20deg", "opacity 100%",
       "size 200px 100px (moving until frame 60)", "radius 14px (moving until frame 60)", "trim 0% 50% (moving until frame 60)",
-      "fill #2a0d1b60 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
+      "fill #2a0d1b60 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "glow 40px 60% #ffcc00", "blur 4px (moving until frame 60)", "anchor 0% 100%", "blend add", "motionblur off",
     ].join(", "));
     expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, stroke #000000 2px');
     // Half way through the fade.
     expect(explainAt(moving, 15)).toMatch(/opacity 50% \(moving until frame 30\)/);
+  });
+
+  test("a panel, what is in it, a mask and a flat group", () => {
+    const text = explainAt(timeline(`project "t" 1080x1920 @30
+scene one for 2s:
+  panel 400 200 radius 24:  #card
+    pos 540 600
+    fill #202020
+    stroke white 2px
+    size 400 200 -> 800 400 over 1s
+    rect 100 100:  #dot
+      pos 25% -25%
+      size 50% 100%
+      mask hole invert
+    ellipse 50 50  #hole
+    panel 80 80:  #inner
+      clip off
+      rect 10 10  #tiny
+  group:  #sheet
+    flat on
+    text "Hi"
+  group:  #plain
+    pos 10 20
+    rect 5 5  #five
+`), 15);
+    expect(text.split("\n").slice(4).join("\n").trimEnd()).toBe(`drawn, back to front:
+  #card  panel 600x300 radius 24  t.vs:3
+    pos 540px 600px, size 600px 300px (moving until frame 30), fill #202020, stroke #ffffff 2px
+  #dot  rect 300x300  in #card  t.vs:8
+    pos 150px -75px (25% -25% of its panel), size 300px 300px (50% 100% of its panel), fill #ffffff, mask hole invert
+  #inner  panel 80x80  in #card  t.vs:13
+    clip off
+  #tiny  rect 10x10  in #inner  t.vs:15
+    fill #ffffff
+  #sheet  group, drawn as one picture  t.vs:16
+    flat on
+  one/7  text "Hi" 184.32x184.32  in #sheet  t.vs:18
+    font "Inter", size 153.6px, weight 700, color #ffffff
+  #five  rect 5x5  in #plain  t.vs:21
+    fill #ffffff
+masks, which are not drawn themselves:
+  #hole  ellipse 50x50  in #card  t.vs:12
+    fill #ffffff
+groups:
+  #plain  t.vs:19
+    pos 10px 20px`);
   });
 
   test("an element that has not started, or has ended, is not listed", () => {
@@ -443,6 +508,26 @@ scene s for 1s:
       "groups:",
       "  s/1  t.vs:3",
       "    opacity 50%",
+      "",
+    ]);
+    // With an effect it is drawn as one picture, and is still a text. It is told of where it lies in a panel, too.
+    const lit = explainAt(timeline(`project "t" 1080x1920 @30
+scene s for 1s:
+  panel 600 300:
+    text "a *b*":  #t
+      size 100px
+      opacity 50%
+      shadow black 10px 0px 4px
+      em:
+        color red
+`), 3).split("\n");
+    expect(lit.slice(lit.indexOf("drawn, back to front:"))).toEqual([
+      "drawn, back to front:",
+      "  s/1  panel 600x300  t.vs:3",
+      '  #t  text "a b" 180x120  in s/1  t.vs:4',
+      "    opacity 50%, shadow #000000 10px 0px 4px",
+      '    "a": font "Inter", size 100px, weight 700, color #ffffff',
+      '    "b": font "Inter", size 100px, weight 700, color #ff0000',
       "",
     ]);
     // A long text, which is in pieces only because it is too wide for one picture.

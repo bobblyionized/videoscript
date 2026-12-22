@@ -4,13 +4,16 @@ export interface Target {
   texture: WebGLTexture;
   width: number;
   height: number;
+  /** Half floats, not bytes. */
+  fine: boolean;
 }
 
 /** Whatever `texImage2D` accepts as a picture: a canvas, a bitmap, a video frame. */
 export type TextureSource = TexImageSource;
 
 /**
- * Creates an RGBA8 texture with linear filtering that clamps at its edges.
+ * Creates a texture with linear filtering that clamps at its edges: of bytes,
+ * or for storage alone with `fine` of half floats.
  *
  * `pixels` is tightly packed RGBA, top row first, with premultiplied alpha, or
  * a picture source of the same size (drawn premultiplied, as a 2D canvas is),
@@ -19,7 +22,7 @@ export type TextureSource = TexImageSource;
  *
  * Leaves the texture bound to the active unit.
  */
-export function createTexture(gl: WebGL2RenderingContext, width: number, height: number, pixels: Uint8Array | TextureSource | null): WebGLTexture {
+export function createTexture(gl: WebGL2RenderingContext, width: number, height: number, pixels: Uint8Array | TextureSource | null, fine = false): WebGLTexture {
   const texture = gl.createTexture();
   if (!texture) throw new Error("could not create a texture (is the WebGL context lost?)");
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -27,7 +30,9 @@ export function createTexture(gl: WebGL2RenderingContext, width: number, height:
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  if (pixels === null || pixels instanceof Uint8Array) {
+  if (pixels === null && fine) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  } else if (pixels === null || pixels instanceof Uint8Array) {
     // Bytes are stored as given: they are premultiplied already.
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -71,11 +76,11 @@ function attach(gl: WebGL2RenderingContext, target: Target): void {
   }
 }
 
-/** Creates an RGBA8 render target. Leaves the default framebuffer bound. */
-export function createTarget(gl: WebGL2RenderingContext, width: number, height: number): Target {
+/** Creates a render target of bytes, or with `fine` of half floats, which takes twice the memory. Leaves the default framebuffer bound. */
+export function createTarget(gl: WebGL2RenderingContext, width: number, height: number, fine = false): Target {
   const framebuffer = gl.createFramebuffer();
   if (!framebuffer) throw new Error("could not create a framebuffer (is the WebGL context lost?)");
-  const target: Target = { framebuffer, texture: createTexture(gl, width, height, null), width, height };
+  const target: Target = { framebuffer, texture: createTexture(gl, width, height, null, fine), width, height, fine };
   attach(gl, target);
   return target;
 }
@@ -84,7 +89,7 @@ export function createTarget(gl: WebGL2RenderingContext, width: number, height: 
 export function resizeTarget(gl: WebGL2RenderingContext, target: Target, width: number, height: number): void {
   if (target.width === width && target.height === height) return;
   deleteTexture(gl, target.texture);
-  target.texture = createTexture(gl, width, height, null);
+  target.texture = createTexture(gl, width, height, null, target.fine);
   target.width = width;
   target.height = height;
   attach(gl, target);

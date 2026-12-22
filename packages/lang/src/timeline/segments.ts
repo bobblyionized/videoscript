@@ -1,7 +1,8 @@
 import { canonicalJson } from "./canonical.js";
 import type { ShapeSpec, Timeline } from "./ir.js";
 import { layerIndex } from "./placement.js";
-import { frameRecipe, type FrameRecipe } from "./recipe.js";
+import type { Picture } from "./picture.js";
+import { frameRecipe, type DrawLayer, type FrameRecipe } from "./recipe.js";
 
 /** Length of one export segment. Segments are encoded separately and joined without re-encoding. */
 export const SEGMENT_SECONDS = 2;
@@ -44,9 +45,6 @@ export function segmentRanges(tl: Timeline): { index: number; start: number; end
  * draw from (a seed for a layer's own noise, say) has to be in the recipe
  * under another name, or a change of it would leave an old picture in the cache.
  */
-const picture = (recipe: FrameRecipe, shapeOf: (shape: ShapeSpec) => ShapeSpec | number): object =>
-  ({ ...recipe, glyphs: undefined, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined, shape: layer.shape && shapeOf(layer.shape) })) });
-
 /** The letters of a text as canonical text, each written once: they are the same on every frame, and in every scene that a compile takes over from the one before. */
 const written = new WeakMap<ShapeSpec, string>();
 function lettersOf(shape: ShapeSpec): string {
@@ -54,6 +52,19 @@ function lettersOf(shape: ShapeSpec): string {
   if (text === undefined) written.set(shape, (text = canonicalJson(shape)));
   return text;
 }
+
+type ShapeOf = (shape: ShapeSpec) => ShapeSpec | number;
+const recipeWithoutIds = (recipe: FrameRecipe, shapeOf: ShapeOf): object =>
+  ({ ...recipe, glyphs: undefined, picture: pictureWithoutIds(recipe.picture, shapeOf), next: recipe.next && pictureWithoutIds(recipe.next, shapeOf) });
+
+/** The same for one picture, and the pictures and masks in it at every depth. */
+const pictureWithoutIds = (picture: Picture, shapeOf: ShapeOf): object => ({ ...picture, layers: picture.layers.map((layer) => layerWithoutId(layer, shapeOf)) });
+const layerWithoutId = (layer: DrawLayer, shapeOf: ShapeOf): object => ({
+  ...layer, id: undefined,
+  shape: layer.shape && shapeOf(layer.shape),
+  picture: layer.picture && pictureWithoutIds(layer.picture, shapeOf),
+  mask: layer.mask && { ...layer.mask, layer: layerWithoutId(layer.mask.layer, shapeOf) },
+});
 
 /**
  * Everything that decides how a segment looks, as canonical text: the export
@@ -73,7 +84,7 @@ export function segmentKey(tl: Timeline, start: number, end: number, settings: E
     if (!letters.has(text)) letters.set(text, letters.size);
     return letters.get(text)!;
   };
-  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f, index), shapeOf)));
+  for (let f = start; f < end; f++) frames.push(canonicalJson(recipeWithoutIds(frameRecipe(tl, f, index), shapeOf)));
   return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "][" + [...letters.keys()].join(",") + "]";
 }
 

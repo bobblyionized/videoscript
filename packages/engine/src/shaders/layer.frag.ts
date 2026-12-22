@@ -1,4 +1,5 @@
 import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
+import { DITHER } from "./pass.glsl.js";
 
 /**
  * Draws one layer, with its motion blur.
@@ -11,7 +12,8 @@ import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
  *
  * The pixel is the average of what the taps find there. A tap that finds
  * nothing counts as clear, so where the layer is at some taps only, it shows
- * in part: that is the smear. A pixel no tap finds anything at is left alone.
+ * in part: that is the smear. A pixel no tap finds anything at is clear, and
+ * that is written too: a mask has to say where it is not.
  *
  * The third component of a mapped point is 1 / depth, so a point that lies
  * behind the camera has it negative and is dropped: this is what cuts a layer
@@ -44,7 +46,7 @@ import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
  * colours and opacity multiplies all four channels. Every test is written so
  * that a NaN fails it and the tap is dropped rather than drawn.
  */
-const layerFrag = (more: string, result: string): string => `#version 300 es
+const layerFrag = (more: string, main: string): string => `#version 300 es
 precision highp float;
 uniform sampler2D uTexture;
 uniform mat3 uInverse[${MAX_BLUR_TAPS}];
@@ -101,34 +103,33 @@ vec4 patchOf(mat3 m, vec3 pixel, vec3 q) {
   return sum / reads;
 }
 
-${more}void main() {
-  // gl_FragCoord counts up from the bottom row; output pixels count down from the top.
-  vec3 pixel = vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0);
-  int taps = clamp(uTaps, 1, ${MAX_BLUR_TAPS});
+/** What the taps find at a pixel. */
+vec4 sharp(vec3 pixel, int taps) {
   vec4 sum = vec4(0.0);
-  bool found = false;
   for (int i = 0; i < taps; i++) {
     vec3 q = uInverse[i] * pixel;
     if (q.z > 0.0) {
       if (uReads > 0) {
         sum += patchOf(uInverse[i], pixel, q);
-        found = true;
       } else {
         vec2 uv = (q.xy / q.z) * uTexel.xy + uTexel.zw;
-        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-          sum += textureLod(uTexture, uv, 0.0);
-          found = true;
-        }
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += textureLod(uTexture, uv, 0.0);
       }
     }
   }
-  if (!found) discard;
-  outColor = ${result} * uOpacity;
+  return sum / float(taps);
+}
+
+${more}void main() {
+  // gl_FragCoord counts up from the bottom row; output pixels count down from the top.
+  vec3 pixel = vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0);
+  int taps = clamp(uTaps, 1, ${MAX_BLUR_TAPS});
+  ${main}
 }
 `;
 
 /** Every layer of a video, and of a storyboard all but its pictures. */
-export const LAYER_FRAG = layerFrag("", "sum / float(taps)");
+export const LAYER_FRAG = layerFrag("", "outColor = sharp(pixel, taps) * uOpacity;");
 
 /**
  * Draws a picture from a file on the storyboard, whose pencil would draw every
@@ -153,8 +154,8 @@ export const CALM_LAYER_FRAG = layerFrag(`uniform float uCalm;
 const float GRAIN = 0.004;
 
 /** What was read at a pixel, without its grain. */
-vec4 calmed(mat3 m, vec2 pixel, vec4 sharp) {
-  if (!(sharp.a > 0.0)) return sharp;
+vec4 calmed(mat3 m, vec2 pixel, vec4 found) {
+  if (!(found.a > 0.0)) return found;
   vec2 size = vec2(textureSize(uTexture, 0));
   vec2 scale = uTexel.xy * size;
   vec2 origin = uTexel.zw * size;
@@ -187,11 +188,139 @@ vec4 calmed(mat3 m, vec2 pixel, vec4 sharp) {
     float calmness = pow(GRAIN / (GRAIN + max(0.0, squares / total.a - dot(mean, mean))), 4.0);
     sum += total.a * calmness * vec4(mean, 1.0);
   }
-  if (!(sum.a > 0.0)) return sharp;
+  if (!(sum.a > 0.0)) return found;
   vec3 calm = sum.rgb / sum.a;
-  vec3 off = sharp.rgb / sharp.a - calm;
+  vec3 off = found.rgb / found.a - calm;
   float most = max(abs(off.r), max(abs(off.g), abs(off.b)));
-  return vec4(clamp(calm + off * smoothstep(0.35, 0.6, most), 0.0, 1.0), 1.0) * sharp.a;
+  return vec4(clamp(calm + off * smoothstep(0.35, 0.6, most), 0.0, 1.0), 1.0) * found.a;
 }
 
-`, "calmed(uInverse[taps / 2], pixel.xy, sum / float(taps))");
+`, "outColor = calmed(uInverse[taps / 2], pixel.xy, sharp(pixel, taps)) * uOpacity;");
+
+/** A pixel is never read more often than this when it is out of focus. */
+const MOST_READS = 48;
+
+/**
+ * Draws a layer that the camera does not have in focus.
+ *
+ * Every pixel is the average over a disc, whose radius comes from how far away
+ * the layer is at that pixel. So a floor is sharp along one line and gets
+ * softer before and behind it. `uNear` gives one over that distance: it changes
+ * evenly over the screen, for the layer is a plane.
+ *
+ * The reads lie in rows across the disc, one read to a row, and each counts for
+ * as much as its row is long. The rows are evenly spaced along the way that the
+ * layer is squeezed on the screen, for that is where a line on a floor is thin
+ * and a gap would show. In its row a read lies where the golden ratio puts it,
+ * which spreads any number of them evenly. There are more on a larger disc, and
+ * on a layer that is squeezed more. Their number is no whole one: the last of
+ * them counts in part, so none appears at once while a disc grows. Each is as
+ * wide as its share of the disc, from a coarser level of the texture, and leaves
+ * no gap to the next.
+ *
+ * When the layer moves as well, every read is taken at another time of the
+ * shutter, in an order that has as little as possible to do with where it lies.
+ */
+export const SOFT_LAYER_FRAG = layerFrag(`uniform vec3 uNear;
+/** How far a point infinitely far away is spread, the distance that is in focus, and the most that anything is spread, in output pixels. */
+uniform vec3 uFocus;
+${DITHER}
+
+const float PI = 3.141592653589793;
+/** Which part of its row a read lies at, and which part of the shutter it is taken at: so much on from the one before. */
+const float ALONG = 0.6180339887;
+const float LATER = 0.572;
+
+/** How many reads a disc takes that is so large, in output pixels. */
+float readsFor(float radius) { return 16.0 + 16.0 * clamp((radius - 6.0) / 34.0, 0.0, 1.0) + 16.0 * clamp((radius - 40.0) / 60.0, 0.0, 1.0); }
+
+/**
+ * The patch of the texture under one output pixel, whose middle is q through the inverse m: how many texels it is long
+ * and how many wide, and the way over the pixel that it is longest. Nothing where it has no size.
+ */
+vec4 patchAt(mat3 m, vec3 q, vec2 scale) {
+  if (!(q.z > 0.0)) return vec4(0.0);
+  vec2 p = q.xy / q.z;
+  vec2 right = (m[0].xy - p * m[0].z) / q.z * scale;
+  vec2 down = (m[1].xy - p * m[1].z) / q.z * scale;
+  float xx = dot(right, right);
+  float xy = dot(right, down);
+  float yy = dot(down, down);
+  float skew = 0.5 * (xx - yy);
+  float root = sqrt(skew * skew + xy * xy);
+  float longest = sqrt(0.5 * (xx + yy) + root);
+  if (!(longest > 0.0 && longest < 1e9)) return vec4(0.0);
+  vec2 way = skew >= 0.0 ? vec2(skew + root, xy) : vec2(xy, root - skew);
+  return vec4(longest, abs(right.x * down.y - right.y * down.x) / longest, dot(way, way) > 0.0 ? normalize(way) : vec2(1.0, 0.0));
+}
+
+/** The inverse at a time of the shutter, from 0 to 1. */
+mat3 inverseAt(float time, int taps) {
+  if (taps == 1) return uInverse[0];
+  float at = time * float(taps) - 0.5;
+  int i = clamp(int(floor(at)), 0, taps - 2);
+  float t = at - float(i);
+  return uInverse[i] * (1.0 - t) + uInverse[i + 1] * t;
+}
+
+/** How far a layer goes at a pixel while the shutter is open, in output pixels. */
+float travel(vec3 pixel, int taps) {
+  if (taps == 1) return 0.0;
+  mat3 m = uInverse[taps / 2];
+  vec3 q = m * pixel;
+  vec3 a = uInverse[0] * pixel;
+  vec3 b = uInverse[taps - 1] * pixel;
+  if (!(q.z > 0.0 && a.z > 0.0 && b.z > 0.0)) return 0.0;
+  vec2 p = q.xy / q.z;
+  vec2 right = (m[0].xy - p * m[0].z) / q.z;
+  vec2 down = (m[1].xy - p * m[1].z) / q.z;
+  vec2 way = b.xy / b.z - a.xy / a.z;
+  float area = right.x * down.y - right.y * down.x;
+  float far = length(vec2(way.x * down.y - way.y * down.x, way.y * right.x - way.x * right.y) / area) * float(taps) / float(taps - 1);
+  return far < 1e5 ? far : 0.0;
+}
+
+/** The average over a disc round a pixel, and over the time that the shutter is open. */
+vec4 disc(vec3 pixel, int taps, float radius) {
+  vec2 size = vec2(textureSize(uTexture, 0));
+  vec2 scale = uTexel.xy * size;
+  vec2 origin = uTexel.zw * size;
+  vec4 middle = patchAt(uInverse[taps / 2], uInverse[taps / 2] * pixel, scale);
+  // Beyond the horizon of a floor there is no patch: there it is squeezed the way that it gets nearer.
+  bool there = middle.x > 0.0;
+  vec2 way = there ? middle.zw : dot(uNear.xy, uNear.xy) > 0.0 ? normalize(uNear.xy) : vec2(1.0, 0.0);
+  float squeezed = there ? middle.x / max(middle.y, 1e-6) : ${MOST_READS}.0;
+  // What the disc sweeps over, and as a disc of that size.
+  float swept = PI * radius * radius + 2.0 * radius * travel(pixel, taps);
+  float reads = min(${MOST_READS}.0, max(max(readsFor(sqrt(swept / PI)), float(taps)), 5.0 * squeezed));
+  float share = sqrt(swept / reads);
+  // The rows go over the pixel itself as well, which on a layer that is squeezed covers more of the texture than a read.
+  float across = sqrt(radius * radius + 0.25);
+  vec4 sum = vec4(0.0);
+  float total = 0.0;
+  for (int i = 0; i < ${MOST_READS}; i++) {
+    float left = min(1.0, reads - float(i));
+    if (left <= 0.0) break;
+    float row = 2.0 * (float(i) + 0.5 * left) / reads - 1.0;
+    float chord = sqrt(1.0 - row * row);
+    total += left * chord;
+    float along = chord * (2.0 * fract(float(i) * ALONG + 0.5) - 1.0);
+    vec2 at = pixel.xy + across * row * way + radius * along * vec2(-way.y, way.x);
+    mat3 m = inverseAt(fract(float(i) * LATER + 0.5), taps);
+    vec3 q = m * vec3(at, 1.0);
+    vec4 under = patchAt(m, q, scale);
+    if (!(under.x > 0.0)) continue;
+    float width = max(1.0, max(under.y * max(share, 1.0 / PLAIN), under.x * 2.0 * across / reads));
+    vec2 texel = q.xy / q.z * scale + origin;
+    float weight = left * chord * overlap(texel, size, width);
+    if (weight > 0.0) sum += weight * textureLod(uTexture, texel / size, log2(width));
+  }
+  return sum / total;
+}
+
+`, `float radius = min(uFocus.z, uFocus.x * abs(1.0 - uFocus.y * max(0.0, dot(uNear, pixel))));
+  // Hardly out of focus, a layer is drawn half as if it were in focus, so that nothing jumps where that begins.
+  float soft = smoothstep(0.25, 0.75, radius);
+  vec4 found = soft < 1.0 ? sharp(pixel, taps) : vec4(0.0);
+  if (soft > 0.0) found = mix(found, disc(pixel, taps, radius), soft);
+  outColor = dithered(found * uOpacity, gl_FragCoord.xy);`);

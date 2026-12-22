@@ -81,6 +81,10 @@ export interface Block {
   /** The scene the block is, or is inside. */
   scene: SceneRec | null;
   kind: "piece" | "scene" | "element";
+  /** For an element with others in it: which one it is, for messages. */
+  holder?: "group" | "panel";
+  /** Inside a panel, near or far: the size of its box where that is largest. A percent in a place or a size is a share of the box. */
+  panel?: { w: number; h: number } | undefined;
   /** False when the bounds are a stand-in after a problem, or the block is empty: then nothing inside is blamed for not fitting. */
   sound: boolean;
   /** The last statement of each kind so far. */

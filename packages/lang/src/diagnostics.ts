@@ -58,6 +58,7 @@ export const ALL_CODES: string[] = [
   "W405", // file not found
   "W406", // character not in the font
   "W407", // right-to-left text
+  "W408", // `blur on` or `blur off`
 ];
 
 /** The severity a code stands for: its first letter says it, so no stage can label a code differently from another. */
