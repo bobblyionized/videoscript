@@ -587,7 +587,7 @@ Design, section 7 without the effects, and `panel` from section 5 (without `hug`
 - `class TargetPool { borrow(width: number, height: number): Target; giveBack(t: Target): void; dispose(): void }`; targets are RGBA8 with premultiplied alpha, sizes rounded up to 64 px, freed when unused for 60 frames.
 - A picture's texture is reused when `contentKey(picture)` and its scale step are those of the frame before.
 
-- [ ] **Step 1: Write the failing tests** (browser; 200x200 piece, red backdrop)
+- [x] **Step 1: Write the failing tests** (browser; 200x200 piece, red backdrop)
 
 ```ts
 test("a panel clips what is inside it, with a clean corner", async () => {
@@ -614,10 +614,32 @@ test("a still panel is drawn once", async () => { /* 30 frames of a moving panel
 
   In `picture.test.ts`: a child at z 100 inside a panel is drawn smaller by F / (F + 100); a tilted child keeps its perspective; a layer that serves as a mask is not in the layer list; two frames whose recipes differ only in ids inside a picture have one segment key.
 
-- [ ] **Step 2:** Run. Expected: `panel` is `E111`.
-- [ ] **Step 3:** Implement. Inside a picture, alpha is written as well: blend factors for alpha are `ONE, ONE_MINUS_SRC_ALPHA` in every mode. The scale of a picture is `rasterScale` of its box, from the same steps as a shape's.
-- [ ] **Step 4:** Run build, Vitest, all browser specs, `npm run bench`. Expected: PASS, and the fixture's frame time within 10% of before.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `panel` is `E111`.
+- [x] **Step 3:** Implement. Inside a picture, alpha is written as well: blend factors for alpha are `ONE, ONE_MINUS_SRC_ALPHA` in every mode. The scale of a picture is `rasterScale` of its box, from the same steps as a shape's.
+- [x] **Step 4:** Run build, Vitest, all browser specs, `npm run bench`. Expected: PASS, and the fixture's frame time within 10% of before.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- `Picture { width, height, layers, camera: { viewProj, open, close, rest }, clip, edge, effects, holdsMotion }`. The fill of a panel is the first layer in its picture, its stroke is the picture's `edge`. `pictureKind(layer, masks)` says how a group is drawn. `"flat"`: a panel, `flat on`, or a group with a mask. Everything in it is seen from straight in front, as on a sheet of paper. `"seen"`: a group with an effect, a blur or a blend mode, or one that is a mask. Its picture is what the camera sees of it, so that it looks as it would without. `null`: its children are drawn one by one.
+- A flat group without a box has a picture as large as the frame, with the group's own point in the middle. A panel's is its box, from (0, 0).
+- `settle(picture, asSeen)` comes last in `frameRecipe`. Where everything in a seen picture lies in its plane, the picture stays the same however the group moves, and is drawn once. Where something moves in a group that moves itself, both motions are put into the inner picture and `holdsMotion` is set: then it is blurred once and not twice.
+- Shares of a panel's size are the tracks `posXShare posYShare wShare hShare`, added to the pixels. Whatever reads a place or a size goes through `placement`.
+- A mask has to be in the same picture as what it covers, else `E209`. It is looked up once everything is read, so it may stand below. `mask` and `focus` take the names of copies and of what is in a part (`row.2.hole`).
+- In the engine: `Painter` in `picture.ts`. `place(view, layers, glyphs, textures, blurTaps)` begins a frame and works out what it takes, `drawSheets()` draws the inner pictures, `draw(...)` the frame, `done()` ends it. A frame that shows two scenes has to place both between one `place` and one `done`. `TargetPool.borrow(width, height, fine?)` lends a target whose size depends on what is asked for and on nothing else: a spare one that is larger would change the last bits of what is read from it, and a frame would depend on the ones before it. What is lent is larger than asked for, and clear beyond.
+- An inner picture has at most 4096 texels a side, and about ten for every pixel of what it is put on.
+- `tests/browser/random.spec.ts` draws random pieces: each frame has to be the same whatever was drawn before it, and groups, masks and tilted planes the same whichever way they are drawn. `RANDOM_FROM` and `RANDOM_TIMES` say which and how many. Whoever changes how something is drawn runs it with `RANDOM_TIMES=5`.
+
+Settled while building:
+
+- A panel has no fill until it is given one. Its stroke lies half inside and half outside its edge, over the children, and `clip` does not cut it.
+- `fixed` does nothing inside a picture.
+- A flat group or panel that moves is blurred together with what moves on it, like a sheet of paper that is carried along. Only seen groups hold their motion.
+- An effect, a blur, a blend mode or a mask on a text sits on the text as a whole, once, also when the text is in pieces.
+
+Not done:
+
+- Pictures in pictures in pictures, each much larger than the frame, take a lot of memory: a random piece with a group at 437% and four levels took 600 MB before the limit above. A sheet could be sized by what is seen of it on the frame and not on the sheet around it.
 
 ### Task 9: Blur, focus, shadow, glow
 
@@ -634,7 +656,7 @@ Design, section 7 (the first three effects), section 9 (`dof`) and "How the engi
 - `runEffects(texture: LayerTexture, effects: EffectDraw[], scale: number): LayerTexture`.
 - Camera property `dof R [focus NAME]`; property `blur R`; `motionblur on|off`; `blur on|off` compiles as before, warns with `W408` and has a fix.
 
-- [ ] **Step 1: Write the failing tests** (browser)
+- [x] **Step 1: Write the failing tests** (browser)
 
 ```ts
 test("a blurred edge is half way at the edge and gone at twice the radius", async () => {
@@ -659,10 +681,22 @@ test("a glow is brightest at its source, falls off smoothly and keeps its hue", 
 test("blur and motion blur together show no steps", async () => { /* radius 30, moving 200 px in a frame: along the move no difference between neighbouring pixels above 6 levels */ });
 ```
 
-- [ ] **Step 2:** Run. Expected: fail.
-- [ ] **Step 3:** Implement. Blur is taps on a disc (golden-angle spiral, radii so distributed that the weights are a Gaussian for `blur` and even for `defocus`), each reading the mipmap whose texel is as large as the gap between taps; with a radius above 2 px the taps of motion blur are spread over the same disc and their number is the larger of the two, at most 48. The quad grows by the radius. Defocus is worked out for each pixel from its depth on the plane.
-- [ ] **Step 4:** Run build, Vitest, all browser specs, and measure: a full-frame layer blurred by 12, 60 and 150 px; the demo piece; a frame with a floor, five cards at different depths and `dof`. Expected: PASS, the last under 12 ms at final quality.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail.
+- [x] **Step 3:** Implement. Blur is taps on a disc (golden-angle spiral, radii so distributed that the weights are a Gaussian for `blur` and even for `defocus`), each reading the mipmap whose texel is as large as the gap between taps; with a radius above 2 px the taps of motion blur are spread over the same disc and their number is the larger of the two, at most 48. The quad grows by the radius. Defocus is worked out for each pixel from its depth on the plane.
+- [x] **Step 4:** Run build, Vitest, all browser specs, and measure: a full-frame layer blurred by 12, 60 and 150 px; the demo piece; a frame with a floor, five cards at different depths and `dof`. Expected: PASS, the last under 12 ms at final quality.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- An effect is an entry in the table `EFFECTS` in `compile/effects.ts` (`usage`, `nothing`, `slots`, `reach`, `idle`) and a function in `RUN` in the engine's `effects.ts`. Properties, messages, the formatter and the recipe read the table. `nothing` is what an effect begins or ends with when it comes or goes (`none -> 40px`). One that ends in a colour that may be left out is added to `LAST_COLORS` in `syntax/parse/elements.ts`.
+- An element has one effect of each kind. They are done in the order they are written, then the blur, then the mask.
+- `soften(passes, source, sigma, part, of)` in `blur.ts` is the blur for everything: a pyramid, not taps on a disc. Forty-eight taps were 3.4 levels off a Gaussian; the pyramid is held to a hundredth of the full range, at every radius. A pass that writes into a half-float target multiplies by `1 + 1/8192` (`KEPT`), because this GPU cuts such values off and does not round them.
+- What is out of focus is drawn by `SOFT_LAYER_FRAG` in one draw with its motion blur, with 16 to 48 reads a pixel. The reads come in pairs across the pixel: with any other pattern there is a line in the picture where the way that the layer is squeezed turns over.
+- `Focus { of, weight }[]` in the camera says what is in focus. It is blended where `focus` moves from one thing to another.
+- `blur` and `dof` go from 0 to 200 px. A storyboard shows neither.
+- `motionblur on|off` replaces `blur on|off`, which still works and warns with `W408`.
+
+Measured at 1080x1920 in final quality: a full frame blurred by 12 to 150 px takes 5.2 to 5.6 ms. The Milestone 1 piece has a median of 8.7 ms against 8.5 before. A floor with five cards at different depths and `dof` takes 13.4 to 14.2 ms, 12.0 to 12.9 with a still camera: **over the 12 that was asked for.** Without `dof` the same floor takes 26.8 ms. That is the motion blur of layers that are squeezed, and is looked into when Part 1 is closed.
 
 ---
 
