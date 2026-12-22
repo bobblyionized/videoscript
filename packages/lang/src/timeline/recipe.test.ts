@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { layerOf, sceneOf, timelineOf } from "../testing.js";
+import { layerOf, sceneOf, textOf, timelineOf } from "../testing.js";
 import { cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
@@ -165,14 +165,15 @@ describe("layers", () => {
     expect(frameRecipe(timeline([layer("b")]), 0).picture.layers[0]!.trim).toBeNull();
   });
 
-  test("text has no box in the recipe, so its model carries no anchor shift", () => {
-    const t = timeline([layer("t", {
-      kind: "text", shape: null,
-      text: { text: "hi", font: "Inter", size: 80, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null },
-    })]);
-    const d = frameRecipe(t, 0).picture.layers[0]!;
-    expect([d.width, d.height]).toEqual([0, 0]);
-    expect(transformPoint(d.model, [0, 0, 0])).toEqual([540, 960, 0]);
+  test("a text has the box that the compiler gave it, and its model shifts by the anchor as a shape's does", () => {
+    const t = timeline([textOf("t", "hi"), textOf("corner", "hi", { anchorX: 0, anchorY: 1 })], { glyphs: { a: "M0 0" } });
+    const recipe = frameRecipe(t, 0);
+    const [middle, corner] = recipe.picture.layers as [DrawLayer, DrawLayer];
+    expect([middle.width, middle.height]).toEqual([96, 96]);
+    expect(transformPoint(middle.model, [0, 0, 0])).toEqual([492, 912, 0]);
+    expect(transformPoint(corner.model, [0, 0, 0])).toEqual([540, 864, 0]);
+    // The outlines are those of the timeline, and not a copy for each frame.
+    expect(recipe.glyphs).toBe(t.glyphs);
   });
 
   test("an image uses its source size unless it has size tracks", () => {
@@ -295,8 +296,7 @@ describe("draw order", () => {
   });
 
   test("a text on a card is in the card's plane", () => {
-    const label = layer("label", { parent: "g", kind: "text", shape: null, fill: null, tracks: { posX: key(250), posY: key(-300) },
-      text: { text: "Halo", font: "Inter", size: 80, weight: 700, color: [0, 0, 0, 1], align: "center", tracking: 0, stroke: null } });
+    const label = textOf("label", "Halo", { parent: "g", tracks: { posX: key(250), posY: key(-300) } });
     for (const tiltY of [-50, 28, 50]) {
       expect(ids(timeline([group({ tiltY: key(tiltY) }), card(), label])), `tilt ${tiltY}`).toEqual(["card", "label"]);
     }
@@ -503,8 +503,7 @@ describe("the shutter of a layer whose size moves", () => {
 });
 
 describe("the draw order of a text", () => {
-  const words = (text: string, size: number, x: number, y: number, over: Partial<Layer> = {}): Layer => layer("text", { kind: "text", shape: null, fill: null, tracks: { posX: key(x), posY: key(y) },
-    text: { text, font: "Inter", size, weight: 700, color: [1, 0, 0, 1], align: "center", tracking: 0, stroke: null }, ...over });
+  const words = (text: string, size: number, x: number, y: number, over: Partial<Layer> = {}): Layer => textOf("text", text, { tracks: { posX: key(x), posY: key(y) }, ...over }, size);
   const ids = (t: Timeline): string[] => frameRecipe(t, 0).picture.layers.map((l) => l.id);
 
   test("a text that crosses a tilted layer is ordered as a rect in its place would be", () => {

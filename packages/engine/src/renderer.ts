@@ -24,8 +24,7 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 
 /** Part of every export segment's key. It lives in version.ts, which Node code can import without loading the renderer. */
 export { ENGINE_VERSION } from "./version.js";
-export { textureBox } from "./layer-texture.js";
-export { BLEND_FACTORS, anchored, sketchReach } from "./picture.js";
+export { BLEND_FACTORS, sketchReach } from "./picture.js";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
@@ -213,10 +212,6 @@ export class Renderer {
    * A layer that is degenerate at any time of the shutter, passes behind the
    * camera during it, or changes size out of all proportion is skipped
    * (`tapHomographies` has the rules).
-   *
-   * A text layer is placed by its anchor here: its matrices put the top left
-   * corner of its box on its position, and the box, which the texture knows,
-   * is then shifted by (-ax x width, -ay x height), the same for every tap.
    */
   render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
     this.assertAlive();
@@ -231,7 +226,7 @@ export class Renderer {
     // and upload, and is free to leave the context in whatever state it likes:
     // everything the draws depend on is set after it, here.
     const { painter } = this;
-    const placed = painter.place(frameView(recipe.picture, size, quality), recipe.picture.layers, textures, quality.blurTaps);
+    const placed = painter.place(frameView(recipe.picture, size, quality), recipe.picture.layers, recipe.glyphs, textures, quality.blurTaps);
     gl.bindVertexArray(this.corners.vertexArray);
     gl.activeTexture(gl.TEXTURE0);
     gl.disable(gl.DEPTH_TEST);

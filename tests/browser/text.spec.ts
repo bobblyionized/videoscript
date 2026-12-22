@@ -1,14 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { BUNDLED_FONTS, type Layer, type RGBA, type TextSpec, type Timeline } from "@videoscript/lang";
+import { BUNDLED_FONTS, compile, pathBounds, type Layer, type Paint, type RGBA, type Timeline } from "@videoscript/lang";
+import type { TextLayout } from "../../packages/lang/src/compile/text.js";
 import {
-  backdrop, bounds, boundsIn, camera, centreOfLight, count, differing, expectGolden, openHarness, px, rasterStats, rect, renderPicture, rgb, shadowOf,
-  text, textBox, tlOf, type Picture,
+  backdrop, bounds, boundsIn, camera, centreOfLight, count, coverage, differing, expectGolden, fonts, golden, openHarness, px, rasterStats, rect, renderPicture, rgb, shadowOf,
+  text, textBox, textLayout, tlOf, type Picture,
 } from "./helpers.js";
 
-// Text, as the rasterizer draws it and the compositor places it.
+// Text: laid out here, by the compiler, and drawn in the page from its outlines.
 // Every test draws a 1080x1920 frame with the default camera (focal length 50 x 1080 / 36 = 1500 px),
 // so a layer at depth 0 is drawn one to one and a text sits with its anchor on (540, 960) unless it
-// is moved. The fonts are the four the engine bundles; the page loads them before a test starts.
+// is moved. The fonts are the four that come with Videoscript.
 
 const W = 1080;
 const H = 1920;
@@ -48,6 +49,37 @@ function inkOf(picture: Picture, test: (r: number, g: number, b: number, a: numb
   return box!;
 }
 
+/**
+ * Where the ink of a white text on black ends on each side, in parts of a pixel: from the outermost row or column that is
+ * lit in full somewhere, out by what the ones beyond it are lit at most. So it does not matter over how many an edge is spread.
+ */
+function sidesOf(picture: Picture): { left: number; top: number; right: number; bottom: number } {
+  const { x0, y0, x1, y1 } = inkOf(picture);
+  const column = (x: number): number => Math.max(...Array.from({ length: y1 - y0 + 1 }, (_, i) => at(picture, x, y0 + i)[0])) / 255;
+  const row = (y: number): number => Math.max(...Array.from({ length: x1 - x0 + 1 }, (_, i) => at(picture, x0 + i, y)[0])) / 255;
+  const end = (lit: (n: number) => number, from: number, step: 1 | -1): number => {
+    let part = 0;
+    let n = from;
+    for (; lit(n) < 1; n += step) part += lit(n);
+    return step === 1 ? n - part : n + 1 + part;
+  };
+  return { left: end(column, x0, 1), top: end(row, y0, 1), right: end(column, x1, -1), bottom: end(row, y1, -1) };
+}
+
+/** Where the outlines of a text end on each side when its box is in the middle of the frame. */
+function inkBox({ width, height, letters }: TextLayout, size: number): ReturnType<typeof sidesOf> {
+  const k = size / 1000;
+  const boxes = letters.flatMap((letter) => letter.glyphs).filter((g) => g.d !== "").map(({ d, x, y }) => {
+    const box = pathBounds(d);
+    return { left: x + box.x * k, top: y + box.y * k, right: x + (box.x + box.w) * k, bottom: y + (box.y + box.h) * k };
+  });
+  const [x, y] = [CX - width / 2, CY - height / 2];
+  return {
+    left: x + Math.min(...boxes.map((b) => b.left)), top: y + Math.min(...boxes.map((b) => b.top)),
+    right: x + Math.max(...boxes.map((b) => b.right)), bottom: y + Math.max(...boxes.map((b) => b.bottom)),
+  };
+}
+
 /** The runs of pixels along row `y` that are neither black nor white: one for every edge the row crosses. */
 function edgesAlong(picture: Picture, y: number): number[] {
   const runs: number[] = [];
@@ -80,7 +112,7 @@ test("each bundled font draws", async ({ page }) => {
   expect(faces.map((f) => f.font)).toEqual([...BUNDLED_FONTS]);
 
   const pictures: Picture[] = [];
-  for (const { font, golden, value } of faces) {
+  for (const { font, golden: name, value } of faces) {
     const picture = await draw(page, [text("t", value, { font, size: SIZE })]);
     expect([picture.width, picture.height], font).toEqual([W, H]);
     // White on black, antialiased in grey: no coloured fringe, and the frame stays opaque.
@@ -88,14 +120,24 @@ test("each bundled font draws", async ({ page }) => {
     expect(count(picture.bytes, full), font).toBeGreaterThan(20000);
     // Uncropped: the ink stays clear of the frame's edges, and inside the text's own box about the centre.
     const ink = inkOf(picture);
-    const box = await textBox(page, { text: value, font, size: SIZE });
+    const box = textBox({ text: value, font, size: SIZE });
     expect(ink.x0, font).toBeGreaterThanOrEqual(16);
     expect(ink.x1, font).toBeLessThanOrEqual(W - 17);
     expect(ink.x0, font).toBeGreaterThanOrEqual(Math.floor(CX - box.width / 2) - 2);
     expect(ink.x1, font).toBeLessThanOrEqual(Math.ceil(CX + box.width / 2) + 2);
     expect(ink.y0, font).toBeGreaterThanOrEqual(Math.floor(CY - box.height / 2));
     expect(ink.y1, font).toBeLessThanOrEqual(Math.ceil(CY + box.height / 2));
-    expectGolden(golden, picture.bytes, W, H);
+    expectGolden(name, picture.bytes, W, H);
+    // Its ink ends where the font's outlines do.
+    const is = sidesOf(picture);
+    const outlines = inkBox(textLayout(value, { font, size: SIZE }), SIZE);
+    // The goldens are Milestone 1's, when the browser set the text. It put a baseline on a whole pixel, and fitted the height of
+    // Anton's and Instrument Serif's letters to whole ones: by more than half a pixel, taken together. Across it did neither.
+    const was = sidesOf({ width: W, height: H, bytes: golden(name).data });
+    for (const [side, most] of [["left", 0.5], ["top", 0.7], ["right", 0.5], ["bottom", 0.7]] as const) {
+      expect(Math.abs(is[side] - outlines[side]), `${font}: ${side}`).toBeLessThanOrEqual(0.15);
+      expect(Math.abs(is[side] - was[side]), `${font}: ${side} against Milestone 1`).toBeLessThanOrEqual(most);
+    }
     pictures.push(picture);
   }
 
@@ -107,24 +149,31 @@ test("each bundled font draws", async ({ page }) => {
   }
 });
 
-test("the faces are the bundled ones, measured as their files say", async ({ page }) => {
+test("a line is as wide as the browser makes it", async ({ page }) => {
+  for (const font of BUNDLED_FONTS) {
+    const width = await page.evaluate((f) => window.vsTextWidth("Halo One", f), `700 100px "${font}"`);
+    expect(Math.abs(textBox({ text: "Halo One", font }).width - width), font).toBeLessThanOrEqual(0.05);
+  }
+});
+
+test("the faces are the bundled ones, measured as their files say", () => {
   // JetBrains Mono gives every letter 600 of its 1000 units, whatever the letter and whatever the size.
   for (const size of [10.5, 33.3, SIZE]) {
-    const mono = await textBox(page, { text: "Halo One", font: "JetBrains Mono", size });
+    const mono = textBox({ text: "Halo One", font: "JetBrains Mono", size });
     expect(mono.width, `at ${size}`).toBeCloseTo(8 * 0.6 * size, 2);
     expect(mono.height, `at ${size}`).toBeCloseTo(LINE * size, 6);
-    expect((await textBox(page, { text: "iiiiiiii", font: "JetBrains Mono", size })).width, `at ${size}`).toBeCloseTo(mono.width, 2);
+    expect(textBox({ text: "iiiiiiii", font: "JetBrains Mono", size }).width, `at ${size}`).toBeCloseTo(mono.width, 2);
   }
   // The others are proportional: an "i" is far narrower than an "m".
   for (const font of ["Inter", "Anton", "Instrument Serif"]) {
-    const narrow = await textBox(page, { text: "iiii", font, size: SIZE });
-    const wide = await textBox(page, { text: "mmmm", font, size: SIZE });
+    const narrow = textBox({ text: "iiii", font, size: SIZE });
+    const wide = textBox({ text: "mmmm", font, size: SIZE });
     expect(narrow.width * 2, font).toBeLessThan(wide.width);
   }
   // Anton is the condensed one, Inter at weight 700 the wide one.
-  const width = async (font: string) => (await textBox(page, { text: "Halo One", font, size: SIZE })).width;
-  expect(await width("Anton")).toBeLessThan((await width("Inter")) * 0.85);
-  expect(await width("Instrument Serif")).toBeLessThan(await width("Inter"));
+  const width = (font: string) => textBox({ text: "Halo One", font, size: SIZE }).width;
+  expect(width("Anton")).toBeLessThan(width("Inter") * 0.85);
+  expect(width("Instrument Serif")).toBeLessThan(width("Inter"));
 });
 
 test("stroke and shadow", async ({ page }) => {
@@ -230,7 +279,7 @@ test("the anchor centres the measured box on pos", async ({ page }) => {
 });
 
 test("any anchor puts that point of the measured box on pos", async ({ page }) => {
-  const box = await textBox(page, { text: "HOH", size: SIZE });
+  const box = textBox({ text: "HOH", size: SIZE });
   expect(box.height).toBeCloseTo(LINE * SIZE, 6);
   expect(box.width).toBeGreaterThan(400);
   expect(box.width).toBeLessThan(540);
@@ -254,9 +303,9 @@ test("the anchor holds to a fraction of a pixel while the camera zooms", async (
   // proportion. The texture is rasterized anew at some zooms (1.01 is the first past a step) and its
   // size, which is the box rounded up to whole texels, must not leak into where the text is put.
   //
-  // The letters are round and large on purpose. The canvas fits small letters and straight stems to
-  // its pixels, differently at each scale; round letters this size it puts where their outlines say,
-  // so what is measured here is the placing of the box and not the canvas's fitting.
+  // The letters are round and large on purpose. A texture is made for the next step of the scale and read between its
+  // texels, so that a thin straight stem has a little more light or less, by where it falls: that moves the centre of a
+  // small word, and is not what is measured here.
   for (const [ax, ay] of [[1, 1], [0, 1], [0.5, 0.5]] as const) {
     const centre = async (zoom: number) => {
       const picture = await draw(page, [text("t", "oo", { size: 300 }, {}, { anchorX: ax, anchorY: ay })], camera({ zoom }));
@@ -289,9 +338,9 @@ test("alignment moves lines inside the box", async ({ page }) => {
   expectGolden("text-align.png", picture.bytes, W, H);
 
   const line = LINE * SIZE_A;
-  const box = await textBox(page, { text: "Halo One\nHalo", size: SIZE_A });
+  const box = textBox({ text: "Halo One\nHalo", size: SIZE_A });
   expect(box.height).toBeCloseTo(2 * line, 6);
-  expect(box.width).toBeCloseTo((await textBox(page, { text: "Halo One", size: SIZE_A })).width, 6);
+  expect(box.width).toBeCloseTo(textBox({ text: "Halo One", size: SIZE_A }).width, 6);
 
   const first: { x0: number; x1: number }[] = [];
   for (const { align, y } of blocks) {
@@ -333,8 +382,8 @@ test("tracking widens the box", async ({ page }) => {
   expect(grown).toBeGreaterThanOrEqual(100);
   expect(Math.abs(grown - 140)).toBeLessThanOrEqual(2);
   // The box grows by exactly that, so the text stays centred on its anchor.
-  const box = await textBox(page, { text: "Halo One", size: 100 });
-  const wide = await textBox(page, { text: "Halo One", size: 100, tracking: 20 });
+  const box = textBox({ text: "Halo One", size: 100 });
+  const wide = textBox({ text: "Halo One", size: 100, tracking: 20 });
   expect(wide.width - box.width).toBeCloseTo(140, 3);
   expect(wide.height).toBeCloseTo(box.height, 6);
   expect(Math.abs(middle(loose).x - middle(tight).x)).toBeLessThanOrEqual(1.5);
@@ -344,11 +393,11 @@ test("tracking widens the box", async ({ page }) => {
   // Negative tracking pulls the letters together.
   const packed = inkOf(await draw(page, [text("t", "Halo One", { size: 100, tracking: -5 })]));
   expect(Math.abs(tight.x1 - tight.x0 - (packed.x1 - packed.x0) - 35)).toBeLessThanOrEqual(2);
-  expect((await textBox(page, { text: "Halo One", size: 100, tracking: -5 })).width - box.width).toBeCloseTo(-35, 3);
+  expect(textBox({ text: "Halo One", size: 100, tracking: -5 }).width - box.width).toBeCloseTo(-35, 3);
   // One letter has no gap to widen.
-  expect((await textBox(page, { text: "H", size: 100, tracking: 20 })).width).toBeCloseTo((await textBox(page, { text: "H", size: 100 })).width, 3);
+  expect(textBox({ text: "H", size: 100, tracking: 20 }).width).toBeCloseTo(textBox({ text: "H", size: 100 }).width, 3);
   // Each line is tracked on its own.
-  expect((await textBox(page, { text: "Halo One\nHalo", size: 100, tracking: 20 })).width).toBeCloseTo(wide.width, 3);
+  expect(textBox({ text: "Halo One\nHalo", size: 100, tracking: 20 }).width).toBeCloseTo(wide.width, 3);
 });
 
 test("a weight a font does not have is not faked", async ({ page }) => {
@@ -361,8 +410,8 @@ test("a weight a font does not have is not faked", async ({ page }) => {
   expect(differing((await drawn("Anton", 700)).bytes, anton.bytes, 1)).toBe(0);
   expect(differing((await drawn("Anton", 900)).bytes, anton.bytes, 1)).toBe(0);
   expect(differing((await drawn("Anton", 100)).bytes, anton.bytes, 1)).toBe(0);
-  // Each of those was rasterized for itself (the backdrop once, then four texts): equal pictures, not one picture reused.
-  expect((await rasterStats(page)).rasters - before).toBe(5);
+  // They are the same letters, and so one texture beside the backdrop's.
+  expect((await rasterStats(page)).rasters - before).toBe(2);
 
   // So has Instrument Serif.
   const serif = await drawn("Instrument Serif", 400);
@@ -407,18 +456,16 @@ test("the fonts are registered with the weights they have", async ({ page }) => 
 });
 
 test("fonts load in a Worker, where a text measures the same", async ({ page }) => {
-  const spec: TextSpec = { text: "Halo One\nHalo", font: "Instrument Serif", size: 77.5, weight: 400, color: [1, 1, 1, 1], align: "left", tracking: 3, stroke: null };
-  const report = await page.evaluate((s) => window.vsFontsInWorker(s, "/fonts"), spec);
+  const line = ["Halo One", '400 77.5px "Instrument Serif"'] as const;
+  const report = await page.evaluate(([words, font]) => window.vsFontsInWorker(words, font, "/fonts"), line);
   expect(report.error).toBe("");
   expect(report.fonts.map((f) => f.family).sort()).toEqual([...BUNDLED_FONTS].sort());
   for (const font of report.fonts) expect(font.status, font.family).toBe("loaded");
-  const here = await page.evaluate((s) => window.vsTextBox(s), spec);
-  expect(report.box.width).toBeGreaterThan(100);
-  expect(report.box.width).toBeCloseTo(here.width, 4);
-  expect(report.box.height).toBeCloseTo(here.height, 6);
+  expect(report.width).toBeGreaterThan(100);
+  expect(report.width).toBeCloseTo(await page.evaluate(([words, font]) => window.vsTextWidth(words, font), line), 4);
 
   // Fonts that cannot be fetched are an error that names the font, not a silent fallback.
-  const failed = await page.evaluate((s) => window.vsFontsInWorker(s, "/fonts/nowhere"), spec);
+  const failed = await page.evaluate((s) => window.vsFontsInWorker(...s, "/fonts/nowhere"), line);
   expect(failed.error).toMatch(/Inter/);
   expect(failed.error).toMatch(/404/);
 });
@@ -451,9 +498,9 @@ test("text stays sharp under camera zoom", async ({ page }) => {
 
 test("lines break at newlines and are 1.2 times the size apart", async ({ page }) => {
   for (const [value, lines] of [["H", 1], ["H\nH", 2], ["H\nH\nH", 3], ["H\r\nH", 2], ["H\rH", 2], ["H\n", 2], ["\nH", 2], ["H\n\nH", 3]] as const) {
-    const box = await textBox(page, { text: value, size: 100 });
+    const box = textBox({ text: value, size: 100 });
     expect(box.height, JSON.stringify(value)).toBeCloseTo(lines * LINE * 100, 6);
-    expect(box.width, JSON.stringify(value)).toBeCloseTo((await textBox(page, { text: "H", size: 100 })).width, 6);
+    expect(box.width, JSON.stringify(value)).toBeCloseTo(textBox({ text: "H", size: 100 }).width, 6);
   }
   // Three lines: three H's, each 120 px below the last, the block centred on its anchor.
   const picture = await draw(page, [text("t", "H\nH\nH", { size: 100 })]);
@@ -489,7 +536,8 @@ test("a text with nothing to show draws nothing", async ({ page }) => {
     ["a colour with no alpha and a stroke with no alpha", text("t", "Halo One", { color: CLEAR, stroke: { color: CLEAR, width: 8 } })],
     ["no opacity", text("t", "Halo One", {}, { opacity: 0 })],
     ["a scale of zero", text("t", "Halo One", {}, { scaleX: 0, scaleY: 0 })],
-    ["a text layer with no text", { ...text("t", "Halo One"), text: null }],
+    ["a text layer with no letters", text("t", "Halo One", {}, {}, { shape: null })],
+    ["letters that are not in the table", text("t", "Halo One", {}, {}, { shape: { kind: "glyphs", size: 0, w: 100, h: 100, glyphs: [{ g: "nowhere", x: 0, y: 0 }] } })],
   ];
   for (const [name, layer] of nothing) {
     const picture = await draw(page, [layer]);
@@ -499,8 +547,8 @@ test("a text with nothing to show draws nothing", async ({ page }) => {
   expect((await rasterStats(page)).rasters).toBe(base);
 
   // Spaces still take their room beside letters: they are part of the line.
-  const spaced = await textBox(page, { text: "  H  ", size: 100 });
-  expect(spaced.width).toBeGreaterThan((await textBox(page, { text: "H", size: 100 })).width + 60);
+  const spaced = textBox({ text: "  H  ", size: 100 });
+  expect(spaced.width).toBeGreaterThan(textBox({ text: "H", size: 100 }).width + 60);
   // And a text that shares the frame with such a layer is drawn as ever.
   const alone = await draw(page, [text("h", "Halo")]);
   const beside = await draw(page, [text("e", ""), text("h", "Halo"), text("s", "   ", { size: -3 })]);
@@ -511,7 +559,7 @@ test("a very long line is drawn from a texture that fits", async ({ page }) => {
   // 2700 characters at 230 px would be a third of a million pixels wide. No texture is: it is drawn
   // from one 4096 texels wide at most, however coarse that makes it.
   const long = "Halo One ".repeat(300);
-  const box = await textBox(page, { text: long, size: SIZE });
+  const box = textBox({ text: long, size: SIZE });
   expect(box.width).toBeGreaterThan(250000);
   expect(box.height).toBeCloseTo(LINE * SIZE, 6);
   const before = await rasterStats(page);
@@ -548,16 +596,19 @@ test("ink that reaches past the line box is not cut off", async ({ page }) => {
   const small = (layers: Layer[]) => renderPicture(page, tlOf(900, 700, [backdrop(BLACK), ...layers]), 0);
   for (const font of BUNDLED_FONTS) {
     for (const value of ["Ågjpqy", "fjÅ\nÇyg", "j"]) {
-      const plain = await small([text("t", value, { font, size: 150 })]);
-      const roomy = await small([text("t", value, { font, size: 150, stroke: far })]);
-      expect(count(plain.bytes, full), `${font} ${JSON.stringify(value)}`).toBeGreaterThan(800);
-      expect(differing(roomy.bytes, plain.bytes, 1), `${font} ${JSON.stringify(value)}`).toBe(0);
+      // Small light letters are made up for at their edges, and with those the rounding of a pixel that they hardly touch.
+      for (const [size, rounding, dots] of [[200, 1, 0], [150, 16, 3]] as const) {
+        const plain = await small([text("t", value, { font, size })]);
+        const roomy = await small([text("t", value, { font, size, stroke: far })]);
+        expect(count(plain.bytes, full), `${font} ${JSON.stringify(value)} at ${size}`).toBeGreaterThan(800);
+        expect(differing(roomy.bytes, plain.bytes, rounding), `${font} ${JSON.stringify(value)} at ${size}`).toBeLessThanOrEqual(dots);
+      }
     }
   }
   // And some of it does lie outside. Anton's ring is 30 px above the box of its line and its cedilla
   // 20 px below; Instrument Serif's j starts 11 px left of its box and its f ends 5 px right of it.
   const outside = async (value: string, font: string) => {
-    const box = await textBox(page, { text: value, font, size: 150 });
+    const box = textBox({ text: value, font, size: 150 });
     const ink = inkOf(await small([text("t", value, { font, size: 150 })]));
     return {
       left: 450 - box.width / 2 - ink.x0, right: ink.x1 + 1 - (450 + box.width / 2),
@@ -607,12 +658,17 @@ test("a shadow falls where its offset puts it", async ({ page }) => {
   expect(count(over.bytes, isWhite)).toBeGreaterThan(2000);
 });
 
-test("a font that is not bundled is drawn in Inter", async ({ page }) => {
-  const inter = await draw(page, [text("t", "Halo One", { size: 180 })]);
-  for (const font of ["Comic Sans MS", "Arial", "", 'Bad"Font', "serif", "inter"]) {
-    const picture = await draw(page, [text("t", "Halo One", { font, size: 180 })]);
-    expect(differing(picture.bytes, inter.bytes, 1), JSON.stringify(font)).toBe(0);
-  }
+test("a text needs no font in the page that draws it", async ({ page }) => {
+  const layer = text("t", "Halo One", { size: 180, font: "Instrument Serif" });
+  const before = await draw(page, [layer]);
+  await page.evaluate(() => {
+    document.fonts.clear();
+    window.vsRasterBudget();
+  });
+  expect(await page.evaluate(() => window.vsFonts().length)).toBe(0);
+  const without = await draw(page, [layer]);
+  expect(count(without.bytes, full)).toBeGreaterThan(10000);
+  expect(differing(without.bytes, before.bytes, 1)).toBe(0);
 });
 
 test("texts with the same content share one texture, wherever they are", async ({ page }) => {
@@ -632,4 +688,143 @@ test("texts with the same content share one texture, wherever they are", async (
   expect(at(under, CX - 60, CY)).toEqual([255, 0, 0, 255]);
   const above = await draw(page, [rect("r", 400, 400, RED), text("t", "H", { size: SIZE })]);
   expect(at(above, CX - 60, CY)).toEqual([255, 255, 255, 255]);
+});
+
+test("hollow letters have nothing where their strokes cross", async ({ page }) => {
+  // Inter draws an A from two legs and a bar that lie over each other. Drawn round as one outline, the bar has nothing in it.
+  const outline = { color: WHITE, width: 4 };
+  const layout = textLayout("AVOWAL", { size: SIZE });
+  const picture = await draw(page, [text("t", "AVOWAL", { size: SIZE, color: CLEAR, stroke: outline })]);
+  const solid = await draw(page, [text("t", "AVOWAL", { size: SIZE })]);
+  const crossbars = layout.letters.filter((letter) => letter.text === "A").map((letter) => {
+    const x = Math.round(CX - layout.width / 2 + letter.x + letter.width / 2);
+    // Up the middle of the letter from its baseline, the first ink is the bar's.
+    const rows: number[] = [];
+    for (let y = Math.round(CY - layout.height / 2 + layout.lines[0]!.baseline); rows.length === 0 || at(solid, x, y)[0] === 255; y--) if (at(solid, x, y)[0] === 255) rows.push(y);
+    return { x, y0: rows.at(-1)!, y1: rows[0]!, y: Math.round((rows[0]! + rows.at(-1)!) / 2), reach: Math.round(letter.width / 4) };
+  });
+  expect(crossbars).toHaveLength(2);
+  for (const { x, y, y0, y1, reach } of crossbars) {
+    expect(y1 - y0).toBeGreaterThan(20);
+    // Out past where the legs begin, on both sides.
+    for (let dx = -reach; dx <= reach; dx++) expect(at(picture, x + dx, y), `${dx} from the middle`).toEqual([0, 0, 0, 255]);
+    // And the bar's own edges are drawn.
+    expect(Math.max(at(picture, x, y0)[0], at(picture, x, y0 - 1)[0])).toBeGreaterThan(200);
+    expect(Math.max(at(picture, x, y1)[0], at(picture, x, y1 + 1)[0])).toBeGreaterThan(200);
+  }
+});
+
+/** The timeline of a scene with this in it, compiled with the real fonts: 1080 x 1920 and black behind. */
+function piece(...lines: string[]): Timeline {
+  const { timeline, diagnostics } = compile({
+    file: "t.vs", text: ['project "t" 1080x1920 @30', "", "scene one for 3s:", "  bg #000", ...lines.map((line) => `  ${line}`), ""].join("\n"), sources: {}, fonts,
+  });
+  if (!timeline) throw new Error(diagnostics.map((d) => `${d.code} ${d.line}: ${d.message}`).join("\n"));
+  return timeline;
+}
+const frameOf = (page: Page, tl: Timeline): Promise<Picture> => renderPicture(page, tl, 0);
+
+test("a line of 200 letters is sharp at its far end", async ({ page }) => {
+  // At 160 px it is some fifteen thousand pixels wide: in one texture there would be a texel for every four of them.
+  const words = "HILL HILT LILT ".repeat(14).slice(1, 201);
+  const tl = piece(`text "${words}":  #t`, "  size 160px", "  anchor 100% 50%", "  pos 1000px 960px");
+  expect(tl.layers.filter((layer) => layer.of === "t").length).toBeGreaterThan(5);
+  const picture = await frameOf(page, tl);
+  const runs = edgesAlong(picture, CY - 20);
+  expect(runs.length).toBeGreaterThan(8);
+  for (const run of runs) expect(run).toBeLessThanOrEqual(2);
+  // And its end is where it was asked to be.
+  expect(Math.abs(inkOf(picture).x1 - 1000)).toBeLessThanOrEqual(12);
+});
+
+test("a text in pieces looks, at rest, as it does in one layer", async ({ page }) => {
+  for (const [font, size, tracking, zoom] of [["Inter", 100, 0, 100], ["Inter", 37.3, -2, 100], ["Inter", 60, -3, 130], ["Anton", 151, -6, 100], ["Instrument Serif", 90, 3.7, 100], ["JetBrains Mono", 28, 0, 100]] as const) {
+    const words = (line: string, ...more: string[]) => piece(`text "${line}":  #t`, `  font "${font}"`, `  size ${size}px`, `  tracking ${tracking}px`, "  pos 540.3px 959.6px", `  scale ${zoom}%`, ...more);
+    const whole = words("Make AVA fly\\nto Yes.");
+    // Marked, and marked with what it has already.
+    const cut = words("Make *AVA* fly\\nto *Y*es.", "  em:", "    color #fff");
+    expect(whole.layers.filter((layer) => layer.kind === "text")).toHaveLength(1);
+    expect(cut.layers.filter((layer) => layer.kind === "text").length).toBeGreaterThanOrEqual(5);
+    const [a, b] = [await frameOf(page, cut), await frameOf(page, whole)];
+    expect(Math.abs(coverage(a.bytes) / coverage(b.bytes) - 1), `${font} ${size}`).toBeLessThanOrEqual(0.0025);
+    // Where the edges of two letters meet in one pixel, two layers cover it a little less than one. Nowhere else is there a difference to see.
+    expect(differing(a.bytes, b.bytes, 16), `${font} ${size}`).toBeLessThanOrEqual(300);
+    expect(differing(a.bytes, b.bytes, 64), `${font} ${size}`).toBe(0);
+  }
+});
+
+test("a paint runs over the whole of a text, also when that is in pieces", async ({ page }) => {
+  const sweeps: Paint[] = [
+    { kind: "linear", angle: 20, stops: [{ at: 0, color: RED }, { at: 0.5, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
+    { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
+  ];
+  for (const fill of sweeps) {
+    const painted = (tl: Timeline): Timeline => ({ ...tl, layers: tl.layers.map((layer) => (layer.kind === "text" ? { ...layer, fill } : layer)) });
+    const whole = await frameOf(page, painted(piece('text "Make AVA\\nfly now":  #t', "  size 200px")));
+    const cut = await frameOf(page, painted(piece('text "Make *AVA*\\nfly *now*":  #t', "  size 200px", "  em:", "    weight 700")));
+    expect(count(whole.bytes, (r, g, b) => r + g + b > 300)).toBeGreaterThan(20000);
+    expect(differing(cut.bytes, whole.bytes, 8), fill.kind).toBeLessThanOrEqual(5);
+  }
+});
+
+test("what is done to the picture of a text is done once, also when that is in pieces", async ({ page }) => {
+  // So large that nothing is made up for at the edges of light letters, which there is less of in red. The letters are so
+  // close that the shadow of each would fall on the next.
+  const words = (line: string, ...more: string[]) => frameOf(page, piece("rect 1080 1920:", "  fill #808080", `text "${line}":  #t`, "  size 200px", "  tracking -8px", ...more));
+  const isGround = (picture: Picture, i: number): boolean => [0, 1, 2].every((c) => picture.bytes[i + c] === 128);
+  const letters = await words("abcd");
+  for (const [name, reach, ...effect] of [
+    ["shadow", 20000, "  shadow #000000cc 40px 0px 30px"], ["see-through shadow", 20000, "  shadow #000000cc 40px 0px 30px", "  opacity 50%"],
+    ["glow", 20000, "  glow 60px 100% #40ff80"], ["shadow under a screen", 20000, "  shadow #000000 30px 20px 20px", "  blend screen"],
+  ] as [string, number, ...string[]][]) {
+    const [whole, red] = [await words("abcd", ...effect), await words("ab*cd*", ...effect, "  em:", "    color red")];
+    let [outside, worst, darker] = [0, 0, 0];
+    for (let i = 0; i < letters.bytes.length; i += 4) {
+      if (isGround(letters, i)) {
+        if (!isGround(whole, i)) outside++;
+        for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(whole.bytes[i + c]! - red.bytes[i + c]!));
+      } else if ([0, 4, -4, 4 * W, -4 * W].every((to) => letters.bytes[i + to] === 255)) {
+        // White or red, there is as much red light inside the letters: nothing has fallen on them.
+        darker = Math.max(darker, Math.abs(whole.bytes[i]! - red.bytes[i]!));
+      }
+    }
+    if (name !== "shadow under a screen") expect(outside, name).toBeGreaterThan(reach);
+    expect(worst, `${name}: beside the letters`).toBeLessThanOrEqual(2);
+    expect(darker, `${name}: on the letters`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a text with an effect is as sharp as one without, in one layer and in pieces", async ({ page }) => {
+  // A shadow that is not to be seen: all that it does is that the text goes through a picture of its own.
+  for (const [size, at] of [[200, "540px 960px"], [64, "540.3px 959.6px"]] as const) {
+    const words = (line: string, ...more: string[]) => frameOf(page, piece(`text "${line}":  #t`, `  size ${size}px`, `  pos ${at}`, ...more));
+    const whole = await words("Make AVA fly");
+    const pictured = await words("Make AVA fly", "  shadow #00000000 0px 0px 0px");
+    const cut = await words("Make *AVA* fly", "  shadow #00000000 0px 0px 0px", "  em:", "    color #fff");
+    for (const [name, picture] of [["whole", pictured], ["in pieces", cut]] as const) {
+      expect(Math.abs(coverage(picture.bytes) / coverage(whole.bytes) - 1), `${size} px, ${name}`).toBeLessThanOrEqual(0.0025);
+      expect(differing(picture.bytes, whole.bytes, 16), `${size} px, ${name}`).toBeLessThanOrEqual(300);
+      expect(differing(picture.bytes, whole.bytes, 64), `${size} px, ${name}`).toBe(0);
+    }
+  }
+});
+
+test("small letters are as heavy as a browser draws them, light ones and dark", async ({ page }) => {
+  // Light letters on dark lose the light of their edges, and a small letter is all edge: drawn as they are they look too thin.
+  for (const [font, weight] of [["Inter", 400], ["Inter", 700], ["Anton", 400], ["Instrument Serif", 400], ["JetBrains Mono", 500]] as const) {
+    for (const size of [24, 32, 48]) {
+      for (const [name, color, under] of [["light", WHITE, BLACK], ["dark", BLACK, WHITE]] as const) {
+        const line = "Halo gravity, 25 texts";
+        const ours = await draw(page, [text("t", line, { font, weight, size, color })], {}, under);
+        const theirs = await page.evaluate(([words, css, style]) => {
+          const ctx = new OffscreenCanvas(1080, 200).getContext("2d")!;
+          Object.assign(ctx, { font: css, fillStyle: style, textRendering: "geometricPrecision" });
+          ctx.fillText(words, 20, 100);
+          return ctx.getImageData(0, 0, 1080, 200).data.reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0) / 255;
+        }, [line, `${weight} ${size}px "${font}"`, name === "light" ? "#fff" : "#000"] as const);
+        const ink = name === "light" ? coverage(ours.bytes) : W * H - coverage(ours.bytes);
+        expect(Math.abs(ink / theirs - 1), `${name} ${font} ${weight} at ${size}`).toBeLessThanOrEqual(0.05);
+      }
+    }
+  }
 });

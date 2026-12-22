@@ -40,20 +40,20 @@ const SPECK = 2e-5;
 /** So many texts of one or two characters are a dial's figures or a word's letters, and one entry. */
 const MANY = 3;
 
-/** Whether the words of a layer can be seen on a frame. */
-function isSeen(stage: Stage, layer: Layer, frame: number): boolean {
+/** Whether the words of a layer can be seen on a frame. `pieces` are the layers that draw them: a text in several is a group, and what is seen of it is what is seen of them. */
+function isSeen(stage: Stage, layer: Layer, pieces: Layer[], frame: number): boolean {
   if (!(stage.at(frame).opacity(layer) >= VISIBLE)) return false;
   const { tl } = stage;
   const { viewProj } = stage.camera(frame);
-  const model = stage.at(frame).world(layer, frame);
-  const box = boxOf(stage, layer, frame);
-  const all = areaOf(outlineIn(tl, viewProj, model, box, true));
-  let outline = outlineIn(tl, viewProj, model, box);
-  // What a panel cuts off cannot be read either.
-  for (let cur = stage.parentOf(layer), i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) {
-    if (isPanel(cur) && cur.clip) outline = cutTo(outline, outlineIn(tl, viewProj, stage.at(frame).world(cur, frame), boxOf(stage, cur, frame), true));
-  }
-  const inside = areaOf(outline);
+  /** How much of a piece there is on the picture, or, with `whole`, in all. */
+  const [inside, all] = [false, true].map((whole) => pieces.reduce((sum, piece) => {
+    let outline = outlineIn(tl, viewProj, stage.at(frame).world(piece, frame), boxOf(stage, piece, frame), whole);
+    // What a panel cuts off cannot be read either.
+    for (let cur = stage.parentOf(piece), i = 0; !whole && cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) {
+      if (isPanel(cur) && cur.clip) outline = cutTo(outline, outlineIn(tl, viewProj, stage.at(frame).world(cur, frame), boxOf(stage, cur, frame), true));
+    }
+    return sum + areaOf(outline);
+  }, 0)) as [number, number];
   const picture = tl.width * tl.height;
   return inside > SPECK * picture && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture);
 }
@@ -66,14 +66,16 @@ function isSeen(stage: Stage, layer: Layer, frame: number): boolean {
 function textsDuring(stage: Stage): string[] {
   const cameraKeys = keyFrames(Object.values(stage.cameraTracks));
   const seen = stage.tl.layers.filter((layer) => {
-    if (layer.words === null || layer.words.trim() === "") return false;
+    // The words of a piece are in those of the text it is a piece of.
+    if (layer.of !== null || layer.words === null || layer.words.trim() === "") return false;
+    const pieces = layer.kind === "group" ? stage.tl.layers.filter((l) => l.of === layer.id) : [layer];
     const { first, last } = stage.life.get(layer.id)!;
     const keys = [first, last, ...cameraKeys];
     for (let cur: Layer | undefined = layer, i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) keys.push(...keyFrames(Object.values(cur.tracks)));
     const stops = [...new Set(keys.map(Math.round))].filter((f) => f >= first && f <= last).sort((a, b) => a - b);
     const frames = stops.flatMap((f, i) => (i === 0 ? [f] : [Math.round((stops[i - 1]! + f) / 2), f]));
     const every = Math.max(1, frames.length / LOOKS);
-    return Array.from({ length: Math.ceil(frames.length / every) }, (_, i) => frames[Math.floor(i * every)]!).some((f) => isSeen(stage, layer, f));
+    return Array.from({ length: Math.ceil(frames.length / every) }, (_, i) => frames[Math.floor(i * every)]!).some((f) => isSeen(stage, layer, pieces, f));
   }).map((layer) => layer.words!);
 
   const texts: string[] = [];

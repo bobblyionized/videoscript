@@ -131,9 +131,8 @@ export function layerHomography(viewProj: Mat4, model: Mat4, frameW: number, fra
  * The homography of a layer whose content is moved by (`dx`, `dy`) layer
  * pixels within its own plane: `h` applied after that shift.
  *
- * A text is placed this way. Its box is not known when the recipe is made, so
- * its world matrix carries no anchor; once the box is measured the anchor
- * becomes a shift of (-ax x width, -ay x height).
+ * What is drawn into a texture of its own is placed this way: a group that is
+ * a picture, or a layer with a glow, begins farther out than the layer's box.
  */
 export function shiftHomography(h: number[], dx: number, dy: number): number[] {
   return [
@@ -438,18 +437,14 @@ export function cameraOf({ camera }: Pick<Seen, "camera">, layer: DrawLayer): { 
  * Returns `null` when the layer must draw nothing. One tap, or a still layer:
  * when the layer at the frame cannot be seen as an area (`layerHomography`).
  * Several: when that is so at the frame, at shutter open, at shutter close or
- * at any tap; when the layer's box (its position, for a text, whose box is not
- * known here) is wholly behind the camera at any of those times, so that it
- * passes the camera during the shutter; when the layer is in front of the
+ * at any tap; when the layer's box is wholly behind the camera at any of those
+ * times, so that it passes the camera during the shutter; when the layer is in front of the
  * camera throughout and its size on screen changes more than
  * `MAX_SIZE_SPAN`-fold between those times; or when a shutter matrix is
  * missing or not made of finite numbers. A blur that runs through a
  * degenerate position has no honest picture, and half of one is worse than
  * none. A layer that reaches through the camera's plane at every time, or
  * comes to reach through it, is drawn: each tap is cut at the plane.
- *
- * A text's matrices carry no anchor: shift every homography returned here by
- * the same anchor offset (`shiftHomography`) once the text is measured.
  */
 export function tapHomographies(
   picture: Seen, layer: DrawLayer, taps: number, output?: { width: number; height: number },

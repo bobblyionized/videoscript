@@ -17,13 +17,13 @@ import { ELEMENTS, Elements, PROPERTIES } from "./elements.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
 
 /** Where a line sits. `lost` is a block whose header could not be trusted: anything is accepted there, so one mistake is not reported again on every line under it. */
-export type Context = "top" | "scene" | "group" | "leaf" | "lost";
+export type Context = "top" | "scene" | "group" | "text" | "leaf" | "lost";
 
 export class Statements extends Elements {
   protected statement(context: Context): Stmt {
@@ -40,7 +40,7 @@ export class Statements extends Elements {
 
     const lost = context === "lost";
     const atTop = context === "top" || lost;
-    const inSceneOrTop = context !== "group" && context !== "leaf";
+    const inSceneOrTop = atTop || context === "scene";
     switch (t.name) {
       case "project": this.only(t, atTop, "at the top level"); return this.project(t);
       case "palette": this.only(t, atTop, "at the top level"); return this.palette(t);
@@ -53,6 +53,7 @@ export class Statements extends Elements {
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
+      case "em": this.only(t, context === "text" || lost, "directly under a text"); return this.em(t);
       case "image":
         // `image NAME = "PATH"` declares a file; `image NAME` draws one.
         if (isPunct(this.peek(2), "=")) {
@@ -63,7 +64,7 @@ export class Statements extends Elements {
     }
     const element = ELEMENTS.get(t.name);
     if (element !== undefined) {
-      if (context === "leaf") this.fail(t.span, "only a group or a panel can contain other elements");
+      if (context === "leaf" || context === "text") this.fail(t.span, "only a group or a panel can contain other elements");
       return this.element(t, element.kind, element.args);
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.

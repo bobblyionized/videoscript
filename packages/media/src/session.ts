@@ -8,11 +8,13 @@
  * (a command, the localhost server) calls `refresh` whenever the file may have
  * changed and gets the project's new state back.
  *
- * Three things are kept between refreshes, so that a save costs a read of the
+ * Four things are kept between refreshes, so that a save costs a read of the
  * script and one `stat` for each file it names:
  *   - what ffprobe said about each file, for as long as the file's size and
  *     modification time stand;
  *   - the content hashes, in `.videoscript/cache/hashes.json` beside the entry;
+ *   - the fonts, once a script has had a text: those that come with Videoscript, and
+ *     each font file that the script names, for as long as it stands as it is;
  *   - where on this machine each source id lives.
  *
  * The last one never leaves the session. A timeline is shown, saved and sent
@@ -22,8 +24,9 @@
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BUNDLED_FONTS, Project, formatDiagnostic, type ExportSettings, type ProjectState, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
-import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
+import { Project, formatDiagnostic, type ExportSettings, type ProjectState, type FontBook, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
+import { fontTools, loadProject, sha256, type FontRef, type LoaderIO } from "@videoscript/lang/node";
+import { assetFolders } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
 import { probe } from "./probe.js";
 import { VsError, type Toolchain } from "./toolchain.js";
@@ -53,6 +56,11 @@ export interface SourceFile extends Stamp {
 /** What was learnt about a file when it had this size and modification time: what it is, or why it cannot be used. */
 interface Probed extends Stamp {
   meta: SourceMeta | SourceProblem;
+}
+
+/** A font file that a script names, as it was opened when it had this size and modification time. */
+interface OpenedFont extends Stamp {
+  font: FontBook;
 }
 
 /** The entry file could not be read. Kept apart from every other failure: it is the one a refresh survives. */
@@ -120,6 +128,8 @@ export class Session {
   private readonly hashes: HashCache;
   /** Absolute path to what was last learnt about the file there. */
   private readonly probes = new Map<string, Probed>();
+  /** The same for the font files, by the path as the script has it: that is what the font goes by. */
+  private readonly fonts = new Map<string, OpenedFont>();
   /** Source id to the absolute path of a file with that content. */
   private readonly paths = new Map<string, string>();
   private current!: ProjectState;
@@ -240,7 +250,7 @@ export class Session {
 
   private async load(): Promise<ProjectState> {
     const io: LoaderIO = {
-      fonts: [...BUNDLED_FONTS],
+      fonts: (files) => this.openFonts(files),
       readFile: async (path) => {
         try {
           return await readFile(path, "utf8");
@@ -322,6 +332,37 @@ export class Session {
     // Under the stamp from before the probe: a file that changed meanwhile is asked about again next time.
     this.probes.set(absolute, { ...stamp, meta });
     return this.remember(absolute, meta);
+  }
+
+  /** The loader's fonts: the ones that come with Videoscript, and those in the files that the script names. */
+  private async openFonts(files: readonly FontRef[]): Promise<Awaited<ReturnType<LoaderIO["fonts"]>>> {
+    const { FontProblem, bundledFonts, joinBooks, openFontFile } = await fontTools();
+    const { fontsDir } = assetFolders();
+    const books: FontBook[] = [];
+    try {
+      books.push(bundledFonts(fontsDir));
+    } catch (error) {
+      throw new VsError("X007", `the fonts that come with Videoscript cannot be read from "${fontsDir}": ${error instanceof FontProblem ? error.message : fileProblem(error)}`);
+    }
+    const problems: Record<string, SourceProblem | null> = {};
+    for (const { written, path } of files) {
+      let opened: OpenedFont;
+      try {
+        // The stamp is from before the reading: a file that changes meanwhile is read again next time.
+        const { size, mtimeMs } = await stat(path);
+        const known = this.fonts.get(written);
+        if (known?.size === size && known.mtimeMs === mtimeMs) opened = known;
+        else opened = { size, mtimeMs, font: openFontFile(written, await readFile(path)) };
+      } catch (error) {
+        this.fonts.delete(written);
+        const code = (error as { code?: unknown } | null)?.code;
+        problems[written] = code === "ENOENT" || code === "ENOTDIR" ? null : { problem: error instanceof FontProblem ? error.reason : fileProblem(error) };
+        continue;
+      }
+      this.fonts.set(written, opened);
+      books.push(opened.font);
+    }
+    return { book: books.length === 1 ? books[0]! : joinBooks(books), problems };
   }
 
   private remember(absolute: string, meta: SourceMeta | SourceProblem): SourceMeta | SourceProblem {

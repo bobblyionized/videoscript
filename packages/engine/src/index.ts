@@ -11,7 +11,7 @@
  * "@videoscript/engine/version".
  */
 export {
-  BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, anchored, finishUniforms, outputSize, textureBox,
+  BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, finishUniforms, outputSize,
   type FinishUniforms, type Quality,
 } from "./renderer.js";
 export type { LayerTexture, SeenIn, TextureLookup } from "./layer-texture.js";
@@ -25,11 +25,7 @@ export { avcLevel, encoderConfig, encoderProblem, sizeProblem, type Piece } from
 export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rasterizeLayer, scaleStep, spill } from "./raster.js";
 export { RasterCache } from "./raster-cache.js";
 export { Lru } from "./lru.js";
-export { FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
-export {
-  LINE_HEIGHT, drawText, fontOf, layoutText, textBox, textInks, textLayout, textSpill,
-  type LineMeasure, type TextLayout, type TextLine, type TextMeasurer,
-} from "./text.js";
+export { FONT_WEIGHTS, loadFonts } from "./fonts.js";
 export { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 export { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
 export { PANELS_PER_SHEET, composeSheet, composeSheets, panelsOf, planSheets, type PieceFacts, type Sheet, type SheetPlan } from "./board-sheet.js";

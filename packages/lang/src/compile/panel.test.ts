@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { compile } from "./compile.js";
 import { applyFixes } from "../fix.js";
 import { format, formatUnchecked } from "../fmt.js";
-import { codesOf, compileOk } from "../testing.js";
+import { codesOf, compileOk, inputOf } from "../testing.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { layersAt } from "../timeline/placement.js";
@@ -20,11 +20,11 @@ const sizeOf = (tl: Timeline, id: string, frame: number): [number, number] => {
 /** Where a layer's own point is in the world. */
 const placeOf = (tl: Timeline, id: string, frame: number): number[] =>
   transformPoint(layersAt(tl, frame).world(named(tl, id), frame), [0, 0, 0]).map((v) => Math.round(v * 1e6) / 1e6 + 0);
-const messageOf = (...lines: string[]): string => compile({ file: "t.vs", text: scene(...lines), sources: {}, fonts: ["Inter"] }).diagnostics.map((d) => d.message).join("\n");
+const messageOf = (...lines: string[]): string => compile(inputOf(scene(...lines))).diagnostics.map((d) => d.message).join("\n");
 /** The message and the correction of the only diagnostic. */
 const only = (...lines: string[]): { code: string; message: string; fix?: string } => {
   const text = scene(...lines);
-  const { diagnostics } = compile({ file: "t.vs", text, sources: {}, fonts: ["Inter"] });
+  const { diagnostics } = compile(inputOf(text));
   expect(diagnostics).toHaveLength(1);
   const [d] = diagnostics;
   return { code: d!.code, message: d!.message, ...(d!.suggestion === undefined ? {} : { fix: d!.suggestion }) };
@@ -195,7 +195,7 @@ describe("flat, clip and mask", () => {
     expect(only("rect 10 10:", "  mask hole")).toMatchObject({ code: "E201", message: expect.stringContaining("#hole") });
     // Two names of an author's are often near each other on purpose, and a wrong mask is a wrong picture that nobody looks at again.
     const text = scene("rect 10 10:", "  mask cutuot", "ellipse 5 5  #cutout");
-    expect(applyFixes(text, compile({ file: "t.vs", text, sources: {}, fonts: [] }).diagnostics)).toBe(text);
+    expect(applyFixes(text, compile(inputOf(text)).diagnostics)).toBe(text);
   });
 
   test("what cannot be a mask is told why", () => {
@@ -211,7 +211,7 @@ describe("flat, clip and mask", () => {
   test("an element of another scene is not found", () => {
     const text = ['project "t" 100x100 @30', "scene a for 1s:", "  ellipse 5 5  #hole", "scene b for 1s:", "  rect 10 10:", "    mask hole", ""].join("\n");
     expect(codesOf(text)).toEqual(["E209 6:10"]);
-    expect(compile({ file: "t.vs", text, sources: {}, fonts: [] }).diagnostics[0]!.message).toContain("never there at the same time");
+    expect(compile(inputOf(text)).diagnostics[0]!.message).toContain("never there at the same time");
   });
 
   test("the second word is invert and nothing else, and one mask is enough", () => {

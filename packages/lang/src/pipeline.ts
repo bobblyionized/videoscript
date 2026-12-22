@@ -97,7 +97,7 @@ interface ParseMemo {
 
 /** What the compile stage last did. */
 interface CompileMemo {
-  /** Hash of the tree's hash, the file name, the sources and the fonts. */
+  /** Hash of the tree's hash, the file name, the sources and what is in the font files. */
   key: string;
   out: CompileResult;
   /** The hashes of `out.timeline`; null when there is none. */
@@ -265,7 +265,7 @@ export class Project {
   /** Tree → timeline. */
   private compileStage(parsed: ParseMemo, input: CompileInput): CompileMemo {
     const last = this.compiled;
-    const key = this.hash(exactText([parsed.hash, input.file, input.sources, input.fonts]));
+    const key = this.hash(exactText([parsed.hash, input.file, input.sources, input.fonts.key]));
     if (last !== null && last.key === key) return last;
     const out = compileParsed(parsed.out, input);
     if (out.timeline === null) return { key, out, print: null };

@@ -6,6 +6,8 @@
  * degrees, colours are RGBA in 0..1.
  */
 
+import type { Box } from "./path.js";
+
 export type RGBA = [number, number, number, number];
 
 /** A 4x4 matrix as 16 numbers in column-major order. */
@@ -69,25 +71,19 @@ export type ShapeSpec =
   | { kind: "poly"; sides: number; r: number }
   | { kind: "star"; points: number; r: number; inner: number }
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "path"; d: string };
+  | { kind: "path"; d: string }
+  /**
+   * Letters: the text of a layer, or the piece of it that the layer is. `size` is the font size in output pixels, `w` and `h`
+   * the box, and each glyph is an outline of `Timeline.glyphs`, by its key, with the place of its origin in the box: on
+   * the baseline, at the letter's left. What has no ink, a space, is not listed. A piece of a text says with `at` where the
+   * corner of its box is in the box of the whole: drawn on the same grid of pixels it looks, at rest, as it would in one layer.
+   */
+  | { kind: "glyphs"; size: number; w: number; h: number; glyphs: { g: string; x: number; y: number }[]; at?: { x: number; y: number } };
 
 export interface Stroke {
   color: RGBA;
   width: number;
   dash: number[] | null;
-}
-
-export interface TextSpec {
-  text: string;
-  font: string;
-  /** Font size in output pixels. */
-  size: number;
-  weight: number;
-  color: RGBA;
-  align: "left" | "center" | "right";
-  /** Extra space between letters, in output pixels. */
-  tracking: number;
-  stroke: { color: RGBA; width: number } | null;
 }
 
 export interface Source {
@@ -148,16 +144,18 @@ export interface Layer {
   scene: string | null;
   /** ID of the element the layer is a piece of, when one element is made of several: the letters of a text. */
   of: string | null;
-  /** What it says, for captions and checks; null for what has no words. */
+  /** What it says, for captions and checks; null for what has no words. A text made of several layers is a group with all its words, and each layer in it has its own. */
   words: string | null;
   /** Frames, [start, end). */
   start: number;
   end: number;
+  /** What a shape or a text is the outline of. */
   shape: ShapeSpec | null;
-  text: TextSpec | null;
   /** Source ID for images. */
   source: string | null;
   fill: Paint | null;
+  /** What the fill runs over, from the left and the top of the layer's own box, when that is not the box itself: the whole text for a piece of it. */
+  paintBox: Box | null;
   stroke: Stroke | null;
   tracks: Tracks;
   /** Null for a layer whose place is all its own. */
@@ -263,6 +261,12 @@ export interface Timeline {
   sources: Record<string, Source>;
   /** Source order. Draw order is decided per frame from depth. */
   layers: Layer[];
+  /**
+   * The outlines of the letters that the layers are drawn with, by their keys: path data, 1000 units to the font size, Y
+   * running down, from the letter's place on the baseline. A key has a hash of the outline in it, so that whatever names
+   * the key says all that is drawn.
+   */
+  glyphs: Record<string, string>;
   camera: CameraSpec;
   /**
    * Finish track names: exposure contrast saturation temperature vignette grain rgbsplit, and flash flashR flashG flashB.

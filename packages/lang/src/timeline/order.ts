@@ -30,7 +30,7 @@ export interface OrderItem {
   height: number;
   ax: number;
   ay: number;
-  /** How far ink may reach past the box, in box pixels: stroke, shadow, or a guess at a text's size. */
+  /** How far ink may reach past the box, in box pixels: stroke, shadow, or a letter that leans out of it. */
   reach: number;
   /** Distance of the layer's position in front of the camera that sees it. */
   depth: number;

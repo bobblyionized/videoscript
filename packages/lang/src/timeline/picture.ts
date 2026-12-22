@@ -193,7 +193,7 @@ export function pictureWith(group: Layer, fill: Paint | null, size: { width: num
     // One that is cut to the box is filled to all sides, for an edge that is cut twice shows what is behind it.
     id: group.id, kind: group.clip ? "backdrop" : "shape", opacity: 1, blend: "normal",
     shape: group.clip ? null : { kind: "rect", w: at.w, h: at.h, radius: at.radius }, fill,
-    stroke: null, trim: null, text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+    paintBox: null, stroke: null, trim: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: at.w, height: at.h, ax: group.anchorX, ay: group.anchorY,
     model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9,
   });

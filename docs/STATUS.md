@@ -9,10 +9,9 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress, on branches until they are reviewed:** the three streams of Milestone 2, Part 1.
+**In progress, on branches until they are reviewed:** two of the three streams of Milestone 2, Part 1.
 
 - `m2-language`: Tasks 3 to 6, in this order
-- `m2-letters`: what is left of Task 7
 - `m2-pictures`: Tasks 8 and 9
 
 ## Where things are
@@ -50,7 +49,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [ ] 4 Parts and copies
 - [ ] 5 Time
 - [ ] 6 Colour that changes
-- [ ] 7 Text from outlines (reading fonts and laying text out is done; the compiler and the engine do not use it yet)
+- [x] 7 Text from outlines
 - [ ] 8 One picture: panel, flat, mask
 - [ ] 9 Blur, focus, shadow, glow
 
@@ -71,7 +70,7 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 
 - 2026-12-21: Milestone 2 is measured by four studies, one for each family of references, written in its language before it exists. They are finished in its Task 20 and become the examples the skill teaches from.
 - 2026-12-21: Milestone 2 is planned in two parts, because the second depends on interfaces that only exist when the first is built.
-- 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5).
+- 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5). The same was done for Part 2 while the three streams ran: layouts, the units of a text, the ready-made moves, patterns, bent and thin-ended lines, drawings, edits, and which frames a change touches. What uses them comes with their tasks.
 - 2026-12-21: A scene has a camera and a finish of its own, over those of the piece. So a scene may set what the piece animates, and only two animations in one block can still overlap (`E305`). The plan's Task 2 lists what else was settled.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 

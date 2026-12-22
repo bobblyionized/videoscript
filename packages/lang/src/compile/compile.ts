@@ -115,6 +115,7 @@ class Compiler extends Piece {
       palette,
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
+      glyphs: this.glyphs,
       camera: { lens: this.lens, tracks: camera, ...(focus.length === 0 ? {} : { focus }) },
       finish,
       audio: this.audio,

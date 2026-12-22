@@ -51,6 +51,8 @@ export const ALL_CODES: string[] = [
   "W401", // unused let, image or palette colour
   "W404", // no scenes
   "W405", // file not found
+  "W406", // character not in the font
+  "W407", // right-to-left text
   "W408", // `blur on` or `blur off`
 ];
 

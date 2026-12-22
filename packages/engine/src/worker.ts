@@ -161,7 +161,7 @@ function run(scope: Scope): void {
     let renderer: Renderer | null = null;
     try {
       renderer = new Renderer(message.canvas);
-      // Before anything is measured or drawn: a text rasterized in a fallback font would stay in the cache.
+      // Before anything is drawn: the name in the place of a missing image, drawn in a fallback font, would stay in the cache.
       // Fonts that cannot be had are a Worker that cannot draw, not a preview in the wrong letters.
       await loadFonts(message.fontsBase);
       const stage: Stage = { renderer, cache: new RasterCache(renderer.gl) };

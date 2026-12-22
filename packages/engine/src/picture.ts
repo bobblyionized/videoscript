@@ -29,14 +29,15 @@ import { common, isEmpty } from "./blur.js";
 import { isSound, isUntouched, neededFor, planEffects, runEffects, treatmentReach, type Plan, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
 import { makeLevels, type Target } from "./gl/targets.js";
-import { textureBox, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
+import type { Outlines } from "./letters.js";
+import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
   MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, tapBounds, tapHomographies,
   type Rect,
 } from "./math.js";
 import { Passes } from "./passes.js";
 import { TargetPool } from "./pool.js";
-import { MAX_TEXTURE_SIDE, contentBox, rasterSize, scaleStep, spill } from "./raster.js";
+import { MAX_TEXTURE_SIDE, contentBox, gridShift, rasterSize, scaleStep, spill } from "./raster.js";
 import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
 import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
@@ -127,16 +128,6 @@ export interface View extends SeenIn, Size {
 export function frameView(picture: Picture, size: Size, quality: Quality): View {
   const scale = quality.scale > 0 && Number.isFinite(quality.scale) ? quality.scale : 1;
   return { picture, scale, full: size, x: 0, y: 0, ...size, calm: quality.look === "sketch" ? CALM * sketchReach(size.width) : 0 };
-}
-
-/**
- * The homography of a layer whose model does not hold its anchor (a text),
- * with the anchor applied: the layer's box, as its texture gives it, shifted
- * so that the anchor point lies where the model puts the box's corner.
- */
-export function anchored(homography: number[], layer: DrawLayer, texture: LayerTexture): number[] {
-  const box = textureBox(texture);
-  return shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height);
 }
 
 /** How soft the camera's focus leaves a layer: at each pixel of the target by `min(most, strength * |1 - focus * near|)` pixels. */
@@ -247,6 +238,7 @@ export class Painter {
   private standIns = 0;
   private extents = new Map<Picture, Rect | null>();
   private textures: TextureLookup = () => null;
+  private glyphs: Outlines = {};
   private taps = 1;
 
   /** `layers` is the program that draws a layer. Whoever draws has the unit square bound. */
@@ -265,12 +257,13 @@ export class Painter {
    * rectangle of output pixels that covers it, and the way back from an output
    * pixel to a layer pixel for every tap of its motion blur. Layers that draw
    * nothing are left out, and a layer whose geometry already rules it out is
-   * never looked up.
+   * never looked up. `glyphs` is the recipe's table of outlines.
    */
-  place(view: View, layers: readonly DrawLayer[], textures: TextureLookup, blurTaps: number): Placed[] {
+  place(view: View, layers: readonly DrawLayer[], glyphs: Outlines, textures: TextureLookup, blurTaps: number): Placed[] {
     this.frame++;
     this.due = [];
     this.extents.clear();
+    this.glyphs = glyphs;
     this.textures = textures;
     this.taps = blurTaps;
     this.passes.even = view.calm > 0;
@@ -304,8 +297,6 @@ export class Painter {
       texture = this.textures(layer, view);
       if (!texture) return null;
       if (texture.missing) this.standIns++;
-      // The anchor of a text is a shift within its own plane: the same shift at every tap.
-      if (layer.kind === "text") homographies = homographies.map((h) => anchored(h, layer, texture!));
     }
     if (!isUntouched(treatment, texture.scale)) {
       const treated = this.treat(texture, treatment, layer.defocus, homographies, view);
@@ -365,7 +356,7 @@ export class Painter {
    * all; `null` when nothing of it shows, or when one of them has no inverse.
    *
    * The layer's box is taken from the texture, not from the recipe: the
-   * texture is what is drawn, and for text only the rasterizer knows the box.
+   * texture is what is drawn.
    */
   private cover(homographies: number[][], texture: LayerTexture, size: Size, soft: Soft | null): Pick<Drawn, "rect" | "taps" | "reads" | "levels" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
@@ -461,11 +452,12 @@ export class Painter {
 
   /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies. */
   private treat(texture: LayerTexture, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View): Treated | null {
-    const { scale, pad } = texture;
+    const { scale } = texture;
+    const [left, top] = cornerOf(texture);
     const plan = planEffects(texture, treatment, (all) => {
-      const box: Rect = { x0: (all.x0 - pad) / scale, y0: (all.y0 - pad) / scale, x1: (all.x1 - pad) / scale, y1: (all.y1 - pad) / scale };
+      const box: Rect = { x0: (all.x0 - left) / scale, y0: (all.y0 - top) / scale, x1: (all.x1 - left) / scale, y1: (all.y1 - top) / scale };
       const part = worthDrawing(box, homographies, view, scale, defocus);
-      return part === box ? all : part && { x0: part.x0 * scale + pad, y0: part.y0 * scale + pad, x1: part.x1 * scale + pad, y1: part.y1 * scale + pad };
+      return part === box ? all : part && { x0: part.x0 * scale + left, y0: part.y0 * scale + top, x1: part.x1 * scale + left, y1: part.y1 * scale + top };
     });
     if (!plan) return null;
     const { x0, y0, x1, y1 } = plan.steps.at(-1)!.part;
@@ -478,8 +470,8 @@ export class Painter {
     const treated: Treated = {
       from: texture, treatment, key, plan, target: null, used: this.frame,
       // The texture itself is put in when it has been drawn: what it is drawn in is only known then.
-      texture: { ...texture, width: x1 - x0, height: y1 - y0, scale: plan.scale, pad: 0, levels: false },
-      corner: { x: (x0 * plan.smaller - pad) / scale, y: (y0 * plan.smaller - pad) / scale },
+      texture: { ...texture, width: x1 - x0, height: y1 - y0, scale: plan.scale, pad: 0, shift: [0, 0], levels: false },
+      corner: { x: (x0 * plan.smaller - left) / scale, y: (y0 * plan.smaller - top) / scale },
     };
     this.treated.push(treated);
     this.due.push(treated);
@@ -508,10 +500,12 @@ export class Painter {
         if (one.kind !== kind || !(one.opacity > 0) || !stands(one, picture)) continue;
         const box = contentBox(one);
         const h = layerHomography(cameraOf(picture, one).viewProj, one.model, picture.width * scale, picture.height * scale);
-        const corner = box && h && spotOf(h, kind === "text" ? -one.ax * box.width : 0, kind === "text" ? -one.ay * box.height : 0, scale);
+        // A piece of a text begins part of a texel in, where the texels of the whole have it.
+        const [dx, dy] = gridShift(one, scale);
+        const corner = box && h && spotOf(h, -dx / scale, -dy / scale, scale);
         if (!corner) continue;
         const [across, down] = [corner[0] - x * scale, corner[1] - y * scale];
-        const { pad } = rasterSize(one, scale);
+        const { pad } = rasterSize(one, scale, this.glyphs);
         return {
           x: x + (across - Math.round(across)) / scale, y: y + (down - Math.round(down)) / scale,
           column: pad - Math.round(across), row: pad - Math.round(down),
@@ -562,8 +556,7 @@ export class Painter {
     if (layer.picture !== null) own = this.extentOf(layer.picture);
     else {
       const box = contentBox(layer);
-      own = box && grown({ x0: 0, y0: 0, x1: box.width, y1: box.height }, spill(layer));
-      if (own && box && layer.kind === "text") own = { x0: own.x0 - layer.ax * box.width, y0: own.y0 - layer.ay * box.height, x1: own.x1 - layer.ax * box.width, y1: own.y1 - layer.ay * box.height };
+      own = box && grown({ x0: 0, y0: 0, x1: box.width, y1: box.height }, spill(layer, this.glyphs));
     }
     if (!own) return null;
     const all = reaching(own, treatmentReach(layer));
@@ -687,10 +680,11 @@ export class Painter {
       gl.uniform3f(uniform(program, "uNear"), ...soft.near);
       gl.uniform3f(uniform(program, "uFocus"), soft.strength, soft.focus, soft.most);
     }
-    const { scale, pad, drawn } = texture;
+    const { scale, drawn } = texture;
+    const [left, top] = cornerOf(texture);
     // A drawn one lies in the lower left corner of its texture, upside down.
-    if (drawn) gl.uniform4f(uniform(program, "uTexel"), scale / drawn.width, -scale / drawn.height, pad / drawn.width, (texture.height - pad) / drawn.height);
-    else gl.uniform4f(uniform(program, "uTexel"), scale / texture.width, scale / texture.height, pad / texture.width, pad / texture.height);
+    if (drawn) gl.uniform4f(uniform(program, "uTexel"), scale / drawn.width, -scale / drawn.height, left / drawn.width, (texture.height - top) / drawn.height);
+    else gl.uniform4f(uniform(program, "uTexel"), scale / texture.width, scale / texture.height, left / texture.width, top / texture.height);
     gl.uniform4f(uniform(program, "uRect"), rect.x0, rect.y0, rect.x1, rect.y1);
     gl.uniform1f(uniform(program, "uOpacity"), opacity);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

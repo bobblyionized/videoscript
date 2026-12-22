@@ -21,7 +21,7 @@ export interface ShapedGlyph {
 }
 
 export interface ShapeOptions {
-  /** Figures of one width, where the font has them. */
+  /** Figures of one width: the font's own, or its usual ones, each in the middle of a place as wide as the widest. */
   tabular?: boolean;
   /** For text with space added between its letters: none are joined, as in a browser. */
   spaced?: boolean;
@@ -53,6 +53,11 @@ export interface FontFace {
 export interface FontBook {
   /** The names by which the fonts can be asked for. */
   readonly families: readonly string[];
+  /**
+   * Names the font files by what is in them. Whoever keeps what a script compiled to compares it: two books with one key
+   * draw every text the same.
+   */
+  readonly key: string;
   /**
    * The font nearest to a weight; null for a name that is not in the book. `size` is the font size in pixels: a font
    * that has wider letters for small text gives those below 32 px, as a browser does.

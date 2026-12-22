@@ -4,7 +4,7 @@
  * storyboard follows a layer from frame to frame with it.
  */
 import { cameraAtRest, cameraPose, focalOf, sceneAt, type CameraPose } from "./camera.js";
-import type { Layer, Mat4, SceneInfo, ShapeSpec, Slot, TextSpec, Timeline, Track } from "./ir.js";
+import type { Layer, Mat4, SceneInfo, ShapeSpec, Slot, Timeline, Track } from "./ir.js";
 import { multiply, rotationX, rotationY, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
 import { pathBounds } from "./path.js";
 import { around as nearestAround, isPanel, masksOf, pictureKind, planeSeen, viewBefore, type Before } from "./picture.js";
@@ -25,6 +25,7 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
   switch (shape.kind) {
     case "rect":
     case "ellipse":
+    case "glyphs":
       return { w: shape.w, h: shape.h };
     case "poly":
     case "star":
@@ -36,15 +37,6 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
       return { w: b.w, h: b.h };
     }
   }
-}
-
-/** About how large a text is, in its own pixels: letters are a little over half as wide as they are high. */
-export function textExtent(text: TextSpec): { width: number; height: number } {
-  const lines = text.text.split("\n");
-  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-  const width = longest * (0.55 * text.size + text.tracking);
-  const height = lines.length * 1.2 * text.size;
-  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : { width: 0, height: 0 };
 }
 
 /** A shape with its numbers as they are at a time, and the size of the layer's box. */
@@ -67,7 +59,7 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from: number, panel:
   const { w, h, wShare, hShare } = layer.tracks;
   const wide = (fallback: number): number => value(w, fallback) + (wShare === undefined ? 0 : value(wShare, 0) * panel.width);
   const high = (fallback: number): number => value(h, fallback) + (hShare === undefined ? 0 : value(hShare, 0) * panel.height);
-  if ((layer.kind === "shape" || layer.kind === "group") && layer.shape) {
+  if ((layer.kind === "shape" || layer.kind === "text" || layer.kind === "group") && layer.shape) {
     let shape = layer.shape;
     if (shape.kind === "rect") {
       shape = {
@@ -136,6 +128,9 @@ export function placement(tl: Timeline, layer: Layer, at: number, from: number, 
   const sy = value(t.scaleY, 1) * scale;
   return sx !== 1 || sy !== 1 ? multiply(m, scaling(sx, sy, 1)) : m;
 }
+
+/** Whether a layer's ID is the one its author gave it. One that the compiler made has a slash in it (`logo/2`), or a colon for a piece of an element (`title:1`), and an author's can have neither. */
+export const isGiven = (id: string): boolean => !/[/:]/.test(id);
 
 /** What is looked up in a timeline again and again. Whoever asks for many frames makes it once. */
 export interface LayerIndex {

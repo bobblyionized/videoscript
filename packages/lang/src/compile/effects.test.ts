@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { applyFixes } from "../fix.js";
 import { format, formatUnchecked } from "../fmt.js";
-import { codesOf, compileOk } from "../testing.js";
+import { codesOf, compileOk, inputOf } from "../testing.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { evalTrack } from "../timeline/tracks.js";
@@ -14,7 +14,7 @@ const pieceOf = (...lines: string[]): Timeline => compileOk(scene(...lines));
 const named = (tl: Timeline, id: string): Layer => tl.layers.find((layer) => layer.id === id)!;
 /** The layer of a rect with these properties. */
 const rect = (...props: string[]): Layer => named(pieceOf(`rect 100 100${props.length > 0 ? ":" : ""}  #a`, ...props.map((p) => `  ${p}`)), "a");
-const diagnose = (text: string) => compile({ file: "t.vs", text, sources: {}, fonts: ["Inter"] }).diagnostics;
+const diagnose = (text: string) => compile(inputOf(text)).diagnostics;
 /** The code, the message and the correction of the only diagnostic. */
 const only = (...lines: string[]): { code: string; message: string; fix?: string } => {
   const diagnostics = diagnose(scene(...lines));

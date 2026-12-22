@@ -363,7 +363,7 @@ test.describe("in motion", () => {
 
 test.describe("what it costs", () => {
   test("a picture in which nothing moves is drawn once, wherever it goes", async () => {
-    const tl = on([panel("p", 80, 80, { posX: ramp(0, 200), rotate: ramp(0, 90), opacity: ramp(1, 0.4) }, solid(WHITE), 10), rect("a", 20, 20, BLUE, {}, inside("p")), text("t", "Hi", { size: 20 }, {}, inside("p"))]);
+    const tl = on([panel("p", 80, 80, { posX: ramp(0, 200), rotate: ramp(0, 90), opacity: ramp(1, 0.4) }, { ...solid(WHITE), motionBlur: true }, 10), rect("a", 20, 20, BLUE, {}, inside("p")), text("t", "Hi", { size: 20 }, {}, inside("p"))]);
     const before = await rasterStats(page);
     for (let frame = 0; frame < 30; frame++) await render(page, tl, frame);
     expect((await rasterStats(page)).pictures - before.pictures).toBe(1);

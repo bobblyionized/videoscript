@@ -100,11 +100,18 @@ describe("layerRows", () => {
     const rows = layerRows(timeline({
       sources: { abc: { id: "abc", kind: "image", path: "media/still.png", duration: 0, width: 1, height: 1 } },
       layers: [
-        layer("t", { kind: "text", words: "Halo\n One", text: { text: "Halo\n One", font: "Inter", size: 10, weight: 400, color: [0, 0, 0, 1], align: "left", tracking: 0, stroke: null } }),
+        layer("t", { kind: "text", words: "Halo\n One" }),
         layer("i", { kind: "image", source: "abc" }), layer("m", { kind: "image", source: "missing:badge" }), layer("s"),
       ],
     }));
     expect(rows.map((r) => r.words)).toEqual(["Halo One", "still.png", "badge", ""]);
+  });
+
+  test("a text in pieces is one text", () => {
+    const rows = layerRows(timeline({
+      layers: [layer("t", { kind: "group", words: "make it now" }), layer("t:1", { kind: "text", parent: "t", of: "t", words: "make it" }), layer("t:2", { kind: "text", parent: "t", of: "t", words: "now" }), layer("s")],
+    }));
+    expect(rows.map((r) => [r.id, r.kind, r.words])).toEqual([["t", "text", "make it now"], ["s", "shape", ""]]);
   });
 
   test("a layer is on screen only while the groups around it are", () => {

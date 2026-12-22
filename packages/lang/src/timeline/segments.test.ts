@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { compile } from "../compile/compile.js";
 import { sha256 } from "../node/hash.js";
-import { layerOf, timelineOf } from "../testing.js";
+import { inputOf, layerOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline } from "./ir.js";
 import { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings } from "./segments.js";
@@ -38,7 +38,7 @@ describe("segments", () => {
 
   describe("what a layer is called is no part of the picture", () => {
     const keysOf = (...lines: string[]): string[] => {
-      const { timeline } = compile({ file: "t.vs", text: ['project "t" 200x200 @30', ...lines, ""].join("\n"), sources: {}, fonts: ["Inter"] });
+      const { timeline } = compile(inputOf(['project "t" 200x200 @30', ...lines, ""].join("\n")));
       return segmentRanges(timeline!).map((s) => segmentKey(timeline!, s.start, s.end, settings));
     };
     const piece = (name: string, id: string, ...more: string[]): string[] =>
@@ -67,6 +67,32 @@ describe("segments", () => {
     test("what is drawn still counts", () => {
       const other = keysOf("rect 9 9", "scene one for 6s:", "  bg black", "  rect 41 40", "  ellipse 20 20 at 5s", "scene last for 2s:", "  ellipse 10 10");
       expect(other.map((key, i) => key === before[i])).toEqual([false, false, false, true]);
+    });
+  });
+
+  describe("the letters of a text", () => {
+    const letters = (...xs: number[]) => ({ kind: "glyphs" as const, size: 100, w: 200, h: 120, glyphs: xs.map((x) => ({ g: "Inter:400:7:00c0ffee", x, y: 90 })) });
+    const word = (id: string, x: number, shape: NonNullable<Layer["shape"]>): Layer => layerOf(id, { kind: "text", words: id, shape, end: 60, tracks: { posX: { keys: [{ f: 0, v: x }, { f: 60, v: x + 60, ease: EASINGS.linear! }] } } });
+    const key = (...layers: Layer[]): string => segmentKey(tl({ duration: 60 }, layers), 0, 60, settings);
+
+    test("are in a key once, however many frames show them: a piece has thousands of them on each", () => {
+      const is = key(word("a", 0, letters(0, 40, 80)), word("b", 500, letters(0, 40, 80)), word("c", 900, letters(0, 41)));
+      expect(is.split("00c0ffee").length - 1).toBe(5);
+    });
+
+    test("count: which they are, where they stand, and which layer has them", () => {
+      const [one, other] = [letters(0, 40), letters(0, 41)];
+      const keys = [
+        key(word("a", 0, one), word("b", 500, other)), key(word("a", 0, other), word("b", 500, one)), key(word("a", 0, one), word("b", 500, one)),
+        key(word("a", 0, { ...one, at: { x: 0.5, y: 0 } }), word("b", 500, other)), key(word("a", 0, letters(0, 40.001)), word("b", 500, other)),
+        key(word("a", 0, { ...one, glyphs: [{ g: "Inter:400:7:00c0ffef", x: 0, y: 90 }, one.glyphs[1]!] }), word("b", 500, other)),
+      ];
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
+    test("are the same letters when another compile has written them", () => {
+      const one = letters(0, 40);
+      expect(key(word("a", 0, letters(0, 40)), word("b", 500, letters(0, 40)))).toBe(key(word("a", 0, one), word("b", 500, one)));
     });
   });
 

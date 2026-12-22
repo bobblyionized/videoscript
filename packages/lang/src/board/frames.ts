@@ -7,7 +7,7 @@ import type { EaseSpec, Key, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
 import type { Picture } from "../timeline/picture.js";
-import { areaOf, boxOf, outlineIn, seenAt, type Box, type Corner, type Stage } from "./stage.js";
+import { areaOf, outlineIn, seenAt, type Corner, type Stage } from "./stage.js";
 
 /** A pose for so many seconds of a scene, and so many at most. */
 const SECONDS_A_POSE = 2.5;
@@ -124,29 +124,25 @@ export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): bool
   const { tl } = stage;
   if (GRADE.some((name) => differs(a.finish[name], b.finish[name], SAME_SHADE))) return false;
 
-  const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
-  const least = SAME_PLACE * Math.hypot(tl.width, tl.height);
-  return samePicture((draw, frame) => boxOf(stage, byId.get(draw.id)!, frame), [a.picture, a.frame], [b.picture, b.frame], least);
+  return samePicture(a.picture, b.picture, SAME_PLACE * Math.hypot(tl.width, tl.height));
 }
 
 /** The same for two pictures of one group, or of the whole frame, in which a thing may be out of place by `least` pixels. */
-function samePicture(textBox: (draw: DrawLayer, frame: number) => Box, [a, atA]: [Picture, number], [b, atB]: [Picture, number], least: number): boolean {
+function samePicture(a: Picture, b: Picture, least: number): boolean {
   /** The corners of what is seen of a layer; null when nothing is. */
-  const seen = (picture: Picture, frame: number, draw: DrawLayer): Corner[] | null => {
+  const seen = (picture: Picture, draw: DrawLayer): Corner[] | null => {
     if (!(draw.opacity > SAME_SHADE)) return null;
     if (draw.kind === "backdrop") return [];
-    // The recipe's model has the anchor in it, but for a text, whose box it does not know.
-    const box = draw.kind === "text" ? textBox(draw, frame) : { x0: 0, y0: 0, x1: draw.width, y1: draw.height };
-    const outline = outlineIn(picture, picture.camera.viewProj, draw.model, box);
+    const outline = outlineIn(picture, picture.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height });
     return outline.length === 0 ? null : outline;
   };
   /** The layers with the masks on them: a mask that moves shows as much as what it covers. */
   const all = (picture: Picture): DrawLayer[] => picture.layers.flatMap((draw) => [draw, ...(draw.mask === null ? [] : [draw.mask.layer])]);
-  const shown = (picture: Picture, frame: number) => all(picture).flatMap((draw) => {
-    const outline = seen(picture, frame, draw);
+  const shown = (picture: Picture) => all(picture).flatMap((draw) => {
+    const outline = seen(picture, draw);
     return outline === null ? [] : [{ draw, outline }];
   });
-  const [inA, inB] = [shown(a, atA), shown(b, atB)];
+  const [inA, inB] = [shown(a), shown(b)];
   const [allA, allB] = [new Map(all(a).map((l) => [l.id, l] as const)), new Map(all(b).map((l) => [l.id, l] as const))];
 
   /** Whether everything that `from` shows is as good as in the same place in `to`, and in the same shade. */
@@ -178,7 +174,7 @@ function samePicture(textBox: (draw: DrawLayer, frame: number) => Box, [a, atA]:
     if (draw.picture === null || other === null || other === undefined) return draw.picture === (other ?? null);
     const whole = outlineIn(a, a.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
     const size = Math.sqrt(areaOf(whole) / (draw.width * draw.height));
-    return samePicture(textBox, [draw.picture, atA], [other, atB], size > 0 && Number.isFinite(size) ? least / size : least);
+    return samePicture(draw.picture, other, size > 0 && Number.isFinite(size) ? least / size : least);
   });
 }
 

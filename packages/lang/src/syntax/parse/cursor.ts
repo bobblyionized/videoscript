@@ -10,7 +10,7 @@
  * of them.
  */
 import { diagnostic, type Diagnostic } from "../../diagnostics.js";
-import type { Span, Stmt } from "../ast.js";
+import { isBlockHeader, type Span, type Stmt } from "../ast.js";
 import { lex, type HashToken, type IdentToken, type Report, type Token } from "../lexer.js";
 
 /** Thrown to abandon the current line once its problem has been reported. Caught in parser.ts, so it never leaves `parse`. */
@@ -146,7 +146,7 @@ export class Cursor {
     let last = this.prevSpan();
     let t = this.tok;
     if (t.kind === "hash") {
-      if (!this.endsLine(1)) this.strayHash(t, stmt.kind === "scene" || stmt.kind === "element");
+      if (!this.endsLine(1)) this.strayHash(t, isBlockHeader(stmt));
       stmt.id = t.name;
       stmt.idSpan = t.span;
       last = t.span;

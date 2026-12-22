@@ -1,10 +1,11 @@
 import { reachOfEffects } from "../compile/effects.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, TextSpec, Timeline, TransitionKind } from "./ir.js";
+import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
+import type { Box } from "./path.js";
 import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
-import { layerIndex, layersAt, textExtent, type LayerIndex } from "./placement.js";
+import { layerIndex, layersAt, type LayerIndex } from "./placement.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
 
@@ -24,10 +25,11 @@ export interface DrawLayer {
   /** Shape with its numbers resolved at the frame. */
   shape: ShapeSpec | null;
   fill: Paint | null;
+  /** What the fill runs over, from the box's left and top; null for the box itself. */
+  paintBox: Box | null;
   stroke: Stroke | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
-  text: TextSpec | null;
   source: string | null;
   /** What is in it, for a `picture`. */
   picture: Picture | null;
@@ -39,7 +41,7 @@ export interface DrawLayer {
   defocus: Defocus | null;
   /** Only what the other layer covers of this one is seen, or only what that one leaves free. The other one is not in the list of layers. */
   mask: { layer: DrawLayer; invert: boolean } | null;
-  /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
+  /** Content box in pixels. */
   width: number;
   height: number;
   ax: number;
@@ -82,6 +84,8 @@ export interface FrameRecipe {
   frame: number;
   width: number;
   height: number;
+  /** The outlines that the letters name: the timeline's own table, the same object on every frame. It is not in the key of a segment, since the keys of the letters say it all. */
+  glyphs: Record<string, string>;
   /** Everything in the frame, before the finish. */
   picture: Picture;
   /** The scene that is taking over, while two are seen at once, and how. */
@@ -101,19 +105,14 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /**
  * How far a layer's ink may reach past its box, in box pixels. Used only to tell whether two
- * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
- * so its whole size is guessed from its letters.
+ * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
+ * part of its size, and one that is larger than the text it stands in by more.
  */
 function reachOf(layer: Layer, { effects, blur }: DrawLayer): number {
   let reach = 0;
-  const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
-  if (stroke) reach += 2 * Math.abs(stroke.width);
+  if (layer.stroke) reach += 2 * Math.abs(layer.stroke.width);
   reach += Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur;
-  if (layer.kind === "text" && layer.text) {
-    const lines = layer.text.text.split("\n");
-    const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-    reach += Math.max(longest * (1.2 * Math.abs(layer.text.size) + Math.abs(layer.text.tracking)), lines.length * 1.2 * Math.abs(layer.text.size));
-  }
+  if (layer.shape?.kind === "glyphs") reach += layer.shape.size;
   return reach;
 }
 
@@ -160,7 +159,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, stroke: null, trim: null, text: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+        shape: null, fill, paintBox: null, stroke: null, trim: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -207,9 +206,9 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       // A panel's shape, fill and line are in its picture.
       shape: isPicture ? null : box.shape,
       fill: isPicture ? null : fill,
+      paintBox: isPicture ? null : layer.paintBox,
       stroke: isPicture ? null : layer.stroke,
       trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
-      text: layer.text,
       source: layer.source,
       picture: null,
       effects: effectsAt(layer, now),
@@ -227,12 +226,6 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       depth,
     };
     const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, draw), depth, order, z, fixed, of };
-    if (layer.text) {
-      // A text's model stands at its position, and its box is not known here. Taken for a point, a text that runs through
-      // a tilted layer would be wholly behind it, or wholly in front: it is given the box it has, near enough.
-      const extent = textExtent(layer.text);
-      Object.assign(item, extent, { model: multiply(model, translation(-ax * extent.width, -ay * extent.height, 0)) });
-    }
     const placed: Placed = { layer, item, draw };
     if (isPicture) {
       const over = <T>(of: (t: number) => T): { at: T; open: T; close: T } => {
@@ -305,6 +298,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     frame,
     width: tl.width,
     height: tl.height,
+    glyphs: tl.glyphs,
     picture: {
       width: tl.width,
       height: tl.height,

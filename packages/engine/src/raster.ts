@@ -1,9 +1,9 @@
 import {
   canonicalJson, shapeOutline, trimPolylines,
-  type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type TextSpec,
+  type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
-import { drawText, textBox, textInks, textSpill } from "./text.js";
+import { lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
 
 /**
  * The rasterizer: draws one layer's content with a 2D canvas, ready to be
@@ -15,9 +15,7 @@ import { drawText, textBox, textInks, textSpill } from "./text.js";
  * the box; the rasterizer never sees where the layer is, only what it is, so a
  * layer that moves, turns or fades keeps its texture.
  *
- * Everything here but `rasterizeLayer` is plain arithmetic and runs anywhere,
- * with one exception: the box of a text is measured ("text.ts"), which takes a
- * 2D canvas and the fonts loaded.
+ * Everything here but `rasterizeLayer` is plain arithmetic and runs anywhere.
  */
 
 /** No texture is larger than this on a side, whatever the layer or the zoom. */
@@ -57,14 +55,6 @@ const SNAP = 1e-6;
 const EDGE = 1;
 
 /**
- * One more clear texel round a text. The canvas does not put letters exactly
- * where they were measured: it fits them to its pixels, by up to half a texel
- * (see "text.ts"), so ink measured as ending at the box's edge may end a little
- * past it.
- */
-const TEXT_FIT = 1;
-
-/**
  * Joins are mitred up to this ratio of mitre length to stroke width (SVG's
  * default) and bevelled past it, so a mitre reaches at most this many half
  * widths from its corner.
@@ -93,9 +83,12 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
  * cannot be drawn, and the cache skips it.
  */
 export function contentKey(layer: DrawLayer): string {
+  const { shape, fill } = layer;
   return canonicalJson({
-    kind: layer.kind, shape: layer.shape, fill: layer.fill, stroke: layer.stroke, trim: layer.trim,
-    text: layer.text, source: layer.source, width: layer.width, height: layer.height,
+    kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape, fill, stroke: layer.stroke, trim: layer.trim,
+    source: layer.source, width: layer.width, height: layer.height,
+    // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once, when it falls on the pixels alike (`gridShift`).
+    over: fill && fill.kind !== "solid" ? layer.paintBox : null,
   });
 }
 
@@ -151,11 +144,8 @@ function trimmedAway(trim: [number, number] | null): boolean {
  * size or no colour, an image with no source or no area.
  *
  * A box may be empty one way and still be drawn: a stroked horizontal line is
- * all stroke, in a box with no height.
- *
- * The box of a text is not in the recipe (its `width` and `height` are 0): it
- * is measured here, from the text and its font. An image has a box whether or
- * not its file can be had: a missing image is drawn as a placeholder that size.
+ * all stroke, in a box with no height. An image has a box whether or not its
+ * file can be had: a missing image is drawn as a placeholder that size.
  */
 export function contentBox(layer: DrawLayer): { width: number; height: number } | null {
   const { width, height } = layer;
@@ -170,24 +160,15 @@ export function contentBox(layer: DrawLayer): { width: number; height: number } 
       return filled || strokeWidth(layer) > 0 ? { width, height } : null;
     }
     case "text": {
-      if (!layer.text || !textInks(layer.text)) return null;
-      const box = textBox(layer.text);
-      return box.width > 0 && box.height > 0 ? box : null;
+      const letters = layer.shape;
+      if (letters?.kind !== "glyphs" || letters.glyphs.length === 0 || !(positive(letters.size) > 0)) return null;
+      return inks(layer.fill) || strokeWidth(layer) > 0 ? { width, height } : null;
     }
     case "image":
       return hasArea && layer.source !== null ? { width, height } : null;
     default:
       return null;
   }
-}
-
-/**
- * The size of the box a layer's texture is built round: the recipe's, except
- * for a text, whose box is measured.
- */
-function boxSize(layer: DrawLayer): { width: number; height: number } {
-  if (layer.kind === "text") return layer.text ? textBox(layer.text) : { width: 0, height: 0 };
-  return { width: layer.width, height: layer.height };
 }
 
 /** Shapes whose corners can be sharp enough for a mitre to reach well past the outline. */
@@ -200,14 +181,14 @@ function hasSharpCorners(shape: ShapeSpec | null): boolean {
  * stroke (four times that where a sharp corner may be mitred). The margin of
  * the texture is this, at the texture's scale.
  *
- * A text reaches as far as its letters overhang its box and half its own
- * stroke (which is the text's, not the layer's, and has round joins); an image
+ * A text reaches as far as its letters hang out of its box and half its stroke,
+ * whose joins are round; `glyphs` is the recipe's table of outlines. An image
  * stays inside its box, and so does the placeholder of a missing one.
  *
  * A stroke that cannot be seen, or is not made of numbers, takes no room. A backdrop is the frame and never spills.
  */
-export function spill(layer: DrawLayer): number {
-  if (layer.kind === "text") return layer.text ? textSpill(layer.text) : 0;
+export function spill(layer: DrawLayer, glyphs: Outlines = {}): number {
+  if (layer.kind === "text") return (layer.shape?.kind === "glyphs" ? overhang(layer.shape, glyphs) : 0) + strokeWidth(layer) / 2;
   if (layer.kind !== "shape") return 0;
   return (strokeWidth(layer) / 2) * (hasSharpCorners(layer.shape) ? MITER_LIMIT : 1);
 }
@@ -217,22 +198,39 @@ function texels(length: number): number {
   return length > 0 && Number.isFinite(length) ? Math.max(1, Math.ceil(length - SNAP)) : 1;
 }
 
+/** The parts of a texel that a box can begin at. */
+const GRID = 64;
+
+/**
+ * How far into its first texel a layer's box begins, across and down: 0 up to
+ * 1. It is 0 for every layer but a piece of a text. That begins where the
+ * texels of the whole text would have it, so that its letters fall on the
+ * pixels in the same way: a word drawn by itself half a texel off would be
+ * softer or sharper than the words beside it.
+ */
+export function gridShift(layer: DrawLayer, scale: number): [x: number, y: number] {
+  const at = layer.shape?.kind === "glyphs" ? layer.shape.at : undefined;
+  const part = (length: number): number => {
+    const steps = Math.round(length * scale * GRID);
+    return Number.isFinite(steps) ? (((steps % GRID) + GRID) % GRID) / GRID : 0;
+  };
+  return at ? [part(at.x), part(at.y)] : [0, 0];
+}
+
 /**
  * The size of a layer's texture at a scale, and its pad: the box times the
  * scale, rounded up to whole texels (the last one is then covered in part),
  * plus on every side the spill at that scale and one clear texel.
  *
  * A backdrop has no pad: it is the frame, and it is filled to the last texel.
- * A text has one texel more than its spill asks for, for the canvas's fitting
- * of its letters. A texture is never empty, whatever the numbers.
+ * A texture is never empty, whatever the numbers.
  */
-export function rasterSize(layer: DrawLayer, scale: number): { width: number; height: number; pad: number } {
+export function rasterSize(layer: DrawLayer, scale: number, glyphs: Outlines = {}): { width: number; height: number; pad: number } {
   const s = positive(scale) || 1;
-  const reach = spill(layer) * s;
-  const clear = EDGE + (layer.kind === "text" ? TEXT_FIT : 0);
-  const pad = layer.kind === "backdrop" ? 0 : (Number.isFinite(reach) ? Math.ceil(reach - SNAP) : 0) + clear;
-  const box = boxSize(layer);
-  return { width: texels(box.width * s) + 2 * pad, height: texels(box.height * s) + 2 * pad, pad };
+  const reach = spill(layer, glyphs) * s;
+  const pad = layer.kind === "backdrop" ? 0 : (Number.isFinite(reach) ? Math.ceil(reach - SNAP) : 0) + EDGE;
+  const [dx, dy] = gridShift(layer, s);
+  return { width: texels(layer.width * s + dx) + 2 * pad, height: texels(layer.height * s + dy) + 2 * pad, pad };
 }
 
 /**
@@ -241,13 +239,12 @@ export function rasterSize(layer: DrawLayer, scale: number): { width: number; he
  * down a step for as long as rounding and the clear texels still leave a side
  * over the limit. `rasterSize` at this scale always fits.
  */
-export function rasterScale(layer: DrawLayer, onScreen: number): number {
-  const reach = 2 * spill(layer);
-  const box = boxSize(layer);
-  let n = stepExponent(onScreen, box.width + reach, box.height + reach);
+export function rasterScale(layer: DrawLayer, onScreen: number, glyphs: Outlines = {}): number {
+  const reach = 2 * spill(layer, glyphs);
+  let n = stepExponent(onScreen, layer.width + reach, layer.height + reach);
   // Bounded below so that a scale never underflows to zero, which would stop it shrinking.
   for (; n > -2000; n--) {
-    const size = rasterSize(layer, stepScale(n));
+    const size = rasterSize(layer, stepScale(n), glyphs);
     if (size.width <= MAX_TEXTURE_SIDE && size.height <= MAX_TEXTURE_SIDE) break;
   }
   return stepScale(n);
@@ -255,8 +252,9 @@ export function rasterScale(layer: DrawLayer, onScreen: number): number {
 
 type Context = OffscreenCanvasRenderingContext2D;
 
-function context(canvas: OffscreenCanvas): Context {
-  const ctx = canvas.getContext("2d");
+/** `read`: its pixels are going to be read, so the browser keeps them where they can be. */
+function context(canvas: OffscreenCanvas, read = false): Context {
+  const ctx = canvas.getContext("2d", { willReadFrequently: read });
   if (!ctx) throw new Error(`could not get a 2D context for a ${canvas.width}x${canvas.height} canvas`);
   return ctx;
 }
@@ -269,7 +267,7 @@ function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
 }
 
 /**
- * Fills the current path with a paint laid over a `w` x `h` box at the origin.
+ * Fills the current path, or `path`, with a paint laid over a box.
  *
  * A linear paint runs through the centre of the box at its angle (0 degrees
  * left to right, 90 top to bottom) and is just long enough for the first and
@@ -277,35 +275,45 @@ function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
  * the centre to the edge of the ellipse that fits the box, and holds its last
  * colour beyond.
  */
-function fillPath(ctx: Context, paint: Paint, w: number, h: number): void {
+function fillPath(ctx: Context, paint: Paint, { x, y, w, h }: Box, path?: Path2D): void {
   if (!inks(paint)) return;
-  if (paint.kind === "solid") {
-    ctx.fillStyle = css(paint.color);
-    ctx.fill();
-    return;
-  }
+  const fill = (style: string | CanvasGradient): void => {
+    ctx.fillStyle = style;
+    if (path) ctx.fill(path);
+    else ctx.fill();
+  };
+  if (paint.kind === "solid") return fill(css(paint.color));
+  const cx = x + w / 2;
+  const cy = y + h / 2;
   if (paint.kind === "linear") {
     const angle = (Number.isFinite(paint.angle) ? paint.angle : 0) * RAD;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
     const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
-    const gradient = ctx.createLinearGradient(w / 2 - dx * half, h / 2 - dy * half, w / 2 + dx * half, h / 2 + dy * half);
+    const gradient = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
     addStops(gradient, paint.stops);
-    ctx.fillStyle = gradient;
-    ctx.fill();
-    return;
+    return fill(gradient);
   }
-  // A canvas gradient is circular. Drawn in a space where the box is the unit circle's square it
-  // becomes the ellipse; the path was laid down before the change of space and stays where it is.
+  // A canvas gradient is circular. Drawn in a space where the box is the unit circle's square it becomes the
+  // ellipse. The current path was laid down before the change of space and stays where it is; one of its own is
+  // taken there and back.
+  if (!(w > 0 && h > 0)) return;
+  if (path) {
+    const there = new Path2D();
+    there.addPath(path, { a: 2 / w, b: 0, c: 0, d: 2 / h, e: (-2 * cx) / w, f: (-2 * cy) / h });
+    path = there;
+  }
   ctx.save();
-  ctx.translate(w / 2, h / 2);
+  ctx.translate(cx, cy);
   ctx.scale(w / 2, h / 2);
   const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
   addStops(gradient, paint.stops);
-  ctx.fillStyle = gradient;
-  ctx.fill();
+  fill(gradient);
   ctx.restore();
 }
+
+/** What a layer's fill is laid over: the layer's box, unless it is a piece of something with a paint that runs over the whole of it. */
+const paintedBox = (layer: DrawLayer): Box => layer.paintBox ?? { x: 0, y: 0, w: layer.width, h: layer.height };
 
 function tracePolylines(ctx: Context, lines: Polyline[]): void {
   for (const line of lines) {
@@ -338,7 +346,7 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   ctx.beginPath();
   tracePolylines(ctx, layer.trim ? trimPolylines(whole, layer.trim[0], layer.trim[1]) : whole);
 
-  if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, layer.width, layer.height);
+  if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, paintedBox(layer));
   const width = strokeWidth(layer);
   if (layer.stroke && width > 0) {
     ctx.lineWidth = width;
@@ -352,6 +360,70 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   }
 }
 
+/**
+ * Draws a text: its stroke for all the letters, and the fill over it. The
+ * stroke is centred on the outline of the letters, so that its outer half shows
+ * round them and its inner half lies under the fill. Its joins are round.
+ */
+function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
+  const path = lettersPath(letters, glyphs, scale, FLATNESS);
+  const [dx, dy] = gridShift(layer, scale);
+  const place = new DOMMatrix([scale, 0, 0, scale, pad + dx, pad + dy]);
+  const box = paintedBox(layer);
+  const width = strokeWidth(layer);
+  if (layer.stroke && width > 0) {
+    const { color, dash } = layer.stroke;
+    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, place, (on, style) => {
+      on.lineWidth = width;
+      on.lineJoin = "round";
+      on.lineCap = "round";
+      on.setLineDash(dash ?? []);
+      on.strokeStyle = style ?? css(color);
+      on.stroke(path);
+    });
+  }
+  const { fill } = layer;
+  if (inks(fill)) {
+    layInk(ctx, fill, box, letters.size * scale, place, (on, style) => {
+      if (style === null) return fillPath(on, fill, box, path);
+      on.fillStyle = style;
+      on.fill(path);
+    });
+  }
+}
+
+/**
+ * Draws letters in a paint: at once, or, when they are so small and so light
+ * that they would look thin (`thinness`), as the parts of the pixels that they
+ * cover, made up for, and the paint through those. `draw` draws them in the
+ * paint, or in the plain colour that it is given. `place` is where the layer's
+ * box is on the canvas.
+ */
+function layInk(ctx: Context, paint: Paint, box: Box, texels: number, place: DOMMatrix, draw: (ctx: Context, style: string | null) => void): void {
+  const share = thinness(paint, texels);
+  ctx.setTransform(place);
+  if (!(share > 0)) return draw(ctx, null);
+
+  const { width, height } = ctx.canvas;
+  const canvas = new OffscreenCanvas(width, height);
+  const cover = context(canvas, true);
+  cover.setTransform(place);
+  draw(cover, "#000");
+  const pixels = cover.getImageData(0, 0, width, height);
+  const table = Uint8ClampedArray.from({ length: 256 }, (_, a) => 255 * madeUp(a / 255, share));
+  for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = table[pixels.data[i]!]!;
+  cover.putImageData(pixels, 0, 0);
+
+  cover.globalCompositeOperation = "source-in";
+  cover.beginPath();
+  cover.rect(-place.e / place.a, -place.f / place.d, width / place.a, height / place.d);
+  fillPath(cover, paint, box);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(canvas, 0, 0);
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 /** Fills a backdrop's whole canvas with its paint, which is laid over the frame. */
 function drawBackdrop(ctx: Context, layer: DrawLayer, scale: number, width: number, height: number): void {
   if (!layer.fill) return;
@@ -360,7 +432,7 @@ function drawBackdrop(ctx: Context, layer: DrawLayer, scale: number, width: numb
   // The canvas, not the frame: at a scale where the frame ends part way through the last texel,
   // that texel is filled too, so the backdrop does not fade at the edge of the output.
   ctx.rect(0, 0, width / scale, height / scale);
-  fillPath(ctx, layer.fill, layer.width, layer.height);
+  fillPath(ctx, layer.fill, paintedBox(layer));
 }
 
 /**
@@ -373,6 +445,7 @@ const MISSING_INK: RGBA = [196 / 255, 50 / 255, 39 / 255, 1];
 const MISSING_LINE = 2;
 const MISSING_FONT = "JetBrains Mono";
 const MISSING_WEIGHT = 500;
+const MISSING_LINE_HEIGHT = 1.2;
 /** The name is set this large, as a share of the box's shorter side, and smaller when it would not fit. */
 const MISSING_NAME_SIZE = 0.08;
 /** The name takes at most this share of the box's width. */
@@ -417,22 +490,29 @@ function drawMissing(ctx: Context, layer: DrawLayer, source: string, scale: numb
   ctx.stroke();
 
   const name = missingName(source);
-  let spec: TextSpec = {
-    text: name, font: MISSING_FONT, size: Math.min(w, h) * MISSING_NAME_SIZE, weight: MISSING_WEIGHT,
-    color: MISSING_INK, align: "center", tracking: 0, stroke: null,
+  let size = Math.min(w, h) * MISSING_NAME_SIZE;
+  const written = (): number => {
+    ctx.font = `${MISSING_WEIGHT} ${size}px "${MISSING_FONT}"`;
+    return ctx.measureText(name).width;
   };
-  let box = textBox(spec);
-  if (box.width > w * MISSING_NAME_ROOM) {
-    spec = { ...spec, size: (spec.size * w * MISSING_NAME_ROOM) / box.width };
-    box = textBox(spec);
+  let width = written();
+  if (width > w * MISSING_NAME_ROOM) {
+    size *= (w * MISSING_NAME_ROOM) / width;
+    width = written();
   }
-  if (name !== "" && box.width > 0) {
+  if (name !== "" && width > 0) {
     // A plate of the fill under the name, so that the diagonals do not run through the letters.
-    const margin = 0.5 * spec.size;
-    const x = (w - box.width) / 2;
-    const y = h * MISSING_NAME_AT - box.height / 2;
-    ctx.fillRect(x - margin, y - margin / 2, box.width + 2 * margin, box.height + margin);
-    drawText(ctx, spec, scale, pad + x * scale, pad + y * scale);
+    const margin = 0.5 * size;
+    const height = MISSING_LINE_HEIGHT * size;
+    const x = (w - width) / 2;
+    const y = h * MISSING_NAME_AT - height / 2;
+    ctx.fillRect(x - margin, y - margin / 2, width + 2 * margin, height + margin);
+    ctx.fillStyle = css(MISSING_INK);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.textRendering = "geometricPrecision";
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText("");
+    ctx.fillText(name, x, y + (height - ascent - descent) / 2 + ascent);
   }
 
   // Last, so that it is whole: over the ends of the diagonals and anything a long name reached.
@@ -454,24 +534,27 @@ function drawImage(ctx: Context, layer: DrawLayer, bitmap: ImageBitmap, scale: n
  * Draws a layer's content at `scale` texels per layer pixel.
  *
  * The canvas is the size `rasterSize` gives: the layer's box starts `pad`
- * texels in from the left and the top. Its pixels have premultiplied alpha, as
+ * texels in from the left and the top, and `gridShift` more. Its pixels have premultiplied alpha, as
  * every 2D canvas does, which is what the compositor's textures hold.
  *
  * `images` finds a decoded image by its source ID, or `null` when it is
  * missing: an image layer whose image is missing is drawn as a placeholder, a
- * pale box with a 2 px outline, both diagonals and the image's name. Text
- * needs its font loaded first (`loadFonts`).
+ * pale box with a 2 px outline, both diagonals and the image's name. That
+ * name needs its font loaded first (`loadFonts`). `glyphs` is the recipe's
+ * table of outlines, which a text is drawn with.
  */
-export function rasterizeLayer(layer: DrawLayer, scale: number, images: (id: string) => ImageBitmap | null): { canvas: OffscreenCanvas; pad: number } {
+export function rasterizeLayer(
+  layer: DrawLayer, scale: number, images: (id: string) => ImageBitmap | null, glyphs: Outlines = {},
+): { canvas: OffscreenCanvas; pad: number } {
   const s = positive(scale) || 1;
-  const { width, height, pad } = rasterSize(layer, s);
+  const { width, height, pad } = rasterSize(layer, s, glyphs);
   const canvas = new OffscreenCanvas(width, height);
   const ctx = context(canvas);
 
-  const { shape, text, source } = layer;
+  const { shape, source } = layer;
   if (layer.kind === "backdrop") drawBackdrop(ctx, layer, s, width, height);
   else if (layer.kind === "shape" && shape) drawShape(ctx, layer, shape, s, pad);
-  else if (layer.kind === "text" && text) drawText(ctx, text, s, pad, pad);
+  else if (layer.kind === "text" && shape?.kind === "glyphs") drawLetters(ctx, layer, shape, glyphs, s, pad);
   else if (layer.kind === "image" && source !== null) {
     const bitmap = images(source);
     // A bitmap that has been closed has no size and cannot be drawn.

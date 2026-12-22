@@ -9,10 +9,10 @@
 //                                        asset pool made and disposed of for the call; return the canvas packed
 //   vsAssets(recipe, assets, disposeEarly?)
 //                                        run an asset pool through its life for a recipe and report what it did
-//   vsTextBox(spec)                      the box the engine measures for a text
+//   vsTextWidth(line, font)              how wide the browser itself draws a line in a font (a CSS shorthand)
 //   vsFonts()                            the font faces registered in the page
 //   vsLoadFonts(baseUrl)                 register the bundled fonts again; "" or what went wrong
-//   vsFontsInWorker(spec, baseUrl)       load the fonts in a Worker and measure a text there
+//   vsFontsInWorker(line, font, baseUrl) load the fonts in a Worker and measure a line there
 //   vsDraw(recipe, quality?)             draw a recipe and return nothing: for a test that draws hundreds
 //   vsRasterStats()                      what the page's raster cache holds and how many layers it has rasterized; how many
 //                                        pictures (panels, flat groups) its renderer has drawn, and what it holds for them
@@ -35,10 +35,11 @@
 // The bundled fonts are loaded from /fonts/ before the page says it is ready.
 
 import {
-  AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, imagesIn, loadFonts, textBox,
+  AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, imagesIn, loadFonts,
   type LayerTexture, type Quality, type TextureLookup,
 } from "@videoscript/engine";
-import type { FrameRecipe, TextSpec } from "@videoscript/lang";
+import type { FrameRecipe } from "@videoscript/lang";
+import { widthOf } from "./measure.js";
 
 /** Where the harness server serves the bundled fonts. */
 const FONTS = "/fonts";
@@ -60,10 +61,10 @@ declare global {
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
     vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsAssets(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly?: boolean): Promise<AssetReport>;
-    vsTextBox(spec: TextSpec): { width: number; height: number };
+    vsTextWidth(line: string, font: string): number;
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
-    vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
+    vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
     vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
     vsRasterStats(): { bytes: number; textures: number; rasters: number; pictures: number; targets: number; targetBytes: number; largest: number };
     vsRasterBudget(maxBytes?: number): void;
@@ -110,7 +111,7 @@ interface FontReport {
 /** What a Worker found after loading the fonts itself: its faces and the box it measures for a text, or why it could not. */
 interface WorkerFontReport {
   fonts: FontReport[];
-  box: { width: number; height: number };
+  width: number;
   error: string;
 }
 
@@ -274,8 +275,8 @@ function fontReport(fonts: Iterable<FontFace>): FontReport[] {
   return [...fonts].map((font) => ({ family: unquoted(font.family), weight: font.weight, style: font.style, status: font.status }));
 }
 
-/** Starts a Worker that loads the fonts for itself and measures a text, and waits for its answer. */
-function fontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport> {
+/** Starts a Worker that loads the fonts for itself and measures a line, and waits for its answer. */
+function fontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport> {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./font-worker.ts", import.meta.url), { type: "module" });
     const done = (report: WorkerFontReport): void => {
@@ -283,8 +284,8 @@ function fontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontRepor
       resolve(report);
     };
     worker.onmessage = (event: MessageEvent<WorkerFontReport>) => done(event.data);
-    worker.onerror = (event) => done({ fonts: [], box: { width: 0, height: 0 }, error: `the Worker failed: ${event.message}` });
-    worker.postMessage({ spec, baseUrl });
+    worker.onerror = (event) => done({ fonts: [], width: 0, error: `the Worker failed: ${event.message}` });
+    worker.postMessage({ line, font, baseUrl });
   });
 }
 
@@ -337,17 +338,17 @@ try {
   if (!(canvas instanceof HTMLCanvasElement)) throw new Error('the page has no <canvas id="view">');
   const renderer = new Renderer(canvas);
   let cache = new RasterCache(renderer.gl);
-  // Before anything is measured or drawn: a text rasterized in a fallback font would stay in the cache.
+  // Before anything is drawn: the name in the place of a missing image, drawn in a fallback font, would stay in the cache.
   await loadFonts(FONTS);
   window.vsRender = async (recipe, quality) => packed(renderer, drawBytes(renderer, cache, recipe, quality, noImages));
   window.vsRenderFlat = async (recipe, quality, texture) => drawFlat(renderer, recipe, quality, texture ?? {});
   window.vsRenderOffscreen = async (recipe, quality) => drawOffscreen(recipe, quality);
   window.vsRenderWithAssets = (recipe, assets, quality) => drawWithAssets(renderer, cache, recipe, assets, quality);
   window.vsAssets = (recipe, assets, disposeEarly) => assetReport(recipe, assets, disposeEarly === true);
-  window.vsTextBox = (spec) => textBox(spec);
+  window.vsTextWidth = widthOf;
   window.vsFonts = () => fontReport(document.fonts);
   window.vsLoadFonts = (baseUrl) => loadFonts(baseUrl).then(() => "", message);
-  window.vsFontsInWorker = (spec, baseUrl) => fontsInWorker(spec, baseUrl);
+  window.vsFontsInWorker = fontsInWorker;
   window.vsDraw = (recipe, quality) => {
     assertContext(renderer);
     const full = { ...QUALITY_FINAL, ...quality };

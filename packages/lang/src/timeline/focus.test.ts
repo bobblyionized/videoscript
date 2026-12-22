@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { compile } from "../compile/compile.js";
-import { codesOf, compileOk, layerOf, sceneOf, timelineOf } from "../testing.js";
+import { codesOf, compileOk, inputOf, layerOf, sceneOf, timelineOf } from "../testing.js";
 import type { Layer, Timeline, Track } from "./ir.js";
 import type { Picture } from "./picture.js";
 import { frameRecipe, type DrawLayer } from "./recipe.js";
@@ -162,7 +162,7 @@ describe("blur and effects in a recipe", () => {
 describe("dof in a script", () => {
   const text = (...lines: string[]): string => ['project "t" 1080x1920 @30', ...lines, ""].join("\n");
   const only = (...lines: string[]): { code: string; message: string } => {
-    const { diagnostics } = compile({ file: "t.vs", text: text(...lines), sources: {}, fonts: ["Inter"] });
+    const { diagnostics } = compile(inputOf(text(...lines)));
     expect(diagnostics.map((d) => d.message)).toHaveLength(1);
     return { code: diagnostics[0]!.code, message: diagnostics[0]!.message };
   };

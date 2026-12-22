@@ -124,7 +124,8 @@ class Parser extends Statements {
     }
     // A scene or an element that only lacks its colon still gets its block, so nothing under it is lost.
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
-    if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" || stmt.element === "panel" ? "group" : "leaf" };
+    if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" || stmt.element === "panel" ? "group" : stmt.element === "text" ? "text" : "leaf" };
+    if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
     return lost;
   }
 

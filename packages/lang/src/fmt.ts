@@ -32,7 +32,7 @@
  */
 import { PROPERTIES, findProperty, isOldSwitch, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
-import type { File, MposValue, NumValue, Scalar, Stmt, StrValue, TimeExpr, Unit, Value } from "./syntax/ast.js";
+import { isBlockHeader, type BlockHeader, type File, type MposValue, type NumValue, type Scalar, type Stmt, type StrValue, type TimeExpr, type Unit, type Value } from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { parse } from "./syntax/parser.js";
 
@@ -153,6 +153,10 @@ function settleUnits(file: File): void {
         case "element":
           stack.push({ body: s.body, place: s.element });
           break;
+        case "em":
+          // What is written there means what it means under the text.
+          stack.push({ body: s.body, place: "text" });
+          break;
         default:
           break;
       }
@@ -243,6 +247,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       if (s.duration !== undefined) out += ` for ${scalar(s.duration)}`;
       return out;
     }
+    case "em":
+      return "em";
     case "prop": {
       let out = `${s.name} ${tuple(s.chain.start)}`;
       for (const step of s.chain.steps) {
@@ -258,7 +264,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
   }
 }
 
-const hasBlock = (s: Stmt): s is Extract<Stmt, { kind: "scene" | "element" }> => (s.kind === "scene" || s.kind === "element") && s.body.length > 0;
+const hasBlock = (s: Stmt): s is BlockHeader => isBlockHeader(s) && s.body.length > 0;
 
 /** The lines of a file, without their line breaks. A loop over an explicit stack, as in the parser. */
 function print(file: File): string[] {
@@ -321,7 +327,7 @@ function sameTree(a: File, b: File): boolean {
       const s = x[i]!;
       const t = y[i]!;
       if (!same(s, t)) return false;
-      if ((s.kind === "scene" || s.kind === "element") && (t.kind === "scene" || t.kind === "element")) stack.push([lines(s.body), lines(t.body)]);
+      if (isBlockHeader(s) && isBlockHeader(t)) stack.push([lines(s.body), lines(t.body)]);
     }
   }
   return true;
