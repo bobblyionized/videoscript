@@ -126,6 +126,7 @@ export class Drawings extends Layouts {
       if (shown.length === 1 && shown[0]![0] !== FILLED) this.repaint(layer, shown[0]![1]!);
       return [];
     }
+    if (this.tooMany(shown.length)) return this.tooMuch(stmt, `the piece has more than 20,000 layers: this picture is drawn in ${shown.length}, one for each colour, and every copy of a loop has them all`);
     const { w, h } = { w: cols * size, h: rows.length * size };
     const pieces = shown.map(([letter, fill], i) => {
       const own = letter === FILLED ? { fill: layer.fill, tracks: tracksOfPaint(layer, "fill").tracks, colors: layer.colors } : { fill: fill!, tracks: {}, colors: {} };
@@ -183,6 +184,7 @@ export class Drawings extends Layouts {
     }
     if (Object.hasOwn(this.statements, layer.id)) this.statements[layer.id]!.drawing = { name, w, h, parts: drawing.parts.length };
     const parts = partsAt(drawing, scale);
+    if (this.tooMany(parts.length)) return this.tooMuch(stmt, `the piece has more than 20,000 layers: this drawing has ${parts.length} parts, each is a layer, and every copy of a loop has them all`);
     const says = (paint: "fill" | "stroke"): boolean => stmt.body.some((s) => s.kind === "prop" && s.name === paint);
     /** Which parts what is written of a paint is for. */
     const taking = (paint: "fill" | "stroke"): ((part: SvgPart) => boolean) => {

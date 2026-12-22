@@ -117,6 +117,8 @@ describe("pixels", () => {
     [["  key a rde", '  row "a"'], "E201 4:11"], [["  key a", '  row "a"'], "E110 4:10"], [["  key", '  row "a"'], "E110 4:8"], [["  row 5px"], "E110 4:9"], [["  row"], "E110 4:8"], [["  fill red"], "E110 3:3"],
     [['  row "#"', "  stroke red 4px"], "E212 5:5"], [['  row "#"', "  rect 4 4"], "E110 5:5"], [[`  row "${"#".repeat(513)}"`], "E209 4:9"], [Array.from({ length: 513 }, () => '  row "#"'), "E209 516:5"],
   ])("reports what is wrong: %j", (body, code) => expect(codesOf(lines("pixels 5px:", ...body))).toEqual([code]));
+  it("is stopped when its colours come to more layers than a piece can have", () =>
+    expect(codesOf(lines("repeat 9000:", "  pixels 5px:", "    key a red, b blue", '    row "#ab"'))).toEqual(["E209 4:5"]));
   it("needs rows, and rows need it", () => {
     expect(codesOf(lines("pixels 5px"))).toEqual(["E110 3:3"]);
     expect(saidOf("group:", '  row "##"')).toMatch(/^E110 4:5 .*"pixels"/);

@@ -103,6 +103,14 @@ describe("svg", () => {
     const parts = compileOk(`${HEAD}\nsvg logo = "logo.svg"\ndef mark(which):\n  svg which  #s\nscene a for 1s:\n  use mark(logo)  #m\n`, { drawings: { "logo.svg": LOGO } });
     expect(partsOf(parts, "m.s")).toHaveLength(2);
   });
+
+  it("is stopped when its parts come to more layers than a piece can have", () => {
+    const many = `<svg viewBox="0 0 9 9">${'<rect width="5" height="5"/>'.repeat(300)}</svg>`;
+    const message = expect.stringMatching(/^E209 5:5 .*20,000 layers.*300 parts/);
+    expect(saidOf(many, "repeat 60:", "  svg logo")).toEqual([]);
+    expect(saidOf(many, "repeat 90:", "  svg logo")).toEqual([message]);
+    expect(saidOf(many, "repeat 90:", "  svg logo", "repeat 90:", "  svg logo")).toEqual([message]);
+  });
 });
 
 describe("the file of an svg", () => {
