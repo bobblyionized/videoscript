@@ -25,6 +25,8 @@ export interface Crossing {
   clause: TransitionClause;
   /** In frames, exactly. */
   length: number;
+  /** So many frames both scenes are seen on, once it is known where the scene begins. */
+  frames: number;
   ease: Transition["ease"];
   values: number[];
   colors: readonly Value[];
@@ -121,7 +123,7 @@ export class Crossings extends Palettes {
       return undefined;
     }
     const ease = this.ease({ ease: TRANSITIONS[kind].ease, ...clause });
-    return ease && { kind, clause, length, ease, values: own === undefined ? [] : [own], colors };
+    return ease && { kind, clause, length, frames: 0, ease, values: own === undefined ? [] : [own], colors };
   }
 
   private oneTooMany({ name }: TransitionClause, { span }: Value): undefined {
@@ -133,14 +135,12 @@ export class Crossings extends Palettes {
   }
 
   /** The transition of a scene with everything in it, once the names are known that change in that scene; null when it has none. */
-  protected crossed({ crossing, info }: SceneRec, before: SceneRec | undefined): Transition | null {
-    if (crossing === undefined || before === undefined) return null;
-    const { kind, ease, values } = crossing;
+  protected crossed({ crossing, info }: SceneRec): Transition | null {
+    if (crossing === undefined) return null;
+    const { kind, frames, ease, values } = crossing;
     const colors = crossing.colors.map((value) => this.color(value, kind === "scramble" ? '"bars"' : `"transition ${kind}"`));
     if (colors.some((color) => color === undefined)) return null;
-    // Whole frames, as the scenes have them.
-    const length = before.info.end - info.start;
     const seed = kind === "scramble" ? Math.floor(2 ** 31 * new Random(this.seed, `scene ${info.name} transition`).next()) : 0;
-    return { kind, length, ease, values, colors: colors as Color[], seed };
+    return { kind, length: frames, ease, values, colors: colors as Color[], seed };
   }
 }

@@ -8,7 +8,7 @@
  * lasts through the scenes and goes by their time: a card that is written
  * outside of them and turns `at colors.start`.
  */
-import { sceneAt } from "./camera.js";
+import { scenesAt } from "./camera.js";
 import { mayDiffer, type Run } from "./differ.js";
 import type { ColorTrack, Effect, Layer, SceneInfo, Timeline, Track } from "./ir.js";
 import { layerIndex } from "./placement.js";
@@ -141,9 +141,10 @@ export function compared(before: Timeline, after: Timeline): Compared[] {
   const were = whatWas(before, after);
   const cuts = [...new Set([0, ...after.scenes.flatMap(({ start, end }) => [start, end])])].filter((frame) => frame < after.duration).sort((a, b) => a - b);
   const places = cuts.map((from, i) => {
-    const scene = sceneAt(after, from);
-    const was = scene === null ? undefined : were.get(scene);
-    return { from, to: cuts[i + 1] ?? after.duration, by: scene === null || was === undefined ? 0 : scene.start - was.start };
+    // While a scene takes over from another one, both go by its time: a longer scene has the same end, only later.
+    const scene = scenesAt(after, from).at(-1);
+    const was = scene && were.get(scene);
+    return { from, to: cuts[i + 1] ?? after.duration, by: scene === undefined || was === undefined ? 0 : scene.start - was.start };
   });
   const pieces = new Map<number, Timeline>();
   return places.map(({ from, to, by }) => {

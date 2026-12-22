@@ -3,7 +3,7 @@
  * out a frame of either.
  *
  * A frame is made of the layers that are there, the scene that is on, its
- * camera and its finish. From one start or end to the next these are the same
+ * camera and its finish, and during a transition of two of each. From one start or end to the next these are the same
  * ones, and all that changes in between are tracks. So both versions are cut
  * at every start and end of either, and each stretch is described: what is
  * there, in which order, and what is in what. Where the descriptions say the
@@ -15,11 +15,11 @@
  * a scene or the piece counts without a word about it here. What is left out is
  * named, in `Version`, and has to be something that no frame is drawn from.
  */
-import { cameraTracks, finishTracks, sceneAt } from "./camera.js";
-import { echoesOf } from "./echo.js";
+import { SHUTTER, cameraTracks, finishTracks, scenesAt } from "./camera.js";
+import { namesIn } from "./color.js";
 import type { ColorKey, ColorTrack, Effect, Key, Layer, RGBA, SceneInfo, Timeline, Track } from "./ir.js";
-import { masksOf } from "./picture.js";
-import { SHUTTER } from "./recipe.js";
+import { layerIndex, type LayerIndex } from "./placement.js";
+import { sharedBy } from "./shared.js";
 import { focusOf } from "./soft.js";
 
 /** Frames, `to` not included. */
@@ -61,11 +61,9 @@ const GONE = -2;
 /** The most groups a layer is looked for in: a loop of parents ends. */
 const MAX_PARENT_DEPTH = 64;
 
-/** The names of colours in something written as JSON. One of anything else among them does no harm: the palette does not have it. */
-const namesIn = (json: string): string[] => [...json.matchAll(/"name":("(?:[^"\\]|\\.)*")/g)].map((match) => JSON.parse(match[1]!) as string);
-
 /** One of the two versions, ready to be described. */
 class Version {
+  private readonly index: LayerIndex;
   private readonly byId: ReadonlyMap<string, Layer>;
   private readonly masks: ReadonlySet<string>;
   private readonly scenes: ReadonlyMap<string, SceneInfo>;
@@ -83,10 +81,11 @@ class Version {
     // Of the piece itself: what is asked for elsewhere, and what is not seen.
     const { name: _, duration: _d, tempo: _t, palette: _p, sources: _s, layers, glyphs: _g, camera: { tracks: _c, focus: _f, ...lens }, finish: _i, audio: _a, marks: _m, scenes, statements: _l, ...rest } = tl;
     this.whole = JSON.stringify([rest, lens]);
-    this.byId = new Map(layers.map((layer) => [layer.id, layer]));
-    this.masks = masksOf(layers);
+    this.index = layerIndex(tl);
+    this.byId = this.index.byId;
+    this.masks = this.index.masks;
     this.scenes = new Map(scenes.map((scene) => [scene.name, scene]));
-    const { lag } = echoesOf(layers, this.byId);
+    const { lag } = this.index.echoes;
     this.trail = layers.reduce((most, layer) => Math.max(most, lag(layer)), 0);
     this.late = layers.reduce((most, { step }) => Math.max(most, step ?? 0), 0) + this.trail;
 
@@ -172,33 +171,41 @@ class Version {
   stretch(i: number): Stretch {
     const { tl } = this;
     const frame = this.cuts[i]!;
-    const scene = sceneAt(tl, frame);
     const parts: Part[] = [];
     const ties: number[] = [];
 
     // Scenes can be on two at a time. What one says of its colours is with whoever has them.
-    const on = tl.scenes.filter((s) => s.start <= frame && frame < s.end);
+    const on = scenesAt(tl, frame);
+    const [old, next] = on;
     for (const s of on) {
-      const { name: _n, intent: _i, notes: _o, start, end, camera: _c, finish: _f, colors: _p, focus: _u, effects, ...rest } = s;
-      const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([rest, effects])), s), this.effectsOf(effects, start)];
-      parts.push(this.part([rest, rest.transition === null ? null : [start, end], done.still, colors.still], [...done.moving, ...colors.moving]));
+      const { name: _n, intent: _i, notes: _o, start, end: _e, camera: _c, finish: _f, colors: _p, focus: _u, effects, transition, ...rest } = s;
+      // How it has come is seen for as long as the other one is there.
+      const comes = s === next ? transition : null;
+      const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([comes, effects])), s), this.effectsOf(effects, start)];
+      parts.push(this.part([rest, comes === null ? null : [comes, start], done.still, colors.still], [...done.moving, ...colors.moving]));
     }
     ties.push(on.length);
 
-    for (const tracks of [cameraTracks(tl, scene), finishTracks(tl, scene)]) {
-      const names = Object.keys(tracks).sort();
-      parts.push(this.part(names, names.map((name) => tracks[name]!)));
-    }
-    // What the camera is focused on counts with everything around it, also when it is not there.
-    for (const { of, weight } of focusOf(tl, scene)) {
-      parts.push(this.part(null, [weight]));
-      let cur = of === null ? undefined : this.byId.get(of);
-      for (let depth = 0; cur !== undefined && depth < MAX_PARENT_DEPTH; depth++) {
-        parts.push(this.layer(cur).part);
-        cur = cur.parent === null ? undefined : this.byId.get(cur.parent);
+    const seen = on.length === 0 ? [null] : on;
+    for (const scene of seen) {
+      for (const tracks of [cameraTracks(tl, scene), finishTracks(tl, scene)]) {
+        const names = Object.keys(tracks).sort();
+        parts.push(this.part(names, names.map((name) => tracks[name]!)));
       }
-      ties.push(parts.length);
+      // What the camera is focused on counts with everything around it, also when it is not there.
+      for (const { of, weight } of focusOf(tl, scene)) {
+        parts.push(this.part(null, [weight]));
+        let cur = of === null ? undefined : this.byId.get(of);
+        for (let depth = 0; cur !== undefined && depth < MAX_PARENT_DEPTH; depth++) {
+          parts.push(this.layer(cur).part);
+          cur = cur.parent === null ? undefined : this.byId.get(cur.parent);
+        }
+        ties.push(parts.length);
+      }
     }
+    // What two scenes have in common is settled for all of a transition, from all that there is in it.
+    const shared = next === undefined ? null : sharedBy(tl, old!, next, this.index);
+    if (shared !== null) ties.push(shared.own);
 
     const layers = this.there[i]!;
     const places = new Map(layers.map((layer, k) => [layer.id, k]));
@@ -211,10 +218,13 @@ class Version {
       names.forEach((name) => free.add(name));
       if (layer.of !== null && !pieces.has(layer.of)) pieces.set(layer.of, k);
       ties.push(placeOf(layer.parent), placeOf(layer.mask?.layer ?? null), layer.of === null ? NONE : pieces.get(layer.of)!, on.findIndex((s) => s.name === layer.scene));
+      if (shared !== null) ties.push(Number(shared.over.has(layer)));
     });
     if (free.size > 0) {
-      const colors = this.colorsOf([...free], scene);
-      parts.push(this.part(colors.still, colors.moving));
+      for (const scene of seen) {
+        const colors = this.colorsOf([...free], scene);
+        parts.push(this.part(colors.still, colors.moving));
+      }
     }
     return { parts, ties };
   }

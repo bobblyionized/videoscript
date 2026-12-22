@@ -1,22 +1,22 @@
 import { halfOf, reachOfEffects, type Sides } from "../compile/effects.js";
 import { bendsAt, type Bends } from "./bend.js";
-import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
+import { SHUTTER, cameraAtRest, cameraPose, finishTracks, sceneAt, scenesAt } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
 import { apart, coversOf } from "./echo.js";
 import { edgesAt, edgesOn, type Edge } from "./edges.js";
 import { shownAt } from "./film.js";
-import type { BlendMode, Echo, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
+import { finishAt, sharedFinish, type Apart, type FinishDraw } from "./finish.js";
+import type { BlendMode, Echo, Layer, Mat4, Paint, RGBA, SceneInfo, ShapeSpec, Stroke, Timeline } from "./ir.js";
 import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
 import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "./placement.js";
+import { sharedBy } from "./shared.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, frameBlurAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
-
-/** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
-export const SHUTTER = 0.25;
+import { transitionAt, type TransitionDraw } from "./transition.js";
 
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
@@ -67,48 +67,22 @@ export interface DrawLayer {
   depth: number;
 }
 
-export interface FinishDraw {
-  exposure: number;
-  contrast: number;
-  saturation: number;
-  temperature: number;
-  vignette: number;
-  grain: number;
-  rgbsplit: number;
-  flash: number;
-  /** White when there is no flash, whatever the tracks say, so that a frame without one is the same for every colour. */
-  flashColor: [number, number, number];
-  seed: number;
-}
-
-/** How far one scene has taken over from the one before it. */
-export interface TransitionDraw {
-  kind: TransitionKind;
-  /** How far it is in its time, taken in the middle of the frame: from 0, only the scene before, to 1, only the next one. */
-  progress: number;
-  /** How far it is on its way: the same after its easing. */
-  eased: number;
-  /** How much of its way it goes in a second, at this moment. */
-  pace: number;
-  /** How many steps it has, for one that goes in steps like something cut and put down by hand; 0 for the others. */
-  steps: number;
-  /** `blur` its radius in pixels, `wipe` its angle in degrees, `scramble` how many rows it has. */
-  values: number[];
-  colors: RGBA[];
-  seed: number;
-}
-
 export interface FrameRecipe {
   frame: number;
   width: number;
   height: number;
   /** The outlines that the letters name: the timeline's own table, the same object on every frame. It is not in the key of a segment, since the keys of the letters say it all. */
   glyphs: Record<string, string>;
-  /** Everything in the frame, before the finish. */
+  /** Everything in the frame, before the finish. While two scenes are seen at once it is that of the older one. */
   picture: Picture;
-  /** The scene that is taking over, while two are seen at once, and how. */
-  next: Picture | null;
+  /** The scene that is taking over from it, and how. */
+  next: { picture: Picture } | null;
   transition: TransitionDraw | null;
+  /** What is seen over the two and takes no part in that. What is to be done to a whole frame, with this in it, is here then and not in theirs. */
+  over: Picture | null;
+  /** What is done to each of these three before they become one; null when they all have the same finish. */
+  apart: Apart | null;
+  /** What is done to the whole frame in the end. */
   finish: FinishDraw;
 }
 
@@ -204,7 +178,32 @@ function holderOf(home: Layer | null, moment: Moment): { holder: Moment; left: n
 
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
 export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = layerIndex(tl)): FrameRecipe {
-  const scene = sceneAt(tl, frame);
+  const [scene = null, next] = scenesAt(tl, frame);
+  const recipe = { frame, width: tl.width, height: tl.height, glyphs: tl.glyphs };
+  const finishOf = (of: SceneInfo | null): FinishDraw => finishAt(finishTracks(tl, of), frame);
+  if (scene === null || next === undefined) {
+    return { ...recipe, picture: pictureOf(tl, frame, index, scene, () => true), next: null, transition: null, over: null, apart: null, finish: finishOf(scene) };
+  }
+
+  // What stands outside of the scenes is in both, but for what is over them.
+  const { over, own } = sharedBy(tl, scene, next, index);
+  const [old, coming] = [scene, next].map((one) => pictureOf(tl, frame, index, one, (layer) => (layer.scene === null || layer.scene === one.name) && !over.has(layer))) as [Picture, Picture];
+  let above: Picture | null = null;
+  if (over.size > 0) {
+    // The two have the same done to them. It is done to all of the frame, and so to what is over them too.
+    above = { ...pictureOf(tl, frame, index, next, ({ scene }) => scene === null, over), effects: coming.effects, blur: coming.blur };
+    for (const picture of [old, coming]) [picture.effects, picture.blur] = [[], 0];
+    if (above.layers.length === 0 && above.effects.length === 0 && above.blur === 0) above = null;
+  }
+  const transition = transitionAt(tl, next, frame)!;
+  return { ...recipe, picture: old, next: { picture: coming }, transition, over: above, ...sharedFinish(finishOf(scene), finishOf(next), own, clamp(transition.eased, 0, 1)) };
+}
+
+/**
+ * The picture that a scene's camera has of the layers that are `seen`. With `only` it has nothing but these, and no ground:
+ * the others are there for what is drawn from them, as a mask is.
+ */
+function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneInfo | null, seen: (layer: Layer) => boolean, only: ReadonlySet<Layer> | null = null): Picture {
   const places = layersAt(tl, frame, index, scene);
 
   const cam = cameraPose(tl, frame, frame, scene);
@@ -214,10 +213,10 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     const meanings = new Map<string | null, Meaning>();
     return {
       frame: time, places: at, copy, mark: copy === null ? "" : `${copy.from.mark}~${copy.back}`, byId: new Map(), inside: new Map(),
-      // What is outside every scene has the palette of the one that is on.
+      // What is outside every scene has the palette of the one whose picture it is in, or for a copy from before that of the one that was on.
       meaningIn: (name) => {
         let meaning = meanings.get(name);
-        if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? (copy === null ? scene : sceneAt(tl, time)), time)));
+        if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? (scene !== null && time >= scene.start ? scene : sceneAt(tl, time)), time)));
         return meaning;
       },
     };
@@ -249,7 +248,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
   const place = (layer: Layer, moment: Moment): void => {
     const { frame, meaningIn, mark } = moment;
     const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = moment.places;
-    if ((layer.kind === "group" && pictureKind(layer, index.masks) === null) || !alive(layer)) return;
+    if ((layer.kind === "group" && pictureKind(layer, index.masks) === null) || !seen(layer) || !alive(layer)) return;
     const home = index.home(layer);
     const { holder, left } = holderOf(home, moment);
     const tr = layer.tracks;
@@ -259,6 +258,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     const look = lookOf(layer, now, meaning);
 
     if (layer.kind === "backdrop") {
+      if (only !== null) return;
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacity(layer, true), blend: layer.blend,
@@ -351,7 +351,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       if (pictureKind(layer, index.masks) === "seen") asSeen.add(draw.picture);
     }
     moment.byId.set(layer.id, placed);
-    if (index.masks.has(layer.id)) return;
+    if (index.masks.has(layer.id) || (only !== null && home === null && !only.has(layer))) return;
     const others = holder.inside.get(home);
     if (others === undefined) holder.inside.set(home, [placed]);
     else others.push(placed);
@@ -471,27 +471,5 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     holdsMotion: false,
   };
   settle(picture, asSeen);
-
-  const flash = evalTrack(f.flash, frame, 0);
-  return {
-    frame,
-    width: tl.width,
-    height: tl.height,
-    glyphs: tl.glyphs,
-    picture,
-    next: null,
-    transition: null,
-    finish: {
-      exposure: evalTrack(f.exposure, frame, 0),
-      contrast: evalTrack(f.contrast, frame, 1),
-      saturation: evalTrack(f.saturation, frame, 1),
-      temperature: evalTrack(f.temperature, frame, 0),
-      vignette: evalTrack(f.vignette, frame, 0),
-      grain: evalTrack(f.grain, frame, 0),
-      rgbsplit: evalTrack(f.rgbsplit, frame, 0),
-      flash,
-      flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
-      seed: frame,
-    },
-  };
+  return picture;
 }

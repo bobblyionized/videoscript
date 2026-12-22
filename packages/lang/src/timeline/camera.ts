@@ -4,7 +4,8 @@
  * A scene has tracks for what it sets of the camera and the finish; what it
  * does not set is the piece's. So a cut between two scenes is no jump on a
  * track: a frame belongs to one scene, and all of it is read there, the two
- * ends of its shutter as well.
+ * ends of its shutter as well. While one scene takes over from another a frame
+ * has two pictures, and each of them belongs to one.
  */
 import type { Mat4, SceneInfo, Timeline, Track, Tracks } from "./ir.js";
 import { lookAt, multiply, perspective, type Vec3 } from "./mat.js";
@@ -17,8 +18,22 @@ const MAX_PITCH = 89;
 const NEAR = 1;
 const FAR = 1e6;
 
-/** The scene a time belongs to; null where there is none. */
-export const sceneAt = (tl: Timeline, frame: number): SceneInfo | null => tl.scenes.find((s) => frame >= s.start && frame < s.end) ?? null;
+/** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
+export const SHUTTER = 0.25;
+
+/** The scenes that are seen at a time, the older one first: two during a transition, none where there is no scene. */
+export function scenesAt({ scenes }: Pick<Timeline, "scenes">, frame: number): [] | [SceneInfo] | [SceneInfo, SceneInfo] {
+  const i = scenes.findIndex((s) => frame >= s.start && frame < s.end);
+  const [scene, next] = i < 0 ? [] : [scenes[i], scenes[i + 1]];
+  if (scene === undefined) return [];
+  return next !== undefined && next.transition !== null && frame >= next.start ? [scene, next] : [scene];
+}
+
+/** The scene a time belongs to; null where there is none. Of two that are seen it is the older one until the middle of the transition, and the next one from there on. */
+export function sceneAt(tl: Pick<Timeline, "scenes">, frame: number): SceneInfo | null {
+  const [scene = null, next] = scenesAt(tl, frame);
+  return next !== undefined && frame + 0.5 >= next.start + next.transition!.length / 2 ? next : scene;
+}
 
 /** The tracks of the camera that hold in a scene. */
 export const cameraTracks = (tl: Timeline, scene: SceneInfo | null): Tracks => (scene === null ? tl.camera.tracks : { ...tl.camera.tracks, ...scene.camera });

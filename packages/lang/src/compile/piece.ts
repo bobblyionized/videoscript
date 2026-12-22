@@ -139,6 +139,7 @@ export class Piece extends Crossings {
       cursor -= crossing?.length ?? 0;
       const t0 = cursor;
       const start = round(t0);
+      if (crossing !== undefined) crossing.frames = before!.info.end - start;
       if (frames !== undefined && cursor + frames > MAX_PIECE) {
         const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
         this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count(Math.ceil(cursor + frames))}`);
@@ -213,7 +214,7 @@ export class Piece extends Crossings {
     const outside = this.changing;
     this.changing = rec.changing;
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
-    info.transition = this.crossed(rec, this.scenes[this.scenes.indexOf(rec) - 1]);
+    info.transition = this.crossed(rec);
     for (const s of stmt.body) {
       switch (s.kind) {
         case "note":
@@ -346,7 +347,8 @@ export class Piece extends Crossings {
   /** What a colour written in a block is on a frame. */
   private colorAt(color: Color, block: Block, frame: number): RGBA {
     if (Array.isArray(color)) return color;
-    const scene = block.scene ?? this.scenes.find(({ info }) => frame < info.end);
+    // Of two that are seen at once, the one that a frame belongs to (see `sceneAt`).
+    const scene = block.scene ?? this.scenes.filter(({ info, crossing }) => frame < info.end && frame + 0.5 >= info.start + (crossing?.frames ?? 0) / 2).at(-1);
     return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
   }
 

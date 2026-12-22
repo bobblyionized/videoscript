@@ -63,14 +63,14 @@ export class Stills {
   private isSame(frame: number): boolean {
     if (this.changes[frame] !== PERHAPS) return this.changes[frame] === SAME;
     const [a, b] = [this.recipe(frame), this.recipe(frame + 1)];
-    return isEqual(a.picture, b.picture) && isEqual(a.next, b.next) && isEqual(a.transition, b.transition) && isEqual({ ...a.finish, seed: 0 }, { ...b.finish, seed: 0 });
+    return isEqual(a.picture, b.picture) && isEqual(a.next, b.next) && isEqual(a.transition, b.transition) && isEqual(a.over, b.over) && isEqual(a.apart, b.apart) && isEqual({ ...a.finish, seed: 0 }, { ...b.finish, seed: 0 });
   }
 
   private recipe(frame: number): FrameRecipe {
     let recipe = this.recipes.get(frame);
     if (recipe === undefined) {
-      const { picture, next, ...others } = frameRecipe(this.tl, frame, this.index);
-      recipe = { ...others, picture: seenIn(picture), next: next && seenIn(next) };
+      const { picture, next, over, ...others } = frameRecipe(this.tl, frame, this.index);
+      recipe = { ...others, picture: seenIn(picture), next: next && { picture: seenIn(next.picture) }, over: over && seenIn(over) };
       // The next one to be asked for is beside it.
       if (this.recipes.size > 8) this.recipes.clear();
       this.recipes.set(frame, recipe);

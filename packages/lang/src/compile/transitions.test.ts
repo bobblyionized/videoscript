@@ -14,6 +14,11 @@ const into = (header: string, top = SIXTY): Transition => compileOk(two(header, 
 const message = (text: string): string => compile(inputOf(text)).diagnostics.map((d) => d.message).join("\n");
 
 describe("where the scenes are", () => {
+  it("a flash outside of the scenes has its colour from the one that its frame belongs to", () => {
+    const flashAt = (f: number) => compileOk(`${TOP}palette ink #000000\nscene a for 10f\nscene b for 10f transition fade 4f:\n  palette ink #ffffff\nflash ink 2f at ${f}f\n`).finish.flashR!.keys.at(-1)!.v;
+    expect([5, 6, 7, 8, 9, 10].map(flashAt)).toEqual([0, 0, 0, 1, 1, 1]);
+  });
+
   it("overlaps two scenes", () => {
     const tl = compileOk(two("transition fade 4f"));
     expect([tl.duration, tl.scenes[1]!.start, tl.scenes[1]!.end]).toEqual([16, 6, 16]);

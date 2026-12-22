@@ -67,7 +67,7 @@ type NameOf = (shape: ShapeSpec) => string;
  * under another name, or a change of it would leave an old picture in the cache.
  */
 const recipeWithoutIds = (recipe: FrameRecipe, nameOf: NameOf): object =>
-  ({ ...recipe, glyphs: undefined, picture: pictureWithoutIds(recipe.picture, nameOf), next: recipe.next && pictureWithoutIds(recipe.next, nameOf) });
+  ({ ...recipe, glyphs: undefined, picture: pictureWithoutIds(recipe.picture, nameOf), next: recipe.next && { picture: pictureWithoutIds(recipe.next.picture, nameOf) }, over: recipe.over && pictureWithoutIds(recipe.over, nameOf) });
 
 /** The same for one picture, and the pictures and masks in it at every depth. */
 const pictureWithoutIds = (picture: Picture, nameOf: NameOf): object => ({ ...picture, layers: picture.layers.map((layer) => layerWithoutId(layer, nameOf)) });

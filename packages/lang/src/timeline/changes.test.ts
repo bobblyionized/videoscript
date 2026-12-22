@@ -99,6 +99,21 @@ describe("a scene that is at another time", () => {
     expect(changedFrames(after, before)).toEqual([]);
   });
 
+  it("takes the transition into it along", () => {
+    const joined = (first: string, way: string, more = "") => piece(`scene a for ${first}:\n  rect 4 4:\n    pos 0px 0px -> 90px 0px over 5f\nscene b for 1s ${way}:\n  rect 5 5:\n    pos 0px 0px -> 90px 0px over 5f${more}\n`);
+    const [before, after] = [joined("2s", "transition fade 5f"), joined("3s", "transition fade 5f")];
+    expect(movedScenes(before, after)).toEqual([{ scene: "b", from: 25, to: 35, by: 10 }]);
+    // From where the first scene began to go, and up to where it does now.
+    expect(changedFrames(before, after)).toEqual([{ from: 15, to: 25 }]);
+    expect(changedFrames(after, before)).toEqual([]);
+    // One that is new, longer or another is seen on its own frames.
+    expect(changedFrames(joined("2s", ""), before)).toEqual([{ from: 15, to: 20 }]);
+    expect(changedFrames(before, joined("2s", ""))).toEqual([{ from: 15, to: 25 }]);
+    expect(changedFrames(before, joined("2s", "transition wipe 5f"))).toEqual([{ from: 15, to: 20 }]);
+    // And what is done to a scene after it leaves it alone.
+    expect(changedFrames(before, joined("2s", "transition fade 5f", "\n  rect 1 1 at 7f"))).toEqual([{ from: 22, to: 25 }]);
+  });
+
   it("is the same one under another name, when no other could be meant", () => {
     const named = (a: string, b: string) => piece(`scene ${a} for 1s:\n  rect 4 4\nscene ${b} for 1s:\n  rect 5 5\n`);
     expect(changedFrames(named("a", "b"), named("a", "last"))).toEqual([]);

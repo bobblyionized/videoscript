@@ -286,13 +286,16 @@ function higher(a: readonly number[], b: readonly number[]): number {
   return 0;
 }
 
+/** Which of two things is on the higher level: first by its numbers, and where these are the same, what ignores the camera. Positive for the first, 0 when it is one level. */
+export const byLevel = (a: Pick<OrderItem, "z" | "fixed">, b: Pick<OrderItem, "z" | "fixed">): number => higher(a.z, b.z) || Number(a.fixed) - Number(b.fixed);
+
 /**
  * The indices of `items` in the order they should be drawn. `view` is the camera's view matrix, and `rest` the one that
  * what ignores the camera is seen with.
  */
 export function drawOrder(items: OrderItem[], view: Mat4, rest: Mat4 = view): number[] {
   const bySource = items.map((_, i) => i).sort((i, j) => items[i]!.order - items[j]!.order);
-  const level = (i: number, j: number): number => higher(items[i]!.z, items[j]!.z) || Number(items[i]!.fixed) - Number(items[j]!.fixed);
+  const level = (i: number, j: number): number => byLevel(items[i]!, items[j]!);
   const out: number[] = [];
   const all = [...bySource].sort(level);
   for (let from = 0; from < all.length; ) {
