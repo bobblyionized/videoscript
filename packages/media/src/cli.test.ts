@@ -721,7 +721,8 @@ describe("explain FILE @TIME", () => {
     expect(two.text).toMatch(/^scene two, frames 60 to 119$/m);
     expect(two.text).toMatch(/^ {2}intent: the picture and a title$/m);
     expect(two.text).toMatch(/image media\/still\.png 960x540 {2}mini\.vs:13/);
-    expect(two.text).toMatch(/text "MINI" {2}mini\.vs:15/);
+    // Its size is that of its letters, as the compiler has measured them, and a line is 1.2 times as high as they are large.
+    expect(two.text).toMatch(/text "MINI" 325\.875x230\.4 {2}mini\.vs:15/);
     expect(two.text).not.toContain("#sq");
     expect(two.text).not.toContain(dir); // the picture is named as the script names it
 
