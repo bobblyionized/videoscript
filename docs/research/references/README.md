@@ -2,6 +2,8 @@
 
 Five Instagram posts chosen by the project owner as the bar Videoscript has to reach. Each was watched frame by frame (contact sheets sampled from the 720p stream) on 2026-12-20. The goal is to reproduce the **techniques and the level of finish** with original content, never the creators' footage, text, or artwork.
 
+`timings.md` has the same pieces read frame by frame: how long each move takes, what overlaps what, and how it eases.
+
 | # | Post | Creator | What it is | Length, shape |
 |---|---|---|---|---|
 | R1 | `instagram.com/p/DgfMyOIuY2-/` | johan.vfxx | Tutorial reel for a block "scramble" transition between graphic collage scenes | 55 s, 9:16 |
