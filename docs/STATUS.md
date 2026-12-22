@@ -19,7 +19,7 @@ This file is the single place that says where the build is. Claude reads it at t
 
 - **Spec:** `docs/superpowers/specs/2026-12-20-videoscript-design.md` (version 2, motion graphics first). Its part on Milestone 2 is replaced by `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md`.
 - **Baseline references:** `docs/research/references/README.md`, with their timings frame by frame in `timings.md` beside it
-- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2 is written when Part 1 is done.
+- **Plans:** Milestone 1, `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`. Milestone 2, Part 1, `docs/superpowers/plans/2026-12-21-m2-part1-groundwork.md`; Part 2, `docs/superpowers/plans/2026-12-22-m2-part2-toolkit.md`, whose interfaces are checked against the code once Part 1 is merged.
 - **What Milestone 2 is measured by:** the four studies in `docs/superpowers/plans/m2-studies/`
 - **Numbers:** `docs/perf.md`
 - **Older decisions:** `docs/decisions/milestone-0-1.md`

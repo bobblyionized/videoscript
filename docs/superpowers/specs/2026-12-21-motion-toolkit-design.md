@@ -125,6 +125,8 @@ text "Halo One":  #title
 
 Spaces are not units. A ligature is one unit. `each letter` followed by `in` is a loop with a name, as in section 2. `title.2` names the second word, or the second unit when the text has units, and can be used in `at` and `look`.
 
+A text has one kind of unit; its own lines (`scale`, `opacity`) move the whole. What `em:` writes takes the place of the text's line of the same name for the marked units: with `in fade by word` on the text and `in cover signal` in `em:`, the marked word is covered when its turn comes. In a text without units each marked run is one, and the rest stands still.
+
 ### Ready-made moves
 
 `in NAME [D] [by letter|word|line] [stagger …] [ease NAME] [at T]`, and the same with `out`, which ends at the element's end unless it has an `at`. What the table writes behind a name (a colour, an angle) stands before the duration: `in cover signal 16f by word`. They work on every element, groups included, and `by` on text.
@@ -144,22 +146,29 @@ Spaces are not units. A ligature is one unit. `each letter` followed by `in` is 
 | `wipe [ANGLE]` | an edge uncovers it | 8f, `pro` |
 | `draw` | its outline draws itself (`out draw` eats it from the start) | 12f, `soft` |
 
-A preset adds to the element's own place, turn and size, and never replaces them.
+A preset adds to the element's own place, turn and size, and never replaces them. The rules that go for all of them:
+
+- Before its `in` an element is not seen, and after its `out` neither, also when they have an `at`.
+- `out` is the `in` played backwards, except that `rise`, `drop` and `flip` go on in their direction. `left` and `right` name the side it comes from, and the one it leaves to.
+- The fade that comes with a move takes the first 60% of an `in` and the last 60% of an `out`.
+- When both together are longer than the element, both are shortened in proportion, and `W409` says so.
+- The sliver that `uncover` ends with stands for 0.2 s and is gone.
+- `draw` on something with a fill draws an outline in the fill's colour, and the fill comes in over the last 40%. Every letter of a text, and every line of a `burst`, is drawn at the same time as the others.
 
 - **`type D [cursor bar|block|none]`**: one letter every `D`; `type over D` for all of it. The cursor stands after the last letter and blinks once every 0.5 s when it is done.
 - **`decode D [stagger …]`**: random letters of the same kind (capitals for capitals, digits for digits) that change every 2 frames until each lands.
-- **`count A -> B [ease NAME] [over D]`**: a number where the string has `{}`: `text "{}%"`. It keeps the decimals `B` is written with and uses figures of equal width.
+- **`count A -> B [ease NAME] [over D]`**: a number where the string has `{}`: `text "{}%"`. It keeps the decimals `B` is written with and uses figures of equal width; `{,}` puts commas between the thousands.
 
 ## 5. Layout
 
 **A layout gives each child a slot; a child's `pos` is an offset from its slot.** Moves therefore never push neighbours. A layout is a group, and its middle is its `pos`.
 
-- `row [gap G] [align start|center|end]:` and `stack …:` (downwards). Slots are as large as the child is at its largest.
+- `row [gap G] [align start|center|end|baseline]:` and `stack …:` (downwards). Slots are as large as the child is at its largest, without its own `scale`. With `align baseline` the texts in a row stand on one line.
 - `grid COLS [gap GX [GY]] [cell W H]:` fills row by row.
-- `ring R [start A] [arc A] [face up|out|camera]:` spaces its children evenly. Two properties of its own can move: `radius` and `turn`. `turn` carries the children around and leaves them upright (`face up`, the default). `face camera` keeps flat pictures facing the camera in a ring that lies in depth.
+- `ring R [start A] [arc A] [face up|out|camera]:` spaces its children evenly. Two properties of its own can move: `radius` and `turn`. `turn` carries the children around and leaves them upright (`face up`, the default). `face camera` keeps flat pictures facing the camera in a ring that lies in depth. The first child stands at the top, and an arc is centred there, unless `start` says otherwise.
 - **`panel W H [radius R]:`** is a group with a box. It clips its children (`clip off` lets them out), takes `fill`, `stroke`, `shadow`, and an animated `size` and `radius`. Inside it a percent is a share of the panel's own box at that time: `size 100% 100%` fills it and goes on filling it while it grows. **`panel hug PX [PY] [radius R]:`** takes the size of what is in it plus a margin, which is how a button, a label or a selection frame is made.
-- **`pin POINT [DX [DY]]`** in place of `pos` and `anchor` puts the element's own corner, or the middle of its side, on that of the frame, and inside a `panel` on the panel's. Distances are measured inwards from the edges the point touches: `pin bottom left 48px 128px` is 48 px from the left and 128 px from the bottom, one distance counts for both, and `pin top 32px` is 32 px from the top, in the middle. The distances can move, the point cannot. A `pos` next to a `pin` is an offset from there, so a pinned thing can slide in. Pinned children follow a panel that grows. The points are `center`, `top`, `bottom`, `left`, `right` and the four corners.
-- **`rect around NAME [PX [PY]]`**, and the same with `ellipse`: a shape as large as the box of an element, or of a word (`title.2`), plus a margin. `line under NAME [GAP]` runs below the letters. It stands in the plane of what it belongs to and goes where that goes. With `wobble` and `in draw` it is a mark made by hand; written before the text and filled, it is a marker behind it.
+- **`pin POINT [DX [DY]]`** in place of `pos` and `anchor` puts the element's own corner, or the middle of its side, on that of the frame, and inside a `panel` on the panel's. Distances are measured inwards from the edges the point touches: `pin bottom left 48px 128px` is 48 px from the left and 128 px from the bottom, one distance counts for both, and `pin top 32px` is 32 px from the top, in the middle. The distances can move, the point cannot. A `pos` next to a `pin` is an offset from there, so a pinned thing can slide in. Pinned children follow a panel that grows, take no slot in a layout, and are not counted by `hug`. A share of a panel (a percent, a pin) is one of the nearest panel around, through any groups and copies in between. The points are `center`, `top`, `bottom`, `left`, `right` and the four corners.
+- **`rect around NAME [PX [PY]]`**, and the same with `ellipse`: a shape as large as the box of an element, or of a word (`title.2`), plus a margin. `line under NAME [GAP]` runs below the letters. It stands in the plane of what it belongs to and goes where that goes. With `wobble` and `in draw` it is a mark made by hand; written before the text and filled, it is a marker behind it. The box that a layout, a `pin` and a `hug` go by is that of the lines, as in CSS; `around` goes round the letters themselves, and `under` runs `GAP` below the baseline.
 
 ## 6. Colour that changes
 
@@ -188,12 +197,14 @@ With `over D` each change takes that long, and `ease` and `at` work as they do f
 
 Some things can only be done to a finished picture: clipping, a mask, an effect, a blend of the whole. A `panel`, and any group with `flat on`, an effect or a `mask`, is drawn as one picture in its own plane and then placed in the scene. Inside it, depth is seen through a camera that stands straight in front of it with the piece's lens, so a product still turns in space inside its card. Other groups work as before and keep their children in the scene's own space.
 
+An effect acts on what is seen. A group that has one, and is neither a `panel` nor `flat on`, keeps its turn in space inside its picture, which faces the camera: so a product may turn and have a mirror image at once. With `flat on` the effect lies on the group's own plane and tilts with it.
+
 - `mask NAME [invert]`: only what the named element covers. The named element is not drawn itself.
 - `blend` and `opacity` of such a group act on the whole picture.
 
 ### Effects
 
-Written as properties on an element, a group or a scene, applied in the order they are written, every number animatable. Lengths are the layer's own pixels.
+Written as properties on an element, a group or a scene, applied in the order they are written, every number animatable. Lengths are the layer's own pixels. A line with one value and an `at` begins to act at that time.
 
 | Property | What it does |
 |---|---|
@@ -203,12 +214,12 @@ Written as properties on an element, a group or a scene, applied in the order th
 | `reflect GAP [OPACITY] [LENGTH]` | a mirror image below, fading out |
 | `gradientmap C1, C2, …` | brightness to colour: the heat-map look |
 | `duotone A B` · `threshold AT [A B]` · `posterize N` · `invert P` · `tint COLOR P` | treatments |
-| `halftone PITCH [ANGLE]` | dots whose size is the darkness, one tone per dot |
+| `halftone PITCH [ANGLE]` | black dots on white whose size is the darkness, one tone per dot; a `duotone` after it colours them |
 | `pixelate SIZE` | coarse pixels |
 | `scramble ROWS SHIFT [every D] [seed N]` | uneven rows, each shifted sideways, drawn again every `D` (2 frames) |
 | `rgbsplit X [Y]` · `zoomblur P` · `displace AMOUNT SIZE [every D]` | displacements; `displace` with `every` is a boil |
 | `grit P` | the soft parts of the edge turn to grain |
-| `echo N every D [fade P]` | earlier copies of itself, each fainter |
+| `echo N every D [fade P]` | earlier copies of itself behind it, evenly fainter; the last one has lost `P` (80%) |
 
 Milestone 1's `blur on` and `blur off`, the switch for motion blur, become `motionblur on` and `off`. The old spelling still compiles, and `vs fmt` rewrites it.
 
@@ -218,12 +229,12 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 
 `rings(A, B, gap=60px, width=50%, phase=0)` · `burst(A, B, rays=24, turn=0deg)` · `dots(A, B, gap=40px, size=50%, angle=0deg, fade=0%)` · `stripes(A, B, gap=40px, width=50%, angle=45deg, phase=0)` · `grid(A, B, gap=60px, width=2px)` · `checker(A, B, size=60px)` · `paper(A, amount=40%)` · `noise(A, B, size=80px)`
 
-`fade` makes the dots shrink from one side to the other. Patterns are drawn by the GPU at the size of the screen, so they are sharp at every zoom and cost nothing to animate.
+`A` is the ground and `B` the marks. A pattern is laid out from the middle of the box; `rings` and `burst` also take `x` and `y` for a centre elsewhere. `fade` makes the dots shrink from the bottom to the top. Patterns are drawn by the GPU at the size of the screen, so they are sharp at every zoom and cost nothing to animate.
 
 ## 8. Lines
 
 - `cap round|butt|square`, `join round|miter`.
-- `taper START END`: the share of the line's length over which it grows from nothing at each end.
+- `taper START END`: the share of its length over which a line grows from nothing at each end. It counts along the part that is seen, so the ends of a stroke that runs stay thin.
 - `wobble AMOUNT [SIZE] [every D]`: the outline bends like a drawn one; with `every 6f` it is drawn again ten times a second at 60 fps. It bends the outline, not the picture, so the line stays sharp.
 - `trim` chains already let a tail follow a head: `trim 0% 0% -> 0% 100% over 4f -> 100% 100% over 4f`.
 - `burst COUNT INNER OUTER` as an element: that many lines from a centre.
@@ -233,7 +244,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 ## 9. Space and scenes
 
 - **`dof R [focus NAME]`** (camera): what is infinitely far is blurred by `R`, what is at the focus is sharp, and what is in front blurs as well. Without `focus` it is the point the camera looks at. A layer that runs into the depth is blurred by the depth of each of its points.
-- **A place by name.** Where `pos` and `look` take numbers they also take the name of an element, or of a word: `look title.1 -> title.2`, `pos card.1 -> card.3 ease pro over 16f`. It is where the middle of that element is when the step gets there. `+X Y` offsets it.
+- **A place by name.** Where `pos` and `look` take numbers they also take the name of an element, or of a word: `look title.1 -> title.2`, `pos card.1 -> card.3 ease pro over 16f`. It is where the middle of that element is, and it goes along: on the way between two places it is the mix of where both are at that moment, and while it holds it stays on the thing, also when that moves. `+X Y` offsets it. The middle of a word is the middle of its line, so a camera that follows a line of text does not bob. A place has to be in the same scene, or outside of all (`E309`).
 - **`fixed on`**: the layer ignores the camera, for a frame or a watermark.
 - **`zindex N`**: drawn after everything with a lower number, whatever its depth. The default is 0.
 - **`transition NAME [D] …`** in a scene's header: the scene starts `D` before the last one ends, and both are drawn. As with `in`, what a name needs stands before the duration, and what it can have as well comes after with a word of its own: `transition glow sun 6f`, `transition scramble 32f rows 8 bars sun, ink`.
@@ -248,6 +259,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
   | `scramble` | both pictures cut into uneven rows that slide, drawn again every 67 ms, the rows fewer towards the end; `rows N` says how many, `bars C1, C2, …` puts bars of colour among them | 32f, 8 rows |
   | `blocks C1, C2, …` | only the bars, in steps, which hide the change | 14f |
 - Each scene has its own camera, finish and palette, so two scenes on screen keep theirs.
+- What stands outside the scenes and is drawn over everything in them (`fixed on`, or a higher `zindex`) takes no part in a transition, so a frame around the picture stays still. A transition needs a scene before it, and the time in both (`E310`).
 
 ## 10. Checks in the script
 
@@ -256,7 +268,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 ## 11. Tools
 
 - `vs render FILE [--from T] [--to T] [--draft]`: a range, or a half-size draft. `vs frame FILE @T`: one picture.
-- An MCP server in the plugin, `videoscript`, over the same `Session`: `vs_check`, `vs_explain`, `vs_board`, `vs_sheet`, `vs_render`, `vs_editor`, and **`vs_apply`**, which takes edits (`replace`, `insert_after` or `delete` for a statement ID or a line, with the text expected there), checks the result, writes the file only when it compiles, and answers with what changed and a sheet of at most 12 small pictures from the seconds that changed. Answers are short by default (`detail: "full"` for more), and no answer carries more than one picture.
+- An MCP server in the plugin, `videoscript`, over the same `Session`: `vs_check`, `vs_explain`, `vs_board`, `vs_sheet`, `vs_render`, `vs_editor`, and **`vs_apply`**, which takes edits (`replace`, `insert_after` or `delete` for a statement ID or a line, with the text expected there), checks the result, writes the file only when it compiles, and answers with what changed and a sheet of at most 12 small pictures from the seconds that changed. Answers are short by default (`detail: "full"` for more), and no answer carries more than one picture. An edit whose expected text is not there changes nothing, so a file that somebody else has changed meanwhile is never overwritten.
 
 ## 12. What the language and the engine share
 
@@ -273,7 +285,8 @@ type Paint =
   | { kind: "linear" | "radial"; stops: { at: number; color: Color }[]; values: Record<string, number> }
   | { kind: PatternKind; colors: Color[]; values: Record<string, number> };
 type ShapeSpec = /* as before */ | { kind: "glyphs"; size: number; w: number; h: number; glyphs: { g: string; x: number; y: number }[] };
-interface Effect { kind: EffectKind; values: number[]; tracks: Record<number, Track>; colors: Color[]; every: number; seed: number }
+interface Effect { kind: EffectKind; values: number[]; tracks: Record<number, Track>; colors: Color[]; every: number; seed: number; from: number }  // it acts from this frame on
+interface Stroke { color: Color; width: number; dash: [number, number] | null; cap: "butt" | "round" | "square"; join: "miter" | "round"; taper: [number, number] | null; wobble: { amount: number; size: number; every: number; seed: number } | null }
 
 interface Timeline { version: 3; /* as before, and */ glyphs: Record<string, string> }
 interface SceneInfo { /* as before, and */ camera: Tracks; finish: Tracks; colors: Record<string, ColorTrack>; effects: Effect[]; transition: Transition | null }
@@ -286,11 +299,14 @@ interface Layer {
   clip: boolean; flat: boolean; mask: { layer: string; invert: boolean } | null;
   effects: Effect[];
   step: number | null; fixed: boolean; z: number;
+  paintBox: Box | null;              // what a paint is laid over, when that is not the layer's own box: a letter of a text in a gradient
+  film: { f: number; shape: ShapeSpec; words: string }[] | null;   // what it shows from which frame on: a number that counts, a letter not found yet
+  echo: { count: number; every: number; fade: number } | null;
 }
 ```
 
 - `Timeline.glyphs` maps a key to an outline as path data, 1000 units to the em, y down, origin on the baseline. The key contains a hash of the outline, so a frame that names the key says exactly what is drawn, and the table itself stays out of a segment's key.
-- Offsets from presets and units are tracks of their own (`dx dy dz dRotate dTiltX dTiltY dScale dOpacity`), added to (or multiplied with) the layer's own. A ring's slot is an angle, resolved from its parent's `radius` and `turn` tracks at each time.
+- Offsets from presets and units are tracks of their own (`dx dy dz dRotate dTiltX dTiltY dBlur dScale dOpacity`), added to (or multiplied with) the layer's own. `wipeIn` and `wipeOut` are how far the edge of a `wipe` has come. A ring's slot is an angle, resolved from its parent's `radius` and `turn` tracks at each time.
 - A track `curve` maps the keys' value, from 0 to 1, onto a spline through `v` at the places `at`.
 - A share of the parent panel's box is a track of its own (`posXShare posYShare wShare hShare`), added to the pixels. `pin` compiles to a share of a half, an offset and an anchor.
 - A place by name is worked out by the compiler, in the space of the element that uses it, at the time of the key.
@@ -299,12 +315,13 @@ interface Layer {
 
 ```ts
 interface Picture { width: number; height: number; layers: DrawLayer[]; camera: { viewProj: Mat4; open: Mat4; close: Mat4 }; clip: ShapeSpec | null; effects: EffectDraw[] }
-interface FrameRecipe { frame: number; width: number; height: number; glyphs: Record<string, string>; picture: Picture; next: Picture | null; transition: TransitionDraw | null; finish: FinishDraw }
+interface FrameRecipe { frame: number; width: number; height: number; glyphs: Record<string, string>; picture: Picture; finish: FinishDraw; next: { picture: Picture; finish: FinishDraw } | null; transition: TransitionDraw | null; over: Picture | null }
+interface TransitionDraw { kind: Transition["kind"]; progress: number; values: number[]; colors: RGBA[]; seed: number }
 interface DrawLayer { /* as before, and */ picture: Picture | null; mask: { layer: DrawLayer; invert: boolean } | null; effects: EffectDraw[]; blur: number; defocus: Defocus | null }
 interface EffectDraw { kind: EffectKind; values: number[]; colors: RGBA[]; seed: number }
 ```
 
-A picture inside a picture has the same type as the frame, so the engine draws both with the same code: draw the layers, clip, apply the effects. All colours in a recipe are resolved.
+A picture inside a picture has the same type as the frame, so the engine draws both with the same code: draw the layers, clip, apply the effects. All colours in a recipe are resolved. `over` holds what a transition leaves alone. `progress` is that of the middle of the frame, `(f - start + 0.5) / length`.
 
 ### How the engine draws it
 
@@ -328,3 +345,6 @@ A picture inside a picture has the same type as the frame, so the engine draws b
 - **Presets add to an element's own values** instead of replacing them, so any element can be given an entrance without rewriting its place.
 - **Fontkit (MIT) and Clipper (Boost licence)** join the project. Both run at compile time only and are not part of what the browser loads.
 - **Colours mix in OKLab from now on**, so the middle of a colour change looks a little different from Milestone 1.
+- **Effects act on what is seen, not on a flattened sheet**, unless `flat on` says so. Otherwise a product that turns could not have a mirror image: it would be a cut-out that vanishes edge on.
+- **A place by name goes along with the thing.** A ball that lands on a card of a turning ring stays on the card.
+- **Small additions while planning Part 2:** `align baseline`, `{,}` in a counted number, and a centre for `rings` and `burst`.
