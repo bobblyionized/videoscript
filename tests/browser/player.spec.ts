@@ -4,12 +4,12 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Player, Quality } from "@videoscript/engine";
-import { BUNDLED_FONTS, compile, frameRecipe, type FrameRecipe, type SourceMeta, type Timeline } from "@videoscript/lang";
+import { compile, frameRecipe, type FrameRecipe, type SourceMeta, type Timeline } from "@videoscript/lang";
 // By file, not by package: the package's index also loads the server and the command line, which nothing here needs.
 import { Session } from "../../packages/media/src/session.js";
 import { findToolchain } from "../../packages/media/src/toolchain.js";
 import { tempProject } from "../helpers/project.js";
-import { count, openHarness, type GpuInfo, type ImageSize, type PackedPicture, type Picture } from "./helpers.js";
+import { count, fonts, openHarness, type GpuInfo, type ImageSize, type PackedPicture, type Picture } from "./helpers.js";
 
 // The player: a `Player` in the page, the engine's Worker behind it, on the fixture project
 // (tests/fixtures/mini.vs: three 2-second scenes at 30 fps, 1080x1920, with music).
@@ -126,7 +126,7 @@ let server: string;
 
 /** Compiles a variant of the fixture's text with the fixture's files, or with those of `sources`. */
 function compiled(source: string, sources: Record<string, SourceMeta | null> = metas): Timeline {
-  const result = compile({ file: "mini.vs", text: source, sources, fonts: [...BUNDLED_FONTS] });
+  const result = compile({ file: "mini.vs", text: source, sources, fonts });
   if (!result.timeline) throw new Error(`the variant does not compile:\n${result.diagnostics.map((d) => `${d.code} ${d.message}`).join("\n")}`);
   return result.timeline;
 }

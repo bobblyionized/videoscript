@@ -5,10 +5,13 @@ import { expect, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { Quality } from "@videoscript/engine";
 import {
-  frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type TextSpec, type Timeline, type Track, type Tracks,
+  frameRecipe, type FrameRecipe, type Layer, type RGBA, type ShapeSpec, type Source, type Timeline, type Track, type Tracks,
 } from "@videoscript/lang";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { setText, wholeShape, type Text } from "../../packages/lang/src/compile/glyphs.js";
+import type { TextLayout } from "../../packages/lang/src/compile/text.js";
+import { bundledFonts } from "../../packages/lang/src/node/fonts.js";
 
 export interface GpuInfo {
   vendor: string;
@@ -78,10 +81,10 @@ export interface FontReport {
   status: string;
 }
 
-/** What a Worker found after loading the fonts itself: its faces and the box it measures for a text, or why it could not. */
+/** What a Worker found after loading the fonts itself: its faces and how wide it measures a line, or why it could not. */
 export interface WorkerFontReport {
   fonts: FontReport[];
-  box: ImageSize;
+  width: number;
   /** Empty when the fonts loaded. */
   error: string;
 }
@@ -95,10 +98,10 @@ declare global {
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
     vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsAssets(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly?: boolean): Promise<AssetReport>;
-    vsTextBox(spec: TextSpec<RGBA>): ImageSize;
+    vsTextWidth(line: string, font: string): number;
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
-    vsFontsInWorker(spec: TextSpec<RGBA>, baseUrl: string): Promise<WorkerFontReport>;
+    vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;
@@ -120,8 +123,8 @@ export const rgb = (r: number, g: number, b: number, a = 255): RGBA => [r / 255,
 export function rect(id: string, w: number, h: number, color: RGBA, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
   return {
     id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
-    shape: { kind: "rect", w, h, radius: 0 }, text: null, source: null,
-    fill: { kind: "solid", color }, stroke: null, shadow: null,
+    shape: { kind: "rect", w, h, radius: 0 }, source: null,
+    fill: { kind: "solid", color }, paintBox: null, stroke: null, shadow: null,
     tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,
@@ -140,17 +143,52 @@ export function backdrop(color: RGBA, id = "bg", over: Partial<Layer> = {}): Lay
   return { ...rect(id, 0, 0, color), kind: "backdrop", shape: null, ...over };
 }
 
-/**
- * A text, lasting the whole test timeline and anchored at the centre of its box: Inter at weight 700
- * and 100 px, white, centred, as the language's defaults are, with whatever `spec` changes.
- */
-export function text(id: string, value: string, spec: Partial<TextSpec> = {}, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
-  return {
-    ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "text", shape: null, fill: null, words: value,
-    text: { text: value, font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec },
-    ...over,
-  };
+/** The fonts that come with Videoscript, as the compiler has them. */
+export const fonts = bundledFonts(fileURLToPath(new URL("../../packages/engine/assets/fonts", import.meta.url)));
+
+/** How a text of these tests looks: Inter at weight 700 and 100 px, white, centred, as the language's defaults are, with whatever a test changes. */
+export interface TextLook {
+  font: string;
+  size: number;
+  weight: number;
+  color: RGBA;
+  align: Text["align"];
+  tracking: number;
+  stroke: { color: RGBA; width: number } | null;
 }
+const PLAIN: TextLook = { font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null };
+
+/** The outlines of every letter that a test has used so far. */
+const outlines: Record<string, string> = {};
+
+/** A text as the compiler lays it out, with the real fonts. */
+export function textLayout(words: string, look: Partial<TextLook> = {}): TextLayout {
+  const { font, size, weight, align, tracking } = { ...PLAIN, ...look };
+  const { layout } = setText({
+    words, look: { family: font, weight, size, tracking, tabular: false },
+    align, leading: 1.2, wrap: null, fit: null, em: null,
+  }, fonts);
+  for (const { key, d } of layout.letters.flatMap((letter) => letter.glyphs)) outlines[key] = d;
+  return layout;
+}
+
+/** The box of a text, in layer pixels. */
+export const textBox = ({ text: words, ...look }: Partial<TextLook> & { text: string }): ImageSize => {
+  const { width, height } = textLayout(words, look);
+  return { width, height };
+};
+
+/** A text, lasting the whole test timeline and anchored at the centre of its box, in one layer however large it is. */
+export function text(id: string, value: string, look: Partial<TextLook> = {}, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
+  const { size, color, stroke } = { ...PLAIN, ...look };
+  // A size that is no size is the engine's to refuse: the letters are laid out at another.
+  const letters = wholeShape(textLayout(value, size > 0 && Number.isFinite(size) ? look : { ...look, size: 100 }));
+  return { ...rect(id, 0, 0, color, tracks), kind: "text", words: value, shape: { ...letters, size }, stroke: stroke && { ...stroke, dash: null }, ...over };
+}
+
+/** The outlines that the letters of some layers name. */
+const outlinesOf = (layers: Layer[]): Record<string, string> =>
+  Object.fromEntries(layers.flatMap(({ shape: s }) => (s?.kind === "glyphs" ? s.glyphs.filter(({ g }) => g in outlines).map(({ g }) => [g, outlines[g]!]) : [])));
 
 /** An image layer drawing the source `source`, at the source's own size unless the tracks `w` and `h` say otherwise. */
 export function image(id: string, source: string, tracks: Record<string, number | Track> = {}, over: Partial<Layer> = {}): Layer {
@@ -175,7 +213,7 @@ export const sources = (...list: Source[]): Partial<Timeline> => ({ sources: Obj
 /** A `Timeline` literal: 30 fps, 90 frames, lens 50, no scenes, the given layers in source order. */
 export function tlOf(width: number, height: number, layers: Layer[], extra: Partial<Timeline> = {}): Timeline {
   return {
-    version: 3, name: "test", width, height, fps: 30, duration: 90, tempo: null, palette: {}, sources: {}, layers,
+    version: 3, name: "test", width, height, fps: 30, duration: 90, tempo: null, palette: {}, sources: {}, layers, glyphs: outlinesOf(layers),
     camera: { lens: 50, tracks: {} }, finish: {}, audio: [], marks: {}, scenes: [], statements: {},
     ...extra,
   };
@@ -275,12 +313,6 @@ export async function renderPicture(page: Page, tl: Timeline, frame: number, ass
  */
 export function assetReport(page: Page, tl: Timeline, frame: number, assets: Record<string, string>, disposeEarly = false): Promise<AssetReport> {
   return page.evaluate(([r, a, early]) => window.vsAssets(r, a, early), [frameRecipe(tl, frame), assets, disposeEarly] as const);
-}
-
-/** The box the engine measures for a text, in layer pixels. */
-export function textBox(page: Page, spec: Partial<TextSpec<RGBA>> & { text: string }): Promise<ImageSize> {
-  const whole: TextSpec<RGBA> = { font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec };
-  return page.evaluate((s) => window.vsTextBox(s), whole);
 }
 
 /** What the page's raster cache holds, and how many layers it has rasterized so far. */
@@ -388,6 +420,9 @@ function encodePng(bytes: Uint8Array, width: number, height: number): Buffer {
   return PNG.sync.write(png);
 }
 
+/** The golden picture `name`, as it is kept. */
+export const golden = (name: string): PNG => PNG.sync.read(readFileSync(join(GOLDEN_DIR, name)));
+
 /**
  * Compares a picture (RGBA bytes, top row first) with the golden picture `name` in tests/golden.
  * It fails when more than 0.5% of the pixels differ, and then leaves the picture and a map of the
@@ -408,10 +443,10 @@ export function expectGolden(name: string, bytes: ArrayLike<number>, width: numb
   }
   if (!existsSync(file)) throw new Error(`there is no golden tests/golden/${name}: run with UPDATE_GOLDENS=1 to make it, then look at it`);
 
-  const golden = PNG.sync.read(readFileSync(file));
-  expect([golden.width, golden.height], `${name}: the size of the golden`).toEqual([width, height]);
+  const kept = golden(name);
+  expect([kept.width, kept.height], `${name}: the size of the golden`).toEqual([width, height]);
   const map = new Uint8Array(width * height * 4);
-  const differing = pixelmatch(golden.data, actual, map, width, height, { threshold: GOLDEN_THRESHOLD });
+  const differing = pixelmatch(kept.data, actual, map, width, height, { threshold: GOLDEN_THRESHOLD });
   const share = differing / (width * height);
   if (share > GOLDEN_MAX_DIFFERING) {
     mkdirSync(GOLDEN_FAILURES, { recursive: true });

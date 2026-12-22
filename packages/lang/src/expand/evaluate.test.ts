@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 import { compile, type CompileInput } from "../compile/compile.js";
 import { applyFixes } from "../fix.js";
 import { format } from "../fmt.js";
-import { compileOk } from "../testing.js";
-import { BUNDLED_FONTS } from "../timeline/fonts.js";
+import { compileOk, inputOf } from "../testing.js";
 import type { Layer } from "../timeline/ir.js";
 
 /** The line is line 5 and starts at column 5. */
 const text = (line: string) => `project "t" 100x100 @10\nlet lift = 10px\nscene a for 1s:\n  rect 10 10:\n    ${line}\n`;
-const input = (source: string): CompileInput => ({ file: "t.vs", text: source, sources: {}, fonts: [...BUNDLED_FONTS] });
+const input = (source: string): CompileInput => inputOf(source);
 
 /** The values the layers of a script have on their first frame, by track. */
 const rest = (layer: Layer): Record<string, number> => Object.fromEntries(Object.entries(layer.tracks).map(([name, track]) => [name, track!.keys[0]!.v]));

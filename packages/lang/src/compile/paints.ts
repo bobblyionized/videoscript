@@ -21,6 +21,17 @@ import { tidy } from "./units.js";
 import { isNone } from "./values.js";
 
 const WHITE: RGBA = [1, 1, 1, 1];
+/** The properties with a colour in them, in the order their tracks are written in. */
+export const PAINTED: readonly string[] = ["fill", "color", "stroke", "shadow"];
+
+/** What a layer is painted with: what each paint is at first, and the tracks of what changes. */
+export type Painting = Pick<Layer, "fill" | "stroke" | "shadow" | "tracks" | "colors">;
+export const isPaintTrack = (track: string): boolean => /^(fill|stroke|shadow)/.test(track);
+/** The tracks of one of the paints: the name of each begins with that of the paint. */
+export function tracksOfPaint({ tracks, colors }: Painting, paint: "fill" | "stroke" | "shadow"): Pick<Painting, "tracks" | "colors"> {
+  const own = <T>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith(paint)));
+  return { tracks: own(tracks), colors: own(colors) };
+}
 
 /** What a painted property comes to: null for `none`. */
 type Look = { fill: Paint | null } | { stroke: Omit<Stroke, "dash"> | null } | { shadow: Shadow | null };
@@ -70,10 +81,12 @@ function lookOf(like: Look, part: ReadonlyMap<string, Point>): Look {
   };
 }
 
-/** What is there before the first statement of a look that only comes later: a white shape, no stroke, and a shadow that nobody sees. */
-function before(track: string, first: Point): Point {
-  if (track === "strokeWidth") return 0;
-  if (typeof first === "number" || track === "stroke") return first;
+/** What is there before the first statement of a look that only comes later: what is painted `under` it, or else a white shape, no stroke, and a shadow that nobody sees. */
+function before(track: string, first: Point, under: Painting | undefined): Point {
+  if (track === "strokeWidth") return under?.stroke?.width ?? 0;
+  if (track === "stroke") return under?.stroke?.color ?? first;
+  if (track === "fill" && under?.fill?.kind === "solid") return under.fill.color;
+  if (typeof first === "number") return first;
   if (track === "shadow") return Array.isArray(first) ? [first[0], first[1], first[2], 0] : { ...first, alpha: 0 };
   return WHITE;
 }
@@ -266,9 +279,9 @@ export class Paints extends Motions {
 
   /**
    * Puts the statements on one painted property on its layer: what changes as
-   * tracks, and everything as it is at first.
+   * tracks, and everything as it is at first. `under` is what is seen until then.
    */
-  protected paintLayer(layer: Layer, all: readonly Painted[], block: Block): void {
+  protected paintLayer(layer: Painting, all: readonly Painted[], block: Block, under?: Painting): void {
     const [first, ...others] = all;
     if (first === undefined) return;
     const alike = others.filter(({ motion: { stmt }, parts }) => {
@@ -280,7 +293,7 @@ export class Paints extends Motions {
     const kept = [first, ...alike];
     // What is there before the earliest of them has its places and its angle, whichever is written first.
     const earliest = new Map(kept.reduce((a, b) => (b.motion.t0 < a.motion.t0 ? b : a)).parts.points);
-    const keys = this.keysOf([kept.map(({ motion }) => motion)], block, (track) => before(track, earliest.get(track)!));
+    const keys = this.keysOf([kept.map(({ motion }) => motion)], block, (track) => before(track, earliest.get(track)!, under));
     const start = new Map<string, Point>();
     for (const [track, { keys: own }] of keys) {
       start.set(track, own[0]!.v);
@@ -291,14 +304,11 @@ export class Paints extends Motions {
     this.lay(layer, lookOf(first.look, start));
   }
 
-  /** Puts a look on a layer. A text draws its own stroke, with the text; a shape's is the layer's, and carries the dashes. */
-  protected lay(layer: Layer, look: Look): void {
+  /** Puts a look on a layer. */
+  protected lay(layer: Painting, look: Look): void {
     if ("shadow" in look) layer.shadow = look.shadow;
-    else if ("stroke" in look) {
-      if (layer.text !== null) layer.text.stroke = look.stroke;
-      else layer.stroke = look.stroke && { ...look.stroke, dash: null };
-    } else if (layer.text === null) layer.fill = look.fill;
-    else if (look.fill?.kind === "solid") layer.text.color = look.fill.color;
+    else if ("stroke" in look) layer.stroke = look.stroke && { ...look.stroke, dash: null };
+    else layer.fill = look.fill;
   }
 }
 

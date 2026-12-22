@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { compile, compileExpanded, expandParsed, type CompileInput, type SourceMeta } from "./compile/compile.js";
+import { boxFonts } from "./fonts/boxes.js";
+import type { FontBook } from "./fonts/types.js";
 import { sha256 } from "./node/hash.js";
 import { Project, type ProjectState } from "./pipeline.js";
 import { parse } from "./syntax/parser.js";
+import { inputOf } from "./testing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import { segmentKey, segmentRanges, type ExportSettings } from "./timeline/segments.js";
 
@@ -49,7 +52,7 @@ scene three for 2s:
   rect 300 300
 `;
 
-const input = (text: string, over: Partial<CompileInput> = {}): CompileInput => ({ file: "t.vs", text, sources: {}, fonts: [...BUNDLED_FONTS], ...over });
+const input = inputOf;
 const media = (sources: Record<string, SourceMeta | null>, text = MEDIA): CompileInput => input(text, { sources });
 const codes = (state: ProjectState): string[] => state.diagnostics.map((d) => d.code);
 const hashes = (state: ProjectState): string[] => state.segments.map((s) => s.hash);
@@ -644,13 +647,35 @@ describe("source files, fonts, the file name and the settings", () => {
     const bad = project.update(input(text));
     expect(bad.timeline).toBeNull();
     expect(codes(bad)).toEqual(["E208"]);
-    const good = project.update(input(text, { fonts: [...BUNDLED_FONTS, "Nope Sans"] }));
+    const good = project.update(input(text, { fonts: boxFonts([...BUNDLED_FONTS, "Nope Sans"]) }));
     expect(good.diagnostics).toEqual([]);
     expect(good.timeline).not.toBeNull();
     expect(good.revision).toBe(1);
     const badAgain = project.update(input(text));
     expect(codes(badAgain)).toEqual(["E208"]);
     expect(badAgain.timeline).toBe(good.timeline);
+  });
+
+  test("a font file that changes compiles again, and the segments with its letters in them are rendered again", () => {
+    const text = `${P}scene one for 2s:\n  rect 10 10\nscene two for 2s:\n  text "x":\n    font "assets/Mine.ttf"\n`;
+    const families = [...BUNDLED_FONTS, "assets/Mine.ttf"];
+    /** The box font, with other outlines and so with other keys for them. */
+    const redrawn: FontBook = {
+      ...boxFonts(families), key: "another file",
+      face: (family, weight, size) => {
+        const face = boxFonts(families).face(family, weight, size)!;
+        return { ...face, outline: (glyph) => ({ key: `${family}:${weight}:${glyph}:11111111`, d: "M0 0L1 1Z" }) };
+      },
+    };
+    const a = project.update(input(text, { fonts: boxFonts(families) }));
+    expect(a.diagnostics).toEqual([]);
+    const b = project.update(input(text, { fonts: redrawn }));
+    expect(runs()).toMatchObject({ parse: 1, compile: 2 });
+    expect(b.dirty).toEqual([1]);
+    expect(Object.values(b.timeline!.glyphs)).toEqual(["M0 0L1 1Z"]);
+    // The same files, opened again.
+    expect(project.update(input(text, { fonts: { ...redrawn } })).timeline).toBe(b.timeline);
+    expect(runs()).toMatchObject({ parse: 1, compile: 2 });
   });
 
   test("the file name is part of what is compiled", () => {
@@ -771,7 +796,7 @@ describe("each stage runs only when what it reads has changed", () => {
 
   test("the same sources and fonts given as new objects, or in another order, run nothing again", () => {
     project.update(media({ "a.png": PIC, "bed.wav": BED }));
-    project.update({ fonts: [...BUNDLED_FONTS], sources: { "bed.wav": { ...BED }, "a.png": { height: 1080, width: 1920, duration: 0, kind: "image", path: "a.png", id: PIC.id } }, text: MEDIA, file: "t.vs" });
+    project.update({ fonts: boxFonts([...BUNDLED_FONTS]), sources: { "bed.wav": { ...BED }, "a.png": { height: 1080, width: 1920, duration: 0, kind: "image", path: "a.png", id: PIC.id } }, text: MEDIA, file: "t.vs" });
     expect(runs()).toEqual({ parse: 1, compile: 1, keys: 3 });
   });
 
@@ -900,7 +925,7 @@ describe("failure and repeatability", () => {
     const second = new Project({ ...SETTINGS }, sha256);
     for (const save of saves) {
       const a = first.update(save);
-      const b = second.update(structuredClone(save));
+      const b = second.update({ ...structuredClone({ ...save, fonts: null }), fonts: save.fonts });
       expect(b).toEqual(a);
       expectConsistent(a);
     }

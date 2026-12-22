@@ -66,7 +66,8 @@ packages/
   media/     Node side: toolchain, probing, server, export assembly, CLI
   editor/    localhost editor: player, timeline, storyboard, diagnostics
   mcp/       tools for Claude and the editor bridge (from Milestone 2)
-py/          sound synthesis, analysis, ML, review (from Milestone 3)
+  sound/     sound synthesis, rooms, mix and meters (from Milestone 3)
+py/          analysis, ML, review (from Milestone 4)
 docs/        this spec, plans, research, STATUS.md
 ```
 
@@ -178,6 +179,8 @@ scene card for 3s intent "product lands in a card, card settles":
 
 ### 5. Sound environment (Milestone 3)
 
+Designed in full in `2026-12-22-sound-design.md`, which replaces this section. The kernel is TypeScript now, not Python, so that the preview and the export run the same code.
+
 - **Kernel.** Python with numpy, scipy and numba, MIT-clean: band-limited oscillators, a modulatable filter, envelopes, oversampled saturation, reverb from synthesized impulse responses. Python is the only sound engine; the editor plays what it renders.
 - **Recipes.** About 45 families, each layered (transient, body, tail) with seeded variation. Motion graphics uses these most: whoosh, swish, pop, click, tick, type keys, riser, impact, sub drop, shimmer, sparkle, UI tones.
 - **Sound follows motion.** A cue can anchor to a motion event (an entrance, a landing, a camera move's peak speed) so it lands on the right frame without a hand-typed time.
@@ -250,7 +253,7 @@ Each milestone gets a task-level plan in `docs/superpowers/plans/`, is built tas
 - **Video layers moved to Milestone 4.** The first three milestones need only shapes, text and images.
 - **No third-party 3D library in Milestone 1.** The engine has its own small matrix code.
 - **The reference breakdown is committed** to the public repository with the creators' handles as credit.
-- Earlier calls still stand: own engine (not Remotion or HyperFrames), in-browser hardware encode with an FFmpeg fallback, Python as the only sound engine, MIT-clean dependencies, OFL fonts only, links fetched without cookies.
+- Earlier calls still stand: own engine (not Remotion or HyperFrames), in-browser hardware encode with an FFmpeg fallback, MIT-clean dependencies, OFL fonts only, links fetched without cookies.
 
 ## Verification
 

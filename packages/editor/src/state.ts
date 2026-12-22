@@ -199,16 +199,23 @@ export interface Row {
 /** Whether a row's layer is there at a frame. */
 export const alive = (row: Row, frame: number): boolean => frame >= row.start && frame < row.end;
 
-/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. `file` is the name of the script. */
+/**
+ * The rows of a piece: its layers in the order of the file, each group followed by what is in it. A text in several
+ * pieces is one row, as it is one text. `file` is the name of the script.
+ */
 export function layerRows(tl: Timeline, file = ""): Row[] {
-  const ids = new Set(tl.layers.map((layer) => layer.id));
+  const layers = tl.layers.filter((layer) => layer.of === null);
+  const ids = new Set(layers.map((layer) => layer.id));
   const inside = new Map<string | null, Layer[]>();
-  for (const layer of tl.layers) {
+  for (const layer of layers) {
     const parent = layer.parent !== null && ids.has(layer.parent) && layer.parent !== layer.id ? layer.parent : null;
     const list = inside.get(parent);
     if (list) list.push(layer);
     else inside.set(parent, [layer]);
   }
+  // What a text is painted with, and how that changes, is on its pieces.
+  const pieces = new Map<string | null, Layer[]>();
+  for (const layer of tl.layers) if (layer.of !== null) pieces.set(layer.of, [...(pieces.get(layer.of) ?? []), layer]);
   const rows: Row[] = [];
   const placed = new Set<Layer>();
   const place = (layer: Layer, depth: number, from: number, to: number): void => {
@@ -216,12 +223,12 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
     placed.add(layer);
     const start = Math.max(from, layer.start);
     const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer, start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
+    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
   // Groups that are inside each other cannot come out of the compiler. If they did, they would still be shown.
-  for (const layer of tl.layers) place(layer, 0, 0, tl.duration);
+  for (const layer of layers) place(layer, 0, 0, tl.duration);
   return rows;
 }
 
@@ -236,10 +243,10 @@ function wordsOf(tl: Timeline, layer: Layer): string {
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }
 
-/** The stretches between two keys that differ, over all the tracks, joined where they overlap. A step is not one. */
-function movesOf({ tracks, colors }: Layer, start: number, end: number): [number, number][] {
+/** The stretches between two keys that differ, over all the tracks of a row's layers, joined where they overlap. A step is not one. */
+function movesOf(layers: readonly Layer[], start: number, end: number): [number, number][] {
   const spans: [number, number][] = [];
-  for (const { keys } of [...Object.values(tracks), ...Object.values(colors)]) {
+  for (const { keys } of layers.flatMap(({ tracks, colors }) => [...Object.values(tracks), ...Object.values(colors)])) {
     for (const [i, key] of keys.entries()) {
       if (!isMove(keys[i - 1], key)) continue;
       const from = Math.max(start, keys[i - 1]!.f);

@@ -1,5 +1,5 @@
 import { canonicalJson } from "./canonical.js";
-import type { Timeline } from "./ir.js";
+import type { ShapeSpec, Timeline } from "./ir.js";
 import { layerIndex } from "./placement.js";
 import { frameRecipe, type FrameRecipe } from "./recipe.js";
 
@@ -33,27 +33,48 @@ export function segmentRanges(tl: Timeline): { index: number; start: number; end
 }
 
 /**
- * A recipe without the IDs of its layers. An ID is what a layer is called, and
- * not how it looks: naming an element, renaming a scene or writing one more
- * element above the others changes IDs all through a piece, and must not have
- * it all rendered again.
+ * A recipe without the IDs of its layers and without the table of outlines. An
+ * ID is what a layer is called, and not how it looks: naming an element,
+ * renaming a scene or writing one more element above the others changes IDs all
+ * through a piece, and must not have it all rendered again. The outlines are of
+ * all the letters of the piece; a letter that is drawn names its own, by a key
+ * with a hash of it.
  *
  * This holds because the engine draws nothing from an ID. Whatever it is to
  * draw from (a seed for a layer's own noise, say) has to be in the recipe
  * under another name, or a change of it would leave an old picture in the cache.
  */
-const picture = (recipe: FrameRecipe): object => ({ ...recipe, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined })) });
+const picture = (recipe: FrameRecipe, shapeOf: (shape: ShapeSpec) => ShapeSpec | number): object =>
+  ({ ...recipe, glyphs: undefined, layers: recipe.layers.map((layer) => ({ ...layer, id: undefined, shape: layer.shape && shapeOf(layer.shape) })) });
+
+/** The letters of a text as canonical text, each written once: they are the same on every frame, and in every scene that a compile takes over from the one before. */
+const written = new WeakMap<ShapeSpec, string>();
+function lettersOf(shape: ShapeSpec): string {
+  let text = written.get(shape);
+  if (text === undefined) written.set(shape, (text = canonicalJson(shape)));
+  return text;
+}
 
 /**
  * Everything that decides how a segment looks, as canonical text: the export
- * settings, the frame format, and the recipe of every frame in the range.
+ * settings, the frame format, and the recipe of every frame in the range. The
+ * letters of a text stand at the end, once, and a frame has their number there:
+ * a piece shows thousands of them on each of its frames.
  * Hash it to get the segment's cache key.
  */
 export function segmentKey(tl: Timeline, start: number, end: number, settings: ExportSettings): string {
   const frames: string[] = [];
   const index = layerIndex(tl);
-  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f, index))));
-  return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "]";
+  // Numbered by what they say and not by which object says it: that depends on what a compile had in hand.
+  const letters = new Map<string, number>();
+  const shapeOf = (shape: ShapeSpec): ShapeSpec | number => {
+    if (shape.kind !== "glyphs") return shape;
+    const text = lettersOf(shape);
+    if (!letters.has(text)) letters.set(text, letters.size);
+    return letters.get(text)!;
+  };
+  for (let f = start; f < end; f++) frames.push(canonicalJson(picture(frameRecipe(tl, f, index), shapeOf)));
+  return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "][" + [...letters.keys()].join(",") + "]";
 }
 
 /** Indices of segments in `next` that are new or differ from `prev`. */

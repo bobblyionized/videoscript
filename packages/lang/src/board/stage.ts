@@ -5,7 +5,7 @@
 import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
 import type { ColorTracks, Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
-import { layerIndex, layersAt, textExtent, type LayersAt } from "../timeline/placement.js";
+import { layerIndex, layersAt, type LayersAt } from "../timeline/placement.js";
 
 /** The first and the last whole frame of something. */
 export interface Span {
@@ -75,7 +75,7 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
   };
 }
 
-/** A layer's box in its own coordinates, where its anchor is at (0, 0). A text's is about as large as the text. */
+/** A layer's box in its own coordinates, where its anchor is at (0, 0). */
 export interface Box {
   x0: number;
   y0: number;
@@ -83,7 +83,7 @@ export interface Box {
   y1: number;
 }
 export function boxOf(stage: Stage, layer: Layer, frame: number): Box {
-  const { width, height } = layer.kind === "text" && layer.text !== null ? textExtent(layer.text) : stage.at(frame).box(layer);
+  const { width, height } = stage.at(frame).box(layer);
   return { x0: -layer.anchorX * width, y0: -layer.anchorY * height, x1: (1 - layer.anchorX) * width, y1: (1 - layer.anchorY) * height };
 }
 

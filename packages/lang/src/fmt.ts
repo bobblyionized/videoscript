@@ -212,6 +212,10 @@ function settleUnits(file: File): void {
           s.params.forEach((p) => settlePaint(p.default));
           stack.push({ body: s.body, place: null });
           break;
+        case "em":
+          // What is written there means what it means under the text.
+          stack.push({ body: s.body, place: "text" });
+          break;
         default:
           break;
       }
@@ -365,6 +369,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       if (s.radius !== undefined) out += ` radius ${value(s.radius)}`;
       return out + when(s);
     }
+    case "em":
+      return "em";
     case "prop":
       return `${s.name} ${chain(s.chain)}`;
     case "moveProp":

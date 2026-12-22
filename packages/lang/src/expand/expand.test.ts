@@ -6,17 +6,17 @@ import { formatDiagnostic } from "../diagnostics.js";
 import { explainAt } from "../explain.js";
 import { applyFixes } from "../fix.js";
 import { format, formatUnchecked } from "../fmt.js";
+import { boxFonts } from "../fonts/boxes.js";
 import type { File, IdentValue, Stmt, StmtBase } from "../syntax/ast.js";
 import { parse } from "../syntax/parser.js";
-import { compileOk } from "../testing.js";
-import { BUNDLED_FONTS } from "../timeline/fonts.js";
+import { compileOk, inputOf } from "../testing.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
 import { expand } from "./expand.js";
 
 const indented = (body: string): string => body.split("\n").map((l) => (l === "" ? l : `  ${l}`)).join("\n");
 /** A piece of one second. The first line of `top` is line 2, and the scene is on the line after its last. */
 const piece = (top: string, body: string): string => `project "t" 100x100 @10\n${top === "" || top.endsWith("\n") ? top : `${top}\n`}scene a for 1s:\n${indented(body)}\n`;
-const input = (source: string): CompileInput => ({ file: "t.vs", text: source, sources: {}, fonts: [...BUNDLED_FONTS] });
+const input = (source: string): CompileInput => inputOf(source);
 const errorsOf = (source: string, includes?: Record<string, string>) =>
   compile({ ...input(source), ...(includes && { includes }) }).diagnostics.filter((d) => d.severity === "error");
 const codesOf = (source: string): string[] => errorsOf(source).map((d) => `${d.code} ${d.line}:${d.col}`);
@@ -455,7 +455,7 @@ describe("what the compiler is given", () => {
 describe("the element a name means", () => {
   class Names extends Declarations {
     constructor(private readonly tree: File) {
-      super({ file: "t.vs", sources: {}, fonts: [] }, new Findings("t.vs"), tree.copies ?? {});
+      super({ file: "t.vs", sources: {}, fonts: boxFonts() }, new Findings("t.vs"), tree.copies ?? {});
       this.registerIds(tree.body);
     }
     /** What `name` means in each line of the tree that sets `prop`. */

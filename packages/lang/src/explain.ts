@@ -13,7 +13,7 @@ import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Timeline, Track } from "./timeline/ir.js";
-import { layersAt, restPosition } from "./timeline/placement.js";
+import { isGiven, layersAt, restPosition, shapeBox } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { evalTrack, nextKey } from "./timeline/tracks.js";
 
@@ -55,7 +55,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -83,11 +83,11 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E208", "unknown font",
-        `The family named by "font" is not one that can be used. The fonts that come with Videoscript are ${list(BUNDLED_FONTS)}, and the message lists every family the project can use. The name is written in quotes, and upper and lower case matter. The diagnostic suggests the nearest family, and "vs check --fix" puts it in when it is one slip away and no other is. A font given as a file, such as "fonts/Mine.ttf", cannot be used yet, and nothing is suggested for it.`,
+        `The family named by "font" is not one that can be used. The fonts that come with Videoscript are ${list(BUNDLED_FONTS)}, and the message lists every family the project can use. The name is written in quotes, and upper and lower case matter. The diagnostic suggests the nearest family, and "vs check --fix" puts it in when it is one slip away and no other is. A font of your own is written as the path of its file from the folder of the .vs file, such as "assets/Mine.ttf": a TTF, an OTF, a WOFF or a WOFF2 with one font in it. For a file the code says that it was not found, or why it cannot be read as a font.`,
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur", "align" or "figures", groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -99,7 +99,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, and when a "smooth", a "wiggle" or a "sway" is asked of a colour. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, and when a "smooth", a "wiggle" or a "sway" is asked of a colour. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -147,7 +147,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W401", "unused let, image, palette colour or part",
-        "A let, an image, a palette colour or a part is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. What an included file defines is not reported, since other pieces may use it. It is a warning: the file still compiles and renders. Use the name or delete its definition.",
+        'A let, an image, a palette colour or a part is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. The code is also given to an "em" under a text in which no word is marked: a word is marked by a star right before and right after it, as in "one *word*". What an included file defines is not reported, since other pieces may use it. It is a warning: the file still compiles and renders. Use the name or delete its definition.',
       ],
       [
         "W404", "no scenes",
@@ -156,6 +156,14 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "W405", "file not found",
         "A file named by an image or a music line is not where the path says, or is there and cannot be used; the message says which. A picture is a PNG, a JPEG, a WebP, an AVIF, a GIF, a BMP or an ICO, and one that moves is drawn as its first frame. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case.",
+      ],
+      [
+        "W406", "character not in the font",
+        'A text has characters that its font has no letters for, such as an emoji, or Chinese in a font for Latin. They are left out, and the rest of the text closes up as if they were not written. The message names up to five of them, and the font; one that cannot be seen is named by its number, as U+0007. The fonts that come with Videoscript have the Latin alphabets, Inter and JetBrains Mono also Greek and Cyrillic, and none has an emoji. Leave the characters out, choose another of the fonts, or name a font file of your own, as font "assets/Mine.ttf"; an emoji or an icon is better drawn from shapes or put in as an image.',
+      ],
+      [
+        "W407", "right-to-left text",
+        'A text has letters of a script that is read from right to left, such as Hebrew or Arabic. Videoscript sets every line from left to right, so its words come out in the wrong order and its letters unjoined. Until it can do better, set such a line in another program and use it as an image.',
       ],
     ] as const
   ).map(([code, title, body]): [string, string] => [code, `${code} ${title}. ${body}`]),
@@ -226,8 +234,8 @@ function quoted(text: string): string {
   return quoteString(text.length > MOST ? `${text.slice(0, MOST - 3)}...` : text);
 }
 
-/** An ID as it would be written in the script: one the author gave has its `#`; a generated one (`logo/2`) could not be written, and is shown bare. */
-const name = (id: string): string => (id.includes("/") ? id : `#${id}`);
+/** An ID as it would be written in the script: one the author gave has its `#`; a generated one (`logo/2`, `title:1`) could not be written, and is shown bare. */
+const name = (id: string): string => (isGiven(id) ? `#${id}` : id);
 
 /** Inclusive: `[0, 60)` is "frames 0 to 59". */
 const frames = (start: number, end: number): string => `frames ${show(start)} to ${show(end - 1)}`;
@@ -277,7 +285,7 @@ function origin(tl: Timeline, id: string): string {
 /** What a drawn layer is, in the words of its header. */
 function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
   if (draw.kind === "backdrop") return "bg";
-  if (draw.kind === "text") return draw.text === null ? "text" : `text ${quoted(draw.text.text)}`;
+  if (draw.kind === "text") return `text ${quoted(layer.words ?? "")} ${show(draw.width)}x${show(draw.height)}`;
   if (draw.kind === "image") {
     const source = layer.source !== null && Object.hasOwn(tl.sources, layer.source) ? tl.sources[layer.source] : undefined;
     return source === undefined ? "image" : `image ${source.path} ${show(draw.width)}x${show(draw.height)}`;
@@ -297,6 +305,8 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
       return `line ${show(shape.x1)} ${show(shape.y1)} ${show(shape.x2)} ${show(shape.y2)}`;
     case "path":
       return `path ${quoted(shape.d)}`;
+    case "glyphs":
+      return `letters ${show(shape.w)}x${show(shape.h)}`;
   }
 }
 
@@ -330,35 +340,63 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   return out;
 }
 
-/** Everything else written for a drawn layer: its size, its paint, its text. `changing` is what its scene makes of the palette. */
-function appearance(layer: Layer, draw: DrawLayer, frame: number, changing: SceneInfo["colors"]): string[] {
+/** Writes something with colours in it, each of which comes with the name of its track, and with the tracks of its numbers. */
+type Painted = (what: string, colors: readonly (readonly [track: string, still: Color])[], numbers: readonly string[]) => string;
+
+/** `changing` is what the layer's scene makes of the palette. */
+const paintedOn = ({ tracks, colors: own }: Layer, frame: number, changing: SceneInfo["colors"]): Painted => (what, colors, numbers) => entry(
+  what, [...numbers.map((n) => tracks[n]), ...colors.map(([n]) => own[n])], frame,
+  colors.flatMap(([n, still]) => partsAt(own[n], still, frame)).flatMap((c) => namesIn(c, changing)),
+);
+
+/** What a layer is filled with, `as` a fill or as the colour of letters. */
+function filled(as: "fill" | "color", { fill }: Layer, draw: DrawLayer, painted: Painted): string {
+  const what = `${as} ${paint(draw.fill)}`;
+  if (fill === null || fill.kind === "solid") return painted(what, fill === null ? [] : [["fill", fill.color]], []);
+  return painted(what, fill.stops.map((s, i) => [`fill.${i}`, s.color] as const), [...Object.keys(fill.values).map((n) => `fill.${n}`), ...fill.stops.map((_, i) => `fill.at.${i}`)]);
+}
+
+/** The stroke of a layer that has one. */
+function edged({ stroke }: Layer, draw: DrawLayer, painted: Painted): string {
+  const { color, width, dash } = draw.stroke!;
+  return painted(`stroke ${hex(color)} ${px(width)}${dash === null ? "" : ` dash ${dash.map(px).join(" ")}`}`, [["stroke", stroke!.color]], ["strokeWidth"]);
+}
+
+/** How the letters of a text look: its font, its colour, its stroke. */
+function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
+  if (draw.shape?.kind !== "glyphs") return [];
+  const out: string[] = [];
+  // A key begins with the font and the weight that the letter was found in. A text without a letter has no font to speak of.
+  const [, font, weight] = /^(.*):(\d+):\d+:[0-9a-f]+$/.exec(draw.shape.glyphs[0]?.g ?? "") ?? [];
+  if (font !== undefined) out.push(`font ${quoteString(font)}`);
+  out.push(`size ${px(draw.shape.size)}`);
+  if (weight !== undefined) out.push(`weight ${weight}`);
+  out.push(filled("color", layer, draw, painted));
+  if (draw.stroke !== null) out.push(edged(layer, draw, painted));
+  return out;
+}
+
+/** The box around the pieces of a text, as it was laid out. */
+function around(pieces: readonly Layer[]): { width: number; height: number } {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { shape, slot } of pieces) {
+    if (shape === null || slot === null || !("x" in slot)) continue;
+    const { w, h } = shapeBox(shape);
+    [x0, y0, x1, y1] = [Math.min(x0, slot.x - w / 2), Math.min(y0, slot.y - h / 2), Math.max(x1, slot.x + w / 2), Math.max(y1, slot.y + h / 2)];
+  }
+  return { width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+}
+
+/** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. */
+function appearance(layer: Layer, draw: DrawLayer, frame: number, painted: Painted): string[] {
   const t = layer.tracks;
-  /** Something with colours in it, each with the name of its track, and with the tracks of its numbers. */
-  const painted = (what: string, colors: readonly (readonly [track: string, still: Color])[], numbers: readonly string[]): string => entry(
-    what, [...numbers.map((n) => t[n]), ...colors.map(([n]) => layer.colors[n])], frame,
-    colors.flatMap(([n, still]) => partsAt(layer.colors[n], still, frame)).flatMap((c) => namesIn(c, changing)),
-  );
   const out: string[] = [];
   if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}`, [t.w, t.h], frame));
   if (t.radius && draw.shape?.kind === "rect") out.push(entry(`radius ${px(draw.shape.radius)}`, [t.radius], frame));
   if (draw.trim !== null) out.push(entry(`trim ${percent(draw.trim[0])} ${percent(draw.trim[1])}`, [t.trimStart, t.trimEnd], frame));
-  if (draw.kind === "shape" || draw.kind === "backdrop") {
-    const { fill } = layer;
-    if (fill === null || fill.kind === "solid") out.push(painted(`fill ${paint(draw.fill)}`, fill === null ? [] : [["fill", fill.color]], []));
-    else out.push(painted(`fill ${paint(draw.fill)}`, fill.stops.map((s, i) => [`fill.${i}`, s.color] as const), [...Object.keys(fill.values).map((n) => `fill.${n}`), ...fill.stops.map((_, i) => `fill.at.${i}`)]));
-  }
-  if (draw.stroke !== null) {
-    const dash = draw.stroke.dash === null ? "" : ` dash ${draw.stroke.dash.map(px).join(" ")}`;
-    out.push(painted(`stroke ${hex(draw.stroke.color)} ${px(draw.stroke.width)}${dash}`, [["stroke", layer.stroke!.color]], ["strokeWidth"]));
-  }
+  if (draw.kind === "shape" || draw.kind === "backdrop") out.push(filled("fill", layer, draw, painted));
+  if (draw.stroke !== null && draw.kind !== "text") out.push(edged(layer, draw, painted));
   if (draw.shadow !== null) out.push(painted(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`, [["shadow", layer.shadow!.color]], ["shadowBlur", "shadowX", "shadowY"]));
-  const text = draw.text;
-  if (text !== null) {
-    out.push(`font ${quoteString(text.font)}`, `size ${px(text.size)}`, `weight ${show(text.weight)}`, painted(`color ${hex(text.color)}`, [["fill", layer.text!.color]], []));
-    if (text.align !== "center") out.push(`align ${text.align}`);
-    if (text.tracking !== 0) out.push(`tracking ${px(text.tracking)}`);
-    if (text.stroke !== null) out.push(painted(`stroke ${hex(text.stroke.color)} ${px(text.stroke.width)}`, [["stroke", layer.text!.stroke!.color]], ["strokeWidth"]));
-  }
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);
@@ -443,24 +481,53 @@ export function explainAt(tl: Timeline, frame: number): string {
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
   const { clock } = layersAt(tl, frame);
+  const paints = (layer: Layer): Painted => paintedOn(layer, frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
   const shown = new Set<string>();
-  /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values. */
-  const describe = (layer: Layer, kind: string, values: string[]): void => {
+  /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
+  const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
     const parts = [name(layer.id), kind, layer.parent === null ? "" : `in ${name(layer.parent)}`, where(tl, layer.id)];
     lines.push(`  ${parts.filter((p) => p !== "").join("  ")}`);
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
     if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
+    for (const line of more) lines.push(`    ${line}`);
+  };
+  /** A text in pieces is one text to whoever wrote it: it is told of once, where its first piece is, and then how its words look, if they do not all look the same. */
+  const describeText = (whole: Layer): void => {
+    const pieces = tl.layers.filter((l) => l.of === whole.id);
+    const drawn = pieces.flatMap((piece) => {
+      const draw = recipe.layers.find((l) => l.id === piece.id);
+      return draw === undefined ? [] : [{ piece, draw }];
+    });
+    const looks = new Map<string, string[]>();
+    for (const { piece, draw } of drawn) {
+      const look = lettering(piece, draw, paints(piece)).join(", ");
+      looks.set(look, [...(looks.get(look) ?? []), quoted(piece.words ?? "")]);
+    }
+    const { width, height } = around(pieces);
+    const [first] = drawn as [(typeof drawn)[number]];
+    describe(whole, what(tl, whole, { ...first.draw, width, height }), [
+      ...placement(tl, whole, frame, clock(whole, frame), Math.max(...drawn.map(({ draw }) => draw.opacity))),
+      ...(looks.size === 1 ? looks.keys() : []),
+      // What is done to a picture is done to that of each piece.
+      ...appearance(first.piece, { ...first.draw, ax: whole.anchorX, ay: whole.anchorY }, frame, paints(first.piece)),
+    ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
   };
 
   if (recipe.layers.length === 0) lines.push("drawn: nothing");
   else lines.push("drawn, back to front:");
   for (const draw of recipe.layers) {
     const layer = byId.get(draw.id);
-    if (layer === undefined) continue;
+    if (layer === undefined || shown.has(layer.of ?? "")) continue;
+    const whole = layer.of === null ? undefined : byId.get(layer.of);
+    if (whole !== undefined) {
+      describeText(whole);
+      continue;
+    }
+    const painted = paints(layer);
     const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, clock(layer, frame), draw.opacity);
-    describe(layer, what(tl, layer, draw), [...placed, ...appearance(layer, draw, frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {})]);
+    describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, painted)]);
   }
 
   // A group is not drawn, but what is written for it moves everything inside it.
@@ -472,7 +539,7 @@ export function explainAt(tl: Timeline, frame: number): string {
     }
     return true;
   };
-  const groups = tl.layers.filter((l) => l.kind === "group" && alive(l));
+  const groups = tl.layers.filter((l) => l.kind === "group" && !shown.has(l.id) && alive(l));
   if (groups.length > 0) lines.push("groups:");
   for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null));
 

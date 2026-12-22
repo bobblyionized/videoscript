@@ -15,6 +15,7 @@ import {
 } from "../syntax/ast.js";
 import { written } from "../fmt.js";
 import { quoteString } from "../syntax/lexer.js";
+import type { FontBook } from "../fonts/types.js";
 import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
 import { lineOf, type Findings } from "./findings.js";
 import { fullId } from "./ids.js";
@@ -45,8 +46,11 @@ export interface CompileInput {
   text: string;
   /** What is known about each file the script names. The key is the path as written; `null`, or no entry, means the file was not found. */
   sources: Record<string, SourceMeta | SourceProblem | null>;
-  /** The font families that can be used. */
-  fonts: string[];
+  /**
+   * The fonts that can be used, by the names a script gives them. A font file that a script names goes by its path as
+   * written; one that is not in the book has an entry in `sources` that says why.
+   */
+  fonts: FontBook;
   /** The text of each file the script includes, and of those that they do. The key is the path as written; no entry means the file was not found. */
   includes?: Record<string, string>;
 }

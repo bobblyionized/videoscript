@@ -3,7 +3,7 @@ import { Random } from "../expand/random.js";
 import { delays } from "../expand/stagger.js";
 import { hasMotion } from "../board.js";
 import { explainAt } from "../explain.js";
-import { codesOf, compileOk } from "../testing.js";
+import { codesOf, compileOk, inputOf } from "../testing.js";
 import { evalEase } from "../timeline/easing.js";
 import type { EaseSpec, Layer, Timeline, Track } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
@@ -16,7 +16,7 @@ const scene = (body: string): string => `${head}scene a for 6s:\n  ${body}\n`;
 const piece = (top: string, body: string): string => `${head}${top}scene a for 6s:\n  ${body}\n`;
 
 const rnd = new Random(1, "test");
-const messagesOf = (text: string): string[] => compile({ file: "t.vs", text, sources: {}, fonts: ["Inter"] }).diagnostics.map((d) => d.message);
+const messagesOf = (text: string): string[] => compile(inputOf(text)).diagnostics.map((d) => d.message);
 /** The one layer of a scene that has a rect with this line in it. */
 const rectWith = (...lines: string[]): Layer => compileOk(scene(["rect 10 10:", ...lines.map((l) => `    ${l}`)].join("\n"))).layers[0]!;
 const pairs = (track: Track): [number, number][] => track.keys.map((k) => [k.f, k.v]);

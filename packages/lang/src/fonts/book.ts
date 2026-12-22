@@ -29,11 +29,35 @@ function hash(text: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/** The same over the bytes of a file, twice, from two starts: two files of one length and one name would have to agree in both. */
+function hashBytes(bytes: Uint8Array): string {
+  let [a, b] = [0x811c9dc5, 0x050c5d1f];
+  for (let i = 0; i < bytes.length; i++) {
+    a = Math.imul(a ^ bytes[i]!, 0x01000193);
+    b = Math.imul(b ^ bytes[i]!, 0x01000193) + i | 0;
+  }
+  return [bytes.length, a >>> 0, b >>> 0].map((n) => n.toString(16)).join("-");
+}
+
+/**
+ * What reads the tables of a font can fail on one that is damaged, at any letter of it. Such a letter is one that the
+ * font does not have. (That a file is damaged is found out when it is opened, by `openFontFile`, but for the odd letter.)
+ */
+function unless<T>(damaged: T, read: () => T): T {
+  try {
+    return read();
+  } catch {
+    return damaged;
+  }
+}
+
 class Face implements FontFace {
   readonly ascent: number;
   readonly descent: number;
   readonly capHeight: number;
   private readonly outlines = new Map<number, GlyphOutline>();
+  /** Which characters it has, of those it was asked for. Each letter of each text is asked for on every save, and to know it is to lay the letter out. */
+  private readonly known = new Map<string, boolean>();
   /** A piece is laid out again on every save, and most of its texts are what they were. */
   private readonly shaped = new Map<string, ShapedGlyph[]>();
 
@@ -45,7 +69,17 @@ class Face implements FontFace {
   }
 
   has(char: string): boolean {
-    return UNSEEN.test(char) || this.font.hasGlyphForCodePoint(char.codePointAt(0) ?? 0);
+    let has = this.known.get(char);
+    if (has === undefined) this.known.set(char, (has = UNSEEN.test(char) || this.canDraw(char)));
+    return has;
+  }
+
+  private canDraw(char: string): boolean {
+    return unless(false, () => {
+      if (!this.font.hasGlyphForCodePoint(char.codePointAt(0) ?? 0)) return false;
+      this.font.layout(char).glyphs.forEach((glyph) => glyph.path);
+      return true;
+    });
   }
 
   shape(text: string, { tabular = false, spaced = false }: ShapeOptions = {}): ShapedGlyph[] {
@@ -54,7 +88,7 @@ class Face implements FontFace {
     let glyphs = this.shaped.get(key);
     if (glyphs === undefined) {
       if (this.shaped.size >= MAX_SHAPED) this.shaped.clear();
-      this.shaped.set(key, (glyphs = this.shapeAnew(text, tabular, spaced)));
+      this.shaped.set(key, (glyphs = unless([], () => this.shapeAnew(text, tabular, spaced))));
     }
     return glyphs;
   }
@@ -78,7 +112,7 @@ class Face implements FontFace {
   outline(glyph: number): GlyphOutline {
     let outline = this.outlines.get(glyph);
     if (outline === undefined) {
-      const d = outlineData(this.font.getGlyph(glyph).path.commands, this.font.unitsPerEm);
+      const d = unless("", () => outlineData(this.font.getGlyph(glyph).path.commands, this.font.unitsPerEm));
       this.outlines.set(glyph, (outline = { key: `${this.family}:${this.weight}:${glyph}:${hash(d)}`, d }));
     }
     return outline;
@@ -123,18 +157,55 @@ function open({ family, bytes }: FontFile): OpenedFont {
   const name = family ?? "a font without a name";
   try {
     const font = create(bytes);
-    if ("fonts" in font) throw new Error("it is a collection of several fonts, and a file with one is needed");
+    if ("fonts" in font) throw new FontProblem(name, "it is a collection of several fonts, and a file with one is needed");
     const tables = font as unknown as Tables;
     // Opening a file reads what is where in it, not what is there. (The tables of the packed formats are found once they are unpacked, which fails by itself.)
-    if (font.type === "TTF" && Object.values(tables.directory.tables).some(({ offset, length }) => offset + length > bytes.length)) throw new Error("the file is cut short");
+    if (font.type === "TTF" && Object.values(tables.directory.tables).some(({ offset, length }) => offset + length > bytes.length)) throw new FontProblem(name, "the file is cut short");
     const axes = font.variationAxes as Record<string, { min: number; max: number } | undefined>;
     const span = (tag: string): Span | null => (axes[tag] ? [axes[tag].min, axes[tag].max] : null);
     const weight = tables["OS/2"]?.usWeightClass || 400;
     return { family: family ?? font.familyName ?? name, font, weights: span("wght") ?? [weight, weight], sizes: span("opsz") };
   } catch (err) {
-    const reason = err instanceof Error && err.message !== "" ? err.message : String(err);
-    throw new Error(`cannot read the font ${name}: ${reason}`);
+    throw new FontProblem(name, err instanceof FontProblem ? err.reason : reasonOf(err));
   }
+}
+
+/** A font that cannot be used. `reason` says why without its name, for whoever names it himself. */
+export class FontProblem extends Error {
+  constructor(name: string, readonly reason: string) {
+    super(`cannot read the font ${name}: ${reason}`);
+  }
+}
+
+/** What fontkit says of a file means something to who wrote fontkit. */
+const reasonOf = (err: unknown): string =>
+  err instanceof Error && err.message === "Unknown font format" ? "it is not a font that can be read here, which are TTF, OTF, WOFF and WOFF2" : "the file is damaged";
+
+/**
+ * Opens a font file that somebody brought, as a book with that one font. Throws a `FontProblem` when it is no font, and
+ * also when it looks like one and a few of its letters cannot be read.
+ */
+export function openFontFile(family: string, bytes: Uint8Array): FontBook {
+  if (bytes.length === 0) throw new FontProblem(family, "the file is empty");
+  const book = openFonts([{ family, bytes }]);
+  try {
+    const { font } = open({ family, bytes });
+    const drawn = Object.keys(font.variationAxes).length > 0 ? font.getVariation({}) : font;
+    // Letters that most fonts have, and the first few that this one has.
+    for (const { path } of drawn.layout(`Ag1. ${String.fromCodePoint(...drawn.characterSet.slice(0, 8))}`).glyphs) outlineData(path.commands, drawn.unitsPerEm);
+  } catch (err) {
+    throw new FontProblem(family, reasonOf(err));
+  }
+  return book;
+}
+
+/** Several books as one. A name that is in more than one of them is the first one's. */
+export function joinBooks(books: readonly FontBook[]): FontBook {
+  return {
+    families: [...new Set(books.flatMap((book) => book.families))],
+    key: JSON.stringify(books.map((book) => book.key)),
+    face: (family, weight, size) => books.find((book) => book.families.includes(family))?.face(family, weight, size) ?? null,
+  };
 }
 
 /**
@@ -146,6 +217,7 @@ export function openFonts(files: FontFile[]): FontBook {
   const faces = new Map<string, FontFace>();
   return {
     families: [...new Set(fonts.map((f) => f.family))],
+    key: JSON.stringify(fonts.map((f, i) => [f.family, hashBytes(files[i]!.bytes)])),
     face(family, weight, size) {
       const wanted = Number.isFinite(weight) ? Math.round(weight) : 400;
       const off = (f: OpenedFont): number => Math.abs(within(f.weights, wanted) - wanted);

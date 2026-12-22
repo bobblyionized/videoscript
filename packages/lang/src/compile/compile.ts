@@ -16,6 +16,7 @@
  *   times.ts      the frame a time falls on; how time is handled is told there
  *   motion.ts     the steps of a property to keys, and keys to tracks
  *   paints.ts     what has a colour in it, still or changing
+ *   texts.ts      texts and their marked words to the layers their letters are in
  *   elements.ts   elements to layers
  *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
@@ -85,12 +86,11 @@ export function collectRefs(ast: File): Refs {
     if (s.kind === "music" || s.kind === "imageDecl") add(sources, s.path.value);
     else if (s.kind === "include") add(includes, s.path.value);
     else if (s.kind === "prop" && s.name === "font" && s.chain.start[0] !== undefined) {
-      // Of a calculation, every text in it.
+      // Of a choice, everything that may be chosen. A text that is put together is only known when it is worked out.
       const seen = new Set<string>();
       const look = (node: ExprNode): void => {
         if ("op" in node) {
           if (node.op === "call") node.args.forEach(look);
-          else if (node.op !== "neg") [node.a, node.b].forEach(look);
         } else if (node.kind === "str") add(fonts, node.value);
         else if (node.kind === "expr") look(node.node);
         else if (node.kind === "ident" && !seen.has(node.name)) {
@@ -146,6 +146,7 @@ class Compiler extends Piece {
       palette: this.colors(),
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
+      glyphs: this.glyphs,
       camera: { lens: this.lens, tracks: camera },
       finish,
       audio: this.audio,

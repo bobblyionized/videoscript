@@ -62,7 +62,9 @@ class Parser extends Statements {
       if (t.kind === "indent") {
         this.pos++;
         let frame = this.open(prev, t, troubled);
-        if (frame.context === "group" && stack.filter((f) => f.context === "group").length >= MAX_DEPTH) {
+        // A part is a group wherever it is used.
+        const isGroup = (f: Frame): boolean => f.context === "group" || f.context === "def";
+        if (isGroup(frame) && stack.filter(isGroup).length >= MAX_DEPTH) {
           // Said at the first group that is too deep. The rest of its top-level block is in trouble from here on, and those inside it are not blamed.
           if (!troubled) this.report("E209", prev!.stmt!.span, `groups can be nested ${MAX_DEPTH} deep at most`);
           troubled = true;
@@ -127,10 +129,11 @@ class Parser extends Statements {
     }
     // A header that only lacks its colon still gets its block, so nothing under it is lost.
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
-    if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" ? "group" : "leaf" };
+    if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" || stmt.element === "text" ? stmt.element : "leaf" };
+    if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };
     if (stmt.kind === "palettes") return { body: stmt.body, context: "palettes" };
-    if (isHeader(stmt)) return { body: stmt.body, context: "group" };
+    if (isHeader(stmt)) return { body: stmt.body, context: stmt.kind === "def" ? "def" : "group" };
     return lost;
   }
 

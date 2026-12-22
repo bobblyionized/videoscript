@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ALL_CODES, formatDiagnostic } from "../diagnostics.js";
 import type {
-  BgStmt, CommentStmt, ElementStmt, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaintValue,
+  BgStmt, CommentStmt, ElementStmt, EmStmt, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaintValue,
   PaletteStmt, ProjectStmt, PropStmt, SceneStmt, Stmt, TempoStmt,
 } from "./ast.js";
 import { parse } from "./parser.js";
@@ -286,6 +286,31 @@ describe("elements", () => {
   test("an image element and an image declaration are told apart", () => {
     const ast = clean('image badge = "b.png"\nimage badge:\n  pos 10px 20px\nimage badge at 1s\n');
     expect(kinds(ast.body)).toEqual(["imageDecl", "element", "element"]);
+  });
+  test("the marked words of a text have a block of their own, with properties and comments in it", () => {
+    const [text] = sceneBody('text "one *two*":', "  size 60px", "  em:  #loud  # louder", "    # about the colour", "    color red", "", "    weight 900", "  align left") as [ElementStmt];
+    expect(kinds(text.body)).toEqual(["prop", "em", "prop"]);
+    const em = text.body[1] as EmStmt;
+    expect(em).toMatchObject({ id: "loud", comment: "louder", span: { line: 4, col: 5 } });
+    expect(kinds(em.body)).toEqual(["comment", "prop", "blank", "prop"]);
+  });
+  test("such a block stands directly under a text, and has a colon and something in it", () => {
+    const said = (...lines: string[]): string[] => diags(`scene s for 2s:\n${lines.map((l) => `  ${l}\n`).join("")}`).map((d) => `${d.code} ${d.line}:${d.col} ${d.message}`);
+    const place = expect.stringMatching(/directly under a text/) as string;
+    expect(said("em:", "  color red")).toEqual([place]);
+    expect(said("rect 1 1:", "  em:", "    color red")).toEqual([place]);
+    expect(said("group:", "  em:", "    color red")).toEqual([place]);
+    expect(said('text "a":', "  em:", "    em:", "      color red")).toEqual([place]);
+    expect(codes("em:\n  color red\n")).toEqual(["E110"]);
+    expect(said('text "a *b*":', "  em")).toEqual([expect.stringMatching(/^E110 3:\d+ .*":" after "em".*marked/)]);
+    expect(said('text "a *b*":', "  em color red")).toEqual([expect.stringMatching(/^E110 3:8 /)]);
+    expect(said('text "a *b*":', "  em:")).toEqual([expect.stringMatching(/^E102 3:/)]);
+    expect(said('text "a *b*":', "  em #x:", "    color red")).toEqual([expect.stringMatching(/^E110 3:8 .*after the colon/)]);
+    // No other element, and nothing else that has a block.
+    expect(said('text "a *b*":', "  em:", "    rect 1 1")).toEqual([expect.stringMatching(/^E110 4:7 only a group/)]);
+    expect(said('text "a":', "  rect 1 1")).toEqual([expect.stringMatching(/^E110 3:5 only a group/)]);
+    // Misspelt, with the word that was meant.
+    expect(diags('scene s for 2s:\n  text "a *b*":\n    eme:\n      color red\n')).toMatchObject([{ code: "E111", suggestion: "em" }]);
   });
   test("groups nest, and a dedent can close several blocks at once", () => {
     const ast = clean("scene s for 2s:\n  group:  #outer\n    group:  #inner\n      rect 1 1:\n        fill red\nlens 50\n");

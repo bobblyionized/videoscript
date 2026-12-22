@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hasMotion } from "../board.js";
 import { explainAt } from "../explain.js";
-import { codesOf, compileOk } from "../testing.js";
+import { codesOf, compileOk, inputOf } from "../testing.js";
 import { mixColor } from "../timeline/color.js";
 import { EASINGS, evalEase } from "../timeline/easing.js";
 import type { ColorTrack, Layer, Paint, RGBA, Timeline } from "../timeline/ir.js";
@@ -13,7 +13,7 @@ const [RED, BLUE, BLACK, WHITE, GREEN]: [RGBA, RGBA, RGBA, RGBA, RGBA] = [[1, 0,
 const head = 'project "t" 100x100 @10\n';
 /** A scene of one second, from line 2 on. The first line of `body` is line 3; every other line has its own indentation. */
 const scene = (body: string, top = ""): string => `${head}${top}scene a for 1s:\n  ${body}\n`;
-const messagesOf = (text: string): string[] => compile({ file: "t.vs", text, sources: {}, fonts: ["Inter"] }).diagnostics.map((d) => d.message);
+const messagesOf = (text: string): string[] => compile(inputOf(text)).diagnostics.map((d) => d.message);
 
 /** The colour of a layer's solid fill, or of its first stop, or of its stroke when it has no fill. */
 function paintOf(recipe: FrameRecipe, id: string): RGBA {
@@ -111,9 +111,9 @@ describe("gradients", () => {
     ]);
   });
   it("takes a misspelt name for one, with whatever is between the brackets", () => {
-    const [found] = compile({ file: "t.vs", text: scene("bg radail(red, blue, x=5%)"), sources: {}, fonts: [] }).diagnostics;
+    const [found] = compile(inputOf(scene("bg radail(red, blue, x=5%)"))).diagnostics;
     expect(found).toMatchObject({ code: "E201", line: 3, col: 6, message: 'there is no function "radail"', suggestion: "radial", fix: { text: "radial" } });
-    expect(compile({ file: "t.vs", text: scene("bg lineer(red, blue)"), sources: {}, fonts: [] }).diagnostics[0]).toMatchObject({ code: "E201", suggestion: "linear" });
+    expect(compile(inputOf(scene("bg lineer(red, blue)"))).diagnostics[0]).toMatchObject({ code: "E201", suggestion: "linear" });
   });
   it.each([
     ["linear(red 50%, blue 20%)", "E209 4:31", "the stops of a gradient go from its start to its end, and 20% is before the 50% of the stop before it"],
@@ -178,9 +178,9 @@ describe("a colour that moves", () => {
   });
   it("moves the colour and the stroke of a text", () => {
     const tl = compileOk(scene('text "Hi":\n    color red -> blue over 4f ease linear\n    stroke black 0px -> white 4px over 4f ease linear'));
-    expect(drawn(tl, 0).text).toMatchObject({ color: RED, stroke: { color: BLACK, width: 0 } });
-    expect(drawn(tl, 2).text).toMatchObject({ color: mixColor(RED, BLUE, 0.5), stroke: { color: mixColor(BLACK, WHITE, 0.5), width: 2 } });
-    expect(drawn(compileOk(scene('text "Hi":\n    color red at 3f')), 2).text!.color).toEqual(WHITE);
+    expect(drawn(tl, 0)).toMatchObject({ fill: { color: RED }, stroke: { color: BLACK, width: 0 } });
+    expect(drawn(tl, 2)).toMatchObject({ fill: { color: mixColor(RED, BLUE, 0.5) }, stroke: { color: mixColor(BLACK, WHITE, 0.5), width: 2 } });
+    expect(drawn(compileOk(scene('text "Hi":\n    color red at 3f')), 2).fill).toEqual({ kind: "solid", color: WHITE });
   });
   it("moves a background", () => {
     const tl = compileOk(scene("bg radial(red, blue, x=0%) -> radial(red, blue, x=100%) over 4f ease linear -> hold 2f -> radial(red, blue, x=0%) over 2f ease linear"));
@@ -281,8 +281,8 @@ describe("a palette that changes", () => {
     const tl = tint("palette tint blue at 5f", 'rect 1 1:  #r\n    fill tint -> white over 8f ease linear\n    shadow alpha(tint, 50%) 4px 0px 0px\n  text "x":  #t\n    color mix(tint, white, 20%)\n    stroke tint 1px\n  flash tint 2f at 2f\n  flash tint 2f at 6f');
     expect(about(colors(tl, [4, 6]))).toEqual(about([mixColor(RED, WHITE, 0.5), mixColor(BLUE, WHITE, 0.75)]));
     expect([4, 5].map((f) => drawn(tl, f, "r").shadow!.color)).toEqual([[1, 0, 0, 0.5], [0, 0, 1, 0.5]]);
-    expect([4, 5].map((f) => drawn(tl, f, "t").text!.color)).toEqual([mixColor(RED, WHITE, 0.2), mixColor(BLUE, WHITE, 0.2)]);
-    expect([4, 5].map((f) => drawn(tl, f, "t").text!.stroke!.color)).toEqual([RED, BLUE]);
+    expect([4, 5].map((f) => paintOf(frameRecipe(tl, f), "t"))).toEqual([mixColor(RED, WHITE, 0.2), mixColor(BLUE, WHITE, 0.2)]);
+    expect([4, 5].map((f) => drawn(tl, f, "t").stroke!.color)).toEqual([RED, BLUE]);
     expect([2, 6].map((f) => frameRecipe(tl, f).finish.flashColor)).toEqual([[1, 0, 0], [0, 0, 1]]);
   });
   it("is what the scene on the screen makes of it for what is outside every scene", () => {

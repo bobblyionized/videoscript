@@ -54,6 +54,24 @@ describe("shapeOutline", () => {
     }
   });
 
+  test("letters are the outlines of the table, each at its size and in its place", () => {
+    const glyphs = { box: "M100 0L500 0L500-700L100-700Z", ring: "M0 0L600 0L600-600L0-600ZM100-100L100-500L500-500L500-100Z", dot: "M0 0Q50 0 50-50Z", odd: "M 0 0 L wrong" };
+    const letters = (...list: [string, number, number][]): ShapeSpec => ({ kind: "glyphs", size: 100, w: 300, h: 120, glyphs: list.map(([g, x, y]) => ({ g, x, y })) });
+    expect(shapeOutline(letters(["box", 0, 90], ["box", 60, 90.5]), 0.25, glyphs)).toEqual([
+      { points: [[10, 90], [50, 90], [50, 20], [10, 20]], closed: true },
+      { points: [[70, 90.5], [110, 90.5], [110, 20.5], [70, 20.5]], closed: true },
+    ]);
+    // A hole is a line of its own, right after the one it is in.
+    expect(shapeOutline(letters(["ring", 0, 90], ["box", 60, 90]), 0.25, glyphs).map((l) => l.points[0])).toEqual([[0, 90], [10, 80], [70, 90]]);
+    // The tolerance is in pixels, whatever the size of the letters.
+    const turns = (size: number): number => shapeOutline({ ...letters(["dot", 0, 0]), size } as ShapeSpec, 0.25, glyphs)[0]!.points.length;
+    expect(turns(10_000)).toBeGreaterThan(turns(100));
+    // What there is no outline for draws nothing, and the rest is drawn.
+    expect(shapeOutline(letters(["gone", 0, 0], ["odd", 0, 0], ["box", Number.NaN, 0], ["box", 0, 90]), 0.25, glyphs)).toHaveLength(1);
+    expect(shapeOutline(letters(["box", 0, 90]))).toEqual([]);
+    expect(shapeOutline({ ...letters(["box", 0, 90]), size: Number.NaN } as ShapeSpec, 0.25, glyphs)).toEqual([]);
+  });
+
   test("a rounded rect starts on its top edge and runs clockwise", () => {
     const [r] = shapeOutline(rect(100, 50, 20));
     expect(r!.closed).toBe(true);

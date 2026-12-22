@@ -67,8 +67,10 @@ const rounded = ([x, y]: Point): Point => [hundredth(x), hundredth(y)];
 /**
  * The name the author gave a layer: its ID without what the compiler has put to it. That is the number of a copy
  * (`dot.3`), and a number after a slash for what has no name: `a/3` has none, and `a/3.plate` is a `plate`.
+ * A piece of a text (`title:1`) has only its words.
  */
 function givenName({ id }: Layer): string | null {
+  if (id.includes(":")) return null;
   const said = id.slice(id.lastIndexOf("/") + 1).split(".").filter((part) => !/^\d+$/.test(part));
   return said.length === 0 ? null : said.join(".");
 }
@@ -84,7 +86,8 @@ function nameOf(tl: Timeline, part: Part): string | null {
   const { layer } = part;
   const given = givenName(layer);
   if (given !== null) return given;
-  if (part.kids.length > 0) {
+  // A text in pieces is a group with all of its words.
+  if (part.kids.length > 0 && layer.words === null) {
     const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
     return names.size === 1 ? [...names][0]! : null;
   }

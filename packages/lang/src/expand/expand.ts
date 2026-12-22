@@ -24,7 +24,7 @@ import { Numbers, fullId } from "../compile/ids.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type {
-  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, MoveStep, Moving, NumValue, PaletteEntry, PaletteStmt, PalettesStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
+  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, EmStmt, ExprNode, File, MoveStep, Moving, NumValue, PaletteEntry, PaletteStmt, PalettesStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
   UseStmt, Value,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
@@ -246,7 +246,8 @@ class Expansion {
           const n = nth(word);
           const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
           const made = this.plain(s, { scope: place.scope, random: new Random(this.seed, path) }, { ...place, path });
-          const own = this.stamped(made, made !== s && s.kind !== "scene", place);
+          // What came to something in a block says so itself.
+          const own = this.stamped(made, made !== s && s.kind !== "scene" && s.kind !== "em", place);
           if (own !== s) changed = true;
           out.push(own);
         }
@@ -267,7 +268,11 @@ class Expansion {
     return { ...s, ...(copy !== undefined && { copy }), ...(worked && { worked: true as const }) };
   }
 
-  /** The lines of a block with styles in it: what a style says about something gives way to the block's own lines about it, and to a later style. */
+  /**
+   * The lines of a block with styles in it: what a style says about something gives way to the block's own lines about
+   * it, and to a later style. So does what it says of the marked words of a text, whose lines are put together in one
+   * `em`: the text's own, or else that of the last style that has one.
+   */
   private settled(lines: readonly Stmt[], styles: readonly [number, number][]): Stmt[] {
     const kept = [...lines] as (Stmt | null)[];
     const said = new Set<string | null>();
@@ -286,6 +291,17 @@ class Expansion {
         else here.add(about);
       }
       for (const about of here) said.add(about);
+    }
+    const isStyled = (i: number): boolean => styles.some(([from, to]) => i >= from && i < to);
+    const marked = kept.flatMap((s, i) => (s?.kind === "em" && isStyled(i) ? [i] : []));
+    let main = kept.findIndex((s, i) => s?.kind === "em" && !isStyled(i));
+    if (main < 0) main = marked.at(-1) ?? -1;
+    for (const i of marked.reverse()) {
+      const em = kept[main] as EmStmt;
+      if (i === main) continue;
+      const own = new Set(em.body.map(subject));
+      kept[main] = { ...em, body: [...(kept[i] as EmStmt).body.filter((l) => !own.has(subject(l))), ...em.body] };
+      kept[i] = null;
     }
     return kept.filter((s) => s !== null);
   }
@@ -473,6 +489,10 @@ class Expansion {
         const body = this.block(s.body, { ...place, scene: s.name }) as BlockStmt[];
         if (duration === s.duration && origin === s.origin && body === s.body) return s;
         return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
+      }
+      case "em": {
+        const body = this.block(s.body, { ...place, holds: false }) as BlockStmt[];
+        return body === s.body ? s : { ...s, body };
       }
       case "palette": {
         const entries = this.entries(s.entries, at);

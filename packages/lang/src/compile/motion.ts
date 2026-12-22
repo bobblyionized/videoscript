@@ -508,6 +508,24 @@ export class Motions extends Times {
   }
 
   /**
+   * Whether a property that is fixed for the whole element is written as one: with one value, and once under its
+   * header. `fixed` is where the first of each name is.
+   */
+  protected isFixed(p: PropStmt, fixed: Map<string, PropStmt>): boolean {
+    if (p.chain.steps.length > 0 || p.chain.at !== undefined) {
+      this.report("E212", p.nameSpan, `"${p.name}" is fixed for the whole element: it cannot change over time`);
+      return false;
+    }
+    const first = fixed.get(p.name);
+    if (first !== undefined) {
+      this.report("E305", p.span, `"${p.name}" is already set on ${lineOf(first.span, p.span)}`);
+      return false;
+    }
+    fixed.set(p.name, p);
+    return true;
+  }
+
+  /**
    * The statements on one property of one block, in time order, with any that
    * overlap an earlier one reported and left out. Two may meet end to start;
    * two may not cover the same time, or start at the same time.

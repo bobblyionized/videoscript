@@ -2,37 +2,27 @@
  * The elements: from the header of a thing that is drawn, and the properties
  * under it, to a layer of the timeline.
  *
- * Built on paints.ts, as one of the classes that make up the compiler
+ * Built on texts.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
-import { correction } from "../diagnostics.js";
-import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
-import { quoteString } from "../syntax/lexer.js";
+import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue } from "../syntax/ast.js";
 import type { Layer } from "../timeline/ir.js";
 import { restPosition } from "../timeline/placement.js";
-import type { Added, Motion } from "./motion.js";
-import { lineOf } from "./findings.js";
+import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
-import { suggest } from "./names.js";
-import { Paints, type Painted } from "./paints.js";
-import { isFontFile } from "./paths.js";
-import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS, type PropertySpec } from "./properties.js";
+import type { Added, Motion } from "./motion.js";
+import { PAINTED, type Painted } from "./paints.js";
+import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
+import { Texts, changesIn } from "./texts.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
-import { describeValue } from "./values.js";
 
-const DEFAULT_FONT = "Inter";
-/** A text's default size, as a percent of the frame's height. */
-const DEFAULT_TEXT_PERCENT = 8;
-const DEFAULT_WEIGHT = 700;
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
-/** The properties with a colour in them, in the order their tracks are written in. */
-const PAINTED: readonly string[] = ["fill", "color", "stroke", "shadow"];
 
-export class Elements extends Paints {
+export class Elements extends Texts {
   private readonly unnamed = new Numbers();
   /** How many backdrops the top level has had. */
   private readonly counter: Counter = { backdrops: 0 };
@@ -43,7 +33,7 @@ export class Elements extends Paints {
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
-      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
+      shape: null, source: null, fill: null, paintBox: null, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     };
@@ -83,10 +73,11 @@ export class Elements extends Paints {
     const block = this.bounds(stmt, parent, line);
     noted(parent, "element", { t0: block.t0, t1: block.t1, line, sound: block.sound, open: stmt.duration === undefined && stmt.until === undefined ? 'a "for"' : undefined, before: undefined });
     const layer = this.newLayer(id, block, parentId);
-    this.header(stmt, layer);
+    const text = this.header(stmt, layer);
     this.layers.push(layer);
     this.statement(id, stmt, block.start, block.end);
-    this.properties(stmt, layer, block);
+    this.properties(stmt, layer, block, text);
+    if (text !== null) this.layers.push(...this.letters(stmt, text, layer, block));
     if (stmt.element !== "group") return;
     for (const child of stmt.body) {
       if (child.kind === "element") this.element(child, block, id);
@@ -144,8 +135,8 @@ export class Elements extends Paints {
     return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound, last: {} };
   }
 
-  /** What the header of an element says it is: a shape with its numbers, a text, or an image. */
-  private header(stmt: ElementStmt, layer: Layer): void {
+  /** What the header of an element says it is: a shape with its numbers, a text, which comes back as it is until its properties say more, or an image. */
+  private header(stmt: ElementStmt, layer: Layer): Text | null {
     const args = stmt.args;
     let failed = false;
     /** A number from the header; 0, and no second report, once one has gone wrong. */
@@ -172,7 +163,7 @@ export class Elements extends Paints {
     };
     switch (stmt.element) {
       case "group":
-        return;
+        return null;
       case "rect": {
         const w = size(args[0], "the width of a rect");
         const h = size(args[1], "the height of a rect");
@@ -207,42 +198,37 @@ export class Elements extends Paints {
         break;
       case "text":
         layer.kind = "text";
-        layer.text = {
-          text: (args[0] === undefined ? undefined : this.string(args[0], "a text")) ?? "",
-          font: DEFAULT_FONT, size: tidy((DEFAULT_TEXT_PERCENT * this.height) / 100), weight: DEFAULT_WEIGHT,
-          color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null,
-        };
-        layer.words = layer.text.text;
-        return;
+        layer.fill = { kind: "solid", color: [1, 1, 1, 1] };
+        return this.textOf(stmt);
       case "image": {
         layer.kind = "image";
         const arg = args[0];
-        if (arg === undefined || arg.kind !== "ident") return;
+        if (arg === undefined || arg.kind !== "ident") return null;
         const rec = this.images.get(arg.name);
         if (rec === undefined) {
           this.misspelt("E201", arg.span, `unknown image "${arg.name}": an image is declared at the top level, as image ${arg.name} = "path"`, arg.name, [...this.images.keys()]);
-          return;
+          return null;
         }
         rec.used = true;
         // Only an image that is drawn is listed, so nothing else is loaded.
         if (!Object.hasOwn(this.sources, rec.source.id)) put(this.sources, rec.source.id, { ...rec.source });
         layer.source = rec.source.id;
-        return;
+        return null;
       }
     }
     // Every shape is filled white until it says otherwise.
     layer.kind = "shape";
     layer.fill = { kind: "solid", color: [1, 1, 1, 1] };
+    return null;
   }
 
-  /** The properties written under an element: the fixed ones go on the layer, the rest become tracks. */
-  private properties(stmt: ElementStmt, layer: Layer, block: Block): void {
+  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, the rest become tracks. */
+  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null): void {
     const motions: Motion[] = [];
     const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
     /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
     const painted = new Map<string, Painted[]>();
-    const changes = (p: PropStmt): boolean => p.chain.steps.length > 0 || p.chain.at !== undefined;
     let dash: number[] | null = null;
 
     let additions = 0;
@@ -251,11 +237,16 @@ export class Elements extends Paints {
         const more = this.moveProp(p, stmt.element, block, `${layer.id} ${additions++}`);
         if (more !== undefined) added.push(more);
       }
+      // Only a style can bring it to something else than a text.
+      if (p.kind === "em" && text === null) {
+        this.findings.at(p.span, p.copy);
+        this.report("E212", p.span, `"em" says how the marked words of a text look, and this is a ${stmt.element}`);
+      }
       if (p.kind !== "prop") continue;
       this.findings.at(p.span, p.copy);
       const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
-      const paints = spec?.painted && stmt.body.some((q) => q.kind === "prop" && q.name === p.name && changes(q));
+      const paints = spec?.painted && changesIn(stmt.body, p.name);
       if (spec !== undefined && (spec.tracks !== null || paints)) {
         let m: { t0: number } | undefined;
         if (paints) {
@@ -272,17 +263,12 @@ export class Elements extends Paints {
       }
       if (id !== undefined) this.statement(id, p, block.start, block.end, stmt.element);
       if (spec === undefined) continue;
-      if (changes(p)) {
-        this.report("E212", p.nameSpan, `"${p.name}" is fixed for the whole element: it cannot change over time`);
-        continue;
-      }
-      const first = fixed.get(p.name);
-      if (first !== undefined) {
-        this.report("E305", p.span, `"${p.name}" is already set on ${lineOf(first.span, p.span)}`);
-        continue;
-      }
-      fixed.set(p.name, p);
+      if (!this.isFixed(p, fixed)) continue;
       const values = p.chain.start;
+      if (text !== null && !spec.painted && EM_PROPERTIES.includes(spec.name)) {
+        this.lettered(spec, values, text.look);
+        continue;
+      }
       switch (spec.name) {
         case "anchor": {
           const v = this.numbers(spec, values);
@@ -316,31 +302,16 @@ export class Elements extends Paints {
         case "dash":
           dash = this.numbers(spec, values) ?? null;
           break;
-        case "font": {
-          const font = this.count(spec, values) ? this.font(values[0]!) : undefined;
-          if (font !== undefined && layer.text !== null) layer.text.font = font;
-          break;
-        }
-        case "size": {
-          const v = this.numbers(spec, values);
-          if (v !== undefined && layer.text !== null) layer.text.size = v[0]!;
-          break;
-        }
-        case "weight": {
-          const v = this.numbers(spec, values);
-          if (v === undefined || layer.text === null) break;
-          if (Number.isInteger(v[0])) layer.text.weight = v[0]!;
-          else this.report("E209", values[0]!.span, `"weight" is ${spec.rangeText}`);
-          break;
-        }
         case "align": {
           const align = this.count(spec, values) ? this.word(values[0]!, ALIGNMENTS, "align") : undefined;
-          if (align !== undefined && layer.text !== null) layer.text.align = align;
+          if (align !== undefined && text !== null) text.align = align;
           break;
         }
-        case "tracking": {
+        case "leading":
+        case "wrap":
+        case "fit": {
           const v = this.numbers(spec, values);
-          if (v !== undefined && layer.text !== null) layer.text.tracking = v[0]!;
+          if (v !== undefined && text !== null) text[spec.name] = v[0]!;
           break;
         }
       }
@@ -349,29 +320,6 @@ export class Elements extends Paints {
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
     if (layer.stroke !== null) layer.stroke.dash = dash;
-  }
-
-  /** A font family, which has to be one the caller offers. */
-  private font(value: Value): string | undefined {
-    const v = this.deref(value);
-    if (v === undefined) return undefined;
-    if (v.kind !== "str") {
-      if (v.kind === "ident") this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("str"));
-      else this.report("E204", value.span, `"font" is the name of a font in quotes, not ${describeValue(v)}`);
-      return undefined;
-    }
-    if (this.elsewhere(v.value, v.span)) return undefined;
-    const fonts = this.input.fonts ?? [];
-    // Nothing can load one yet, and a family drawn in its place would be a guess that nobody is told of.
-    if (isFontFile(v.value)) {
-      this.report("E208", v.span, `${quoteString(v.value)} is a font file, and font files cannot be used yet: the fonts are ${fonts.join(", ")}`);
-      return undefined;
-    }
-    if (fonts.includes(v.value)) return v.value;
-    const found = suggest(v.value, fonts);
-    // The fix replaces the string where it is written, which is the let when the font came through one.
-    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`, correction(v.span, found, found && quoteString(found.suggestion)));
-    return undefined;
   }
 
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */

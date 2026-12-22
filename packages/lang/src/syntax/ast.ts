@@ -19,8 +19,10 @@
  *     scene's body, and a `palette` says when and how only in a scene.
  *   - an element has other elements in its body only when it is a `group`; so
  *     has a `def`, a `repeat` and an `each`, and they count as elements here.
+ *   - `em` appears only directly in the body of a text, or of a `def` that is
+ *     used in one.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
- *     `use` nothing else can.
+ *     `use` and of an `em` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
  * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
  * form. The expansion (expand/expand.ts) puts what they come to in their place,
@@ -470,6 +472,12 @@ export interface MovePropStmt extends StmtBase {
   at?: TimeExpr;
 }
 
+/** `em:` under a text: how the words between stars in it look. */
+export interface EmStmt extends StmtBase {
+  kind: "em";
+  body: BlockStmt[];
+}
+
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
@@ -556,7 +564,7 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

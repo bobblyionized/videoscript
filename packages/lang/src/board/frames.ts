@@ -7,7 +7,7 @@ import { evalEase } from "../timeline/easing.js";
 import type { ColorKey, ColorTrack, EaseSpec, Key, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
-import { boxOf, outlineIn, seenAt, type Stage } from "./stage.js";
+import { outlineIn, seenAt, type Stage } from "./stage.js";
 
 /** A pose for so many seconds of a scene, and so many at most. */
 const SECONDS_A_POSE = 2.5;
@@ -126,14 +126,11 @@ export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): bool
   if (GRADE.some((name) => differs(a.finish[name], b.finish[name], SAME_SHADE))) return false;
 
   const least = SAME_PLACE * Math.hypot(tl.width, tl.height);
-  const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
   /** The corners of what is seen of a layer; null when nothing is. */
   const seen = (recipe: FrameRecipe, draw: DrawLayer) => {
     if (!(draw.opacity > SAME_SHADE)) return null;
     if (draw.kind === "backdrop") return [];
-    // The recipe's model has the anchor in it, but for a text, whose box it does not know.
-    const box = draw.kind === "text" ? boxOf(stage, byId.get(draw.id)!, recipe.frame) : { x0: 0, y0: 0, x1: draw.width, y1: draw.height };
-    const outline = outlineIn(tl, recipe.camera.viewProj, draw.model, box);
+    const outline = outlineIn(tl, recipe.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height });
     return outline.length === 0 ? null : outline;
   };
   const shown = (recipe: FrameRecipe) => recipe.layers.flatMap((draw) => {

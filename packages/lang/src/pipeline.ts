@@ -106,7 +106,7 @@ interface ExpandMemo {
 
 /** What the compile stage last did. */
 interface CompileMemo {
-  /** Hash of the expansion's key, the sources and the fonts. */
+  /** Hash of the expansion's key, the sources and what is in the font files. */
   key: string;
   out: CompileResult;
   /** The hashes of `out.timeline`; null when there is none. */
@@ -291,7 +291,7 @@ export class Project {
   /** Plain tree → timeline. */
   private compileStage(expanded: ExpandMemo, input: CompileInput): CompileMemo {
     const last = this.compiled;
-    const key = this.hash(exactText([expanded.key, input.sources, input.fonts]));
+    const key = this.hash(exactText([expanded.key, input.sources, input.fonts.key]));
     if (last !== null && last.key === key) return last;
     const out = compileExpanded(expanded.out, input);
     if (out.timeline === null) return { key, out, print: null };

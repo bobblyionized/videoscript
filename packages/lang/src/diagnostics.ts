@@ -56,6 +56,8 @@ export const ALL_CODES: string[] = [
   "W401", // unused let, image, part or palette colour
   "W404", // no scenes
   "W405", // file not found
+  "W406", // character not in the font
+  "W407", // right-to-left text
 ];
 
 /** The severity a code stands for: its first letter says it, so no stage can label a code differently from another. */

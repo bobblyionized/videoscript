@@ -301,6 +301,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
     'X006 the file has errors. What was asked for is made from what the file compiles to, and the file does not compile. The message has the first problem; "vs check" lists them all, and "vs check --fix" applies the fixes they carry. On the command line the problems are printed themselves, as "vs check" prints them.',
   ],
   [
+    "X007",
+    "X007 the fonts are missing. The four fonts that come with Videoscript are files beside the command, and one of them is not there or cannot be read. They are opened for every script with a text in it, whatever font that text has. The message has the folder where they were looked for. Nothing is wrong with the script: put the files back by installing the plugin again, or in the repository by checking out packages/engine/assets/fonts.",
+  ],
+  [
     "X101",
     "X101 segments missing. A video is exported in pieces of two seconds, which are drawn and encoded one by one, kept in .videoscript/cache/segments, and joined at the end. The code is given when the pieces are to be joined and some are not there: not all of them were drawn, the cache was emptied meanwhile, or files in it turned out to be damaged or to come from another encoder than the newest, and were deleted because they cannot be joined. Export again: only the missing pieces are drawn.",
   ],

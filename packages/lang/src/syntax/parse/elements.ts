@@ -1,12 +1,13 @@
 /**
  * What is drawn and how it changes: the header of an element, a property with
- * its steps, a motion that is added to one, and a flash.
+ * its steps, a motion that is added to one, the block for the marked words of a
+ * text, and a flash.
  *
  * Built on values.ts, as one of the classes that make up the parser (parser.ts
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ElementKind, ElementStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
+import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
@@ -36,7 +37,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "step",
-  "font", "weight", "color", "align", "tracking",
+  "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
 ]);
@@ -91,6 +92,14 @@ export class Elements extends Values {
     }
     this.blockColon();
     return this.finish(stmt, first);
+  }
+
+  protected em(first: Token): EmStmt {
+    this.pos++;
+    // An ID before the colon is told about where IDs are read.
+    if (!isPunct(this.tok, ":") && (this.tok.kind !== "hash" || this.endsLine(1))) this.expected('":" after "em", and under it how the *marked* words look');
+    this.blockColon();
+    return this.finish({ kind: "em", body: [], span: first.span }, first);
   }
 
   protected prop(first: IdentToken): PropStmt {

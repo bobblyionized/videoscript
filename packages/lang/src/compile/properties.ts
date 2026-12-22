@@ -50,8 +50,12 @@ const EVERY: readonly ElementKind[] = ["group", ...DRAWN];
 
 export const BLEND_MODES: readonly BlendMode[] = ["normal", "add", "screen", "multiply"];
 export const ALIGNMENTS = ["left", "center", "right"] as const;
+export const FIGURES = ["normal", "tabular"] as const;
+/** What can be written under `em`, for the marked words of a text alone. The rest of what a text takes is about all of it. */
+export const EM_PROPERTIES: readonly string[] = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
 
 const NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" } as const;
+const MORE_THAN_ZERO = { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" } as const;
 const WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" } as const;
 /** Scales multiply all the way down a nest of groups. With no more than this at each step, what comes out at the bottom is still a number. */
 const SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" } as const;
@@ -82,7 +86,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
   element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
   element("size", ["rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], ...NOT_NEGATIVE }),
-  element("size", ["text"], "SIZE", ["lengthY"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
+  element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
   element("radius", ["rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
   element("shadow", DRAWN, "COLOR BLUR X Y", ["color", "length", "length", "length"], { painted: true }),
   element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
@@ -91,6 +95,10 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("color", ["text"], "COLOR", ["color"], { painted: true }),
   element("align", ["text"], "left, center or right", ["word"], { words: ALIGNMENTS }),
   element("tracking", ["text"], "PIXELS", ["length"]),
+  element("leading", ["text"], "PERCENT", ["percent"], MORE_THAN_ZERO),
+  element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
+  element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
+  element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
   piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
   piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE }),
   piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
-import { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
+import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
 import * as lang from "./index.js";
-import type { ElementKind, File, Stmt } from "./syntax/ast.js";
+import { isHeader, type ElementKind, type File, type Stmt } from "./syntax/ast.js";
 import { parse } from "./syntax/parser.js";
+import { inputOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Timeline } from "./timeline/ir.js";
@@ -95,7 +96,7 @@ const SOURCES: Record<string, SourceMeta | null> = {
   "assets/badge.png": { id: "2222222222222222", path: "assets/badge.png", kind: "image", duration: 0, width: 512, height: 512 },
   "assets/bed.wav": { id: "1111111111111111", path: "assets/bed.wav", kind: "audio", duration: 12, width: 0, height: 0 },
 };
-const input = (text: string): CompileInput => ({ file: "t.vs", text, sources: SOURCES, fonts: [...BUNDLED_FONTS] });
+const input = (text: string): CompileInput => inputOf(text, { sources: SOURCES });
 
 const fmt = (text: string): string => format(text, "t.vs");
 /** Formats one line that stands at the top level, and gives it back without its line break. */
@@ -130,7 +131,7 @@ const syntaxErrors = (text: string): string[] => parse(text, "t.vs").diagnostics
 function* statements(body: readonly Stmt[]): Generator<Stmt> {
   for (const s of body) {
     yield s;
-    if (s.kind === "scene" || s.kind === "element") yield* statements(s.body);
+    if (isHeader(s)) yield* statements(s.body);
   }
 }
 /** Every comment of a file, in order: comment lines and comments after statements. */
@@ -155,6 +156,7 @@ function shape(ast: File): unknown {
       if (s.kind === "comment") return `# ${s.text}`;
       if (s.kind === "scene") return [`scene ${s.name}`, walk(s.body)];
       if (s.kind === "element") return [s.element, walk(s.body)];
+      if (s.kind === "em") return ["em", walk(s.body)];
       return s.kind === "prop" ? s.name : s.kind;
     });
   return walk(ast.body);
@@ -348,6 +350,16 @@ describe("properties", () => {
     expect(under('text "x"', 'font   "Inter"', "size 60", "size 3.4%", "weight 700", "color ink", "align left", "tracking 2", "stroke #000 3")).toEqual([
       'font "Inter"', "size 60px", "size 3.4%", "weight 700", "color ink", "align left", "tracking 2px", "stroke #000 3px",
     ]);
+    expect(under('text "x"', "leading 0.95", "leading   95%", "wrap 600", "wrap 80%", "fit 50%", "fit 400px", "figures   tabular")).toEqual([
+      "leading 95%", "leading 95%", "wrap 600px", "wrap 80%", "fit 50%", "fit 400px", "figures tabular",
+    ]);
+  });
+
+  test("the block for the marked words of a text, which means what it would under the text", () => {
+    const src = 'scene s for 2s:\n text "one *two*"   :\n    size 60\n    em   :   #loud  # louder\n        size 5%\n        # about the colour\n        color   red\n\n\n        tracking 2\n    align left\n rect 1 1\n';
+    const out = 'scene s for 2s:\n  text "one *two*":\n    size 60px\n    em:  #loud  # louder\n      size 5%\n      # about the colour\n      color red\n\n      tracking 2px\n    align left\n  rect 1 1\n';
+    expect(fmt(src)).toBe(out);
+    expect(fmt(out)).toBe(out);
   });
 
   test("the camera and the finish", () => {
@@ -976,12 +988,12 @@ function generate(seed: number): string {
     const [lo, hi] = spec.range ?? [-Infinity, Infinity];
     switch (kind) {
       case "percent":
-        return percent(Math.max(0, lo * 100), Math.min(200, hi * 100));
+        return percent(lo > 0 ? 1 : Math.max(0, lo * 100), Math.min(200, hi * 100));
       case "length":
       case "lengthX":
       case "lengthY": {
         // A size is more than nothing, and the blur of a shadow is not negative.
-        const least = spec.name === "size" ? 1 : 0;
+        const least = lo > 0 ? 1 : 0;
         if (kind !== "length" && chance(0.3)) return `${int(least, 100)}%`;
         const n = int(lo >= 0 || (spec.name === "shadow" && slot === 1) ? least : -300, 600);
         return chance(0.5) ? `${n}` : `${n}px`;
@@ -1089,7 +1101,7 @@ function generate(seed: number): string {
       star: () => [String(int(3, 8)), size(), size()],
       line: () => [String(int(-100, 0)), "0", size(), size()],
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
-      text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"'])],
+      text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
     };
     const clauses: string[] = [];
@@ -1099,11 +1111,16 @@ function generate(seed: number): string {
     if (depth === 0 && chance(0.3)) clauses.push(pick(["for 20f", "for  1s", "for 40f", "until 45f", "until  end-5f"]));
     const specs = propertiesOf(kind);
     const children = kind === "group" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
-    const hasBody = specs.length + children > 0;
+    const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
+    const hasBody = specs.length + children + em.length > 0;
     emit(indent, words(kind, ...args[kind](), ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    if (em.length > 0) {
+      emit(inner, pick(["em:", "em :"]) + tail());
+      for (const spec of em) emit(inner + 2, property(spec) + tail());
+    }
     if (specs.length > 0 && chance(0.15)) emit(inner, added(kind) + tail());
     if (kind !== "group" && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
     for (let i = 0; i < children; i++) element(inner, depth + 1);

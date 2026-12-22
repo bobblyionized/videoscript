@@ -17,7 +17,7 @@ import { Parts } from "./parts.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
@@ -28,10 +28,10 @@ const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times",
 const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
 
 /**
- * Where a line sits; `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
+ * Where a line sits; `def` is a group that may turn out to be a style, and `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
  * there, so one mistake is not reported again on every line under it.
  */
-export type Context = "top" | "scene" | "group" | "leaf" | "use" | "palettes" | "lost";
+export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "lost";
 
 export class Statements extends Parts {
   protected statement(context: Context): Stmt {
@@ -70,6 +70,7 @@ export class Statements extends Parts {
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
+      case "em": this.only(t, context === "text" || context === "def" || lost, "directly under a text"); return this.em(t);
       case "image":
         // `image NAME = "PATH"` declares a file; `image NAME` draws one.
         if (isPunct(this.peek(2), "=")) {
@@ -92,7 +93,7 @@ export class Statements extends Parts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf") this.fail(t.span, "only a group can contain other elements");
+    if (context === "leaf" || context === "text") this.fail(t.span, "only a group can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 
