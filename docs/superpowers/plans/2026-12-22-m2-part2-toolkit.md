@@ -45,13 +45,13 @@ New files, by what they hold:
 | File | Holds |
 |---|---|
 | `lang/src/compile/measure.ts` | the box of an element that has settled |
-| `lang/src/compile/pieces.ts` | a text as one layer for each unit |
-| `lang/src/compile/moves.ts` | the table of `in` and `out`, and what each writes |
+| `lang/src/compile/pieces.ts` | the units of a text (stands already), and a text as one layer for each |
+| `lang/src/compile/moves.ts` | the table of `in` and `out`, and what each writes (stands already) |
 | `lang/src/compile/typing.ts` | `type`, `decode`, `count` |
-| `lang/src/compile/layout.ts`, `lang/src/compile/places.ts` | slots from sizes; boxes and places by name |
-| `lang/src/syntax/svg.ts` | a drawing as shapes |
+| `lang/src/compile/layout.ts`, `lang/src/compile/places.ts` | slots from sizes (stands already); boxes and places by name |
+| `lang/src/syntax/svg.ts` | a drawing as shapes (stands already) |
 | `lang/src/check/` | what `expect` measures |
-| `engine/src/shaders/effects/`, `engine/src/patterns.ts`, `engine/src/transitions.ts` | the passes |
+| `engine/src/shaders/effects/`, `engine/src/patterns.ts` (stands already), `engine/src/transitions.ts` | the passes |
 | `media/src/stills.ts` | single frames without a video |
 | `mcp/src/{server,tools,apply}.ts` | the tools for Claude |
 
@@ -61,11 +61,14 @@ New files, by what they hold:
 
 Done by the lead on `main`, once Part 1 is merged.
 
-**Files:** Modify `timeline/ir.ts`, `testing.ts`, `tests/browser/helpers.ts`, `diagnostics.ts`. Create `compile/measure.ts`, `compile/measure.test.ts`.
+**Files:** Modify `timeline/ir.ts`, `testing.ts`, `tests/browser/helpers.ts`, `diagnostics.ts`, `compile/{glyphs,elements}.ts`. Create `compile/measure.ts` with a test beside it.
 
 **Interfaces:**
-- `Layer` gains `paintBox`, `film`, `echo`, all `null`; `Stroke` gains `cap: "butt"`, `join: "miter"`, `taper: null`, `wobble: null`; `Effect` gains `from: 0`; the `path` of `ShapeSpec` gains an optional `evenodd: true` (drawings say by which rule they are filled), which `raster.ts` and `outline.ts` honour; the types are those of the design's section 12. Offset tracks gain `dBlur`, `wipeIn`, `wipeOut`.
-- `measure(layers: ReadonlyMap<string, Layer>, id: string): Box | null`: the box of an element from its own origin, without its own scale and turn. A size is its largest; children count where they stand longest; `null` when there is nothing in it.
+- `Layer` gains `film`, `echo` and `wipe: { in: number; out: number } | null` (the directions of two edges, in degrees), all `null` (`paintBox` came with Task 7); `Stroke` gains `cap: "butt"`, `join: "miter"`, `taper: null`, `wobble: null` (a text's stroke has `round` for both, as Task 7 draws it); the `path` of `ShapeSpec` gains an optional `evenodd: true` (drawings say by which rule they are filled), which `raster.ts` and `outline.ts` honour; the types are those of the design's section 12. Offset tracks gain `dBlur` (added to the track `blur`), `wipeIn`, `wipeOut`. (`Effect.from` came with Task 9, where a shadow became an effect.)
+- `measure(layers: ReadonlyMap<string, Layer>, id: string, texts?: ReadonlyMap<string, TextLayout>): Box | null`: the box of an element from its own origin, without its own scale and turn. A size is its largest; children count where they stand longest; `null` when there is nothing in it.
+- `Elements.texts: Map<string, TextLayout>`: how every text was laid out, by the ID of its element. A text in pieces is a group and has no box of its own to measure, and only the layout knows the baselines and the words.
+- `compile/pieces.ts` and its test stand already, with what Tasks 10 and 12 both ask for: `type UnitKind = "letter" | "word" | "line"` (Task 16 adds `"path"`), `interface Unit { index: number; words: string; from: number; to: number; box: Box; ink: Box; marked: boolean }` and `unitsOf(layout: TextLayout, by: UnitKind, marked?: readonly boolean[]): Unit[]`. `from`, `to` count the layout's letters, the second not included; `box` is the advance width by the line's height, `ink` what is drawn, both from the layout's top left; `marked` when all its letters stand in `*…*` (by the runs, as `SetText.marked` has them; a comma after the second star makes no difference). A space is no unit, and nor is a line without a letter.
+- What is done to the picture of a text is done to all of it at once: Task 7 gave a text's shadow and blend to each of its pieces, since groups could not be pictures yet. From here on the group keeps its effects, its blur and its blend, and the pieces have none, so that no letter throws a shadow on the one before it and nothing see-through is laid down twice. `cutText` and what comes after it in `compile/elements.ts` change; motion blur stays with the pieces.
 - `restValue(track: Track | undefined, from: number, to: number, fallback: number): number`: the value a track stands at longest, or its last when it never stands.
 - `testing.ts` gains what the tests below share. `scene(body: string): string` puts `body`, indented by two, into `scene a for 1s:` of `project "t" 100x100 @10`, so its first line is line 3 of the script; `HEAD` is that project line. `layer(tl, id): Layer`, `byId(tl): ReadonlyMap<string, Layer>`; `positionOf(tl, id, frame)`, `middleOf`, `boxOf`, `opacityOf` read `layersAt` and answer in the piece's coordinates. Any other name in a test block (`placesOf`, `cornerOf`, `shownAt` …) is a helper of that test file and answers what its name says.
 
@@ -87,7 +90,14 @@ it("measures what an element takes up when it has settled", () => {
   expect(measure(byId(tl), "c")).toEqual({ x: -15, y: -20, w: 30, h: 40 });
   expect(measure(byId(tl), "none")).toBeNull();
 });
+it("casts one shadow for a text in several layers", () => {
+  const tl = compileOk(scene('text "ab *cd*":  #t\n    shadow black 12px 6px 6px\n    blend screen\n    em:\n      color red'));
+  expect([layer(tl, "t").effects.map((e) => e.kind), layer(tl, "t").blend]).toEqual([["shadow"], "screen"]);
+  expect(tl.layers.filter((l) => l.of === "t").map((l) => [l.effects, l.blend])).toEqual([[[], "normal"], [[], "normal"]]);
+});
 ```
+
+  In `text.spec.ts`: the shadow of `"ab *cd*"` with `em: color red` differs by at most 2 levels, outside the letters, from that of the same text in one colour.
 
 - [ ] **Step 2:** Run it. Expected: `measure` is not defined.
 - [ ] **Step 3:** Implement, and add the fields with their neutral values to `newLayer`, `layerOf` and the browser helpers.
@@ -101,15 +111,15 @@ it("measures what an element takes up when it has settled", () => {
 Design, section 4, "Letters, words and lines".
 
 **Files:**
-- Create: `compile/pieces.ts`, `compile/pieces.test.ts`, `tests/browser/pieces.spec.ts`
-- Modify: `syntax/ast.ts`, `syntax/parse/elements.ts`, `expand/expand.ts` (leaves the body alone and hands on its scope), `compile/elements.ts`, `fmt.ts`, `explain.ts`, `board/moves.ts`, `packages/editor/src` (rows)
+- Create: `tests/browser/pieces.spec.ts`
+- Modify: `compile/pieces.ts` with its test (`unitsOf` is there), `syntax/ast.ts`, `syntax/parse/elements.ts`, `expand/expand.ts` (leaves the body alone and hands on its scope), `compile/elements.ts`, `fmt.ts`, `explain.ts`, `board/moves.ts`, `packages/editor/src` (rows)
 
 **Interfaces:**
-- Consumes: the function of Task 7 that cuts a `TextLayout` into layers, `Scope`, `evaluate`, `delays`.
-- `UnitsStmt { kind: "units"; by: UnitKind; stagger?; at?; body: Stmt[]; scope?: Scope }`, `type UnitKind = "letter" | "word" | "line"` (Task 16 adds `"path"`). One in a text; a second is `E110` and names the line of the first. The body takes `pos scale rotate tilt opacity color blur wiggle sway`, and from Task 11 `in` and `out`.
-- `interface Unit { index: number; words: string; from: number; to: number; box: Box; ink: Box; marked: boolean }` and `unitsOf(layout: TextLayout, by: UnitKind): Unit[]`: `from`, `to` count the layout's letters; `box` is the advance width by the line's height, `ink` what is drawn, both from the layout's top left; `marked` when all its letters stand in `*…*`.
-- A text with units is a group with the element's id and own tracks; its units are `ID.1`, `ID.2` … with `of` and `parent` = the id, the middle of `box` as slot, and what the body writes as their tracks. A unit's start is the text's start, plus `at`, plus its delay.
-- A line in `em:` replaces the units' line of the same name for marked units. In a text without units each marked run is a unit, and what is between them has no motion.
+- Consumes: `setText`, `cutText` and `LetterRun` of Task 7 (`compile/glyphs.ts`), `unitsOf`, `Scope`, `evaluate`, `delays`.
+- `UnitsStmt { kind: "units"; by: UnitKind; stagger?; at?; body: Stmt[]; scope?: Scope }`. One in a text; a second is `E110` and names the line of the first. The body takes `pos scale rotate tilt opacity color blur wiggle sway`, and from Task 11 `in` and `out`.
+- A text with units is a group with the element's id and own tracks; its units are `ID.1`, `ID.2` … with `of` and `parent` = the id, the middle of `box` as slot, and what the body writes as their tracks. A unit's start is the text's start, plus `at`, plus its delay. The dot says that a script can name it. The pieces that a text is cut into only because they look different, or because it is too large for one picture, are `ID:1`, `ID:2` (Task 7), and nobody can name those.
+- A unit whose letters have more than one look (`each line` over a marked word), or that is too large for one picture, is a group `ID.3` with the pieces `ID.3:1` …. For that `cutText` is told where the middle is that it places the pieces from, instead of reading it off the text's anchor. Whatever counts a text as one thing (the editor's rows, the board, `explain`) goes by `of` up to the element, not by the ID.
+- A line in `em:` replaces the units' line of the same name for marked units. In a text without units the pieces `ID:1` … are what they are in Task 7, and the marked ones get the lines as their tracks. `em:` takes what the body of a unit takes, next to `EM_PROPERTIES`; an `em:` with nothing but motion cuts the text as well.
 
 - [ ] **Step 1: Write the failing tests** (10 fps, `boxFonts()`: 0.6 em a letter)
 
@@ -142,7 +152,7 @@ it("counts units toward the limit", () =>
   expect(codesOf(scene(`repeat 200:\n    text "${"a".repeat(200)}":\n      each letter:\n        rotate 1deg`))[0]).toMatch(/^E209 /));
 ```
 
-  In `pieces.spec.ts`, for each of the four fonts at 24 and at 340 px, with tracking 0 and -14 px, plain and with `color linear(red, blue, 0deg)`: the text with `each letter: rotate 0deg` differs from the text without it by at most 40 levels in any pixel and by less than 0.5% in ink.
+  In `pieces.spec.ts`, for each of the four fonts at 24 and at 340 px, with tracking 0 and -14 px, plain and with `color linear(red, blue, 0deg)`: the text with `each letter: rotate 0deg` differs from the text without it by at most 64 levels in any pixel and by less than 0.5% in ink. (64 is what two edges that share a pixel can differ by when they are laid down one after the other; Task 7 measured 60 where Anton's letters touch.)
 
   For the board: a text whose letters all come from below has one arrow by the text's name; one whose letters come from all sides has no arrow, its name once under `also`.
 
@@ -156,13 +166,16 @@ it("counts units toward the limit", () =>
 Design, section 4, "Ready-made moves".
 
 **Files:**
-- Create: `compile/moves.ts`, `compile/typing.ts`, `syntax/parse/moves.ts`, and a test beside each of the first two
-- Modify: `syntax/ast.ts`, `compile/elements.ts`, `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/effects.ts` (the `wipe` pass), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
+- Exists already: `compile/moves.ts` with its test (built ahead of the streams): the table, and what each move writes for one unit
+- Create: `compile/typing.ts` with a test beside it, `syntax/parse/moves.ts`, `compile/entrances.test.ts`
+- Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/text.ts` (figures of one width), `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
 
 **Interfaces:**
 - `MoveStmt { kind: "move"; way: "in" | "out"; name: Ident; args: Value[]; duration?; by?: UnitKind; stagger?; ease?; at? }`; `TypeStmt { kind: "type"; each?: Scalar; over?: Scalar; cursor?: "bar" | "block" | "none"; at? }`; `DecodeStmt { kind: "decode"; duration?; stagger?; at? }`; `count` is a property of texts with one bare number and the track `count`, so it has chains, `ease` and `at` like every other.
-- `MOVES: Record<MoveName, { args: "color" | "angle" | null; seconds: number; ease: EaseSpec; write(m: MoveInput): MoveOutput }>`, with `MoveInput { way; from: number; to: number; box: Box; ink: Box; whole: Box; random: Random; ease: EaseSpec; color?: Color; angle?: number }` (`box` after the element's own scale) and `MoveOutput { tracks: Tracks; blocks: { shape: Box; color: Color; tracks: Tracks; start: number; end: number }[] }`. A block becomes a rect layer `ID/in1`, `of` the element, drawn over it.
-- The numbers, for a unit `h` high in a text `W` wide; `out` as the design has it:
+- `compile/moves.ts` is about one unit and one move, in frames: `MOVES[name]: { takes: "color" | "angle" | null; seconds; ease; write(m: MoveInput): MoveOutput }`, `easeOf(name, way)` (an `out` leaves on the mirrored curve), `fitEnds(in, out, length)` (by how much both are shortened), `joined(in, out)` (two sets of tracks as one), `outlineWidth(height)`. What is left for `compile/elements.ts`: which units there are, when each has its turn, and the layers.
+- `MoveOutput { tracks; wipe?: number; over: Over[] }`. The tracks go on the unit itself. An `Over { kind: "block" | "outline"; box; tracks; start; end }` becomes a layer beside it, `ID/in` or `ID/out`: `of` the element, right after the unit in the order of drawing, with the unit's parent, slot and own tracks (none of its offsets), and an anchor that puts `box` where it says. A block is a rect in the colour of the statement; an outline is the unit's own shape, stroked.
+- **An edge is not a pass.** `Layer.wipe` has the directions and the tracks `wipeIn` and `wipeOut` how far across the box each edge has come. The recipe makes up to two half planes of them, in the layer's own pixels (`DrawLayer.edges: { x; y; d }[] | null`: what is seen has `x * px + y * py <= d`), and the layer's shader leaves out what lies beyond, soft over one output pixel, at every tap of the motion blur. So a block is one texture for its whole life, where a rect with a changing `w` is drawn anew on every frame. A group with a wipe is one picture, as with an effect; a layer whose edges leave nothing is not drawn.
+- The numbers (all in the table and its test), for a unit `h` high in a text `W` wide; `out` as the design has it:
 
 | Move | At its start | |
 |---|---|---|
@@ -172,18 +185,24 @@ Design, section 4, "Ready-made moves".
 | `pop` · `grow` | `dScale 0` | 10f `pop` · 12f `arrive` |
 | `focus` | `dBlur 24`, fade | 10f `arrive` |
 | `flip` | `dTiltY 90` | 10f `arrive` |
-| `scatter` | `W / 3` away, fade. The first unit comes from the left, the last from the right, those between from below or above by a seeded coin, each up to 25 degrees off. Without a `by` a text goes by letter; what is no text comes from a third of the frame's shorter side | 8f `arrive` |
+| `scatter` | `W / 3` away, fade. The first unit comes from the left, the last from the right, those between from below or above by a seeded coin, each up to 25 degrees off. Without a `by` a text goes by letter; what is no text comes from a third of the frame's shorter side, and what is alone from any of the four sides | 8f `arrive` |
 | `cover C` | a block grows from the left until it covers the unit at half time, when the unit appears, and leaves to the right | 10f `pro` |
 | `uncover C` | the block covers the unit and narrows to its right side, down to 0.08 of the font's size | 8f `pro` |
-| `wipe [ANGLE]` | an edge that moves in the direction of `ANGLE` (0 to the right) uncovers it; one pixel soft | 8f `pro` |
-| `draw` | `trim 0% 0% -> 0% 100%`; without a stroke of its own, an outline of 1% of its height, at least 2 px, that goes when the fill has come | 12f `soft` |
+| `wipe [ANGLE]` | an edge that moves in the direction of `ANGLE` (0 to the right) uncovers it, and on the way out takes it away; one pixel soft | 8f `pro` |
+| `draw` | `trim 0% 0% -> 0% 100%`; without a stroke of its own, an outline of 1% of its height (a text: of its size), at least 2 px, that fades within 0.1 s when the fill has come | 12f `soft` |
 
 - A block is as wide as the unit's box plus 0.06 of the font's size on both sides, and reaches from 0.14 above the capitals to 0.22 below the baseline, or as far as the ink does. For what is no text it is the box.
-- An `out` without an `ease` runs the mirrored curve: `depart` for `arrive`, `anticipate` for `pop`. Its last unit is gone at the element's end. `ends(in, out, length)` scales both by `length / (in + out)` when they do not fit, staggers included.
+- `trim` works on a text from here on, on its units and in `em:` as well (Task 7 left it out): every outline of every letter is trimmed by itself and at the same time as the others, a hole with its letter. What is trimmed is stroked, and not filled.
+- `draw` on something with a fill puts the outline into a layer of its own over it, so that the fill can come while the outline still runs; the element itself gets `dOpacity`. What has a stroke and no fill is trimmed itself.
+- The last unit of an `out` is gone at the element's end. An entrance is as long as from its start to the end of its last unit, and an exit the same: `fitEnds` shortens both, staggers and `at` included, when they do not fit.
+- An element has one `in` and one `out`. A second of either is `E305` and names the line of the first.
 - A second line that wants other units than the first is `E110` and names the first.
 - `type`: a letter takes `D`, and so do a space and a line break; default `2f`. The cursor is a rect `ID/cursor` in the text's colour, `bar` by default (0.07 of the size wide, never under 2 px), and stands from the text's start; it is steady while letters come and then on for 0.3 s and off for 0.2 s.
 - `decode`: default `24f stagger 2f`. Each letter has a `film` that changes every 33 ms, from the text's start until the letter lands: another capital for a capital, a small letter for a small one, a figure for a figure, and for anything else one of its kind from the same text; never the same twice in a row, never the right one, in the middle of the letter's place. Spaces stay.
-- `count`: default `48f arrive`. The text's `film` has an entry for each frame on which the words change. `{}` keeps the decimals that the last value is written with; `{,}` adds commas. No `{}` is `E216`.
+- `count`: default `48f arrive`. The text's `film` has an entry for each frame on which the words change. `{}` keeps the decimals that the last value is written with; `{,}` adds commas. No `{}` is `E216`. Below zero it has the true minus sign, U+2212, or a hyphen in a font without one.
+  - `wrap` and `fit` are worked out for the last words and stay: the type does not change its size while it counts.
+  - Every figure is as wide as the widest. `figures tabular` asks the font for that, but Anton and Instrument Serif, the two that a large number is most likely set in, have no such figures: in a font without them each figure stands in the middle of a cell as wide as its widest one (Anton: 0.494 of the size, where its 1 is 0.331). That goes for `figures tabular` everywhere.
+  - A text in several pieces (`text "*{}* of 12"` with `em:`), or with units by word or line, has a film for each, and the place of each entry in it: `film: { f; shape; words; x; y }[]`, `x` and `y` from the slot to the middle of its box, 0 for a text in one piece. Units by letter are `E212`: the letters of a number come and go.
 - `Panel.changes: string[]`: what enters and leaves between a panel and the next, in the script's words: `Loop: in scatter by letter`. The sheet prints it under the panel, two lines at most.
 
 - [ ] **Step 1: Write the failing tests** (10 fps, a `rect 40 20` that lives for ten frames; `offsets(line, f)` are its offset tracks at a frame)
@@ -208,9 +227,8 @@ it("shortens what does not fit, and says so", () => {
 it("covers a word at half time", () => {
   const tl = text("ab", "in cover red 10f");
   expect([4, 5].map((f) => opacityOf(tl, "t", f))).toEqual([0, 1]);
-  expect(widthOf(tl, "t/in1", 0)).toBe(0);
-  expect(boxOf(tl, "t/in1", 5)).toEqual(expect.objectContaining({ w: 132, h: 106 }));      // 120 + 2 * 6 wide; 14 + 70 + 22 high
-  expect(widthOf(tl, "t/in1", 9.99)).toBeLessThan(1);
+  expect(boxOf(tl, "t/in", 5)).toEqual(expect.objectContaining({ w: 132, h: 106 }));       // 120 + 2 * 6 wide; 14 + 70 + 22 high
+  expect([0, 5, 9.99].map((f) => seenWidth(tl, "t/in", f))).toEqual([0, 132, expect.closeTo(0, 0)]);   // between its two edges
 });
 it("lets every letter come from a side of its own", () => {
   const from = units(text("abcde", "in scatter 5f by letter")).map((l) => [evalTrack(l.tracks.dx, 0, 0), evalTrack(l.tracks.dy, 0, 0)] as const);
@@ -262,6 +280,7 @@ Design, section 5.
 - `compile/layout.ts`, pure: `interface Cell { w: number; h: number; base: number | null }` (`base`: from the top to the first baseline), `interface Laid { slots: { x: number; y: number }[]; w: number; h: number }`, `rowSlots(cells, gap, align)`, `stackSlots(cells, gap, align)`, `gridSlots(cells, cols, gapX, gapY, cell | null)`, `ringAngles(n, start | null, arc)`. Slots are the middles of the cells from the middle of the whole.
 - A child's slot puts the middle of its measured box there, whatever its anchor. The size of a grid's cell is that of its largest child unless `cell` says otherwise; its last row begins at the left.
 - `pin`: `anchor` of the point, a share of a half on the axes it touches, and the distance as an offset with tracks of its own, so that `pos` still adds. A group is pinned by its measured box. Without a panel around, the share is of the frame.
+- The `base` of a text's cell is the baseline of its first line, from `Elements.texts`.
 - `hug`: the measured box of the children that are not pinned, moved so that its middle is the panel's, plus the margins. `size` next to `hug` is `E212`.
 - `compile/places.ts`: `find(name: string, from: Stmt): { layer: Layer; box: Box; ink: Box; line: { baseline: number } | null } | null`: an element, or word N of a text for `NAME.N` when no element has that id. `around` and `under` become a rect, an ellipse or a line inside a group that has the slot, the tracks, the parent and the life of what they belong to; the panel's changing size goes along. They are worked out after all elements, so the target may stand further down.
 
@@ -384,8 +403,8 @@ test("one after the other, in the order they are written", async () => { /* half
 Design, section 7, "Patterns are paints".
 
 **Files:**
-- Create: `packages/engine/src/patterns.ts`, `packages/engine/src/shaders/patterns.frag.ts`, `packages/lang/src/compile/patterns.ts` (the table)
-- Modify: `syntax/parse/values.ts`, `compile/values.ts`, `compile/motion.ts`, `timeline/recipe.ts`, `packages/engine/src/raster.ts` (a mask for what a pattern fills), `raster-cache.ts`, `fmt.ts`, `explain.ts`
+- Exist already, each with its test (built ahead of the streams): `packages/engine/src/shaders/patterns.frag.ts` (`PATTERN_FRAG`, with `COVER_VERT` of `nv12.frag.ts`: the program), `packages/engine/src/patterns.ts` (`PatternPaint`, `patternUniforms(paint, box, { x, y, pixel })`: what it is told), `packages/lang/src/compile/patterns.ts` (`PATTERNS`: names, kinds, defaults, ranges), `tests/browser/patterns.spec.ts` with `tests/browser/pattern-pictures.ts` (the program beside the same pattern on a 2D canvas)
+- Modify: `syntax/parse/values.ts`, `timeline/ir.ts` (`PatternKind`, now written in both packages, becomes one, as part of `Paint`), `compile/values.ts`, `compile/motion.ts`, `timeline/recipe.ts`, `packages/engine/src/raster.ts` (a mask for what a pattern fills), `raster-cache.ts`, `fmt.ts`, `explain.ts`
 - Test: `compile/patterns.test.ts`, `tests/browser/patterns.spec.ts`
 
 **Interfaces:**
@@ -405,6 +424,7 @@ Design, section 7, "Patterns are paints".
 | `noise` | mixed by three octaves of noise, the first with cells of `size`, spread so that both colours are reached |
 
 - Coverage is worked out over one output pixel, so an edge is as soft as a shape's, and a pattern finer than two pixels becomes its mean.
+- A `noise` that moves is drawn at half the size, and brought up again, where its cells are 64 output pixels or larger: it has no edges, and measured between black and white it is then off by 3 of 255 levels at the most (7 at 40 px, 18 at 24 px, which are therefore drawn in full). At full size it takes 1.7 ms for a frame of 1080x1920, more than an animated pattern may; the others take 0.3 to 0.8 ms, and `paper` 1.8, which is drawn once.
 
 - [ ] **Step 1: Write the failing tests** (browser; 200x200, `A` red, `B` blue)
 
@@ -478,6 +498,7 @@ Design, section 8.
 - Properties `cap round|butt|square`, `join round|miter`, `taper START END`, `wobble AMOUNT [SIZE] [every D]` (`SIZE` 120 px). A line's width at the share `s` of what is seen of it is its full width times `sin(90deg * min(1, s / START))` and the same from the end. `wobble` moves every point by a noise field of its place, so a closed outline stays closed, no point goes farther than `AMOUNT`, and `every` takes the next field.
 - As built: `bend(lines: Polyline[], amount: number, size: number, seed: number, tolerance = 0.25): Polyline[]`, before `trim`, so that a line that is being drawn does not shift. It cuts long edges itself.
 - As built: `brushOutline(lines: readonly Polyline[], brush: { width; taper: [start, end]; cap; join; dash }, tolerance = 0.1): Polyline[]`, after `trim`. The areas are filled together as one path by the nonzero rule: no seam, and one tone where a line crosses itself. Each line has its own taper, so a `burst` tapers ray by ray. A tapered end has no cap, a closed outline with a taper has a start and an end, and dashes are cut out of the taper of the whole. A line without a taper stays an ordinary stroke of the canvas.
+- On a text these act on the outlines of its letters, and so does `trim` (Task 11). `wobble` goes by the place in the whole text, so two equal letters bend differently, and a letter bends as before when it is cut out as a unit.
 - `ShapeSpec` gains `{ kind: "burst"; count: number; inner: number; outer: number }` (the first line points up, and `trim` runs along each on its own) and `{ kind: "cells"; size: number; cols: number; rows: number; runs: [x: number, y: number, w: number][] }`.
 - `svg NAME = "logo.svg"` at the top level, `svg NAME [WIDTH]` as an element: a group with one shape for each drawn part (`NAME.1` …), in place, its middle at `pos`; without a `WIDTH` as large as its `viewBox`. `each path [stagger …]:` works as units do on a text. As built, `readSvg(text: string): Drawing` with `Drawing { width; height; parts: DrawingPart[]; left: string[]; problem: string | null }` and `DrawingPart { d; rule: "nonzero" | "evenodd"; fill: string | null; stroke: string | null; strokeWidth; dash: number[] | null; cap; join; opacity }`; it never throws, `problem` is the sentence of the `E217`, and `strokeWidth` is 0 without a stroke: `path rect circle ellipse line polyline polygon g use`, `transform`, `viewBox`, `style`, and rules for classes in `<style>`. What it leaves out (text, images, masks, filters, patterns …; a gradient is drawn in its mean colour) is one `W410` that lists the kinds in `left`. At most 2,000 parts and 32 levels (`E217`); entities other than the five of XML are not expanded.
 - `pixels SIZE:` with `row "…"` and `key LETTER COLOR, …`: one layer for each colour, `of` the element, neighbours in a row joined to one run. Rows may differ in length. A letter without a colour is `E201`.
