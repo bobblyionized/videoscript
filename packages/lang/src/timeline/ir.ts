@@ -24,9 +24,29 @@ export interface Key {
   ease?: EaseSpec;
 }
 
-/** Keys sorted by frame. */
+/** A motion without an end, added to what the keys say. */
+export interface Move {
+  /** A sway is a sine. A wiggle is seeded noise that changes its mind about once in a period. */
+  kind: "wiggle" | "sway";
+  /** The furthest it goes to either side. */
+  amount: number;
+  /** Frames. */
+  period: number;
+  /** The frame at which it sets out, from where the keys have the value. */
+  from: number;
+  /** For a wiggle: another seed is another way. */
+  seed: number;
+}
+
+/** Keys sorted by frame. Without any, the value is the one the property has when nothing is set. */
 export interface Track {
   keys: Key[];
+  /**
+   * The keys then run from 0 to 1 and say how far along a line the value is: a smooth one through the values `v` at the
+   * places `at`, which run from 0 to 1 as well. Past its ends it goes straight on.
+   */
+  curve?: { at: number[]; v: number[] };
+  moves?: Move[];
 }
 
 export type Tracks = Record<string, Track>;

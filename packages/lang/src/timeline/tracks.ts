@@ -1,5 +1,6 @@
 import { evalEase } from "./easing.js";
-import type { Track } from "./ir.js";
+import type { Key, Move, Track } from "./ir.js";
+import { wander } from "./noise.js";
 
 /**
  * Value of a track at frame `f`.
@@ -7,11 +8,60 @@ import type { Track } from "./ir.js";
  * Before the first key the track holds the first value; after the last key it
  * holds the last. Between two keys the later key's ease shapes the move; a key
  * without an ease is linear, and a `hold` key keeps the earlier value until its
- * own frame.
+ * own frame. A curve is read at what the keys say, and motions are added last.
  */
 export function evalTrack(track: Track | undefined, f: number, fallback: number): number {
-  const keys = track?.keys;
-  if (!keys || keys.length === 0) return fallback;
+  if (track === undefined) return fallback;
+  return track.keys.length === 0 ? moved(track, fallback, f) : finished(track, valueOf(track.keys, f), f);
+}
+
+/** What a track makes at frame `f` of the value its keys have. */
+function finished(track: Track, value: number, f: number): number {
+  return moved(track, track.curve === undefined ? value : along(track.curve.at, track.curve.v, value), f);
+}
+
+function moved({ moves }: Track, value: number, f: number): number {
+  if (moves === undefined) return value;
+  return moves.reduce((sum, move) => sum + offset(move, f), value);
+}
+
+function offset({ kind, amount, period, from, seed }: Move, f: number): number {
+  const turns = Math.max(0, f - from) / period;
+  return amount * (kind === "sway" ? Math.sin(2 * Math.PI * turns) : wander(seed, turns));
+}
+
+/**
+ * The height at `p` of a smooth line through the points (`at[i]`, `v[i]`), and
+ * of its end tangents past them. At a point it has the slope that the parabola
+ * through it and its neighbours has there, so points in line give a line, and
+ * three points a throw.
+ */
+function along(at: readonly number[], v: readonly number[], p: number): number {
+  const last = at.length - 1;
+  if (last < 1) return v[0] ?? p;
+  const width = (i: number): number => at[i + 1]! - at[i]!;
+  const steep = (i: number): number => (width(i) > 0 ? (v[i + 1]! - v[i]!) / width(i) : 0);
+  const slope = (i: number): number => {
+    if (last === 1) return steep(0);
+    // The two pieces beside the point, or the first or last two: the parabola through them, at the point.
+    const left = Math.min(Math.max(i - 1, 0), last - 2);
+    const [w0, w1] = [width(left), width(left + 1)];
+    if (!(w0 + w1 > 0)) return 0;
+    const bend = (steep(left + 1) - steep(left)) / (w0 + w1);
+    return steep(left) + bend * (2 * at[i]! - at[left]! - at[left + 1]!);
+  };
+  if (p <= at[0]!) return v[0]! + slope(0) * (p - at[0]!);
+  if (p >= at[last]!) return v[last]! + slope(last) * (p - at[last]!);
+  let i = 0;
+  while (at[i + 1]! <= p) i++;
+  const w = width(i);
+  const u = (p - at[i]!) / w;
+  const [a, b] = [slope(i) * w, slope(i + 1) * w];
+  const rise = v[i + 1]! - v[i]!;
+  return v[i]! + u * (a + u * (3 * rise - 2 * a - b + u * (a + b - 2 * rise)));
+}
+
+function valueOf(keys: readonly Key[], f: number): number {
   const first = keys[0]!;
   const last = keys[keys.length - 1]!;
   if (f <= first.f) return first.v;
@@ -72,7 +122,7 @@ export function evalTrackFrom(track: Track | undefined, t: number, frame: number
   for (let i = 1; i < keys.length; i++) {
     const f = keys[i]!.f;
     if (f > t) break;
-    if (f > frame && isStep(i)) return keys[i - 1]!.v;
+    if (f > frame && isStep(i)) return finished(track, keys[i - 1]!.v, f);
   }
   return evalTrack(track, t, fallback);
 }

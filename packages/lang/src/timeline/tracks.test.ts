@@ -44,6 +44,83 @@ describe("evalTrack", () => {
   });
 });
 
+describe("a track through a curve", () => {
+  const along = (at: number[], v: number[], keys: Key[] = [{ f: 0, v: 0 }, { f: 10, v: 1 }]): Track => ({ keys, curve: { at, v } });
+
+  test("passes through every value, in a round line and not a straight one", () => {
+    const t = along([0, 0.5, 1], [0, 100, 0]);
+    expect([0, 5, 10].map((f) => evalTrack(t, f, 0))).toEqual([0, 100, 0]);
+    // Three points lie on one parabola: this one is a throw.
+    expect([1, 2.5, 7.5].map((f) => evalTrack(t, f, 0))).toEqual([36, 75, 75].map((v) => expect.closeTo(v, 9)));
+  });
+
+  test("is straight through values that are in line, however they are spread", () => {
+    const t = along([0, 0.1, 0.7, 1], [5, 15, 75, 105]);
+    for (let f = 0; f <= 10; f += 0.5) expect(evalTrack(t, f, 0)).toBeCloseTo(5 + 10 * f, 9);
+  });
+
+  test("goes on in its direction where an ease goes past the end, and stops where it is told to", () => {
+    const t = along([0, 1], [0, 200], [{ f: 0, v: 0 }, { f: 10, v: 1.1 }]);
+    expect(evalTrack(t, 10, 0)).toBeCloseTo(220, 9);
+    expect(evalTrack(t, 50, 0)).toBeCloseTo(220, 9);
+    expect(evalTrack(along([0, 1], [0, 200], [{ f: 0, v: -0.1 }]), 0, 0)).toBeCloseTo(-20, 9);
+  });
+
+  test("copes with places that are the same", () => {
+    for (const at of [[0, 0, 1], [0, 1, 1], [0, 0, 0]]) for (let f = 0; f <= 10; f++) expect(evalTrack(along(at, [1, 2, 3]), f, 0)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("a track with a motion of its own", () => {
+  const sway = { kind: "sway" as const, amount: 10, period: 8, from: 0, seed: 0 };
+  const wiggle = (seed: number, over = {}): Track => ({ keys: [], moves: [{ kind: "wiggle", amount: 10, period: 10, from: 0, seed, ...over }] });
+  const frames = Array.from({ length: 400 }, (_, f) => f);
+
+  test("a sway goes both ways about the value", () => {
+    const t: Track = { keys: [{ f: 0, v: 7 }], moves: [sway] };
+    [[0, 7], [2, 17], [4, 7], [6, -3], [8, 7]].forEach(([f, v]) => expect(evalTrack(t, f!, 0)).toBeCloseTo(v!, 9));
+  });
+
+  test("it sets out from the value, when it is told to", () => {
+    const t: Track = { keys: [{ f: 0, v: 7 }], moves: [{ ...sway, from: 20 }] };
+    expect([0, 13, 20].map((f) => evalTrack(t, f, 0))).toEqual([7, 7, 7]);
+    expect(evalTrack(t, 22, 0)).toBeCloseTo(17, 9);
+    expect(evalTrack(wiggle(3), 0, 5)).toBe(5);
+    expect(Math.abs(evalTrack(wiggle(3), 0.01, 0))).toBeLessThan(0.01);
+  });
+
+  test("several add up, on a move, on a curve and on nothing", () => {
+    expect(evalTrack({ keys: [], moves: [sway, sway] }, 2, 7)).toBeCloseTo(27, 9);
+    expect(evalTrack({ keys: [{ f: 0, v: 0 }, { f: 4, v: 100 }], moves: [sway] }, 2, 7)).toBeCloseTo(60, 9);
+    expect(evalTrack({ keys: [{ f: 0, v: 0 }, { f: 4, v: 1 }], curve: { at: [0, 1], v: [0, 100] }, moves: [sway] }, 2, 7)).toBeCloseTo(60, 9);
+  });
+
+  test("a wiggle stays in its bounds, uses them, and never jumps", () => {
+    for (let seed = 0; seed < 40; seed++) {
+      const values = frames.map((f) => evalTrack(wiggle(seed), f, 0));
+      const far = values.map(Math.abs);
+      expect(Math.max(...far)).toBeLessThanOrEqual(10);
+      expect(Math.max(...far)).toBeGreaterThan(5);
+      expect(Math.max(...values)).toBeGreaterThan(4);
+      expect(Math.min(...values)).toBeLessThan(-4);
+      expect(Math.max(...values.slice(1).map((v, i) => Math.abs(v - values[i]!)))).toBeLessThan(4);
+      expect(Math.abs(values.reduce((a, b) => a + b, 0) / values.length)).toBeLessThan(3);
+    }
+  });
+
+  test("a wiggle is the same every time, and another for another seed", () => {
+    expect(frames.map((f) => evalTrack(wiggle(3), f, 0))).toEqual(frames.map((f) => evalTrack(wiggle(3), f, 0)));
+    const alike = frames.filter((f) => Math.abs(evalTrack(wiggle(3), f, 0) - evalTrack(wiggle(4), f, 0)) < 0.5);
+    expect(alike.length).toBeLessThan(80);
+  });
+
+  test("a wiggle does not halt at every beat of its period", () => {
+    // Pixels a frame. A line eased from beat to beat has none at any of them; this one has about half of what it has in between.
+    const speeds = Array.from({ length: 10 }, (_, seed) => Array.from({ length: 30 }, (_, i) => Math.abs(evalTrack(wiggle(seed), 10 * i + 10.01, 0) - evalTrack(wiggle(seed), 10 * i + 9.99, 0)) / 0.02)).flat();
+    expect(speeds.reduce((a, b) => a + b, 0) / speeds.length).toBeGreaterThan(0.2);
+  });
+});
+
 describe("evalTrackFrom", () => {
   const linear = EASINGS.linear!;
   const hold = { kind: "hold" as const };
@@ -60,6 +137,12 @@ describe("evalTrackFrom", () => {
     const track = there([{ f: 10, v: 10, ease: hold }, { f: 20, v: 0, ease: linear }]);
     expect(evalTrackFrom(track, 9.75, 10, 0)).toBe(10);
     expect(evalTrackFrom(track, 10.25, 10, 0)).toBeCloseTo(9.75, 6);
+  });
+
+  test("reads curves and motions on the frame's side too", () => {
+    const cut: Track = { keys: [{ f: 0, v: 0 }, { f: 10, v: 0.5 }, { f: 10, v: 1 }], curve: { at: [0, 1], v: [0, 100] }, moves: [{ kind: "sway", amount: 10, period: 40, from: 0, seed: 0 }] };
+    expect(evalTrackFrom(cut, 9.75, 10, 0)).toBeCloseTo(110, 9);
+    expect(evalTrackFrom(cut, 10.25, 9.9, 0)).toBeCloseTo(60, 0);
   });
 
   test("a value that is only held, or passed through, is no cut", () => {
