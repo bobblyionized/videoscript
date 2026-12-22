@@ -42,6 +42,10 @@ describe("where two versions of a piece may differ", () => {
     expect(missed(one, other, mayDiffer(one, other))).toEqual([]);
     const named = piece("scene b for 1s intent \"the same\":\n  note \"nothing\"\n  rect 4 4  #x\n  group:  #g\n    ellipse 5 5\n");
     expect(mayDiffer(one, named)).toEqual([]);
+    // A note with a time is for the storyboard: nothing is drawn again for it.
+    const noted = (at: string) => piece(`scene a for 1s:\n  note "it lands" at ${at}\n  rect 4 4\n  group:\n    ellipse 5 5\n`);
+    expect(mayDiffer(one, noted("3f"))).toEqual([]);
+    expect(mayDiffer(noted("3f"), noted("6f"))).toEqual([]);
   });
 
   it("is the life of what was changed, added or taken away", () => {
