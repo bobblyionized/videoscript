@@ -2,7 +2,7 @@
  * What the camera is focused on: from the names in the `dof` lines of a block
  * to how much each of them counts at a time.
  *
- * Built on elements.ts, as one of the classes that make up the compiler
+ * Built on places.ts, as one of the classes that make up the compiler
  * (compile.ts lists them), because the names are those of elements. A `dof` is
  * read where it stands, and its names are looked up when every element is
  * there: a thing may be written after the line that focuses on it.
@@ -16,8 +16,8 @@
 import type { IdentValue, PropStmt } from "../syntax/ast.js";
 import type { Focus, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
-import { Elements } from "./elements.js";
 import type { Motion } from "./motion.js";
+import { Places } from "./places.js";
 import { describeValue } from "./values.js";
 
 /** An element, by its ID, or null for the point the camera looks at, which is meant where nothing is said. */
@@ -34,7 +34,7 @@ export interface Focused {
   things: Thing[];
 }
 
-export class Focusing extends Elements {
+export class Focusing extends Places {
   /** What each `dof` is focused on, as it is written: at its start, and at the end of each of its steps. */
   private readonly written = new Map<Motion, (IdentValue | null)[]>();
 

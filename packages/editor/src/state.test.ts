@@ -113,6 +113,18 @@ describe("layerRows", () => {
     expect(rows.map((r) => r.words)).toEqual(["Halo One", "still.png", "badge", ""]);
   });
 
+  test("what goes round something is a row beside it, for as long as both are there, and moves when it does", () => {
+    const rows = layerRows(timeline({
+      layers: [
+        layer("g", { kind: "group", start: 10 }),
+        layer("r:home", { kind: "group", parent: "g", of: "r", start: 20, end: 90, tracks: { posX: { keys: [{ f: 30, v: 0 }, { f: 50, v: 9 }] } } }), layer("r", { parent: "r:home", end: 60 }),
+        layer("title", { parent: "g", start: 20, end: 90 }), layer("after"),
+      ],
+    }));
+    expect(rows.map((r) => [r.id, r.depth, r.start, r.end])).toEqual([["g", 0, 10, 180], ["r", 1, 20, 60], ["title", 1, 20, 90], ["after", 0, 0, 180]]);
+    expect(rows[1]!.moves).toEqual([[30, 50]]);
+  });
+
   test("a text in pieces is one text", () => {
     const rows = layerRows(timeline({
       layers: [layer("t", { kind: "group", words: "make it now" }), layer("t:1", { kind: "text", parent: "t", of: "t", words: "make it" }), layer("t:2", { kind: "text", parent: "t", of: "t", words: "now" }), layer("s")],

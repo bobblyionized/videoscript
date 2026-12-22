@@ -8,7 +8,7 @@
  * cannot, and has then reported why.
  */
 import { partsOf, sumText } from "../expand/sums.js";
-import type { PropStmt, Span, Value } from "../syntax/ast.js";
+import { holdsOthers, isLayout, type PropStmt, type Span, type Value } from "../syntax/ast.js";
 import { ELEMENTS } from "../syntax/parse/elements.js";
 import { mixColor } from "../timeline/color.js";
 import type { Color, RGBA } from "../timeline/ir.js";
@@ -240,7 +240,7 @@ export class Values extends Declarations {
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
       // Where something can be drawn, the word may as well be meant for that.
       else {
-        const drawn = place === "scene" || place === "group" ? ELEMENTS.keys() : [];
+        const drawn = place === "scene" || holdsOthers(place) ? ELEMENTS.keys() : [];
         this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
       }
       return undefined;
@@ -256,7 +256,7 @@ export class Values extends Declarations {
       message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
       if (p.name === "flat" && place === "panel") message = 'a panel is always flat: its children are one picture, and "flat on" is for a group';
       if (p.name === "fill" && place === "text") message += '; the colour of a text is "color"';
-      if (p.name === "color" && place !== "group" && place !== "image") message += '; the colour of a shape is "fill"';
+      if (p.name === "color" && place !== "group" && !isLayout(place) && place !== "image") message += '; the colour of a shape is "fill"';
     }
     this.report("E212", p.nameSpan, message);
     return undefined;

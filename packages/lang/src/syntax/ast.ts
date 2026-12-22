@@ -17,9 +17,9 @@
  *     `blank` and `comment`.
  *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
  *     scene's body, and a `palette` says when and how only in a scene.
- *   - an element has other elements in its body only when it is a `group` or a
- *     `panel`; so has a `def`, a `repeat` and an `each`, and they count as
- *     elements here.
+ *   - an element has other elements in its body only when it is a `group`, a
+ *     `panel` or a layout (`holdsOthers`); so has a `def`, a `repeat` and an
+ *     `each`, and they count as elements here.
  *   - `em` appears only directly in the body of a text, or of a `def` that is
  *     used in one.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
@@ -418,7 +418,7 @@ export interface Timed {
   until?: TimeExpr;
 }
 
-/** `stagger D [from WORD]`: each copy starts `D` later than the one before. `spread D` says how much later the last one does. */
+/** `stagger D [from WORD]`: each copy of a loop, or each child of a layout, starts `D` later than the one before. `spread D` says how much later the last one does. */
 export interface Stagger {
   /** True for `spread`. */
   total: boolean;
@@ -429,13 +429,42 @@ export interface Stagger {
   span: Span;
 }
 
-export type ElementKind = "group" | "panel" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+/** The groups that give each child a place. */
+export type LayoutKind = "row" | "stack" | "grid" | "ring";
+export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+
+export const isLayout = (kind: string): kind is LayoutKind => kind === "row" || kind === "stack" || kind === "grid" || kind === "ring";
+/** Whether other elements can stand in it. */
+export const holdsOthers = (kind: ElementKind): boolean => kind === "group" || kind === "panel" || isLayout(kind);
+
+/** What the header of a layout says by name, each at most once. */
+export interface LayoutOptions {
+  /** `gap G`, and of a grid `gap GX GY` too. */
+  gap?: Scalar[];
+  /** `align WORD`, of a row and a stack. */
+  align?: IdentValue;
+  /** `cell W H`, of a grid. */
+  cell?: Scalar[];
+  /** `start A`, `arc A` and `face WORD`, of a ring. */
+  start?: Scalar;
+  arc?: Scalar;
+  face?: IdentValue;
+}
+
+/** What an element is as large as in place of a size of its own. */
+export type SizedBy =
+  /** `panel hug PX [PY]`: by what is in it. */
+  | { word: "hug" }
+  /** `rect around NAME [PX [PY]]`, and the same with `ellipse`; `line under NAME [GAP]`. */
+  | { word: "around" | "under"; name: IdentValue };
 
 /**
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
  *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
- *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
+ *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME ·
+ *   row (none) · stack (none) · grid COLUMNS · ring R
+ * With `by` they are the distances that go with that, as many as are written.
  * Numbers may be names or calculations (`Scalar`), and so may the string of
  * `path` and `text`; the argument of `image` is always a name.
  */
@@ -443,8 +472,13 @@ export interface ElementStmt extends StmtBase, Timed {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
+  by?: SizedBy;
   /** `radius R` in the header of a `rect` or a `panel`. */
   radius?: Scalar;
+  /** What a layout says of its slots; absent when it says nothing. */
+  layout?: LayoutOptions;
+  /** Of a layout: its children come one after the other. */
+  stagger?: Stagger;
   body: BlockStmt[];
 }
 

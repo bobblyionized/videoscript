@@ -9,6 +9,8 @@
  *   - a header ends with a colon exactly when something is indented under it;
  *   - clauses in the order of the language reference: `project "NAME" WxH @FPS`,
  *     `scene NAME for D origin X Y Z intent "…"`, `rect W H radius R at T for D`,
+ *     `row gap G align WORD stagger D from WORD at T for D`, `grid N gap X Y cell W H`,
+ *     `ring R start A arc A face WORD`, `panel hug X Y radius R`, `rect around NAME X Y radius R`,
  *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
  *     `use NAME(VALUE, NAME=VALUE) at T for D`,
  *     `repeat N as NAME stagger D from WORD at T until T`,
@@ -151,6 +153,8 @@ const tuplesOf = (c: Chain): Value[][] => [c.start, ...c.steps.flatMap((step) =>
  * place that is not known, such as in a style.
  */
 function slotsOf(name: string, place: PropertyPlace | null): readonly (SlotKind | undefined)[] {
+  // Its point has one word or two, and then all that is a number is a distance.
+  if (name === "pin") return Array.from({ length: 4 }, () => "lengthX" as const);
   const found = place === null ? "anywhere" : findProperty(name, place);
   if (typeof found !== "string") return found.slots;
   const slots: (SlotKind | undefined)[] = [];
@@ -366,9 +370,14 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `note ${quoteString(s.text.value)}`;
     case "element": {
       let out: string = s.element;
+      if (s.by !== undefined) out += s.by.word === "hug" ? " hug" : ` ${s.by.word} ${value(s.by.name)}`;
       for (const a of s.args) out += ` ${value(a)}`;
-      if (s.radius !== undefined) out += ` radius ${value(s.radius)}`;
-      return out + when(s);
+      const { gap, align, cell, start, arc, face } = s.layout ?? {};
+      if (gap !== undefined) out += ` gap ${tuple(gap)}`;
+      out += clause("align", align);
+      if (cell !== undefined) out += ` cell ${tuple(cell)}`;
+      out += clause("start", start) + clause("arc", arc) + clause("face", face) + clause("radius", s.radius);
+      return out + staggered(s.stagger) + when(s);
     }
     case "em":
       return "em";

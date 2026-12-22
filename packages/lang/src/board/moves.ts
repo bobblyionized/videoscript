@@ -156,6 +156,27 @@ interface Kind {
   shows(leaf: Part, part: Part): boolean;
 }
 
+/** How far a ring turns between two frames, when that is enough to be shown as a turn. */
+function turned(ring: Layer | undefined, first: number, last: number): number {
+  if (ring?.tracks.turn === undefined) return 0;
+  const by = evalTrack(ring.tracks.turn, last, 0) - evalTrack(ring.tracks.turn, first, 0);
+  return Math.abs(by) >= MIN_TURN && Number.isFinite(by) ? by : 0;
+}
+
+/** Where something on a ring is at a frame, without that the ring has turned by so much: it goes along with that turn, and its own way is what is left. */
+function unturned([x, y, z]: Vec3, { slot }: Layer, ring: Layer, frame: number, by: number): Vec3 {
+  const back = ([a, b]: Point): Point => {
+    const [cos, sin] = [Math.cos((by * Math.PI) / 180), Math.sin((by * Math.PI) / 180)];
+    return [a * cos + b * sin, b * cos - a * sin];
+  };
+  if (slot === null || !("ring" in slot)) return [x, y, z];
+  if (slot.face === "out") return [...back([x, y]), z];
+  const [angle, radius] = [((slot.ring + evalTrack(ring.tracks.turn, frame, 0)) * Math.PI) / 180, evalTrack(ring.tracks.radius, frame, 0)];
+  const spot: Point = [radius * Math.cos(angle), radius * Math.sin(angle)];
+  const was = back(spot);
+  return [x - spot[0] + was[0], y - spot[1] + was[1], z];
+}
+
 /** What a part does in all, with the groups around it. */
 function inAll(kind: Kind, part: Part, { first, last }: Part = part): number[] {
   let sum = kind.own(part, first, last);
@@ -290,7 +311,9 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
       const key = first * 1e6 + last;
       let way = ways.get(key);
       if (way !== undefined) return way;
-      const [a, b] = [first, last].map((f) => transformPoint(stage.at(f).local(part.layer, f), pivotOf(part, f))) as [Vec3, Vec3];
+      const [a, end] = [first, last].map((f) => transformPoint(stage.at(f).local(part.layer, f), pivotOf(part, f))) as [Vec3, Vec3];
+      const by = turned(part.parent?.layer, first, last);
+      const b = by === 0 ? end : unturned(end, part.layer, part.parent!.layer, last, by);
       way = [0, 0];
       // Most things stand still, and one that does need not even be in front of the camera.
       if (a.some((n, i) => n !== b[i])) {
@@ -317,7 +340,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     own: ({ layer, sheet }, first, last) => {
       if (sheet) return [0];
       const by = evalTrack(layer.tracks.rotate, last, 0) - evalTrack(layer.tracks.rotate, first, 0);
-      return [Number.isFinite(by) ? by : 0];
+      return [(Number.isFinite(by) ? by : 0) + turned(layer, first, last)];
     },
     shows: (leaf, part) => {
       if (!isDisc(leaf)) return true;
@@ -337,6 +360,11 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
       const { x0, y0, x1, y1 } = boxOf(stage, part.layer, part.first);
       bounds = [[x0, y0, 0], [x1, y1, 0]];
     } else bounds = contentOf(part, new Set(leaves));
+    if (turned(part.layer, part.first, part.last) !== 0) {
+      // A ring turns about its own middle, wherever the things on it are.
+      const far = Math.max(...bounds.flatMap(([x, y]) => [Math.abs(x), Math.abs(y)]));
+      bounds = [[-far, -far, 0], [far, far, 0]];
+    }
     const middle = middleOf(bounds);
     const at = see(transformPoint(world, middle));
     const edge = see(transformPoint(world, [bounds[1][0], bounds[1][1], middle[2]]));

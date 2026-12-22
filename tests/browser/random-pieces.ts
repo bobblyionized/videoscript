@@ -25,7 +25,7 @@ const indented = (lines: readonly string[]): string[] => lines.map((line) => `  
 
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
- * four deep, with shapes and texts in them, masks, blend modes, shadows, glows,
+ * four deep, rows and rings of things, with shapes and texts in them, what goes round some of them, masks, blend modes, shadows, glows,
  * blurs and a camera that may have some of it out of focus. A few of the scripts
  * do not compile: a mask can turn out to lie in another picture than what it cuts.
  */
@@ -48,16 +48,18 @@ export function randomPiece(seed: number, width: number, height: number): string
     const known = [...masks];
     const lines: string[] = [];
     for (let left = depth === 0 ? int(2, 4) : int(1, 3); left > 0; left--) {
-      const kind = pick(depth < 3 ? ["rect", "ellipse", "star", "text", "panel", "panel", "group", "flat"] : ["rect", "ellipse", "star", "text"]);
+      const kind = pick(depth < 3 ? ["rect", "ellipse", "star", "text", "panel", "panel", "group", "flat", "row", "ring"] : ["rect", "ellipse", "star", "text"]);
       const name = `n${++names}`;
       const radius = some(0.4) ? ` radius ${int(1, 30)}` : "";
       const head = {
         rect: `rect ${int(10, 150)} ${int(10, 110)}${radius}`, ellipse: `ellipse ${int(10, 150)} ${int(10, 110)}`, star: `star ${int(4, 8)} ${int(10, 70)} ${int(4, 40)}`,
         text: `text "${pick(["Ab", "HELLO", "slow down", "x\\ny"])}"`, panel: `panel ${int(30, 200)} ${int(30, 130)}${radius}`, group: "group", flat: "group",
+        row: `row gap ${int(-20, 30)}px`, ring: `ring ${int(10, 80)}px face ${pick(["up", "out", "camera"])}`,
       }[kind]!;
       const own: string[] = [];
       const deep = some(0.3);
-      own.push(`pos ${chain(() => `${depth > 0 ? int(-60, 60) : int(10, width - 10)}px ${depth > 0 ? int(-40, 40) : int(10, height - 10)}px${deep ? ` ${int(-60, 160)}px` : ""}`)}`);
+      if (left > 1 && some(0.12)) own.push(`pin ${pick(["top left", "bottom right", "left"])} ${int(0, 40)}px${some(0.5) ? ` -> ${int(0, 90)}px` : ""}`);
+      else own.push(`pos ${chain(() => `${depth > 0 ? int(-60, 60) : int(10, width - 10)}px ${depth > 0 ? int(-40, 40) : int(10, height - 10)}px${deep ? ` ${int(-60, 160)}px` : ""}`)}`);
       if (some(0.4)) own.push(`scale ${chain(some(0.5) ? percent(20, 160) : percent(200, 900))}`);
       if (some(0.35)) own.push(`rotate ${chain(() => `${int(-180, 180)}deg`)}`);
       if (some(0.35)) own.push(`tilt ${chain(two(75, 75))}`);
@@ -65,7 +67,8 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.2)) own.push(`blend ${pick(["add", "screen", "multiply"])}`);
       if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${pick(COLORS)}`);
       else if (kind === "flat") own.push("flat on");
-      else if (kind !== "group") {
+      else if (kind === "ring") own.push(`turn ${chain(() => `${int(-180, 180)}deg`)}`);
+      else if (kind !== "group" && kind !== "row") {
         own.push(`fill ${some(0.25) ? `linear(${pick(COLORS)}, alpha(${pick(COLORS)}, ${int(0, 100)}%), ${int(0, 360)}deg)` : chain(() => pick(COLORS))}`);
         if (some(0.3)) own.push(`stroke ${pick(COLORS)} ${int(1, 9)}px`);
         if (kind === "panel" && some(0.3)) own.push(`size ${int(30, 200)}px ${int(30, 130)}px -> ${int(30, 200)}px ${int(30, 130)}px`);
@@ -79,8 +82,9 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
       if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
-      else if (kind === "group") own.push(...things(depth + 1, known));
+      else if (kind === "group" || kind === "row" || kind === "ring") own.push(...things(depth + 1, known));
       lines.push(`${head}:  #${name}`, ...indented(own));
+      if (some(0.12)) lines.push(`rect around ${name} ${int(-4, 20)}px radius ${int(0, 12)}:`, ...indented(["fill none", `stroke ${pick(COLORS)} ${int(1, 5)}px`]));
       // Something that may be the mask of what comes after it.
       if (some(0.25)) known.push(name);
     }

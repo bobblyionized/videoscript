@@ -6,7 +6,7 @@
  * reads the same table to know that a bare number after `scale` is a ratio and
  * one after `pos` is pixels, so the two can never disagree about a property.
  */
-import type { ElementKind, PaintValue, Value } from "../syntax/ast.js";
+import type { ElementKind, LayoutKind, PaintValue, Value } from "../syntax/ast.js";
 import type { BlendMode, EffectKind } from "../timeline/ir.js";
 import { EFFECTS, EFFECT_KINDS, effectTracks } from "./effects.js";
 import type { NumberKind } from "./units.js";
@@ -47,9 +47,16 @@ export interface PropertySpec {
 }
 
 export const SHAPE_KINDS: readonly ElementKind[] = ["rect", "ellipse", "poly", "star", "line", "path"];
-/** Everything that has a box of its own: every element but a group. */
+export const LAYOUT_KINDS: readonly LayoutKind[] = ["row", "stack", "grid", "ring"];
+/** What is as large as what is in it. */
+const GROUPS: readonly ElementKind[] = ["group", ...LAYOUT_KINDS];
+/** Everything that has a box of its own: every element but those. */
 const BOXED: readonly ElementKind[] = ["panel", ...SHAPE_KINDS, "text", "image"];
-const EVERY: readonly ElementKind[] = ["group", ...BOXED];
+const EVERY: readonly ElementKind[] = [...GROUPS, ...BOXED];
+/** The points of a frame or a panel that an element can be pinned to, by the words for them: where they are to the sides and up and down, from -1 to 1. */
+export const PIN_POINTS: Readonly<Record<string, readonly [x: number, y: number]>> = {
+  center: [0, 0], top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0],
+};
 
 export const BLEND_MODES: readonly BlendMode[] = ["normal", "add", "screen", "multiply"];
 export const ALIGNMENTS = ["left", "center", "right"] as const;
@@ -84,6 +91,7 @@ function piece(scope: "camera" | "finish", name: string, usage: string, slots: r
  */
 export const PROPERTIES: readonly PropertySpec[] = [
   element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
+  element("pin", EVERY, "POINT [DX [DY]]", ["word", "lengthX", "lengthY"], { min: 1, tracks: ["pinX", "pinY"], shares: ["pinXShare", "pinYShare"], words: Object.keys(PIN_POINTS) }),
   element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
   element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
@@ -98,10 +106,11 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
   element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
-  element("radius", ["panel", "rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
+  element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
+  element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
   ...EFFECT_KINDS.map(effect),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
-  element("flat", ["group"], "on or off", ["word"], { words: ["on", "off"] }),
+  element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
   element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
   element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),
@@ -171,7 +180,7 @@ export function propertiesOf(place: PropertyPlace): string[] {
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd",
+  "posX", "posY", "posZ", "posXShare", "posYShare", "pinX", "pinY", "pinXShare", "pinYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "turn", "trimStart", "trimEnd",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];

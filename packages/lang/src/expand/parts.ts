@@ -8,7 +8,7 @@
 import { put } from "../compile/scope.js";
 import { suggest } from "../compile/names.js";
 import { correction } from "../diagnostics.js";
-import type { DefStmt, TopStmt, UseStmt, Value } from "../syntax/ast.js";
+import type { DefStmt, Stmt, TopStmt, UseStmt, Value } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
 import { ELEMENTS, PROPERTIES } from "../syntax/parse/elements.js";
 import { lineOf } from "../compile/findings.js";
@@ -19,6 +19,8 @@ export class Defs {
   private readonly defs = new Map<string, DefStmt | null>();
   /** Whether each draws something. False also for one that is being asked: what uses itself draws nothing by that. */
   private readonly drawing = new Map<string, boolean>();
+  /** The same for whether each style has a `pin` in it. */
+  private readonly pinning = new Map<string, boolean>();
 
   constructor(body: readonly TopStmt[], report: Report) {
     for (const s of body) {
@@ -54,6 +56,21 @@ export class Defs {
     });
     this.drawing.set(def.name, draws);
     return draws;
+  }
+
+  /** Whether what has these lines is pinned, by one of them or by one of a style they use: then it takes no slot in a layout. */
+  pins(body: readonly Stmt[]): boolean {
+    return body.some((s) => {
+      if (s.kind === "prop") return s.name === "pin";
+      const def = s.kind === "use" ? this.defs.get(s.name) : undefined;
+      if (def == null || this.draws(def)) return false;
+      const known = this.pinning.get(def.name);
+      if (known !== undefined) return known;
+      this.pinning.set(def.name, false);
+      const pins = this.pins(def.body);
+      this.pinning.set(def.name, pins);
+      return pins;
+    });
   }
 }
 

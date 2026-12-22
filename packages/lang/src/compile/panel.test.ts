@@ -77,7 +77,7 @@ describe("panel", () => {
 
   test("can be inside a group, a panel and nothing else", () => {
     expect(codesOf(scene("group:", "  panel 300 200:", "    panel 100 100:", "      rect 10 10"))).toEqual([]);
-    expect(only("rect 300 200:", "  panel 10 10")).toMatchObject({ code: "E110", message: "only a group or a panel can contain other elements" });
+    expect(only("rect 300 200:", "  panel 10 10")).toMatchObject({ code: "E110", message: "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements" });
   });
 
   test("what is wrong with its header is said in its own words", () => {

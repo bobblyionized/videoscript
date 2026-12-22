@@ -1,19 +1,20 @@
 /**
  * The statements: which one a line is, whether it may stand where it does, and
- * the reading of all but those in elements.ts and parts.ts.
+ * the reading of all but those in elements.ts, parts.ts and layouts.ts.
  *
- * Built on parts.ts, as one of the classes that make up the parser
+ * Built on layouts.ts, as one of the classes that make up the parser
  * (parser.ts lists them). The way in is `statement`, which reads one line.
  */
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
-import type {
-  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteEntry, PaletteLineStmt, PaletteStmt, PalettesStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
+import {
+  isLayout, type BgStmt, type ImageDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt, type PaletteEntry, type PaletteLineStmt, type PaletteStmt,
+  type PalettesStmt, type ProjectStmt, type SceneStmt, type SeedStmt, type Stmt, type TempoStmt,
 } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
 import { ELEMENTS, PROPERTIES } from "./elements.js";
-import { Parts } from "./parts.js";
+import { Layouts } from "./layouts.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
@@ -33,7 +34,7 @@ const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
  */
 export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "lost";
 
-export class Statements extends Parts {
+export class Statements extends Layouts {
   protected statement(context: Context): Stmt {
     const t = this.tok;
     if (t.kind === "blank") {
@@ -82,7 +83,7 @@ export class Statements extends Parts {
     const element = ELEMENTS.get(t.name);
     if (element !== undefined) {
       this.holdsElements(t, context);
-      return this.element(t, element.kind, element.args);
+      return isLayout(element.kind) ? this.layout(t, element.kind) : this.element(t, element.kind, element.args);
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.
     if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
@@ -93,7 +94,7 @@ export class Statements extends Parts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text") this.fail(t.span, "only a group or a panel can contain other elements");
+    if (context === "leaf" || context === "text") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 

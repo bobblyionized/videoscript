@@ -18,7 +18,9 @@
  *   paints.ts     what something is painted with, still or changing
  *   effect-lines.ts  what is done to its picture, still or changing
  *   texts.ts      texts and their marked words to the layers their letters are in
+ *   layouts.ts    rows, stacks, grids and rings, what hugs its content, and `pin`
  *   elements.ts   elements to layers
+ *   places.ts     where something is that is named, and what goes round it
  *   focus.ts      what the camera is focused on
  *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
@@ -128,6 +130,7 @@ class Compiler extends Piece {
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
     this.readPalettes();
     this.walk(body);
+    this.readBesides();
     this.readMasks();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);

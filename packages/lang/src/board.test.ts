@@ -1389,6 +1389,56 @@ scene one for 2s:
     expect(p[0]!.arrows).toEqual([{ name: "hop", from: near(216, 960), to: near(864, 960) }]);
   });
 
+  describe("layouts", () => {
+    const board = (...lines: string[]): Panel[] => boardPanels(ok(`project "t" 1000x1000 @30\nscene s for 2s:\n${lines.map((l) => `  ${l}\n`).join("")}`));
+    const rises = "pos 0px 300px -> 0px 0px ease linear over 15f";
+
+    test("the children that go the same way share one arrow, by the name of the layout, also when they come one by one", () => {
+      const row = (head: string): Panel["arrows"] => arrowsOf(board(`${head}:  #bars`, "  repeat 5:", "    rect 50 50:", `      ${rises}`));
+      expect(row("row gap 10px")).toEqual([{ name: "bars", from: near(500, 800), to: near(500, 500) }]);
+      expect(row("row gap 10px stagger 3f")).toEqual([{ name: "bars", from: near(500, 800), to: near(500, 500) }]);
+      expect(row("grid 2 gap 10px")).toHaveLength(1);
+      expect(row("ring 200px")).toHaveLength(1);
+    });
+
+    test("one that is pinned and is pushed away from the edge has its arrow", () => {
+      expect(arrowsOf(board("row:  #bars", "  pin left 0px -> 500px over 1s", "  rect 50 50", "  rect 50 50")))
+        .toEqual([{ name: "bars", from: near(50, 500), to: near(550, 500) }]);
+    });
+
+    test("a ring that turns has one turn, and what is on it goes along without an arrow", () => {
+      for (const face of ["up", "out"]) {
+        const [first] = board(`ring 300px face ${face}:  #wheel`, "  turn 0deg -> 90deg ease linear over 1s", "  rect 100 50  #a", "  rect 100 50  #b", "  ellipse 20 20");
+        expect(first!.arrows, face).toEqual([]);
+        // About the middle of the ring, wherever the things on it are.
+        expect(first!.turns, face).toMatchObject([{ name: "wheel", at: near(500, 500), degrees: 90 }]);
+      }
+      // What moves on it besides has its own way still.
+      const [first] = board("ring 300px start 0deg:  #wheel", "  turn 0deg -> 90deg ease linear over 1s", "  rect 100 50:  #a", "    pos 0px 0px -> 0px 200px ease linear over 1s", "  rect 100 50  #b");
+      expect(first!.arrows).toEqual([{ name: "a", from: near(800, 500), to: near(800, 700) }]);
+    });
+
+    test("a ring that turns by too little for a turn has the ways of its children", () => {
+      const [first] = board("ring 400px start 0deg:  #wheel", "  turn 0deg -> 30deg over 1s", "  rect 100 50  #a", "  rect 100 50  #b");
+      expect(first!.turns).toEqual([]);
+      expect(first!.arrows.map((a) => a.name)).toEqual(["a", "b"]);
+    });
+
+    test("what goes round something shares its arrow, and has one of its own when it moves besides", () => {
+      const box = ["rect 200 100:  #box", "  pos 500px 800px -> 500px 500px ease linear over 15f"];
+      const own = { name: "box", from: near(500, 800), to: near(500, 500) };
+      expect(arrowsOf(board(...box, "rect around box 10px  #edge"))).toEqual([own]);
+      expect(arrowsOf(board("rect around box 10px", ...box))).toEqual([own]);
+      expect(arrowsOf(board(...box, "rect around box 10px:  #edge", "  pos 0px 0px -> 300px 0px ease linear over 15f")))
+        .toEqual([own, { name: "edge", from: near(500, 800), to: near(800, 500) }]);
+    });
+
+    test("words are read wherever a layout puts them", () => {
+      expect(board("row gap 20px:", '  text "one"', '  text "two"')[0]!.caption.texts).toEqual(["one", "two"]);
+      expect(board("row gap 20px:", "  pin right -900px", '  text "one"', '  text "two"')[0]!.caption.texts).toEqual([]);
+    });
+  });
+
   test("no scenes: nothing to board", () => {
     const r = compile(inputOf('project "t" 1080x1920 @30\nrect 100 100:\n  pos 20% 50%\n'));
     expect(r.diagnostics.map((d) => d.code)).toEqual(["W404"]);

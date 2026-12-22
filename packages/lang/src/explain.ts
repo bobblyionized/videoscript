@@ -54,15 +54,15 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E110", "unexpected token",
-        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group or a panel), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
+        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under one that is not a group, a panel or a layout), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), a number in the header of a layout without the word that says what it is (write "row gap 20px"), a "pin" that does not begin with a point, and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, row, stack, grid, ring, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
-        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
+        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; what "around", "under", "mask" and "focus" name is an element, by the #name at the end of its line, and after the first two also a word of a text by its number, as in "title.2", which has to have so many; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
       ],
       [
         "E202", "unknown property",
@@ -90,7 +90,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1), a word that is not one of the choices of "blend", "motionblur", "clip", "flat", "align" or "figures", a mask that cannot be one (the element itself, a group around it, something in another panel, something that is never there at the same time), groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon with fewer than three sides, a grid without a column, a weight that is not a whole number from 1 to 1000, a musical position that does not exist (bars, beats and sixteenths count from 1), a word that is not one of the choices of "blend", "clip", "align", "pin" and the like, a mask that cannot be one (the element itself, a group around it, something in another panel), a thing that goes round itself, two things that are never there at the same time, groups or brackets nested too deep, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and "em" to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; a group or a layout takes none of these. A property of an element cannot stand directly in a scene, nor one of the camera or the finish under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated; when a colour that changes over time is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" does next to a "pin", or a "size" on what hugs its content or goes round something; and under "em" for what is about a whole text. The message says which it is. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -337,6 +337,23 @@ function origin(tl: Timeline, id: string): string {
   return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)}${copy.d === undefined ? "" : `, $d ${copy.d}`})`;
 }
 
+/** How large a layout is and with how many children; nothing for any other group. */
+function layoutOf(tl: Timeline, id: string): string {
+  const layout = Object.hasOwn(tl.statements, id) ? tl.statements[id]!.layout : undefined;
+  return layout === undefined ? "" : `${layout.kind} of ${show(layout.of)}, ${show(layout.w)} x ${show(layout.h)} px`;
+}
+
+/** Where a layer has its place from: its slot in a layout, what it goes round, or the group it is in. */
+function home(tl: Timeline, layer: Layer): string {
+  const info = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id] : undefined;
+  if (info?.beside !== undefined) return `${info.beside.word} ${name(info.beside.of)}`;
+  if (layer.parent === null) return "";
+  const { slot } = info ?? {};
+  if (slot === undefined) return `in ${name(layer.parent)}`;
+  const of = Object.hasOwn(tl.statements, layer.parent) ? tl.statements[layer.parent]!.layout?.of : undefined;
+  return `slot ${show(slot.n)}${of === undefined ? "" : ` of ${show(of)}`}, ${"ring" in slot ? `at ${deg(slot.ring)} on` : `${px(slot.x)} ${px(slot.y)} from the middle of`} ${name(layer.parent)}`;
+}
+
 /** The radius of a rect or a panel, where the drawing has one. */
 function radiusOf({ shape, picture }: DrawLayer): number | undefined {
   const drawn = shape ?? picture?.layers[0]?.shape ?? null;
@@ -347,7 +364,7 @@ function radiusOf({ shape, picture }: DrawLayer): number | undefined {
 function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
   if (draw.kind === "backdrop") return "bg";
   if (draw.kind === "picture") {
-    if (layer.shape?.kind !== "rect") return ["group", origin(tl, layer.id), "drawn as one picture"].filter((part) => part !== "").join(", ");
+    if (layer.shape?.kind !== "rect") return [layoutOf(tl, layer.id) || "group", origin(tl, layer.id), "drawn as one picture"].filter((part) => part !== "").join(", ");
     const radius = radiusOf(draw) ?? layer.shape.radius;
     return `panel ${show(draw.width)}x${show(draw.height)}${radius === 0 ? "" : ` radius ${show(radius)}`}`;
   }
@@ -393,6 +410,11 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   const t = layer.tracks;
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, now, fallback);
   const out: string[] = [];
+  if (t.pinX) {
+    const point = Object.hasOwn(tl.statements, layer.id) ? (tl.statements[layer.id]!.pin ?? "") : "";
+    const [x, y] = [at(t.pinX, 0) + at(t.pinXShare, 0) * panel.width, at(t.pinY, 0) + at(t.pinYShare, 0) * panel.height];
+    out.push(entry(`pin ${point}${point === "" ? "" : " "}at ${px(x)} ${px(y)}${shared([t.pinXShare, t.pinYShare], [t.pinX, t.pinY], now)}`, [t.pinX, t.pinY, t.pinXShare, t.pinYShare], frame));
+  }
   if (t.posX || t.posY || t.posZ) {
     const rest = restPosition(layer, tl.width, tl.height);
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
@@ -410,6 +432,8 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   // An element inside a faded group is fainter than its own opacity says.
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
   if (t.opacity || faded) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity], frame));
+  if (layer.kind === "group" && layer.shape === null && t.radius) out.push(entry(`radius ${px(at(t.radius, 0))}`, [t.radius], frame));
+  if (t.turn) out.push(entry(`turn ${deg(at(t.turn, 0))}`, [t.turn], frame));
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
   return out;
 }
@@ -473,7 +497,7 @@ function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
 function around(pieces: readonly Layer[]): { width: number; height: number } {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const { shape, slot } of pieces) {
-    if (shape === null || slot === null || !("x" in slot)) continue;
+    if (shape === null || slot === null || "ring" in slot) continue;
     const { w, h } = shapeBox(shape);
     [x0, y0, x1, y1] = [Math.min(x0, slot.x - w / 2), Math.min(y0, slot.y - h / 2), Math.max(x1, slot.x + w / 2), Math.max(y1, slot.y + h / 2)];
   }
@@ -594,7 +618,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
-    const parts = [name(layer.id), kind, layer.parent === null ? "" : `in ${name(layer.parent)}`, where(tl, layer.id)];
+    const parts = [name(layer.id), kind, home(tl, layer), where(tl, layer.id)];
     lines.push(`  ${parts.filter((p) => p !== "").join("  ")}`);
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
     if (became !== undefined) lines.push(`    came to: ${became}`);
@@ -665,9 +689,10 @@ export function explainAt(tl: Timeline, frame: number): string {
     }
     return true;
   };
-  const groups = tl.layers.filter((l) => l.kind === "group" && alive(l) && !shown.has(l.id));
+  // One that the compiler made to put something around another thing is no group of the author's.
+  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !shown.has(l.id));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
+  for (const group of groups) describe(group, [layoutOf(tl, group.id), origin(tl, group.id)].filter((part) => part !== "").join(", "), placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;
