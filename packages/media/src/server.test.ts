@@ -926,7 +926,7 @@ describe("sources", () => {
       return got.headers["content-type"];
     };
     try {
-      for (const name of ["song.html", "song.svg", "song.js", "song.xhtml", "song.txt", "song.mp4", "song"]) expect(await type(name), name).toBe("application/octet-stream");
+      for (const name of ["song.html", "song.js", "song.xhtml", "song.txt", "song.mp4", "song"]) expect(await type(name), name).toBe("application/octet-stream");
       expect(await type("song.WAV")).toBe("audio/wav");
     } finally {
       await writeFile(server.entry, server.text);

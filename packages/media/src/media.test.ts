@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFil
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32 } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { repository, setupCommand } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
@@ -34,6 +35,13 @@ function ffmpeg(args: string[]): void {
  */
 async function withOrientation(from: string, to: string, orientation: number, order: "II" | "MM"): Promise<void> {
   const jpeg = await readFile(from);
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), orientationBlock(orientation, order)]);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
+  await writeFile(to, Buffer.concat([jpeg.subarray(0, 2), app1, jpeg.subarray(2)]));
+}
+
+/** The TIFF block that EXIF data is, with an orientation and nothing else in it. */
+function orientationBlock(orientation: number, order: "II" | "MM"): Buffer {
   const le = order === "II";
   const tiff = Buffer.alloc(26);
   const u16 = (v: number, at: number) => (le ? tiff.writeUInt16LE(v, at) : tiff.writeUInt16BE(v, at));
@@ -47,9 +55,34 @@ async function withOrientation(from: string, to: string, orientation: number, or
   u32(1, 14); // one value
   u16(orientation, 18);
   u32(0, 22); // no further directory
-  const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
-  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
-  await writeFile(to, Buffer.concat([jpeg.subarray(0, 2), app1, jpeg.subarray(2)]));
+  return tiff;
+}
+
+/** An icon file with a plain square of each size in it. */
+function icon(sizes: number[]): Buffer {
+  const pictures = sizes.map((side) => {
+    const header = Buffer.alloc(40);
+    header.writeUInt32LE(40, 0);
+    header.writeInt32LE(side, 4);
+    header.writeInt32LE(side * 2, 8); // the colours and the mask under them
+    header.writeUInt16LE(1, 12);
+    header.writeUInt16LE(32, 14);
+    return Buffer.concat([header, Buffer.alloc(side * side * 4, 200), Buffer.alloc(Math.ceil(side / 32) * 4 * side)]);
+  });
+  const list = Buffer.alloc(6 + 16 * sizes.length);
+  list.writeUInt16LE(1, 2);
+  list.writeUInt16LE(sizes.length, 4);
+  let offset = list.length;
+  pictures.forEach((bytes, i) => {
+    const at = 6 + 16 * i;
+    list[at] = list[at + 1] = sizes[i]!;
+    list.writeUInt16LE(1, at + 4);
+    list.writeUInt16LE(32, at + 6);
+    list.writeUInt32LE(bytes.length, at + 8);
+    list.writeUInt32LE(offset, at + 12);
+    offset += bytes.length;
+  });
+  return Buffer.concat([list, ...pictures]);
 }
 
 const sha256 = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
@@ -290,23 +323,111 @@ describe("probe", () => {
     expect(await probe(tc, rel)).toEqual({ kind: "image", path: rel, width: 1920, height: 1080, duration: 0 });
   });
 
-  test("missing and non-media files give null", async () => {
-    const textFile = t("notes.txt");
-    await writeFile(textFile, "this is not media\njust some words\n");
+  test("only a file that is not there gives null", async () => {
     expect(await probe(tc, m("nope.png"))).toBeNull();
-    expect(await probe(tc, textFile)).toBeNull();
-  });
-
-  test("things that only look like media give null", async () => {
-    await writeFile(t("words.png"), "this is not a picture\n"); // FFmpeg trusts the extension and reports a 0x0 image
-    await writeFile(t("empty.png"), "");
-    await writeFile(t("data.json"), '{"a":1}\n');
-    expect(await probe(tc, t("words.png"))).toBeNull();
-    expect(await probe(tc, t("empty.png"))).toBeNull();
-    expect(await probe(tc, t("data.json"))).toBeNull();
-    expect(await probe(tc, tmp)).toBeNull(); // a directory
+    expect(await probe(tc, join(m("still.png"), "inside.png"))).toBeNull();
     expect(await probe(tc, "https://example.invalid/still.png")).toBeNull(); // a path, never a URL to fetch
     expect(await probe(tc, "")).toBeNull();
+  });
+
+  test("things that only look like media are said to be neither", async () => {
+    const neither = { problem: "it is neither a picture nor a sound" };
+    await writeFile(t("notes.txt"), "this is not media\njust some words\n");
+    await writeFile(t("words.png"), "this is not a picture\n"); // FFmpeg trusts the extension and reports a 0x0 image
+    await writeFile(t("data.json"), '{"a":1}\n');
+    for (const name of ["notes.txt", "words.png", "data.json"]) expect(await probe(tc, t(name)), name).toEqual(neither);
+    await writeFile(t("empty.png"), "");
+    expect(await probe(tc, t("empty.png"))).toEqual({ problem: "it is empty" });
+    expect(await probe(tc, tmp)).toEqual({ problem: "it is a folder" });
+  });
+
+  /** One frame of 66x40, or with `rate` a few, in whatever format the name says. */
+  const picture = (name: string, ...options: string[]) => ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=66x40:rate=5", ...(options.includes("-t") ? [] : ["-frames:v", "1"]), ...options, t(name)]);
+
+  test("the pictures that can be used are those Edge and Chrome decode, a moving one by its first frame", async () => {
+    // Each was tried in both with createImageBitmap (159, December 2026), from these very commands.
+    const av1 = ["-c:v", "libaom-av1", "-cpu-used", "8"];
+    picture("ok.png");
+    picture("deep.png", "-pix_fmt", "rgb48be");
+    picture("ok.jpg");
+    picture("ok.gif");
+    picture("ok.bmp");
+    picture("ok.webp");
+    picture("ok.avif", ...av1, "-still-picture", "1");
+    picture("moving.png", "-t", "1", "-f", "apng");
+    picture("moving.webp", "-t", "1", "-c:v", "libwebp_anim");
+    picture("moving.avif", "-t", "1", ...av1);
+    for (const name of ["ok.png", "deep.png", "ok.jpg", "ok.gif", "ok.bmp", "ok.webp", "ok.avif", "moving.png", "moving.webp", "moving.avif"]) {
+      expect(await probe(tc, t(name)), name).toEqual({ kind: "image", path: t(name), duration: 0, width: 66, height: 40 });
+      // What it is called has no say in it, as it has none in a browser.
+      for (const other of ["nameless", "other.png", "other.jpg", "other.svg", "other.txt"]) {
+        await copyFile(t(name), t(other));
+        expect(await probe(tc, t(other)), `${name} as ${other}`).toMatchObject({ kind: "image", width: 66, height: 40 });
+      }
+    }
+  });
+
+  test("an icon is as large as the largest picture in it: that is the one browsers draw", async () => {
+    await writeFile(t("app.ico"), icon([16, 48, 32]));
+    expect(await probe(tc, t("app.ico"))).toMatchObject({ kind: "image", width: 48, height: 48 });
+  });
+
+  test("a PNG or an AVIF that says it is turned is the size it is drawn at", async () => {
+    picture("up.png");
+    const png = await readFile(t("up.png"));
+    const chunk = Buffer.concat([Buffer.from("eXIf"), orientationBlock(6, "II")]);
+    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    length.writeUInt32BE(chunk.length - 4);
+    sum.writeUInt32BE(crc32(chunk));
+    await writeFile(t("turned.png"), Buffer.concat([png.subarray(0, 33), length, chunk, sum, png.subarray(33)]));
+    expect(await probe(tc, t("turned.png"))).toMatchObject({ kind: "image", width: 40, height: 66 });
+
+    // FFmpeg writes no turn into an AVIF: one of its properties, of which each frame has a "pixi", is made into one.
+    picture("up.avif", "-c:v", "libaom-av1", "-still-picture", "1");
+    for (const [turns, width, height] of [[0, 66, 40], [1, 40, 66], [2, 66, 40], [3, 40, 66]] as const) {
+      const avif = await readFile(t("up.avif"));
+      const at = avif.indexOf("pixi");
+      avif.write("irot", at, "latin1");
+      avif.fill(0, at + 4, at - 4 + avif.readUInt32BE(at - 4));
+      avif[at + 4] = turns;
+      await writeFile(t("turned.avif"), avif);
+      expect(await probe(tc, t("turned.avif")), `${turns} quarter turns`).toMatchObject({ kind: "image", width, height });
+    }
+  });
+
+  test("a picture browsers cannot decode is said to be there, what it is, and what to do", async () => {
+    picture("scan.tiff");
+    picture("old.tga");
+    picture("scan.jp2");
+    picture("scan.jls");
+    expect(await probe(tc, t("scan.tiff"))).toEqual({ problem: "it is a TIFF, which a browser cannot decode: save it as a PNG or a JPEG" });
+    expect(await probe(tc, t("old.tga"))).toEqual({ problem: "it is a TGA, which a browser cannot decode: save it as a PNG or a JPEG" });
+    expect(await probe(tc, t("scan.jp2"))).toEqual({ problem: "it is a JPEG 2000, which a browser cannot decode: save it as a PNG or a JPEG" });
+    expect(await probe(tc, t("scan.jls"))).toEqual({ problem: "it is a JPEG-LS, which a browser cannot decode: save it as a PNG or a JPEG" });
+    // As a phone writes it: the kind is in the first bytes, and ffprobe knows nothing of it.
+    await writeFile(t("phone.heic"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic\0\0\0\0mif1heic"), Buffer.alloc(64)]));
+    expect(await probe(tc, t("phone.heic"))).toEqual({ problem: "it is a HEIC, which a browser cannot decode: save it as a PNG or a JPEG" });
+  });
+
+  test("an SVG has words of its own, however it begins", async () => {
+    const svg = { problem: "SVG is not supported yet: export it as a PNG, or paste its path data into a path" };
+    const body = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0h10v10z"/></svg>';
+    for (const [name, text] of [["a.svg", body], ["b.svg", `\uFEFF<?xml version="1.0"?>\n<!-- made by hand -->\n${body}`], ["c.png", `  ${body}`], ["d.svgz", "\x1f\x8b, and then nothing to be read"]] as const) {
+      await writeFile(t(name), text);
+      expect(await probe(tc, t(name)), name).toEqual(svg);
+    }
+    await writeFile(t("page.html"), `<!doctype html><p>${body}</p>`);
+    expect(await probe(tc, t("page.html"))).toEqual({ problem: "it is neither a picture nor a sound" });
+  });
+
+  test("a picture that has lost its end is said to be damaged", async () => {
+    picture("whole.png");
+    picture("whole.webp", "-c:v", "libwebp", "-lossless", "1");
+    picture("whole.avif", "-c:v", "libaom-av1", "-still-picture", "1");
+    for (const [name, bytes] of [["whole.png", 60], ["whole.webp", 200], ["whole.avif", 200]] as const) {
+      await writeFile(t(`cut-${name}`), (await readFile(t(name))).subarray(0, bytes));
+      expect(await probe(tc, t(`cut-${name}`)), name).toEqual({ problem: "it is damaged, or only part of it is there" });
+    }
   });
 
   test("a JPEG is an image even though FFmpeg gives it a duration", async () => {
@@ -336,14 +457,13 @@ describe("probe", () => {
     expect(await probe(tc, t("spin.gif"))).toMatchObject({ kind: "image", width: 64, height: 48, duration: 0 });
   });
 
-  test("a video is neither, with or without sound", async () => {
+  test("a video is said to be one, with or without sound", async () => {
+    const video = { problem: "it is a video, and video is not supported yet" };
     ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x64:rate=30", "-frames:v", "15", "-c:v", "mpeg4", t("clip.mp4")]);
     ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x64:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
       "-frames:v", "15", "-c:v", "mpeg4", "-c:a", "aac", t("talkie.mp4")]);
     ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x64:rate=30", "-frames:v", "1", "-c:v", "mpeg4", t("one-frame.mp4")]);
-    expect(await probe(tc, t("clip.mp4"))).toBeNull();
-    expect(await probe(tc, t("talkie.mp4"))).toBeNull();
-    expect(await probe(tc, t("one-frame.mp4"))).toBeNull();
+    for (const name of ["clip.mp4", "talkie.mp4", "one-frame.mp4"]) expect(await probe(tc, t(name)), name).toEqual(video);
   });
 
   test("music with cover art is still audio", async () => {

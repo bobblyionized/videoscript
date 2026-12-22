@@ -1,18 +1,25 @@
 /**
  * What a media file is: an image with a pixel size, or audio with a duration.
  * ffprobe reads the file; this module decides what its report means, because the
- * report alone is misleading in ways that matter here (see `classify`).
+ * report alone is misleading in ways that matter here (see `classify`). What
+ * ffprobe cannot tell of a picture is read from its first bytes (`picture.ts`).
  */
 import { execFile } from "node:child_process";
 import { open, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Source } from "@videoscript/lang";
+import type { Source, SourceProblem } from "@videoscript/lang";
 import { ffFile } from "./ffpath.js";
 import { setupCommand } from "./folders.js";
+import { HEAD_BYTES, avifSize, isOnItsSide, pictureKind, webpSize, type PictureKind } from "./picture.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 /** A timeline source before it has an id: the id comes from the file's hash. */
 export type ProbeResult = Omit<Source, "id">;
+
+/** A file that is there and cannot be used. `passing` when that may have changed in a moment: another program has it open. */
+export interface Unusable extends SourceProblem {
+  passing?: true;
+}
 
 /** Long enough for a huge file on a slow disk; short enough that a stalled network drive cannot hang a command for good. */
 const PROBE_TIMEOUT_MS = 60_000;
@@ -85,144 +92,125 @@ function toNumber(value: unknown): number {
 }
 
 /**
- * True for the containers FFmpeg uses for single pictures: `image2` (it reads
- * JPEG this way), the `*_pipe` family (`png_pipe`, `webp_pipe`, `bmp_pipe`, …)
- * and `gif`.
+ * True for the containers FFmpeg uses for pictures: `image2` (it reads JPEG
+ * this way), the `*_pipe` family (`png_pipe`, `bmp_pipe`, …), `gif`, `apng` and `ico`.
  */
-function isStillContainer(formatName: unknown): boolean {
+function isPictureContainer(formatName: unknown): boolean {
   if (typeof formatName !== "string") return false;
-  return formatName.split(",").some((name) => name === "image2" || name === "gif" || name.endsWith("_pipe"));
+  return formatName.split(",").some((name) => ["image2", "gif", "apng", "ico"].includes(name) || name.endsWith("_pipe"));
 }
 
 /**
- * Turns an ffprobe report into "image", "audio" or neither.
+ * The reader ffprobe is told to use for a kind of picture. Left to itself it
+ * goes by the end of the name as well, and a PNG that is called `a.jpg`, which
+ * a browser draws, would be a damaged JPEG.
+ */
+const READERS: Readonly<Partial<Record<PictureKind, string>>> = { png: "png_pipe", jpeg: "jpeg_pipe", gif: "gif", bmp: "bmp_pipe", ico: "ico" };
+/** Kinds that people have another name for than FFmpeg has. */
+const NAMES: Readonly<Record<string, string>> = { targa: "TGA", jpeg2000: "JPEG 2000", jpegls: "JPEG-LS", photocd: "Photo CD" };
+
+const SVG: Unusable = { problem: "SVG is not supported yet: export it as a PNG, or paste its path data into a path" };
+/** What to say of a file nothing is known about. A packed SVG shows by its name alone. */
+const neither = (path: string): Unusable => (/\.svgz?$/i.test(path) ? SVG : { problem: "it is neither a picture nor a sound" });
+const DAMAGED: Unusable = { problem: "it is damaged, or only part of it is there" };
+const undecodable = (codec: string): Unusable => ({ problem: `it is a ${NAMES[codec] ?? codec.toUpperCase()}, which a browser cannot decode: save it as a PNG or a JPEG` });
+
+/**
+ * Turns an ffprobe report into an image, audio, or what is wrong with the file.
  *
  * An image is a file whose first stream is one picture. ffprobe has no field
  * that says so: it calls a JPEG a 0.04 s video, counts no frames for a PNG, and
  * will describe a plain `.txt` file as a 640x400 video of terminal art. The
  * container is the reliable sign, plus a real pixel size, since a text file
- * renamed to `.png` comes back as an "image" of 0x0. An animated GIF counts: it
- * is drawn as its first frame.
+ * renamed to `.png` comes back as an "image" of 0x0. It has to be of a kind that
+ * the browser decodes, too, and `kind` is null for any other. One that moves
+ * counts: it is drawn as its first frame.
  *
  * Audio is a file with sound and no moving picture. Cover art inside a music
  * file is flagged as an attached picture and does not make it a video. A real
  * video is neither, even with a soundtrack: video layers are not in this
  * milestone, and half-accepting one as "audio" would hide that.
  */
-function classify(report: FfReport, path: string): ProbeResult | null {
+function classify(report: FfReport, path: string, kind: PictureKind | null): ProbeResult | Unusable {
   const streams = Array.isArray(report.streams) ? report.streams : [];
   const first = streams[0];
-  if (first?.codec_type === "video" && isStillContainer(report.format?.format_name)) {
-    const width = toNumber(first.width);
-    const height = toNumber(first.height);
-    if (!(width > 0 && height > 0)) return null;
+  if (first?.codec_type === "video" && isPictureContainer(report.format?.format_name)) {
+    // An icon has the same picture in several sizes, and a browser takes the largest.
+    const sizes = (kind === "ico" ? streams : [first]).map((s) => ({ width: toNumber(s.width), height: toNumber(s.height) }));
+    const { width, height } = sizes.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
+    if (!(width > 0 && height > 0)) return kind === null ? neither(path) : DAMAGED;
+    if (kind === null) return undecodable(String(first.codec_name));
     return { kind: "image", path, duration: 0, width, height };
   }
 
   const audio = streams.filter((s) => s.codec_type === "audio");
   const moving = streams.some((s) => s.codec_type === "video" && toNumber(s.disposition?.attached_pic) !== 1);
-  if (audio.length === 0 || moving) return null;
+  if (moving && report.format?.format_name !== "tty") return { problem: "it is a video, and video is not supported yet" };
+  if (moving || audio.length === 0) return kind === null ? neither(path) : DAMAGED;
   // Without a length there is nothing to place on a timeline.
   const duration = [report.format?.duration, ...audio.map((s) => s.duration)].map(toNumber).find((d) => Number.isFinite(d) && d > 0);
-  return duration === undefined ? null : { kind: "audio", path, duration, width: 0, height: 0 };
+  return duration === undefined ? { problem: "nothing in it says how long its sound is" } : { kind: "audio", path, duration, width: 0, height: 0 };
 }
 
-/** How much of a JPEG is searched for its EXIF block: it sits before the picture data, within the first few segments. */
-const JPEG_HEAD_BYTES = 256 * 1024;
-
-/** The EXIF orientation (1 to 8) in the start of a JPEG file; 1, "as stored", when there is none. */
-function exifOrientation(head: Buffer): number {
-  if (head.length < 4 || head[0] !== 0xff || head[1] !== 0xd8) return 1;
-  let at = 2;
-  while (at + 4 <= head.length && head[at] === 0xff) {
-    const marker = head[at + 1];
-    if (marker === 0xff) {
-      at += 1; // padding before a marker
-      continue;
-    }
-    if (marker === 0xda || marker === 0xd9) break; // picture data, or the end: EXIF comes before both
-    const size = head.readUInt16BE(at + 2);
-    if (size < 2) break;
-    if (marker === 0xe1 && head.toString("latin1", at + 4, at + 10) === "Exif\0\0") {
-      return tiffOrientation(head.subarray(at + 10, at + 2 + size));
-    }
-    at += 2 + size;
-  }
-  return 1;
-}
-
-/** Reads tag 0x0112 from the first directory of the TIFF block that EXIF data is. */
-function tiffOrientation(tiff: Buffer): number {
-  if (tiff.length < 8) return 1;
-  const order = tiff.toString("latin1", 0, 2);
-  if (order !== "II" && order !== "MM") return 1;
-  const u16 = (at: number) => (order === "II" ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at));
-  const u32 = (at: number) => (order === "II" ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at));
-  if (u16(2) !== 42) return 1;
-  const directory = u32(4);
-  if (directory + 2 > tiff.length) return 1;
-  const count = u16(directory);
-  for (let i = 0; i < count; i++) {
-    const entry = directory + 2 + i * 12;
-    if (entry + 12 > tiff.length) break;
-    if (u16(entry) !== 0x0112) continue;
-    const value = u16(entry + 8);
-    return value >= 1 && value <= 8 ? value : 1;
-  }
-  return 1;
-}
-
-async function jpegOrientation(path: string): Promise<number> {
+async function headOf(path: string): Promise<Buffer> {
   const file = await open(path, "r");
   try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(JPEG_HEAD_BYTES), 0, JPEG_HEAD_BYTES, 0);
-    return exifOrientation(buffer.subarray(0, bytesRead));
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+    return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }
 }
 
+/** Why a file cannot be read, when it is there; `null` when it is not. */
+function unread(error: unknown): Unusable | null {
+  const code = String((error as { code?: unknown }).code);
+  return code === "ENOENT" || code === "ENOTDIR" ? null : { problem: `it cannot be read (${code})`, passing: true };
+}
+
 /**
- * Describes an image or audio file. Returns null when the file is missing, is
- * not a regular file, or is neither an image nor audio; the caller reports that
- * (`W405`) and draws a placeholder, so nothing here throws for a bad asset.
+ * Describes an image or audio file. Returns null when there is no such file,
+ * and what is wrong with one that is there and cannot be used; the caller
+ * reports both (`W405`) and draws a placeholder, so nothing here throws for a bad
+ * asset.
  *
  * `path` comes back exactly as given; a relative one is read from the working
  * directory. It is always treated as a file on disk, never as a URL.
  *
- * Width and height are the size the picture is drawn at. A phone photo taken on
- * its side is stored unrotated with an EXIF note, the browser honours the note
- * when it decodes the file, and ffprobe ignores it, so for those the two sides
- * are swapped here. Without that the default size of the layer would squash it.
+ * Width and height are the size the picture is drawn at, which for a photo
+ * taken on its side is not the size it is stored at (`isOnItsSide`). Without that
+ * the default size of the layer would squash it.
  *
  * @throws VsError `X001` when ffprobe cannot be started.
  */
-export async function probe(tc: Toolchain, path: string): Promise<ProbeResult | null> {
+export async function probe(tc: Toolchain, path: string): Promise<ProbeResult | Unusable | null> {
   if (path === "") return null;
   const absolute = resolve(path);
+  let bytes: number;
+  let head: Buffer;
   try {
-    if (!(await stat(absolute)).isFile()) return null;
-  } catch {
-    return null;
+    const info = await stat(absolute);
+    if (!info.isFile()) return info.isDirectory() ? { problem: "it is a folder" } : neither(path);
+    bytes = info.size;
+    head = await headOf(absolute);
+  } catch (error) {
+    return unread(error);
   }
 
-  const input = ffFile(absolute);
-  let report: FfReport | null = null;
-  // A "%d" in the name makes FFmpeg's image reader look for a numbered sequence
-  // (shot1.png, shot2.png, …) and not this file. The option turns that off, but
-  // every other reader rejects it, so it is tried first and only for such names.
-  if (absolute.includes("%")) report = await ffprobeReport(tc, [...REPORT_ARGS, "-pattern_type", "none", input]);
-  report ??= await ffprobeReport(tc, [...REPORT_ARGS, input]);
-  if (!report) return null;
-
-  const meta = classify(report, path);
-  if (meta?.kind !== "image" || report.streams?.[0]?.codec_name !== "mjpeg") return meta;
-  let orientation: number;
-  try {
-    orientation = await jpegOrientation(absolute);
-  } catch {
-    return null; // readable a moment ago, gone now: the same as missing
+  const kind = pictureKind(head);
+  if (kind === "svg") return SVG;
+  if (bytes === 0) return { problem: "it is empty" };
+  if (kind === "heic") return undecodable(kind);
+  if (kind === "webp" || kind === "avif") {
+    const size = kind === "webp" ? webpSize(head, bytes) : avifSize(head, bytes);
+    return size === null ? DAMAGED : { kind: "image", path, duration: 0, ...size };
   }
-  // 5 to 8 are the quarter turns (with or without a mirror).
-  return orientation >= 5 ? { ...meta, width: meta.height, height: meta.width } : meta;
+
+
+  const reader = kind === null ? undefined : READERS[kind];
+  const report = await ffprobeReport(tc, [...REPORT_ARGS, ...(reader === undefined ? [] : ["-f", reader]), ffFile(absolute)]);
+  if (!report) return kind === null ? neither(path) : DAMAGED;
+
+  const meta = classify(report, path, kind);
+  return "kind" in meta && isOnItsSide(kind, head) ? { ...meta, width: meta.height, height: meta.width } : meta;
 }

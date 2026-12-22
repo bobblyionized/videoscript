@@ -22,7 +22,7 @@
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BUNDLED_FONTS, Project, formatDiagnostic, type ExportSettings, type ProjectState, type SourceMeta, type Timeline } from "@videoscript/lang";
+import { BUNDLED_FONTS, Project, formatDiagnostic, type ExportSettings, type ProjectState, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
 import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
 import { HashCache, sourceId } from "./hashes.js";
 import { probe } from "./probe.js";
@@ -51,9 +51,9 @@ export interface SourceFile extends Stamp {
   path: string;
 }
 
-/** What ffprobe said about a file when it had this size and modification time; `null` for a file that is not media. */
+/** What was learnt about a file when it had this size and modification time: what it is, or why it cannot be used. */
 interface Probed extends Stamp {
-  meta: SourceMeta | null;
+  meta: SourceMeta | SourceProblem;
 }
 
 /** The entry file could not be read. Kept apart from every other failure: it is the one a refresh survives. */
@@ -225,7 +225,7 @@ export class Session {
     // The timeline may be older than the disk (a broken save keeps the last good one). A file that has since been
     // replaced no longer holds the bytes this id stands for, and an id must never answer with other bytes.
     const known = path === undefined ? undefined : this.probes.get(path);
-    return path !== undefined && known?.meta?.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
+    return path !== undefined && known !== undefined && "id" in known.meta && known.meta.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
   }
 
   private async reload(): Promise<ProjectState> {
@@ -281,17 +281,16 @@ export class Session {
   }
 
   /**
-   * The loader's probe: what a file is and the id of its content, or `null`
-   * when it is missing or is not an image or audio. ffprobe and the hash are
+   * The loader's probe: what a file is and the id of its content, why it
+   * cannot be used, or `null` when it is missing. ffprobe and the hash are
    * asked only when the file is new here or its size or modification time
    * has changed.
    */
-  private async probeSource(path: string): Promise<SourceMeta | null> {
+  private async probeSource(path: string): Promise<SourceMeta | SourceProblem | null> {
     const absolute = resolve(path);
     let stamp: Stamp;
     try {
       const info = await stat(absolute);
-      if (!info.isFile()) throw new Error("not a file");
       stamp = { size: info.size, mtimeMs: info.mtimeMs };
     } catch {
       this.probes.delete(absolute);
@@ -301,15 +300,25 @@ export class Session {
     if (known !== undefined && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs) return this.remember(absolute, known.meta);
 
     const found = await probe(this.toolchain, absolute);
-    let meta: SourceMeta | null = null;
-    if (found !== null) {
+    // There a moment ago, gone now: the same as missing, and what was known about it no longer holds.
+    const gone = (): null => {
+      this.probes.delete(absolute);
+      return null;
+    };
+    if (found === null) return gone();
+    let meta: SourceMeta | SourceProblem;
+    if ("problem" in found) {
+      meta = { problem: found.problem };
+      if (found.passing === true) {
+        this.probes.delete(absolute);
+        return meta;
+      }
+    } else {
       let hash: string;
       try {
         hash = await this.hashes.hashFile(absolute);
       } catch {
-        // There a moment ago, gone now: the same as missing, and what was known about it no longer holds.
-        this.probes.delete(absolute);
-        return null;
+        return gone();
       }
       meta = { id: sourceId(hash), path: this.shownPath(absolute), kind: found.kind, duration: found.duration, width: found.width, height: found.height };
     }
@@ -318,8 +327,8 @@ export class Session {
     return this.remember(absolute, meta);
   }
 
-  private remember(absolute: string, meta: SourceMeta | null): SourceMeta | null {
-    if (meta !== null) this.paths.set(meta.id, absolute);
+  private remember(absolute: string, meta: SourceMeta | SourceProblem): SourceMeta | SourceProblem {
+    if ("id" in meta) this.paths.set(meta.id, absolute);
     return meta;
   }
 }
