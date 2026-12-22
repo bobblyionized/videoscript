@@ -239,6 +239,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
 - `trim` chains already let a tail follow a head: `trim 0% 0% -> 0% 100% over 4f -> 100% 100% over 4f`.
 - `burst COUNT INNER OUTER` as an element: that many lines from a centre.
 - `svg NAME = "logo.svg"` and the element `svg NAME [WIDTH]`: the drawing as shapes, with `each path [stagger …]:` for its parts.
+- `anchor origin` on a `path`: it is held by the `0 0` of its numbers and not by the middle of what they enclose. So the paths of one drawing, written in one set of numbers, fit together in a group without being placed, and a limb turns about its joint.
 - `pixels SIZE:` with lines of `row "..##.."`: `.` and a space are empty, `#` is the element's `fill`, and `key a signal, b ink` gives letters a colour.
 
 ## 9. Space and scenes

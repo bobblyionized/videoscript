@@ -107,7 +107,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("rotate", ELEMENT_KINDS, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", ELEMENT_KINDS, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
   element("opacity", ELEMENT_KINDS, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
-  element("anchor", BOXED, "X Y", ["percent", "percent"]),
+  element("anchor", BOXED, 'X Y, or "origin" on a path', ["percent", "percent"]),
   element("blend", ELEMENT_KINDS, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
   element("blur", ELEMENT_KINDS, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
   element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),

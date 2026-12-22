@@ -564,6 +564,7 @@ it("writes a picture in rows", () => {
 - `each path` takes `pos scale rotate tilt opacity blur trim fill stroke` and the additions `wiggle` and `sway`. What is written there replaces what the file says; a paint is laid over the whole drawing.
 - A drawing has a layer for each part, so copies of a large one count towards the 20,000 layers of a piece. The opacity of a group in an SVG goes to each of its parts, and `W410` says so when they may overlap. What sticks out of the `viewBox` is drawn.
 - Corners are pointed up to four times the line's width, as SVG has it, and flat beyond.
+- `anchor origin` on a path (added for the pop piece, whose cats have five paths each) becomes the share of the path's bounds at which its `0 0` lies, which may be outside of them. On anything else it is `E212`, and so it is on a path as thin as a line, whose bounds have no such share.
 - A straight line has no inside: a `line`, a `burst` and a straight path in a drawing take a `stroke` and are not told of as having a fill.
 - Measured: four loops that wobble every six frames 0.20 ms in the median, 10.8 ms on the slowest frame, on which they are drawn anew.
 

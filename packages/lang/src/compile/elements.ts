@@ -11,6 +11,7 @@ import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, 
 import type { Layer } from "../timeline/ir.js";
 import { goesWith } from "../timeline/echo.js";
 import { around, isPanel, masksOf, pictureKind } from "../timeline/picture.js";
+import { pathBounds } from "../timeline/path.js";
 import { isGiven, restPosition } from "../timeline/placement.js";
 import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
@@ -615,7 +616,7 @@ export class Elements extends Drawings {
       }
       switch (spec.name) {
         case "anchor": {
-          const v = this.numbers(spec, values);
+          const v = this.anchorOf(layer, stmt, spec, values);
           if (v !== undefined) [layer.anchorX, layer.anchorY] = [v[0]!, v[1]!];
           break;
         }
@@ -727,6 +728,27 @@ export class Elements extends Drawings {
     if (layer.stroke !== null) Object.assign(layer.stroke, line);
     layer.effects = this.effects(effects, block, layer.id);
     return pinned;
+  }
+
+  /**
+   * The point an element is held by, as shares of its box: two numbers, or for a path the word `origin`. That is the point its
+   * numbers count from, which is mostly outside the box. By its box a path is placed alone; by this point the paths of one
+   * drawing keep the places to each other that their numbers give them.
+   */
+  private anchorOf(layer: Layer, { element }: ElementStmt, spec: PropertySpec, values: readonly Value[]): readonly number[] | undefined {
+    const [first, more] = values;
+    const word = first?.kind === "ident" && (more === undefined ? first.name === "origin" || !this.lets.has(first.name) : first.name === "origin" && !this.lets.has("origin")) ? first : undefined;
+    if (word === undefined) return this.numbers(spec, values);
+    if (word.name !== "origin") this.misspelt("E209", word.span, `"anchor" takes ${spec.usage}, and "${word.name}" is neither`, word.name, ["origin"]);
+    else if (more !== undefined) this.report("E110", more.span, '"anchor origin" takes nothing more: this value is one too many');
+    else if (layer.shape?.kind !== "path") {
+      this.report("E212", word.span, `"origin" is the point that the numbers of a "path" count from, and ${element === "image" || element === "ellipse" || element === "svg" ? "an" : "a"} ${element} has none: give it X Y, in percent of its box`);
+    } else if (layer.shape.d !== "") {
+      const { x, y, w, h } = pathBounds(layer.shape.d);
+      if (w > 0 && h > 0) return [tidy(-x / w), tidy(-y / h)];
+      this.report("E212", word.span, 'this path is as thin as a line and has no box that a point could be a share of: write it as a "line", from X1 Y1 to X2 Y2');
+    }
+    return undefined;
   }
 
   /** Why a property cannot stand on this element, when something else on it says the same already. */

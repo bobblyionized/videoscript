@@ -207,7 +207,7 @@ rect 300 300:
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside. Without a `pos` it lies where its points say, counted from the frame's top left or, in a group, from the group |
 | `burst COUNT INNER OUTER` | a square of twice the larger radius: so many lines around a middle, the first one up, from INNER to OUTER. Stroke it |
-| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
+| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. With `anchor origin` it is held by the point its numbers count from, so that the paths of one drawing, in a group, fit together. SVG path data, every command; what cannot be read is an error at its place |
 | `pixels SIZE` | a picture in rows, in square cells of SIZE px (see below) |
 | `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
@@ -513,7 +513,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `rotate` | degrees, clockwise | `0deg` | yes |
 | `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |
 | `opacity` | percent | `100%` | yes |
-| `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about | `50% 50%` | no |
+| `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about. On a path also `origin`: the `0 0` of its numbers | `50% 50%` | no |
 | `blend` | `normal`, `add`, `screen`, `multiply`; of a group, of all in it as one | `normal` | no |
 | `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
 | `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |

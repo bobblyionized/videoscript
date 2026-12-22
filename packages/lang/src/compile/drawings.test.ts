@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { explainAt } from "../explain.js";
 import { format } from "../fmt.js";
-import { boxOf, codesOf, compileOk, inputOf, layer, middleOf, scene, strokeOf } from "../testing.js";
+import { boxOf, codesOf, compileOk, inputOf, layer, middleOf, positionOf, scene, strokeOf } from "../testing.js";
 import type { Color, Layer, ShapeSpec, Timeline } from "../timeline/ir.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { compile } from "./compile.js";
@@ -45,6 +45,42 @@ describe("burst", () => {
     expect(tidyLines("burst 8  20 60   at 5f :  #b", "    stroke white 2")).toEqual(["burst 8 20 60 at 5f:  #b", "  stroke white 2px"]);
     expect(explainAt(compileOk(lines("burst 8 20 60")), 0)).toContain("burst 8 20 60");
   });
+});
+
+describe("a path that is held by its origin", () => {
+  const leaf = (...more: string[]): string => lines("group:", "  pos 40px 40px", '  path "M 10 20 L 30 20 L 30 50 Z":  #p', "    anchor origin", ...more.map((l) => `    ${l}`));
+
+  it("lies where its points say, so that the paths of one drawing fit together", () => {
+    expect(boxOf(compileOk(leaf()), "p", 0)).toEqual({ x: 50, y: 60, w: 20, h: 30 });
+    // Without it only its shape counts, and its middle is on the group's point.
+    expect(boxOf(compileOk(leaf().replace("    anchor origin\n", "    opacity 100%\n")), "p", 0)).toEqual({ x: 30, y: 25, w: 20, h: 30 });
+    const tl = compileOk(lines('path "M -30 -5 C -10 -30 10 -30 30 -5 Z":  #lid', "  anchor origin", 'path "M -40 0 L 40 0 L 30 30 L -30 30 Z":  #pot', "  anchor origin"));
+    expect(boxOf(tl, "pot", 0)).toEqual({ x: 10, y: 50, w: 80, h: 30 });
+    expect(boxOf(tl, "lid", 0)).toEqual({ x: 20, y: 26.25, w: 60, h: 18.75 });
+  });
+
+  it("is placed, turned and made larger by that point", () => {
+    expect(boxOf(compileOk(leaf("pos 5px -5px")), "p", 0)).toEqual({ x: 55, y: 55, w: 20, h: 30 });
+    expect(boxOf(compileOk(leaf("rotate 90deg")), "p", 0)).toEqual({ x: -10, y: 50, w: 30, h: 20 });
+    expect(boxOf(compileOk(leaf("scale 200%")), "p", 0)).toEqual({ x: 60, y: 80, w: 40, h: 60 });
+    expect(positionOf(compileOk(leaf("scale 200%", "rotate 30deg")), "p", 0)).toEqual([40, 40, 0]);
+  });
+
+  it("is told of so, and kept as it is written", () => {
+    expect(explainAt(compileOk(leaf()), 0)).toContain("anchor origin");
+    expect(tidyLines('path "M 0 0 L 9 9 L 9 0 Z" :', "    anchor   origin")).toEqual(['path "M 0 0 L 9 9 L 9 0 Z":', "  anchor origin"]);
+  });
+
+  it("is about a path that has a width and a height", () => {
+    expect(saidOf("rect 9 9:", "  anchor origin")).toMatch(/^E212 4:12 .*"path"/);
+    expect(saidOf('path "M 5 5 L 5 40":', "  stroke white 2px", "  anchor origin")).toMatch(/^E212 5:12 .*"line"/);
+    expect(saidOf('path "M 5 5 L 50 5":', "  stroke white 2px", "  anchor origin")).toMatch(/^E212 5:12 .*"line"/);
+    expect(codesOf(lines('path "M 0 0 L 9 9 L 9 0 Z":', "  anchor middle"))).toEqual(["E209 4:12"]);
+    expect(codesOf(lines('path "M 0 0 L 9 9 L 9 0 Z":', "  anchor origin 5%"))).toEqual(["E110 4:19"]);
+  });
+
+  it("goes by the value where that is what the name stands for", () =>
+    expect(layer(compileOk(`${lines('path "M 0 0 L 9 9 L 9 0 Z":  #p', "  anchor origin 0%").replace("scene", "let origin = 100%\nscene")}`), "p")).toMatchObject({ anchorX: 1, anchorY: 0 }));
 });
 
 describe("pixels", () => {

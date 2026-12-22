@@ -16,6 +16,7 @@ import { entryAt } from "./timeline/film.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stop, Stroke, Timeline, Track, TransitionKind, Trip } from "./timeline/ir.js";
 import { finishAt } from "./timeline/finish.js";
+import { pathBounds } from "./timeline/path.js";
 import { isPanel, type EffectDraw, type Picture } from "./timeline/picture.js";
 import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
@@ -105,7 +106,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and its place cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, except for an effect: all but "shadow", "grit" and "reflect", since a scene has no edge. One of the camera or the finish cannot stand under an element. It is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" next to a "pin"; under "em" and "each letter" for what is about a whole text; for "type" and "decode" under anything but a text; and for "in draw" under what has no outline. The colour of a text is "color", and of a shape "fill".',
+        'The property exists, but not here. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, except for an effect: all but "shadow", "grit" and "reflect", since a scene has no edge. One of the camera or the finish cannot stand under an element. It is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line repeats what the element has from elsewhere, as an "anchor" next to a "pin"; for "anchor origin" on anything but a path; under "em" and "each letter" for what is about a whole text; and for "type" and "decode" without a text, or "in draw" without an outline. The colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -674,6 +675,13 @@ function laidOver(over: readonly DrawLayer[]): string[] {
   return things.size === 0 ? [] : [`over it now: ${list([...things].map(([what, n]) => (n === 1 ? what : `${n} times ${what}`)))}`];
 }
 
+/** Whether a path is held by the point that its numbers count from. */
+function isByOrigin({ shape, width, height, ax, ay }: DrawLayer): boolean {
+  if (shape?.kind !== "path") return false;
+  const { x, y } = pathBounds(shape.d);
+  return Math.abs(x + ax * width) < 1e-3 && Math.abs(y + ay * height) < 1e-3;
+}
+
 /** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. `now` is as in `placement`. */
 function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, painted: Painted): string[] {
   const t = layer.tracks;
@@ -693,7 +701,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   for (const e of draw.effects) out.push(effect(layer.effects, e, painted));
   if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur, t.dBlur], frame));
   if (draw.kind !== "backdrop") {
-    if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
+    if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${isByOrigin(draw) ? "origin" : `${percent(draw.ax)} ${percent(draw.ay)}`}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);
     if (layer.kind === "group" && layer.shape !== null && !layer.clip) out.push("clip off");
     if (layer.kind === "group" && layer.shape === null && layer.words === null && layer.flat) out.push("flat on");
