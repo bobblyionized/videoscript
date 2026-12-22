@@ -84,11 +84,13 @@ function lineOf(tl: Timeline, { id }: Layer): string {
   return info === undefined ? id : `${info.file}:${info.line}`;
 }
 
-/** What a thing is called on the board: by its given name, its words or its file; a group without a name by the only thing in it that has one. */
+/** What a thing is called on the board: by its given name, its words, its file or the drawing it shows; a group without a name by the only thing in it that has one. */
 function nameOf(tl: Timeline, part: Part): string | null {
   const { layer } = part;
   const given = givenName(layer);
   if (given !== null) return given;
+  const drawing = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.drawing : undefined;
+  if (drawing !== undefined) return drawing.name;
   // A text in pieces is a group with all of its words.
   if (part.kids.length > 0 && layer.words === null) {
     const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));

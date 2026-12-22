@@ -291,7 +291,7 @@ export class Project {
   /** Plain tree → timeline. */
   private compileStage(expanded: ExpandMemo, input: CompileInput): CompileMemo {
     const last = this.compiled;
-    const key = this.hash(exactText([expanded.key, input.sources, input.fonts.key]));
+    const key = this.hash(exactText([expanded.key, input.sources, input.drawings ?? null, input.fonts.key]));
     if (last !== null && last.key === key) return last;
     const out = compileExpanded(expanded.out, input);
     if (out.timeline === null) return { key, out, print: null };

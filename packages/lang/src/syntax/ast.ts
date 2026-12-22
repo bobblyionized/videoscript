@@ -10,7 +10,7 @@
  *
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
- *   - `project`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`, `seed`,
+ *   - `project`, `tempo`, `music`, `imageDecl`, `svgDecl`, `let`, `mark`, `lens`, `seed`,
  *     `scene`, `def` and `include` appear only in `File.body`.
  *   - `note` and `palettes` appear only directly in a scene's body, and
  *     `paletteLine` only in that of a `palettes`, where nothing else can but
@@ -352,6 +352,16 @@ export interface ImageDeclStmt extends StmtBase {
   used?: true;
 }
 
+/** `svg NAME = "PATH"`. */
+export interface SvgDeclStmt extends StmtBase {
+  kind: "svgDecl";
+  name: string;
+  nameSpan: Span;
+  path: StrValue;
+  /** As that of a let. */
+  used?: true;
+}
+
 /** `let NAME = VALUE`. */
 export interface LetStmt extends StmtBase {
   kind: "let";
@@ -431,7 +441,7 @@ export interface Stagger {
 
 /** The groups that give each child a place. */
 export type LayoutKind = "row" | "stack" | "grid" | "ring";
-export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "burst" | "path" | "pixels" | "text" | "image";
+export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "burst" | "path" | "pixels" | "text" | "image" | "svg";
 
 export const isLayout = (kind: string): kind is LayoutKind => kind === "row" || kind === "stack" || kind === "grid" || kind === "ring";
 /** Whether other elements can stand in it. */
@@ -462,7 +472,7 @@ export type SizedBy =
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
  *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
- *   line X1 Y1 X2 Y2 · burst COUNT INNER OUTER · path "data" · pixels SIZE · text "…" · image NAME ·
+ *   line X1 Y1 X2 Y2 · burst COUNT INNER OUTER · path "data" · pixels SIZE · text "…" · image NAME · svg NAME [WIDTH] ·
  *   row (none) · stack (none) · grid COLUMNS · ring R
  * With `by` they are the distances that go with that, as many as are written.
  * Numbers may be names or calculations (`Scalar`), and so may the string of
@@ -610,7 +620,7 @@ export interface CommentStmt extends StmtBase {
 
 /** What can stand at the top level of a file. */
 export type TopStmt =
-  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
+  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | SvgDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 

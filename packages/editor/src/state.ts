@@ -229,7 +229,9 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
     const home = homeOf(layer);
     const start = Math.max(from, layer.start, home?.start ?? 0);
     const end = Math.max(start, Math.min(to, layer.end, home?.end ?? to));
-    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
+    // A drawing is one shape to its author, in however many layers it is drawn.
+    const inParts = pieces.get(layer.id)?.some((piece) => piece.parent === layer.id) === true;
+    rows.push({ id: layer.id, kind: layer.words !== null ? "text" : inParts ? "shape" : layer.kind, depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
@@ -245,6 +247,8 @@ function lineOf(tl: Timeline, id: string, file: string): string | null {
 
 function wordsOf(tl: Timeline, layer: Layer): string {
   if (layer.words !== null) return layer.words.replace(/\s+/g, " ").trim();
+  const drawing = tl.statements[layer.id]?.drawing;
+  if (drawing !== undefined) return drawing.name;
   if (layer.kind !== "image" || layer.source === null) return "";
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }

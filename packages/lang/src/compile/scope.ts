@@ -11,10 +11,11 @@
 import { correction, type Diagnostic } from "../diagnostics.js";
 import {
   isHeader, type Copy, type IdentValue, type ImageDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type PaletteEntry, type ProjectStmt,
-  type SeedStmt, type Span, type Stmt, type StmtBase, type TempoStmt, type TopStmt,
+  type SeedStmt, type Span, type Stmt, type StmtBase, type SvgDeclStmt, type TempoStmt, type TopStmt,
 } from "../syntax/ast.js";
 import { written } from "../fmt.js";
 import { quoteString } from "../syntax/lexer.js";
+import { listed, type Drawing } from "../syntax/svg.js";
 import type { FontBook } from "../fonts/types.js";
 import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
 import { lineOf, type Findings } from "./findings.js";
@@ -22,6 +23,7 @@ import { fullId } from "./ids.js";
 import { suggest } from "./names.js";
 import type { PropertyPlace } from "./properties.js";
 import { isNetworkPath } from "./paths.js";
+import { drawingOf } from "./svg-parts.js";
 import { COLOR_NAMES, tidy } from "./units.js";
 
 /** Why a file that is there cannot be used, as a sentence without its full stop: "it is a video, and …". */
@@ -51,6 +53,8 @@ export interface CompileInput {
    * written; one that is not in the book has an entry in `sources` that says why.
    */
   fonts: FontBook;
+  /** The text of each SVG file that the script names. The key is the path as written; `null`, or no entry, means the file was not found. */
+  drawings?: Record<string, string | null>;
   /** The text of each file the script includes, and of those that they do. The key is the path as written; no entry means the file was not found. */
   includes?: Record<string, string>;
 }
@@ -60,7 +64,7 @@ const MAX_SIDE = 16384;
 const MAX_AREA = 2 ** 28;
 const MAX_FPS = 240;
 /** The box a missing image is drawn in, when the script gives it no size. */
-const PLACEHOLDER_SIDE = 400;
+export const PLACEHOLDER_SIDE = 400;
 /** What stands in for a `project` line that is missing or incomplete, so the rest of the file can be checked. */
 const STAND_IN = { width: 1080, height: 1920, fps: 30 };
 export const FIRST: Span = { line: 1, col: 1, endLine: 1, endCol: 1 };
@@ -85,6 +89,12 @@ export interface PaletteRec {
 interface ImageRec {
   stmt: ImageDeclStmt;
   source: Source;
+  used: boolean;
+}
+interface SvgRec {
+  stmt: SvgDeclStmt;
+  /** Null for one that is drawn as a placeholder. */
+  drawing: Drawing | null;
   used: boolean;
 }
 export interface MarkRec {
@@ -131,6 +141,7 @@ export class Declarations {
   protected readonly palette = new Map<string, PaletteRec>();
   protected readonly marks = new Map<string, MarkRec>();
   protected readonly images = new Map<string, ImageRec>();
+  protected readonly svgs = new Map<string, SvgRec>();
   /** Statement IDs, with the place where each was first written. */
   private readonly ids = new Map<string, Span>();
   /** The IDs of all elements and backgrounds, each in full. */
@@ -298,6 +309,12 @@ export class Declarations {
           else this.images.set(s.name, { stmt: s, source: this.imageSource(s), used: s.used === true });
           break;
         }
+        case "svgDecl": {
+          const first = this.svgs.get(s.name);
+          if (first !== undefined) this.report("E206", s.nameSpan, `the drawing "${s.name}" is already defined on ${lineOf(first.stmt.span, s.span)}`);
+          else this.svgs.set(s.name, { stmt: s, drawing: this.readDrawing(s), used: s.used === true });
+          break;
+        }
         default:
           break;
       }
@@ -331,6 +348,24 @@ export class Declarations {
         : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     }
     return { id: `missing:${stmt.name}`, kind: "image", path, duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE };
+  }
+
+  /** What is in an SVG file; null, with a report, when it cannot be drawn. */
+  private readDrawing({ name, path: { value: path, span } }: SvgDeclStmt): Drawing | null {
+    if (this.elsewhere(path, span)) return null;
+    const { drawings } = this.input;
+    const text = drawings !== undefined && Object.hasOwn(drawings, path) ? drawings[path]! : null;
+    if (text === null) {
+      this.report("W405", span, `the file ${quoteString(path)} was not found: the drawing "${name}" is drawn as a placeholder`);
+      return null;
+    }
+    const drawing = drawingOf(text);
+    if (drawing.problem !== null) {
+      this.report("E217", span, `${quoteString(path)} cannot be drawn: ${drawing.problem}`);
+      return null;
+    }
+    if (drawing.left.length > 0) this.report("W410", span, `${quoteString(path)} has ${listed(drawing.left)} in it, which are left out: only outlines are drawn`);
+    return drawing;
   }
 
   protected readProject(): void {
@@ -371,6 +406,6 @@ export class Declarations {
     };
     for (const [name, rec] of this.lets) if (!rec.used) unused(name, rec.stmt.nameSpan);
     for (const [name, rec] of this.palette) if (!rec.used) unused(name, rec.entry.nameSpan);
-    for (const [name, rec] of this.images) if (!rec.used) unused(name, rec.stmt.nameSpan);
+    for (const [name, rec] of [...this.images, ...this.svgs]) if (!rec.used) unused(name, rec.stmt.nameSpan);
   }
 }

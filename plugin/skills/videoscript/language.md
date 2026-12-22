@@ -40,7 +40,8 @@ scene pour for 3s intent "the cup arrives":
 | `palette NAME COLOR, …` | Names for colours. A built-in colour's name (`white`, `red`, …) is taken. In a scene it gives them other colours (see [Colours that change](#colours-that-change)). |
 | `tempo BPM [offset T]` | Makes beats and bars usable. A bar is four beats. |
 | `music "PATH" [from T] [gain DB]` | One audio file, from the start of the piece. |
-| `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. SVG, video and paths on the network cannot be used. |
+| `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. Video and paths on the network cannot be used. |
+| `svg NAME = "PATH"` | A drawing, by its path: an SVG file, drawn as shapes, so it is sharp at every size |
 | `let NAME = VALUE` | A value to use by name. |
 | `mark NAME at TIME` | A moment to use by name. |
 | `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
@@ -180,6 +181,7 @@ rect 300 300:
 | `pixels SIZE` | a picture in rows, in square cells of SIZE px (see below) |
 | `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
+| `svg NAME [WIDTH]` | the size that the drawing has in its file, or as wide as `WIDTH` |
 | `group` | none: it carries its children |
 | `panel W H [radius R]` | W by H: a group with a box, for a card, a window or a screen |
 | `panel hug X [Y] [radius R]` | as large as what is in it, and X more to the sides and Y above and below: a button, a label |
@@ -266,6 +268,18 @@ pixels 24px:
   row "#ab##ba#"
   row ".######."
   scale 0% -> 100% ease spring.stiff over 14f
+```
+
+**Drawings.** An `svg` is one element, and everything in it is a shape: it takes what a shape takes. A `fill` on it is for the parts that are filled in the file and a `stroke` for those that are lines, or for all of them when there is no such part; `trim`, `cap`, `join`, `dash`, `taper` and `wobble` are for all. So `fill none` with a `stroke` and a `trim` draws a logo as if by hand. `logo.2` is its second part, for `around`. Texts, masks and filters in the file are left out (`W410`); turn them into paths first.
+
+```vs-scene
+svg logo 480:  #mark
+  fill none
+  stroke ink 6px
+  trim 0% 0% -> 0% 100% ease pro over 1b
+  opacity 100% -> 0% over 6f at 1b
+svg logo 480 at 1b:
+  scale 104% -> 100% ease arrive over 10f
 ```
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.

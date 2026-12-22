@@ -163,7 +163,7 @@ class Expansion {
 
   /** What only a calculation or an unused part names is marked as used, since nothing in the new tree says so. */
   private noteTaken(s: TopStmt): TopStmt {
-    if ((s.kind === "let" || s.kind === "imageDecl") && this.taken.has(s.name)) return { ...s, used: true };
+    if ((s.kind === "let" || s.kind === "imageDecl" || s.kind === "svgDecl") && this.taken.has(s.name)) return { ...s, used: true };
     if (s.kind !== "palette" || !s.entries.some((e) => this.taken.has(e.name))) return s;
     return { ...s, entries: s.entries.map((e) => (this.taken.has(e.name) ? { ...e, used: true as const } : e)) };
   }
@@ -639,6 +639,7 @@ class Expansion {
       }
       case "project":
       case "imageDecl":
+      case "svgDecl":
         return s;
     }
   }

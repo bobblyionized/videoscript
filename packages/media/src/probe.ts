@@ -109,9 +109,10 @@ const READERS: Readonly<Partial<Record<PictureKind, string>>> = { png: "png_pipe
 /** Kinds that people have another name for than FFmpeg has. */
 const NAMES: Readonly<Record<string, string>> = { targa: "TGA", jpeg2000: "JPEG 2000", jpegls: "JPEG-LS", photocd: "Photo CD" };
 
-const SVG: Unusable = { problem: "SVG is not supported yet: export it as a PNG, or paste its path data into a path" };
+const SVG: Unusable = { problem: 'it is an SVG, which is drawn as shapes: declare it with "svg" in place of "image", and draw it with "svg" too' };
+const PACKED: Unusable = { problem: 'it is a packed SVG: save it as a plain one, and declare that with "svg" in place of "image"' };
 /** What to say of a file nothing is known about. A packed SVG shows by its name alone. */
-const neither = (path: string): Unusable => (/\.svgz?$/i.test(path) ? SVG : { problem: "it is neither a picture nor a sound" });
+const neither = (path: string): Unusable => (/\.svgz$/i.test(path) ? PACKED : /\.svg$/i.test(path) ? SVG : { problem: "it is neither a picture nor a sound" });
 const DAMAGED: Unusable = { problem: "it is damaged, or only part of it is there" };
 const undecodable = (codec: string): Unusable => ({ problem: `it is a ${NAMES[codec] ?? codec.toUpperCase()}, which a browser cannot decode: save it as a PNG or a JPEG` });
 

@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some belong to certain elements only: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and "em" to a text; "fill" to shapes, panels and "pixels", "trim" to shapes, "cap", "join", "dash", "taper" and "wobble" to shapes and texts, "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand directly in a scene, nor one of the camera or the finish under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated; when a colour that changes over time is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" does next to a "pin", or a "size" on what hugs its content or goes round something; and under "em" for what is about a whole text. The message says which it is. The colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and "em" to a text; "fill" to shapes, panels and "pixels", "trim" to shapes, "cap", "join", "dash", "taper" and "wobble" to shapes and texts, "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand directly in a scene, nor one of the camera or the finish under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated; when a colour that changes over time is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" does next to a "pin", or a "size" on what hugs its content or goes round something; and under "em" for what is about a whole text. The message says which it is. The colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -122,7 +122,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E217", "a drawing that cannot be read",
-        'The file that an svg line names is there, and it is not a drawing: it is empty, it is not XML, a tag in it is never closed, or the first one is not <svg>. The message says what is wrong and on which line of that file. What is left of such a file would be a guess at the drawing, so it is an error and not a picture with holes in it. Open the file in a browser or in the program it came from, and export it again as plain SVG. For a file that is not there at all the code is W405.',
+        'The file that an svg line names is there, and it is not a drawing: it is empty, it is not XML, a tag in it is never closed, or the first one is not <svg>. The message says what is wrong, and in most cases on which line of that file. What is left of such a file would be a guess at the drawing, so it is an error and not a picture with holes in it. Open the file in a browser or in the program it came from, and export it again as plain SVG. For a file that is not there at all the code is W405.',
       ],
       [
         "E301", "scene needs a duration",
@@ -174,7 +174,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W405", "file not found",
-        "A file named by an image or a music line is not where the path says, or is there and cannot be used; the message says which. A picture is a PNG, a JPEG, a WebP, an AVIF, a GIF, a BMP or an ICO, and one that moves is drawn as its first frame. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case.",
+        "A file named by an image, an svg or a music line is not where the path says, or is there and cannot be used; the message says which. A picture is a PNG, a JPEG, a WebP, an AVIF, a GIF, a BMP or an ICO, and one that moves is drawn as its first frame. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image or a drawing that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case.",
       ],
       [
         "W406", "character not in the font",
@@ -369,6 +369,8 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
     return `panel ${show(draw.width)}x${show(draw.height)}${radius === 0 ? "" : ` radius ${show(radius)}`}`;
   }
   if (draw.kind === "text") return `text ${quoted(layer.words ?? "")} ${show(draw.width)}x${show(draw.height)}`;
+  const drawing = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.drawing : undefined;
+  if (drawing !== undefined) return `svg ${drawing.name} ${show(drawing.w)}x${show(drawing.h)} in ${drawing.parts === 1 ? "one part" : `${show(drawing.parts)} parts`}`;
   if (draw.kind === "image") {
     const source = layer.source !== null && Object.hasOwn(tl.sources, layer.source) ? tl.sources[layer.source] : undefined;
     return source === undefined ? "image" : `image ${source.path} ${show(draw.width)}x${show(draw.height)}`;
@@ -453,6 +455,14 @@ const paintedAt = (frame: number, changing: SceneInfo["colors"]): Painted => (wh
   what, [...numbers, ...colors.map(([track]) => track)], frame,
   colors.flatMap(([track, still]) => partsAt(track, still, frame)).flatMap((c) => namesIn(c, changing)),
 );
+
+/** How many kinds of paint are told of in one drawing. */
+const FEW = 6;
+/** What the parts of a drawing are painted with, each paint once, and of many the first ones. */
+function fewOf(all: readonly string[]): string[] {
+  const each = [...new Set(all)];
+  return each.length <= FEW ? each : [...each.slice(0, FEW), `and ${each.length - FEW} more`];
+}
 
 /** What a layer is filled with, `as` a fill or as the colour of letters; `now` is what that is at the frame. */
 function filled(as: "fill" | "color", { fill, tracks, colors }: Layer, now: Paint<RGBA> | null, painted: Painted): string {
@@ -665,18 +675,25 @@ export function explainAt(tl: Timeline, frame: number): string {
     ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
   };
 
-  /** The same for a picture in rows: one thing, with all of its colours. */
-  const describeRows = (whole: Layer, drawing: DrawLayer | null, among: readonly DrawLayer[]): void => {
+  /** The same for a picture in rows and for the parts of a drawing: one thing, with all of its colours. */
+  const describeDrawing = (whole: Layer, drawing: DrawLayer | null, among: readonly DrawLayer[]): void => {
     const pieces = tl.layers.filter((l) => l.of === whole.id);
     const drawn = pieces.flatMap((piece) => among.filter((l) => l.id === piece.id).map((draw) => ({ piece, draw })));
     const one = drawn[0]!.draw;
     const now = clock(whole, frame);
-    // The first is the fill, unless there is no cell that has it: the pieces are numbered then as well.
-    const colors = drawn.map(({ piece, draw }) => filled("fill", piece, draw.fill, paints(piece)));
+    const colors = one.shape?.kind === "cells"
+      // The first is the fill, unless there is no cell that has it: the pieces are numbered then as well.
+      ? drawn.map(({ piece, draw }, i) => filled("fill", piece, draw.fill, paints(piece)).replace(/^fill/, i === 0 ? "fill" : "key"))
+      : [
+          ...(one.trim === null ? [] : [entry(`trim ${percent(one.trim[0])} ${percent(one.trim[1])}`, [drawn[0]!.piece.tracks.trimStart, drawn[0]!.piece.tracks.trimEnd], frame)]),
+          ...fewOf(drawn.flatMap(({ piece, draw }) => (draw.fill === null ? [] : [filled("fill", piece, draw.fill, paints(piece))]))),
+          ...fewOf(drawn.flatMap(({ piece, draw }) => (draw.stroke === null ? [] : [edged(piece, draw.stroke, paints(piece))]))),
+          ...bent(drawn[0]!.piece),
+        ];
     describe(whole, what(tl, whole, one), [
-      ...placement(tl, whole, frame, now, (drawing?.opacity ?? 1) * one.opacity, panel(whole, frame)),
-      ...colors.map((color, i) => (i === 0 ? color : color.replace(/^fill/, "key"))),
-      ...appearance(whole, { ...one, kind: "picture", picture: null, fill: null, stroke: null, ax: whole.anchorX, ay: whole.anchorY, ...(drawing && { effects: drawing.effects, blur: drawing.blur, blend: drawing.blend, mask: drawing.mask }) }, frame, now, paints(whole)),
+      ...placement(tl, whole, frame, now, (drawing?.opacity ?? 1) * Math.max(...drawn.map(({ draw }) => draw.opacity)), panel(whole, frame)),
+      ...colors,
+      ...appearance(whole, { ...one, kind: "picture", picture: null, fill: null, stroke: null, trim: null, ax: whole.anchorX, ay: whole.anchorY, ...(drawing && { effects: drawing.effects, blur: drawing.blur, blend: drawing.blend, mask: drawing.mask }) }, frame, now, paints(whole)),
     ]);
   };
 
@@ -689,7 +706,7 @@ export function explainAt(tl: Timeline, frame: number): string {
       if (draw.mask !== null) masks.set(draw.mask.layer.id, draw.mask.layer);
       const whole = layer.of === null ? undefined : byId.get(layer.of);
       if (whole !== undefined) {
-        (whole.words === null ? describeRows : describeText)(whole, null, layers);
+        (whole.words === null ? describeDrawing : describeText)(whole, null, layers);
         continue;
       }
       if (draw.picture !== null && layer.words !== null) {
@@ -697,7 +714,7 @@ export function explainAt(tl: Timeline, frame: number): string {
         continue;
       }
       if (draw.picture !== null && draw.picture.layers.some(({ id }) => byId.get(id)?.of === layer.id)) {
-        describeRows(layer, draw, draw.picture.layers);
+        describeDrawing(layer, draw, draw.picture.layers);
         continue;
       }
       const [now, painted] = [clock(layer, frame), paints(layer)];

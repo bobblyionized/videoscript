@@ -95,6 +95,11 @@ export class LayerTree {
       const letters = boxAround(unitsOf(text, "line").map((line) => line.ink));
       if (letters !== null) return boxAround([{ ...letters, x: letters.x - layer.anchorX * text.width, y: letters.y - layer.anchorY * text.height }]);
     }
+    // A drawing has a margin in its file more often than not.
+    if (ink && this.drawings.has(layer.id)) {
+      const drawn = this.contents(layer, true);
+      if (drawn !== null) return drawn;
+    }
     const size = this.sizeOf(layer);
     if (size !== null) return boxAround([{ x: -layer.anchorX * size.w, y: -layer.anchorY * size.h, ...size }]);
     return (ink ? undefined : this.laid.get(layer.id)) ?? this.contents(layer, ink);

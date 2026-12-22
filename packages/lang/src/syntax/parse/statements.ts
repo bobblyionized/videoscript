@@ -8,7 +8,7 @@
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
 import {
-  isLayout, type BgStmt, type CellsStmt, type ImageDeclStmt, type KeyStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt, type PaletteEntry, type PaletteLineStmt, type PaletteStmt,
+  isLayout, type BgStmt, type CellsStmt, type ImageDeclStmt, type KeyStmt, type SvgDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt, type PaletteEntry, type PaletteLineStmt, type PaletteStmt,
   type PalettesStmt, type ProjectStmt, type SceneStmt, type SeedStmt, type Stmt, type TempoStmt,
 } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
@@ -85,6 +85,12 @@ export class Statements extends Layouts {
         if (isPunct(this.peek(2), "=")) {
           if (!atTop) this.fail(t.span, "an image is declared at the top level, not inside a block");
           return this.imageDecl(t);
+        }
+        break;
+      case "svg":
+        if (isPunct(this.peek(2), "=")) {
+          if (!atTop) this.fail(t.span, "a drawing is declared at the top level, not inside a block");
+          return this.svgDecl(t);
         }
         break;
     }
@@ -269,6 +275,13 @@ export class Statements extends Layouts {
     const name = this.name("a name for the image");
     this.pos++; // the "=" that made this a declaration
     return this.finish({ kind: "imageDecl", name: name.name, nameSpan: name.span, path: this.string("the path of the image in quotes"), span: first.span }, first);
+  }
+
+  private svgDecl(first: Token): SvgDeclStmt {
+    this.pos++;
+    const name = this.name("a name for the drawing");
+    this.pos++; // the "=" that made this a declaration
+    return this.finish({ kind: "svgDecl", name: name.name, nameSpan: name.span, path: this.string("the path of the drawing in quotes"), span: first.span }, first);
   }
 
   private letDecl(first: Token): LetStmt {

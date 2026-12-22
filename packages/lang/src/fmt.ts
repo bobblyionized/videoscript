@@ -353,6 +353,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `music ${quoteString(s.path.value)}${s.from === undefined ? "" : ` from ${time(s.from)}`}${s.gain === undefined ? "" : ` gain ${value(s.gain)}`}`;
     case "imageDecl":
       return `image ${s.name} = ${quoteString(s.path.value)}`;
+    case "svgDecl":
+      return `svg ${s.name} = ${quoteString(s.path.value)}`;
     case "let":
       return `let ${s.name} = ${value(s.value)}`;
     case "mark":

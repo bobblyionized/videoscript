@@ -2147,16 +2147,16 @@ scene s for 1s:
     text "c":
       font "Inter"
 `, "t.vs");
-    expect(collectRefs(ast)).toEqual({ sources: ["assets/bed.wav", "assets/odd name ünï.png", "b.png"], fonts: ["Instrument Serif", "Inter", "Anton"], includes: [] });
+    expect(collectRefs(ast)).toEqual({ sources: ["assets/bed.wav", "assets/odd name ünï.png", "b.png"], drawings: [], fonts: ["Instrument Serif", "Inter", "Anton"], includes: [] });
   });
 
   test("an empty file has no refs", () => {
-    expect(collectRefs(parse("", "t.vs").ast)).toEqual({ sources: [], fonts: [], includes: [] });
+    expect(collectRefs(parse("", "t.vs").ast)).toEqual({ sources: [], drawings: [], fonts: [], includes: [] });
   });
 
   test("works on a tree with syntax errors in it", () => {
     const { ast } = parse(`${P30}\nimage a = "a.png"\nwibble\nimage b = \n`, "t.vs");
-    expect(collectRefs(ast)).toEqual({ sources: ["a.png"], fonts: [], includes: [] });
+    expect(collectRefs(ast)).toEqual({ sources: ["a.png"], drawings: [], fonts: [], includes: [] });
   });
 });
 

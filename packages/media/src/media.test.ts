@@ -417,12 +417,14 @@ describe("probe", () => {
   });
 
   test("an SVG has words of its own, however it begins", async () => {
-    const svg = { problem: "SVG is not supported yet: export it as a PNG, or paste its path data into a path" };
+    const svg = { problem: 'it is an SVG, which is drawn as shapes: declare it with "svg" in place of "image", and draw it with "svg" too' };
     const body = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0h10v10z"/></svg>';
-    for (const [name, text] of [["a.svg", body], ["b.svg", `\uFEFF<?xml version="1.0"?>\n<!-- made by hand -->\n${body}`], ["c.png", `  ${body}`], ["d.svgz", "\x1f\x8b, and then nothing to be read"]] as const) {
+    for (const [name, text] of [["a.svg", body], ["b.svg", `\uFEFF<?xml version="1.0"?>\n<!-- made by hand -->\n${body}`], ["c.png", `  ${body}`]] as const) {
       await writeFile(t(name), text);
       expect(await probe(tc, t(name)), name).toEqual(svg);
     }
+    await writeFile(t("d.svgz"), "\x1f\x8b, and then nothing to be read");
+    expect(await probe(tc, t("d.svgz"))).toEqual({ problem: 'it is a packed SVG: save it as a plain one, and declare that with "svg" in place of "image"' });
     await writeFile(t("page.html"), `<!doctype html><p>${body}</p>`);
     expect(await probe(tc, t("page.html"))).toEqual({ problem: "it is neither a picture nor a sound" });
   });

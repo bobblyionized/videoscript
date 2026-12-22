@@ -84,6 +84,7 @@ export class Places extends Elements {
     const [, whole, number] = /^(.+)\.(\d+)$/.exec(name.name) ?? [];
     if (whole !== undefined) {
       const text = this.elementNamed({ ...name, name: whole }, by);
+      if (text !== undefined && this.isDrawing(text)) return this.partOf(text, whole, Number(number), name);
       if (text !== undefined) return this.wordOf(text, whole, Number(number), name);
       const first = this.find({ ...name, name: `${whole}.1` }, by);
       const n = first !== null && Object.hasOwn(this.copies, first) ? this.copies[first]!.n : undefined;
@@ -120,6 +121,18 @@ export class Places extends Elements {
     this.report("E201", span, text === undefined
       ? `there is no "${name}.${number}": "${name}" has no words, and no copies either`
       : `there is no word ${number} in "${name}": "${name}" has ${words.length === 0 ? "no words" : words.length === 1 ? "one word" : `${words.length} words`}`);
+    return undefined;
+  }
+
+  private partOf(layer: Layer, name: string, number: number, { span }: IdentValue): Place | undefined {
+    const parts = this.tree.childrenOf(layer);
+    const part = parts[number - 1];
+    const own = part && this.tree.measure(part);
+    if (part !== undefined && own) {
+      const box = this.tree.settled(part, layer, own);
+      return { layer, box, ink: box, line: null };
+    }
+    this.report("E201", span, `there is no part ${number} in "${name}": the drawing has ${parts.length === 1 ? "one part" : `${parts.length} parts`}`);
     return undefined;
   }
 

@@ -113,8 +113,11 @@ export type ShapeSpec =
    * both have is no gap when this one goes on a little below it.
    */
   | { kind: "cells"; size: number; cols: number; rows: number; runs: CellRun[]; under?: CellRun[] }
-  /** `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline goes round it. */
-  | { kind: "path"; d: string; evenodd?: true }
+  /**
+   * `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline
+   * goes round it. A part of a drawing says with `at` where the corner of its box is in the whole, as a piece of a text does.
+   */
+  | { kind: "path"; d: string; evenodd?: true; at?: { x: number; y: number } }
   /**
    * Letters: the text of a layer, or the piece of it that the layer is. `size` is the font size in output pixels, `w` and `h`
    * the box, and each glyph is an outline of `Timeline.glyphs`, by its key, with the place of its origin in the box: on
@@ -319,6 +322,8 @@ export interface StatementInfo {
   pin?: string;
   /** For what goes round or under something: the ID of that, or `ID.N` for a word of it. */
   beside?: { word: "around" | "under"; of: string };
+  /** For a drawing: its name, how large it is, and how many parts it has. */
+  drawing?: { name: string; w: number; h: number; parts: number };
 }
 
 /** One of the things the camera is focused on, and how much it counts among them at a time. */

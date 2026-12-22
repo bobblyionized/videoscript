@@ -86,10 +86,10 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
 export function contentKey(layer: DrawLayer): string {
   const { shape, fill } = layer;
   return canonicalJson({
-    kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape, fill, stroke: layer.stroke, trim: layer.trim,
+    kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape && { ...shape, at: null }, fill, stroke: layer.stroke, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
     // What bends does so by its place in the whole of what it is a piece of.
-    wobble: layer.wobble, at: layer.wobble !== null && shape?.kind === "glyphs" ? shape.at ?? null : null,
+    wobble: layer.wobble, at: layer.wobble !== null && shape !== null && "at" in shape ? shape.at : null,
     // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once, when it falls on the pixels alike (`gridShift`).
     over: fill && fill.kind !== "solid" ? layer.paintBox : null,
   });
@@ -217,13 +217,14 @@ const GRID = 64;
 
 /**
  * How far into its first texel a layer's box begins, across and down: 0 up to
- * 1. It is 0 for every layer but a piece of a text. That begins where the
- * texels of the whole text would have it, so that its letters fall on the
- * pixels in the same way: a word drawn by itself half a texel off would be
- * softer or sharper than the words beside it.
+ * 1. It is 0 for every layer but a piece of a text or of a drawing. That
+ * begins where the texels of the whole would have it, so that its letters fall
+ * on the pixels in the same way: a word drawn by itself half a texel off would
+ * be softer or sharper than the words beside it, and between two parts of a
+ * drawing that touch there would be a line.
  */
 export function gridShift(layer: DrawLayer, scale: number): [x: number, y: number] {
-  const at = layer.shape?.kind === "glyphs" ? layer.shape.at : undefined;
+  const at = layer.shape !== null && "at" in layer.shape ? layer.shape.at : undefined;
   const part = (length: number): number => {
     const steps = Math.round(length * scale * GRID);
     return Number.isFinite(steps) ? (((steps % GRID) + GRID) % GRID) / GRID : 0;
@@ -380,7 +381,8 @@ function traced(lines: Polyline[]): Path2D {
  * canvas, which has only one width: it is the areas that a brush covers.
  */
 function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: number, pad: number): void {
-  ctx.setTransform(scale, 0, 0, scale, pad, pad);
+  const [dx, dy] = gridShift(layer, scale);
+  ctx.setTransform(scale, 0, 0, scale, pad + dx, pad + dy);
   const lines = linesOf(layer, shape, FLATNESS / scale);
   if (shape.kind === "cells") lines.push(...tucked(shape, 1 / scale));
   ctx.beginPath();

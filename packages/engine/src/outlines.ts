@@ -29,7 +29,7 @@ export function linesOf({ trim, wobble }: DrawLayer, shape: ShapeSpec, tolerance
     lines = EACH.has(shape.kind) ? lines.flatMap((line) => trimPolylines([line], start, end)) : trimPolylines(lines, start, end);
   }
   if (wobble === null) return lines;
-  const at = shape.kind === "glyphs" ? shape.at : undefined;
+  const at = "at" in shape ? shape.at : undefined;
   return bend(lines, wobble.amount, wobble.size, wobble.seed, tolerance, at && [at.x, at.y]);
 }
 

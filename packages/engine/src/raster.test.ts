@@ -293,6 +293,15 @@ describe("contentBox of images and text", () => {
     expect(contentKey(piece)).toBe(contentKey(text()));
   });
 
+  test("a part of a drawing begins where the texels of the drawing have it, as a piece of a text does", () => {
+    const part = (x: number, wobble: DrawLayer["wobble"] = null) => layerOf({ wobble, shape: { kind: "path", d: "M0 0H9V9Z", at: { x, y: 2.5 } } });
+    expect([gridShift(part(4.25), 1), gridShift(part(4.25), 2)]).toEqual([[0.25, 0.5], [0.5, 0]]);
+    expect([rasterSize(part(4.25), 1).width, rasterSize(part(4), 1).width]).toEqual([103, 102]);
+    expect(contentKey(part(4))).toBe(contentKey(part(300)));
+    const wobble = { amount: 4, size: 120, seed: 1 };
+    expect(contentKey(part(4, wobble))).not.toBe(contentKey(part(300, wobble)));
+  });
+
   test("a piece of a text that is bent is another picture in another place, for it bends as it would in the whole", () => {
     const piece = (x: number, wobble: DrawLayer["wobble"]) => contentKey(layerOf({ kind: "text", wobble, shape: { kind: "glyphs", size: 40, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 60 }], at: { x, y: 0 } } }));
     const wobble = { amount: 4, size: 120, seed: 1 };

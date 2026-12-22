@@ -8,7 +8,7 @@
  * statements.ts goes by them to decide what a line is.
  */
 import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, Scalar, SizedBy, TimeExpr, Timed } from "../ast.js";
-import type { IdentToken, Token } from "../lexer.js";
+import { quoteString, type IdentToken, type Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
 import { Values, type LastColors } from "./values.js";
@@ -32,6 +32,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
     ["pixels", ["the size of a cell"]],
     ["text", ["the text in quotes"]],
     ["image", ["the name of an image"]],
+    ["svg", ["the name of a drawing"]],
   ] as const).map(([kind, args]) => [kind, { kind, args }]),
 );
 
@@ -97,6 +98,10 @@ export class Elements extends Values {
       // It has its distances now, and no size.
     } else if (kind === "image") {
       stmt.args.push(this.nameValue(args[0]!));
+    } else if (kind === "svg") {
+      if (this.tok.kind === "str") this.fail(this.tok.span, `a drawing is declared at the top level, as svg NAME = ${quoteString(this.tok.value)}, and drawn by that name: svg NAME`);
+      stmt.args.push(this.nameValue(args[0]!));
+      if (this.startsNumber(this.tok)) stmt.args.push(this.scalar("the width of the drawing"));
     } else {
       for (const what of args) stmt.args.push(this.scalar(what));
     }

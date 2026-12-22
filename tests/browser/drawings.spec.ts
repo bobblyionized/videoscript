@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { CSS_COLORS, readColor } from "../../packages/lang/dist/syntax/svg/colors.js";
 import { readSvg, type Drawing } from "../../packages/lang/dist/syntax/svg.js";
+import { compile } from "@videoscript/lang";
+import { fonts, openHarness, renderPicture } from "./helpers.js";
 
 /**
  * What the reader makes of a drawing, held against what the browser draws of
@@ -71,6 +73,46 @@ for (const name of readdirSync(FOLDER).filter((f) => f.endsWith(".svg"))) {
     expect(share).toBeLessThan(0.001);
   });
 }
+
+const FRAME = { w: 480, h: 400 };
+
+/** What the browser makes of a file in a white frame, `w` wide in the middle of it. */
+const drawnByBrowser = (page: Page, svg: string, w: number, h: number): Promise<number[]> =>
+  page.evaluate(async ({ svg, w, h, frame }) => {
+    const sized = new DOMParser().parseFromString(svg, "image/svg+xml");
+    sized.documentElement.setAttribute("width", `${w}`);
+    sized.documentElement.setAttribute("height", `${h}`);
+    const image = new Image();
+    image.src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(sized)], { type: "image/svg+xml" }));
+    await image.decode();
+    const c = new OffscreenCanvas(frame.w, frame.h).getContext("2d")!;
+    c.fillStyle = "white";
+    c.fillRect(0, 0, frame.w, frame.h);
+    c.drawImage(image, (frame.w - w) / 2, (frame.h - h) / 2, w, h);
+    return [...c.getImageData(0, 0, frame.w, frame.h).data];
+  }, { svg, w, h, frame: FRAME });
+
+test("in a piece a drawing looks as the browser draws the file, holes, dashes and all", async ({ page }) => {
+  await openHarness(page);
+  for (const name of readdirSync(FOLDER).filter((f) => f.endsWith(".svg"))) {
+    const svg = readFileSync(`${FOLDER}${name}`, "utf8");
+    const { width, height } = readSvg(svg);
+    const w = 2 * Math.floor(Math.min(440, (360 * width) / height) / 2);
+    const h = (w * height) / width;
+    const { timeline, diagnostics } = compile({
+      file: "t.vs", text: `project "t" ${FRAME.w}x${FRAME.h} @30\nsvg logo = "${name}"\nscene s for 1s:\n  bg white\n  svg logo ${w}\n`, sources: {}, fonts, drawings: { [name]: svg },
+    });
+    expect(diagnostics, name).toEqual([]);
+    const [ours, theirs] = [(await renderPicture(page, timeline!, 0)).bytes, await drawnByBrowser(page, svg, w, h)];
+    let [far, ink] = [0, 0];
+    for (let i = 0; i < ours.length; i += 4) {
+      if ([0, 1, 2].some((k) => Math.abs(ours[i + k]! - theirs[i + k]!) > 40)) far++;
+      if ([0, 1, 2].some((k) => theirs[i + k]! < 240)) ink++;
+    }
+    expect(ink / (FRAME.w * FRAME.h), name).toBeGreaterThan(0.03);
+    expect(far / ink, name).toBeLessThan(0.004);
+  }
+});
 
 test("knows CSS's colours as the browser does", async ({ page }) => {
   const words = [...CSS_COLORS.keys(), "transparent", "#abc", "#abcd", "#12345678", "rgb(1 2 3 / 40%)", "rgb(10%, 20%, 30%)", "hsl(210 50% 40%)", "hsl(-30, 100%, 50%)", "hsla(400, 20%, 70%, .3)"];

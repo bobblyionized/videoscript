@@ -573,6 +573,15 @@ describe("arrows", () => {
       expect(named(image("s/4"))).toEqual([null]);
     });
 
+    test("a drawing is called as it was declared, unless the author names it here", () => {
+      const drawn = (header: string): (string | null)[] => {
+        const text = `project "p" 1080x1920 @30\nsvg badge = "badge.svg"\nscene s for 2s:\n  svg badge 200:${header}\n    pos 200px 960px -> 800px 960px over 30f\n`;
+        return arrows(compileOk(text, { drawings: { "badge.svg": '<svg viewBox="0 0 24 24"><path d="M0 0H9V9Z"/><path d="M9 9H20V20Z"/></svg>' } })).map((a) => a.name);
+      };
+      expect(drawn("")).toEqual(["badge"]);
+      expect(drawn("  #mark")).toEqual(["mark"]);
+    });
+
     test("long words are cut", () => {
       const [name] = named(text("s/2", "the quick brown fox jumps over the lazy dog"));
       expect(name).toMatch(/^"the quick .*…"$/);

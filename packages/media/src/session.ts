@@ -277,7 +277,7 @@ export class Session {
       }));
     });
     this.source = input.text;
-    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
+    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
     this.unread = null;
     this.current = next;
     return next;

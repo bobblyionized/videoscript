@@ -132,6 +132,18 @@ describe("layerRows", () => {
     expect(rows.map((r) => [r.id, r.kind, r.words])).toEqual([["t", "text", "make it now"], ["s", "shape", ""]]);
   });
 
+  test("a drawing in parts, and a picture in several colours, is one shape", () => {
+    const rows = layerRows(timeline({
+      layers: [
+        layer("mark", { kind: "group" }), layer("mark.1", { parent: "mark", of: "mark" }), layer("mark.2", { parent: "mark", of: "mark" }),
+        layer("cat", { kind: "group" }), layer("cat:1", { parent: "cat", of: "cat" }),
+        layer("g:home", { kind: "group", of: "g" }), layer("g", { kind: "group", parent: "g:home" }),
+      ],
+      statements: { mark: { file: "a.vs", line: 3, start: 0, end: 9, drawing: { name: "badge", w: 9, h: 9, parts: 2 } } },
+    }));
+    expect(rows.map((r) => [r.id, r.kind, r.words])).toEqual([["mark", "shape", "badge"], ["cat", "shape", ""], ["g", "group", ""]]);
+  });
+
   test("a text in pieces moves when its colours do, which are on the pieces", () => {
     const red = { f: 10, v: [1, 0, 0, 1] as const };
     const colors = (to: number) => ({ fill: { keys: [red, { f: to, v: [0, 0, 1, 1] as const }] } });

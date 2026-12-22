@@ -319,7 +319,7 @@ function dashes(text: string, scale: number): number[] | null {
   return n.length % 2 === 1 ? [...n, ...n] : n;
 }
 
-const listed = (words: string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+export const listed = (words: readonly string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
 export function readSvg(text: string): Drawing {
   const nothing = (problem: string, left: string[] = []): Drawing => ({ width: 0, height: 0, parts: [], left, problem });

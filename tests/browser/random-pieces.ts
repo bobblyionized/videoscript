@@ -21,11 +21,14 @@ export function dice(seed: number): Dice {
 }
 
 const COLORS = ["#e8432d", "#2d7be8", "#f2c230", "#33a35a", "#eceae4", "#16181d", "#ffffff", "#000000", "#b04ad8"];
+/** What the `svg` in a random piece shows: a hole, two parts that touch, a dashed line and one that is half there. */
+export const DRAWING = `<svg viewBox="0 0 60 40"><path fill="#e8432d" fill-rule="evenodd" d="M0 0H30V40H0Z M8 8H22V32H8Z"/><path fill="#2d7be8" d="M30 0C50 0 60 10 60 20S50 40 30 40Z"/>
+<path fill="none" stroke="#16181d" stroke-width="3" stroke-dasharray="6 4" stroke-linecap="round" d="M4 20H56"/><circle cx="44" cy="20" r="9" fill="#ffffff" opacity=".6"/></svg>`;
 const indented = (lines: readonly string[]): string[] => lines.map((line) => `  ${line}`);
 
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
- * four deep, rows and rings of things, with shapes and texts in them, lines that are bent and tapered, pictures in rows, what goes round some of them, masks, blend modes, shadows, glows,
+ * four deep, rows and rings of things, with shapes and texts in them, lines that are bent and tapered, pictures in rows, drawings, what goes round some of them, masks, blend modes, shadows, glows,
  * blurs and a camera that may have some of it out of focus. A few of the scripts
  * do not compile: a mask can turn out to lie in another picture than what it cuts.
  */
@@ -48,12 +51,12 @@ export function randomPiece(seed: number, width: number, height: number): string
     const known = [...masks];
     const lines: string[] = [];
     for (let left = depth === 0 ? int(2, 4) : int(1, 3); left > 0; left--) {
-      const kind = pick(depth < 3 ? ["rect", "ellipse", "star", "text", "burst", "pixels", "panel", "panel", "group", "flat", "row", "ring"] : ["rect", "ellipse", "star", "text", "burst", "pixels"]);
+      const kind = pick(depth < 3 ? ["rect", "ellipse", "star", "text", "burst", "pixels", "svg", "panel", "panel", "group", "flat", "row", "ring"] : ["rect", "ellipse", "star", "text", "burst", "pixels", "svg"]);
       const name = `n${++names}`;
       const radius = some(0.4) ? ` radius ${int(1, 30)}` : "";
       const head = {
         rect: `rect ${int(10, 150)} ${int(10, 110)}${radius}`, ellipse: `ellipse ${int(10, 150)} ${int(10, 110)}`, star: `star ${int(4, 8)} ${int(10, 70)} ${int(4, 40)}`,
-        text: `text "${pick(["Ab", "HELLO", "slow down", "x\\ny"])}"`, burst: `burst ${int(1, 12)} ${int(0, 30)} ${int(10, 70)}`, pixels: `pixels ${int(3, 20)}`, panel: `panel ${int(30, 200)} ${int(30, 130)}${radius}`, group: "group", flat: "group",
+        text: `text "${pick(["Ab", "HELLO", "slow down", "x\\ny"])}"`, burst: `burst ${int(1, 12)} ${int(0, 30)} ${int(10, 70)}`, pixels: `pixels ${int(3, 20)}`, svg: `svg drawing ${int(20, 180)}`, panel: `panel ${int(30, 200)} ${int(30, 130)}${radius}`, group: "group", flat: "group",
         row: `row gap ${int(-20, 30)}px`, ring: `ring ${int(10, 80)}px face ${pick(["up", "out", "camera"])}`,
       }[kind]!;
       const own: string[] = [];
@@ -67,6 +70,7 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.2)) own.push(`blend ${pick(["add", "screen", "multiply"])}`);
       if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${pick(COLORS)}`);
       else if (kind === "pixels") own.push(`fill ${chain(() => pick(COLORS))}`, `key a ${pick(COLORS)}, b alpha(${pick(COLORS)}, ${pick([40, 100])}%)`, ...["#a.b#", "ab#a", ".##ab"].slice(int(0, 2)).map((row) => `row "${row}"`));
+      else if (kind === "svg") own.push(...(some(0.4) ? [`fill ${chain(() => pick(COLORS))}`] : []), ...(some(0.3) ? [`trim ${chain(() => `0% ${int(20, 100)}%`)}`] : []));
       else if (kind === "burst") own.push(`stroke ${pick(COLORS)} ${int(1, 9)}px`, `trim ${chain(() => `0% ${int(20, 100)}%`)}`);
       else if (kind === "flat") own.push("flat on");
       else if (kind === "ring") own.push(`turn ${chain(() => `${int(-180, 180)}deg`)}`);
@@ -76,7 +80,7 @@ export function randomPiece(seed: number, width: number, height: number): string
         if (kind === "panel" && some(0.3)) own.push(`size ${int(30, 200)}px ${int(30, 130)}px -> ${int(30, 200)}px ${int(30, 130)}px`);
         if (kind === "panel" && some(0.15)) own.push("clip off");
       }
-      if (["rect", "ellipse", "star", "text", "burst"].includes(kind) && some(0.25)) own.push(pick([`wobble ${int(1, 9)}px ${int(20, 120)}px${some(0.6) ? ` every ${int(1, 6)}f` : ""}`, `taper ${int(0, 60)}% ${int(0, 60)}%`, `cap ${pick(["round", "square"])}`]));
+      if (["rect", "ellipse", "star", "text", "burst", "svg"].includes(kind) && some(0.25)) own.push(pick([`wobble ${int(1, 9)}px ${int(20, 120)}px${some(0.6) ? ` every ${int(1, 6)}f` : ""}`, `taper ${int(0, 60)}% ${int(0, 60)}%`, `cap ${pick(["round", "square"])}`]));
       if (some(0.3)) own.push(`shadow ${chain(() => `${pick(["black", "alpha(black, 50%)", "#2d7be8"])} ${int(0, 20)}px ${int(-12, 12)}px ${int(-12, 12)}px`)}`);
       if (some(0.25)) {
         const color = some(0.5) ? ` ${pick(COLORS)}` : "";
@@ -93,7 +97,7 @@ export function randomPiece(seed: number, width: number, height: number): string
     }
     return lines;
   };
-  return [`project "random" ${width}x${height} @30`, `bg ${pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
+  return [`project "random" ${width}x${height} @30`, 'svg drawing = "drawing.svg"', `bg ${pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
 }
 
 /** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. */

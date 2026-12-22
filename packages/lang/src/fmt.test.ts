@@ -406,7 +406,7 @@ describe("properties", () => {
   };
   const place = (spec: PropertySpec): PropertyPlace => spec.elements[0] ?? "scene";
   const header = (kind: ElementKind): string =>
-    ({ group: "group", panel: "panel 1 1", row: "row", stack: "stack", grid: "grid 2", ring: "ring 9", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", burst: "burst 3 1 2", path: 'path "M0 0"', pixels: "pixels 2", text: 'text "x"', image: "image a" })[kind];
+    ({ group: "group", panel: "panel 1 1", row: "row", stack: "stack", grid: "grid 2", ring: "ring 9", rect: "rect 1 1", ellipse: "ellipse 1 1", poly: "poly 3 1", star: "star 3 2 1", line: "line 0 0 1 1", burst: "burst 3 1 2", path: 'path "M0 0"', pixels: "pixels 2", svg: "svg logo", text: 'text "x"', image: "image a" })[kind];
 
   test.each(PROPERTIES.map((spec) => [`${spec.name} (${place(spec)})`, spec] as const))("the table of properties decides the units: %s", (_, spec) => {
     const where = place(spec);
@@ -1131,7 +1131,7 @@ function generate(seed: number): string {
 
   const element = (indent: number, depth: number): void => {
     if (depth < 2 && chance(0.25)) return copies(indent, depth);
-    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "row", "stack", "grid", "ring", "rect", "ellipse", "poly", "star", "line", "burst", "path", "pixels", "text", "image"] : ["rect", "ellipse", "text"]);
+    const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "row", "stack", "grid", "ring", "rect", "ellipse", "poly", "star", "line", "burst", "path", "pixels", "text", "image", "svg"] : ["rect", "ellipse", "text"]);
     /** Whether its size is that of something else, or of what is in it. */
     const by = chance(0.2) ? { panel: "hug", rect: "around", ellipse: "around", line: "under" }[kind as string] : undefined;
     const holds = kind === "group" || kind === "panel" || isLayout(kind);
@@ -1153,6 +1153,7 @@ function generate(seed: number): string {
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
       text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
+      svg: () => pick([["logo"], ["logo", size()]]),
     };
     const clauses: string[] = [];
     if ((kind === "rect" || kind === "panel") && chance(0.4)) clauses.push(words("radius", size()));
@@ -1199,6 +1200,7 @@ function generate(seed: number): string {
   emit(0, words("palette", "c1", "#123456,", "c2", pick(["#abc", "white", "c1"])) + tail());
   emit(0, words("tempo", "120") + tail());
   emit(0, words("image", "pic", pick(["=", " = "]), '"a.png"') + tail());
+  emit(0, words("svg", "logo", pick(["=", " = "]), '"a.svg"') + tail());
   emit(0, words("let", "lift", "=", pick(["-90px", "40", "12.5%"])) + tail());
   if (chance(0.5)) emit(0, words("mark", "hit", "at", pick(["1s", "@1:2", "10f + 5f"])) + tail());
   const [first, second] = [int(1, 4), int(1, 4)];

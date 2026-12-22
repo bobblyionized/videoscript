@@ -105,10 +105,12 @@ export class Elements extends Drawings {
     if (beside) this.addBeside(stmt, layer, block);
     else this.add(layer);
     this.statement(id, stmt, block.start, block.end);
-    const point = this.properties(stmt, layer, block, text);
+    const lines: LineLook = text === null ? {} : text.line;
+    const point = this.properties(stmt, layer, block, text, lines);
     if (point !== null && Object.hasOwn(this.statements, id)) this.statements[id]!.pin = pointName(point);
     if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
     if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
+    if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines)) this.add(piece);
     if (!holdsOthers(stmt.element)) return;
     const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
     for (const child of stmt.body) {
@@ -344,6 +346,9 @@ export class Elements extends Drawings {
         layer.source = rec.source.id;
         return null;
       }
+      case "svg":
+        this.named(stmt, layer, size);
+        return null;
     }
     // Every shape is filled white until it says otherwise.
     layer.kind = "shape";
@@ -351,15 +356,14 @@ export class Elements extends Drawings {
     return null;
   }
 
-  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, the rest become tracks. Gives back the point that it is pinned by, or null. */
-  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null): PinPoint | null {
+  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, what is said of its lines in `line`, the rest become tracks. Gives back the point that it is pinned by, or null. */
+  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null, line: LineLook): PinPoint | null {
     const motions: Motion[] = [];
     const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
     /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
     const painted = new Map<string, Painted[]>();
     const effects: EffectLines = new Map();
-    const line: LineLook = text === null ? {} : text.line;
     let pinned: PinPoint | null = null;
     const isPinned = stmt.body.some(isPinLine);
 

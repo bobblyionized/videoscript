@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { compile, frameRecipe, type FrameRecipe } from "@videoscript/lang";
 import { boxFonts } from "../../packages/lang/src/fonts/boxes.js";
 import { openHarness } from "./helpers.js";
-import { dice, randomGroup, randomMask, randomPiece, randomPlane } from "./random-pieces.js";
+import { DRAWING, dice, randomGroup, randomMask, randomPiece, randomPlane } from "./random-pieces.js";
 
 const FROM = Number(process.env.RANDOM_FROM ?? 1);
 const TIMES = Number(process.env.RANDOM_TIMES ?? 1);
@@ -16,7 +16,7 @@ const fonts = boxFonts();
 
 /** The recipes of some frames of a script; `null` when it does not compile. */
 function recipesOf(text: string, frames: readonly number[]): FrameRecipe[] | null {
-  const { timeline } = compile({ file: "random.vs", text, sources: {}, fonts });
+  const { timeline } = compile({ file: "random.vs", text, sources: {}, fonts, drawings: { "drawing.svg": DRAWING } });
   return timeline && frames.map((f) => frameRecipe(timeline, f));
 }
 const drawn = async (page: Page, recipe: FrameRecipe): Promise<Uint8Array> =>

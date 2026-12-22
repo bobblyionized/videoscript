@@ -1047,6 +1047,23 @@ describe("Session", () => {
     expect(session.problem()).toBeNull();
   });
 
+  test("a drawing is one of its files, and one that is saved again is drawn again", async () => {
+    const svg = (width: number): string => `<svg viewBox="0 0 40 40"><rect width="${width}" height="9" fill="#f00"/></svg>`;
+    const logo = await script("logo.svg", svg(20));
+    const session = await Session.open(await script("draws.vs", `${P30}svg logo = "logo.svg"\nscene s for 1s:\n  svg logo  #l\n`), tc);
+    expect(session.state()).toMatchObject({ revision: 1, diagnostics: [] });
+    expect(session.files()).toEqual([logo]);
+    expect(await session.refresh()).toMatchObject({ revision: 1, dirty: [] });
+    await writeFile(logo, svg(30));
+    expect(await session.refresh()).toMatchObject({ revision: 2, dirty: [0] });
+    await writeFile(logo, "<svg");
+    // One that is only half written keeps what was there on the screen.
+    expect(await session.refresh()).toMatchObject({ revision: 2, diagnostics: [{ code: "E217", line: 2 }] });
+    expect(session.state().timeline).not.toBeNull();
+    await rm(logo);
+    expect(await session.refresh()).toMatchObject({ revision: 3, diagnostics: [{ code: "W405" }] });
+  });
+
   test("a relative entry is made absolute", async () => {
     const session = await Session.open(relative(process.cwd(), entry), tc);
     expect(session.entry).toBe(entry);
