@@ -7,9 +7,15 @@ import { EASINGS } from "./easing.js";
 import type { Layer, Timeline, Track } from "./ir.js";
 import { frameRecipe } from "./recipe.js";
 
+const known = new WeakMap<Timeline, Map<number, string>>();
 /** What is seen on a frame, as text: nothing in it is called by its name. */
-const seen = (tl: Timeline, frame: number): string =>
-  JSON.stringify({ ...frameRecipe(tl, frame), glyphs: null }, (key, value: unknown) => (key === "id" ? undefined : value));
+function seen(tl: Timeline, frame: number): string {
+  let frames = known.get(tl);
+  if (frames === undefined) known.set(tl, (frames = new Map()));
+  let text = frames.get(frame);
+  if (text === undefined) frames.set(frame, (text = JSON.stringify({ ...frameRecipe(tl, frame), glyphs: null }, (key, value: unknown) => (key === "id" ? undefined : value))));
+  return text;
+}
 
 /** The frames of `after` that are not in `runs` although they look other than in `before`. */
 function missed(before: Timeline, after: Timeline, runs: readonly Run[]): number[] {
@@ -179,8 +185,8 @@ describe("where two versions of a piece may differ", () => {
   });
 });
 
-/** A piece with something of everything that a frame is made of. */
-const EVERYTHING = `project "t" 200x200 @10
+/** Pieces that have between them something of everything that a frame is made of. */
+const FRAME = `project "t" 200x200 @10
 palette ink #16181d, paper #eceae4, sun #ffb52e, warm mix(sun, ink, 30%)
 bg paper -> ink over 1s at 1s
 zoom 100% -> 120% over 1s at 2s
@@ -238,6 +244,212 @@ scene three for 1s:
     blend multiply
 `;
 
+const WORDS = `project "t" 200x200 @10
+palette ink #16181d, sun #ffb52e
+image still = "still.png"
+bg #eceae4
+scene one for 2s:
+  text "Ab cd":  #title
+    size 24px
+    pos 100px 30px -> 100px 40px over 1s
+    color linear(ink, sun, 90deg)
+    each letter stagger 1f from center:
+      pos 0px 20px -> 0px 0px ease arrive over 5f
+      opacity 0% -> 100% over 4f
+      wiggle rotate 9deg every 6f
+    out drop 5f by letter stagger 1f
+  text "{,} cups":
+    count 10 -> 2400 ease linear over 8f at 2f
+    size 14px
+    pos 60px 70px
+    figures tabular
+  text "typed":
+    type 2f cursor bar at 3f
+    size 14px
+    pos 150px 70px
+    color ink
+  text "Found":
+    decode 6f stagger 1f at 1f
+    size 14px
+    pos 60px 100px
+    color ink
+  text "Go *now* go":
+    size 16px
+    pos 140px 100px
+    color ink
+    em:
+      font "Anton"
+      color sun -> ink over 6f at 5f
+    in cover ink 8f by word stagger 2f
+    out uncover sun 6f by word
+  text "LINE":
+    size 30px
+    pos 60px 150px
+    stroke ink 1px
+    trim 0% 0% -> 0% 100% over 9f
+  text "Two\\nrows":
+    size 14px
+    pos 150px 150px
+    in scatter 6f by line stagger 3f
+    out draw 7f
+  image still:
+    size 30px 30px
+    pos 20px 180px
+    in wipe 30deg 6f
+    out pop 4f at 1.2s
+  rect around title 4px 3px radius 4:
+    fill none
+    stroke sun 2px
+    in draw 6f at 2f
+scene two for 1s:
+  rect 60 30:  #chip
+    in flip 5f
+    out focus 4f
+  line under chip 3px:
+    stroke sun 3px
+    in fade
+`;
+
+const PLACES = `project "t" 200x200 @10
+palette ink #16181d, sun #ffb52e
+svg logo = "logo.svg"
+bg #eceae4
+scene one for 2s:
+  row gap 6px align end stagger 2f:  #bars
+    pin bottom 10px -> 30px over 8f
+    each h in 20, 34, 28:
+      rect 12 h radius 3:
+        fill sun
+        pos 0px 20px -> 0px 0px over 5f
+  panel hug 8px 4px radius 6:
+    pin top left 6px 8px
+    fill ink
+    stack gap 3px align start:
+      text "One":
+        size 12px
+      rect 20 4 at 4f
+  ring 30 start 20deg arc 300deg face out:
+    pos 140px 60px
+    radius 30px -> 40px over 1s
+    turn 0deg -> 90deg ease linear over 2s
+    ellipse 8 8:
+      fill sun
+    rect 8 8:
+      in pop 5f
+  grid 2 gap 4px 6px cell 14px 12px:
+    pos 40px 110px
+    tilt 20deg 0deg
+    repeat 4 stagger 1f:
+      rect 10 8
+  burst 8 10 24:
+    pos 100px 110px
+    stroke ink 3px
+    cap round
+    taper 10% 40%
+    trim 0% 0% -> 0% 100% over 8f
+  pixels 4px:
+    pos 160px 130px
+    fill sun -> ink over 9f
+    key a sun, b ink
+    row ".#a#."
+    row "#bab#"
+  svg logo 40:  #mark
+    pos 100px 160px
+    stroke ink 2px
+    each path stagger 3f:
+      scale 0% -> 100% over 6f
+      rotate -40deg -> 0deg over 6f
+scene two for 1s:
+  svg logo 60:
+    wobble 2px 20px every 2f
+    dash 6px 3px
+    in draw 6f
+  path "M0 0 L40 0 L40 30":
+    pos 150px 150px
+    fill none
+    stroke sun 4px
+    join round
+    wobble 3px 30px
+  rect 50 50:
+    pos 50px 150px
+    mask hole invert
+  group:  #hole
+    pos 50px 150px
+    ellipse 20 20:
+      pos -9px 0px -> 9px 0px over 8f
+`;
+
+const LOOKS = `project "t" 200x200 @10
+palette ink #16181d, sun #ffb52e
+blur 6px -> 0px over 5f
+bg rings(white, sun, gap=30px, phase=0) -> rings(white, sun, gap=30px, phase=2) ease linear
+scene one for 1.5s:
+  displace 3px 40px every 3f
+  duotone ink sun at 1s
+  ellipse 40 40:
+    pos 50px 50px -> 150px 60px over 1.2s
+    fill dots(sun, ink, gap=8px, size=20%) -> dots(sun, ink, gap=8px, size=90%) over 9f
+    echo 3 every 2f fade 70%
+  group:  #pack
+    pos 60px 130px -> 120px 130px over 1s
+    echo 2 every 3f
+    reflect 3px 40% 80%
+    rect 30 24 for 8f:
+      echo 2 every 1f fade 50%
+      rotate 0deg -> 60deg over 8f
+      fill noise(ink, sun, size=20px, phase=0) -> noise(ink, sun, size=20px, phase=1) over 9f
+    ellipse 14 14 at 3f:
+      in cover ink 5f
+      mask lid
+    rect 20 9:  #lid
+      pos 4px 0px
+  rect 50 50:
+    pos 150px 150px
+    fill checker(white, ink, size=10px)
+    scramble 5 12px every 2f seed 4
+    halftone 5px 30deg
+    gradientmap ink, sun 40%, white
+  text "Look":
+    size 30px
+    pos 100px 90px
+    color stripes(ink, sun, gap=6px)
+    rgbsplit 0px -> 3px over 6f
+    posterize 4
+    pixelate 0px -> 5px over 7f at 6f
+scene two for 1.5s:
+  blur 0px -> 8px over 6f at 8f
+  tint sun 0% -> sun 60% over 6f
+  scramble 6 0px -> 6 14px over 5f at 5f
+  zoomblur 0% -> 20% over 6f
+  panel 90 70:
+    pos 60px 60px
+    fill paper(sun, amount=60%)
+    invert 0% -> 100% over 8f
+    grit 0% -> 40% over 8f
+    rect 40 20:
+      threshold 50% ink sun
+      step 5fps
+      pos -20px 0px -> 20px 0px
+  text "Letters":
+    size 20px
+    pos 120px 150px
+    each letter:
+      pos 0px 0px -> 0px -9px over 4f -> 0px 0px over 4f at ($i * 1f)
+    echo 2 every 2f
+    glow 6px 120%
+  rect 30 30:
+    pos 150px 60px
+    fill burst(white, ink, rays=8, turn=0deg) -> burst(white, ink, rays=8, turn=45deg) over 1s
+    shadow ink 6px 2px 2px
+  ellipse 60 30:
+    pos 40px 160px
+    fill grid(white, ink, gap=9px, width=2px)
+    blur 0px -> 5px over 9f
+`;
+
+const LOGO = '<svg viewBox="0 0 100 100"><rect x="10" y="10" width="30" height="30" fill="#f00"/><path d="M50 50 L90 90" stroke="#0f0" stroke-width="4"/><circle cx="70" cy="30" r="12" fill="#00f"/></svg>';
+const FILES = { sources: { "still.png": { kind: "image" as const, id: "still.png", path: "still.png", duration: 0, width: 40, height: 40 } }, drawings: { "logo.svg": LOGO } };
+
 /**
  * Small edits of a script, one at a time: a line gone, twice or changed places with the next, and every number another.
  * Those that no longer compile are left out.
@@ -258,13 +470,15 @@ function* editsOf(text: string): Generator<[what: string, text: string]> {
 }
 
 describe("nothing that differs is missed", () => {
-  const before = compileOk(EVERYTHING);
-
-  it("in any small edit of a piece that has everything in it", () => {
+  it.each([
+    ["the camera, the scenes and their colours", FRAME], ["texts and how they come and go", WORDS], ["layouts, lines and drawings", PLACES], ["effects, patterns and echoes", LOOKS],
+  ])("in any small edit of a piece with %s", (_, piece_) => {
+    const { timeline: before, diagnostics } = compile(inputOf(piece_, FILES));
+    if (before === null) throw new Error(JSON.stringify(diagnostics));
     let compiled = 0;
-    let spared = 0;
-    for (const [what, text] of editsOf(EVERYTHING)) {
-      const { timeline: after } = compile(inputOf(text));
+    let [named, different] = [0, 0];
+    for (const [what, text] of editsOf(piece_)) {
+      const { timeline: after } = compile(inputOf(text, FILES));
       if (after === null) continue;
       compiled++;
       for (const [a, b] of [[before, after], [after, before]] as const) {
@@ -275,11 +489,12 @@ describe("nothing that differs is missed", () => {
           expect(to, what).toBeGreaterThan(from);
           expect(to, what).toBeLessThanOrEqual(b.duration);
         }
-        if (runs.reduce((sum, { from, to }) => sum + to - from, 0) < b.duration / 2) spared++;
+        // How many of those are drawn again for nothing is asked of some of the edits: that takes longer than all the rest.
+        if (compiled % 4 > 0) continue;
+        for (const { from, to } of runs) for (let f = from; f < to; f++, named++) if (f >= a.duration || seen(a, f) !== seen(b, f)) different++;
       }
     }
     expect(compiled).toBeGreaterThan(150);
-    // Most edits are of one thing, which is there for a while, and leave the rest of the piece alone.
-    expect(spared / (2 * compiled)).toBeGreaterThan(0.5);
+    expect(different / named).toBeGreaterThan(0.7);
   }, 60_000);
 });
