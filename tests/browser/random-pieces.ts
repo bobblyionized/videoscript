@@ -40,11 +40,26 @@ function randomEffect({ pick, int, some }: Dice): string {
     () => `grit ${chain(() => `${int(0, 100)}%`)}`,
   ])();
 }
+/** A pattern, or one that turns into another of its kind. Not finer than a few pixels: then it is a grey, and nothing could go wrong with it. */
+function randomPattern({ pick, int, some }: Dice): string {
+  const [ground, marks] = [pick(COLORS), some(0.2) ? `alpha(${pick(COLORS)}, ${int(0, 100)}%)` : pick(COLORS)];
+  const one = pick([
+    () => `rings(${ground}, ${marks}, gap=${int(4, 60)}px, width=${int(0, 100)}%, phase=${int(-9, 9) / 4}, x=${int(0, 100)}%)`,
+    () => `burst(${ground}, ${marks}, rays=${int(1, 40)}, turn=${int(-90, 90)}deg, y=${int(0, 100)}%)`,
+    () => `dots(${ground}, ${marks}, gap=${int(4, 40)}px, size=${int(0, 150)}%, angle=${int(-90, 90)}deg, fade=${int(0, 100)}%)`,
+    () => `stripes(${ground}, ${marks}, gap=${int(4, 60)}px, width=${int(0, 100)}%, angle=${int(-90, 90)}deg, phase=${int(-9, 9) / 4})`,
+    () => `grid(${ground}, ${marks}, gap=${int(6, 60)}px, width=${int(1, 9)}px)`,
+    () => `checker(${ground}, ${marks}, size=${int(4, 60)}px)`,
+    () => `paper(${ground}, amount=${int(0, 100)}%)`,
+    () => `noise(${ground}, ${marks}, size=${int(5, 120)}px, phase=${int(-9, 9) / 4})`,
+  ]);
+  return some(0.4) ? `${one()} -> ${one()}` : one();
+}
 const indented = (lines: readonly string[]): string[] => lines.map((line) => `  ${line}`);
 
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
- * four deep, with shapes and texts in them, masks, blend modes, shadows, glows,
+ * four deep, with shapes and texts in them, patterns, masks, blend modes, shadows, glows,
  * other effects, blurs and a camera that may have some of it out of focus. A few of the scripts
  * do not compile: a mask can turn out to lie in another picture than what it cuts.
  */
@@ -86,10 +101,11 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.35)) own.push(`tilt ${chain(two(75, 75))}`);
       if (some(0.35)) own.push(`opacity ${chain(percent(0, 100))}`);
       if (some(0.2)) own.push(`blend ${pick(["add", "screen", "multiply"])}`);
-      if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${pick(COLORS)}`);
+      if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${some(0.25) ? randomPattern(chances) : pick(COLORS)}`);
       else if (kind === "flat") own.push("flat on");
       else if (kind !== "group") {
-        own.push(`fill ${some(0.25) ? `linear(${pick(COLORS)}, alpha(${pick(COLORS)}, ${int(0, 100)}%), ${int(0, 360)}deg)` : chain(() => pick(COLORS))}`);
+        if (some(0.25)) own.push(`fill ${randomPattern(chances)}`);
+        else own.push(`fill ${some(0.25) ? `linear(${pick(COLORS)}, alpha(${pick(COLORS)}, ${int(0, 100)}%), ${int(0, 360)}deg)` : chain(() => pick(COLORS))}`);
         if (some(0.3)) own.push(`stroke ${pick(COLORS)} ${int(1, 9)}px`);
         if (kind === "panel" && some(0.3)) own.push(`size ${int(30, 200)}px ${int(30, 130)}px -> ${int(30, 200)}px ${int(30, 130)}px`);
         if (kind === "panel" && some(0.15)) own.push("clip off");
@@ -115,7 +131,7 @@ export function randomPiece(seed: number, width: number, height: number): string
     }
     return lines;
   };
-  return [`project "random" ${width}x${height} @30`, `bg ${pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
+  return [`project "random" ${width}x${height} @30`, `bg ${some(0.2) ? randomPattern(chances) : pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
 }
 
 /** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. */
@@ -187,7 +203,7 @@ export function randomMask(seed: number): { whole: string; halves: string } {
     else if (kind === "panel") own.push("fill linear(#803020, #2040a0, 30deg)", "stroke #40a040 5px", "ellipse 60 60:", "  fill #60a0c0", "  pos 30px 10px");
     // A group that is masked is pressed flat for it, so it is flat without a mask as well.
     else if (kind === "flat" || kind === "group") own.push(...(kind === "flat" || !mask ? ["flat on"] : []), "rect 90 60:", "  fill #7060a0", `  pos -20px 0px ${int(-30, 30)}px`, "ellipse 60 90:", "  fill alpha(#a08030, 60%)", "  pos 20px 0px");
-    else own.push("fill #a06040");
+    else own.push(some(0.4) ? `fill ${randomPattern(chances)}` : "fill #a06040");
     return { head: kind === "text" ? 'text "HELLO"' : kind === "flat" || kind === "group" ? "group" : `${kind} ${int(40, 180)} ${int(30, 110)}`, own };
   };
   const camera: string[] = [];

@@ -307,10 +307,11 @@ export class Renderer {
 
   /**
    * How many pictures (panels, flat groups) have been drawn since the renderer
-   * was made, and what is held for them: the number of targets, their bytes,
+   * was made, how often something was done to one or to a texture (a pattern,
+   * effects, a blur), and what is held for them: the number of targets, their bytes,
    * and the longest side that any has had.
    */
-  stats(): { pictures: number; targets: number; targetBytes: number; largest: number } {
+  stats(): { pictures: number; treated: number; targets: number; targetBytes: number; largest: number } {
     return this.painter.stats();
   }
 

@@ -1,4 +1,4 @@
-import { identity, translation, type DrawLayer, type EffectDraw, type RGBA, type Stroke } from "@videoscript/lang";
+import { identity, translation, type DrawLayer, type EffectDraw, type Paint, type RGBA, type Stroke } from "@videoscript/lang";
 import { strokeOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import { madeUp, thinness, type Letters } from "./letters.js";
@@ -100,6 +100,20 @@ describe("scaleStep", () => {
 });
 
 describe("contentKey", () => {
+  test("a pattern is no part of it: what it fills is drawn once, whatever becomes of the pattern", () => {
+    const rings = (light: number, phase = 0): Paint<RGBA> => ({ kind: "rings", colors: [BLACK, [light, light, light, 1]], values: { gap: 40, width: 0.5, phase, x: 0.5, y: 0.5 } });
+    const base = contentKey(layerOf({ fill: rings(1) }));
+    expect(contentKey(layerOf({ fill: rings(1, 0.3), paintBox: { x: 3, y: 4, w: 500, h: 600 } }))).toBe(base);
+    expect(contentKey(layerOf({ fill: rings(0.2) }))).toBe(base);
+    expect(contentKey(layerOf({ fill: { kind: "dots", colors: [WHITE, WHITE], values: { gap: 40, size: 0.5, angle: 0, fade: 0 } } }))).toBe(base);
+    expect(contentKey(layerOf())).not.toBe(base);
+    expect(contentKey(layerOf({ fill: rings(1), stroke: strokeOf(BLACK, 4) }))).not.toBe(base);
+    // Small light letters are drawn a little stronger, by how light the pattern is.
+    const letters = (light: number): string => contentKey(layerOf({ kind: "text", shape: { kind: "glyphs", size: 30, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 80 }] }, fill: rings(light) }));
+    expect(letters(0.61)).toBe(letters(0.6));
+    expect(letters(0.2)).not.toBe(letters(1));
+  });
+
   test("everything that changes what is drawn changes the key", () => {
     const base = contentKey(layerOf());
     const changed: Record<string, Partial<DrawLayer>> = {

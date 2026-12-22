@@ -61,7 +61,7 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 | Angle | `15deg`, clockwise |
 | Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
 | Colour | `#rgb`, `#rrggbb`, `#rrggbbaa`, a palette name, or `white black red green blue yellow cyan magenta` |
-| Paint | a colour, `none`, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], C2 [PLACE], …, x=50%, y=50%, r=50%)` |
+| Paint | a colour, `none`, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], C2 [PLACE], …, x=50%, y=50%, r=50%)`, or a pattern (see [Patterns](#patterns)) |
 | Text | `"…"`, with `\n` for a new line, `\"` and `\\` |
 
 ### Calculations
@@ -96,6 +96,34 @@ rect (2 * 180) max(40, 24):
 - `linear` runs left to right at `0deg` and top to bottom at `90deg`. The middle of a `radial` is at `x y` of the box, and it reaches `r` of the box's width to the sides and of its height up and down.
 - A colour can say where it is: `linear(white 0%, white 35%, sun 100%, 90deg)` stays white for the first third. Colours without a place are spread evenly between those that have one.
 - To fade to nothing, end on the same colour with none of it left: `radial(sun, alpha(sun, 0%))`.
+
+### Patterns
+
+A pattern is a paint: it goes wherever a gradient goes, into a `fill`, a text's `color`, a `bg` or a `let`. `A` is the ground and `B` the marks on it. Every number can be left out, and is then what it is here.
+
+| Pattern | What it is |
+|---|---|
+| `rings(A, B, gap=60px, width=50%, phase=0)` | rings around the middle, one to every `gap`, each as wide as `width` of that |
+| `burst(A, B, rays=24, turn=0deg)` | that many rays out of the middle |
+| `dots(A, B, gap=40px, size=50%, angle=0deg, fade=0%)` | round dots, `size` of the gap across: at 100% they touch. With `fade` they shrink toward the top, at 100% to nothing |
+| `stripes(A, B, gap=40px, width=50%, angle=45deg, phase=0)` | bars side by side in the direction `angle` |
+| `grid(A, B, gap=60px, width=2px)` | thin lines both ways |
+| `checker(A, B, size=60px)` | squares by turns |
+| `paper(A, amount=40%)` | one colour with the grain and the uneven light of paper. It stands still |
+| `noise(A, B, size=80px, phase=0)` | clouds, about `size` across |
+
+- It is laid out from the middle of the box, over a whole text as over one shape. `rings` and `burst` also take `x=50%` and `y=50%`, for a middle elsewhere.
+- A `phase` that grows moves rings outward and bars along, one gap for each whole number, and changes a `noise` where it is. At every whole number the picture is the one it was, so `phase=0 -> phase=1` can `loop`.
+- Lengths are the element's own pixels, so a pattern grows with its element. It is as sharp as a shape at every size, and what is too fine to be seen becomes the mean of its two colours.
+
+```vs-scene
+bg rings(paper, mix(paper, ink, 8%), gap=150px, phase=0) -> rings(paper, mix(paper, ink, 8%), gap=150px, phase=3) ease linear
+ellipse 420 420:
+  fill dots(sun, ink, gap=36px, size=90%, angle=20deg, fade=100%)
+text "HALO":
+  size 200px
+  color stripes(ink, sea, gap=14px)
+```
 
 ## Times
 
@@ -144,9 +172,10 @@ rect 40 40 at <+6f until end-10f:
 `fill`, `stroke`, `shadow`, a text's `color` and `bg` move like everything else: `fill sun -> ink over 12f`. Two colours are mixed by even steps for the eye, in moves and in `mix`.
 
 - A gradient goes to one of the same kind with as many colours, and its places, its angle and its `x y r` go along. Write a plain colour as `linear(ink, ink)` to turn it into a gradient (`E215`).
+- A pattern goes to one of the same kind, and all its numbers go along: `dots(ink, sun, size=0%) -> dots(ink, sun, size=150%)` fills the box dot by dot.
 - `none` cannot change. For a stroke that is not there yet write a width of `0px`, for a fill `alpha(sun, 0%)`.
 
-A `palette` directly in a scene gives names of the palette other colours, for that scene only. Everything with that name in it changes together: shapes, texts, gradients, `mix(tint, ink, 35%)`, and what the palette itself makes from it.
+A `palette` directly in a scene gives names of the palette other colours, for that scene only. Everything with that name in it changes together: shapes, texts, gradients, patterns, `mix(tint, ink, 35%)`, and what the palette itself makes from it.
 
 | Written | What it does |
 |---|---|
@@ -293,7 +322,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `step` | pictures a second: `12fps` | every frame | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
-| `color` | colour; text | `white` | yes |
+| `color` | paint; text | `white` | yes |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 | `leading` | percent of the size: how far apart the lines are | `120%` | no |

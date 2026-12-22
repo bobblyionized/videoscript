@@ -63,6 +63,7 @@ export class Elements extends Texts {
     }
     // `bg none` paints nothing, so it is no layer.
     if (layer.fill === null) return;
+    this.seeded(layer, id);
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
     this.tree.add(layer);
   }
@@ -87,6 +88,7 @@ export class Elements extends Texts {
     this.add(layer);
     this.statement(id, stmt, block.start, block.end);
     this.properties(stmt, layer, block, text);
+    this.seeded(layer, id);
     if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
     if (stmt.element !== "group" && stmt.element !== "panel") return;
     const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };

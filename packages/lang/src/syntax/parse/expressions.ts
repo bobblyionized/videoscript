@@ -13,6 +13,7 @@
 import type { ColorValue, ExprNode, NumValue, Operator, Value } from "../ast.js";
 import type { HashToken, IdentToken, NumToken, Token } from "../lexer.js";
 import { suggest } from "../../compile/names.js";
+import { PATTERN_KINDS, isPattern } from "../../compile/patterns.js";
 import { correction } from "../../diagnostics.js";
 import { Cursor, isPunct, join } from "./cursor.js";
 
@@ -22,8 +23,10 @@ export const RESERVED: ReadonlySet<string> = new Set(["at", "for", "over", "ease
 /** Every function of the language. The parser needs the names in one place only, to tell a function from two values with a space between them; what each does is in expand/functions.ts. */
 export const FUNCTION_NAMES = ["min", "max", "clamp", "abs", "round", "floor", "ceil", "mod", "sin", "cos", "if", "mix", "pick", "rand", "pad", "alpha"] as const;
 
-/** Everything that is written with a bracket behind its name: the functions, and the gradients, which are values. */
-export const CALLED: readonly string[] = [...FUNCTION_NAMES, "linear", "radial"];
+/** Everything that is written with a bracket behind its name: the functions, and the gradients and patterns, which are values. */
+export const CALLED: readonly string[] = [...FUNCTION_NAMES, "linear", "radial", ...PATTERN_KINDS];
+/** Whether a name with a bracket behind it is that of a paint. */
+const isPaint = (name: string): boolean => name === "linear" || name === "radial" || isPattern(name);
 
 /** How many brackets may stand inside each other, and how many operators, functions and brackets one line may hold. What reads the tree recurses, and must not run out of stack. */
 const MAX_NESTING = 32;
@@ -51,14 +54,14 @@ export abstract class Expressions extends Cursor {
 
   protected abstract value(what: string): Value;
 
-  /** True when the value at the cursor has to be worked out: brackets, a function or a variable. A gradient is written like a function and is a value. */
+  /** True when the value at the cursor has to be worked out: brackets, a function or a variable. A gradient or a pattern is written like a function and is a value. */
   protected computes(): boolean {
     const t = this.tok;
     return t.kind === "var" || isPunct(t, "(") || (t.kind === "ident" && this.isCall(t));
   }
 
   /** A name with its bracket right behind it. With a space between them they are two values: `pos lift (2px + 3px)`. */
-  private isCall(t: IdentToken): boolean {
+  protected isCall(t: IdentToken): boolean {
     const next = this.peek(1);
     return isPunct(next, "(") && next.span.col === t.span.endCol && !RESERVED.has(t.name);
   }
@@ -160,8 +163,8 @@ export abstract class Expressions extends Cursor {
       this.leave();
       return node;
     }
-    if (t.kind === "ident" && this.isCall(t) && t.name !== "linear" && t.name !== "radial") return this.call(t);
-    // A gradient reads its colours through here again, and so do they.
+    if (t.kind === "ident" && this.isCall(t) && !isPaint(t.name)) return this.call(t);
+    // A paint reads its colours through here again, and so do they.
     this.enter(t);
     const value = this.value(what);
     this.leave();
@@ -175,7 +178,7 @@ export abstract class Expressions extends Cursor {
     const args: ExprNode[] = [];
     if (!isPunct(this.tok, ")")) {
       for (;;) {
-        // Only a gradient has values with names. Of what looks like one it is the name in front that is wrong.
+        // Only a paint has values with names. Of what looks like one it is the name in front that is wrong.
         if (this.tok.kind === "ident" && isPunct(this.peek(1), "=") && !CALLED.includes(name.name)) {
           this.fail(name.span, `there is no function "${name.name}"`, "E201", correction(name.span, suggest(name.name, CALLED)));
         }
@@ -206,7 +209,7 @@ export abstract class Expressions extends Cursor {
     const bracket = this.tokens[open]!;
     const name = this.tokens[open - 1];
     const comma = this.tok;
-    if (name?.kind !== "ident" || name.span.line !== bracket.span.line || !(FUNCTION_NAMES as readonly string[]).includes(name.name)) return this.fail(comma.span, 'a "," goes between the values of a function, such as max(1px, 2px): brackets on their own hold one value');
+    if (name?.kind !== "ident" || name.span.line !== bracket.span.line || !CALLED.includes(name.name)) return this.fail(comma.span, 'a "," goes between the values of a function, such as max(1px, 2px): brackets on their own hold one value');
     const gap = { line: name.span.line, col: name.span.endCol, endLine: name.span.line, endCol: bracket.span.col };
     return this.fail(comma.span, `the bracket of a function touches its name: write "${name.name}("`, "E110", { fix: { ...gap, text: "" } });
   }

@@ -133,6 +133,7 @@ export class Texts extends Effects {
     }
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(em.paint, painted.get(name) ?? [], block, whole);
     if (em.paint.stroke !== null) Object.assign(em.paint.stroke, LETTER_LINE);
+    this.seeded(em.paint, whole.id);
     return { em, stmt: first };
   }
 

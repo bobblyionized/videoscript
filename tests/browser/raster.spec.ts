@@ -589,7 +589,7 @@ test("a solid fill animates without a new raster for unchanged content", async (
   // From blue to magenta over 30 frames.
   const tl = scene([rect("r", 100, 100, BLUE, {}, { colors: { fill: { keys: [{ f: 0, c: BLUE }, { f: 30, c: rgb(255, 0, 255) }] } } })]);
   const before = await rasterStats(page);
-  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
+  expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0, pictures: 0, targets: 0, targetBytes: 0, treated: 0, largest: 0 });
 
   // The first frame rasterizes the backdrop and the square.
   expect(at(await render(page, tl, 0), 100, 100)).toEqual([0, 0, 255, 255]);
@@ -790,7 +790,7 @@ test("the cache evicts past its byte budget and keeps drawing", async ({ page })
     expect((await rasterStats(page)).bytes, `after square ${i}`).toBeLessThanOrEqual(300_000);
   }
   // Every square was rasterized once, the backdrop once: it is used every frame, so it is never the one to go.
-  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13, pictures: 0, targets: 0, targetBytes: 0, largest: 0 });
+  expect(await rasterStats(page)).toEqual({ bytes: 160_000 + 3 * 41_616, textures: 4, rasters: 13, pictures: 0, targets: 0, targetBytes: 0, treated: 0, largest: 0 });
 
   // The latest squares are still there...
   expect(at(await render(page, withSquare(colours[11]!), 0), 100, 100)).toEqual(byte(colours[11]!));

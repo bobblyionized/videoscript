@@ -29,6 +29,7 @@ export { parse } from "./syntax/parser.js";
 export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta, type SourceProblem } from "./compile/compile.js";
 export { EFFECTS, halfOf, reachOfEffects, sidesOf, type EffectSpec, type Sides } from "./compile/effects.js";
 export { nearest } from "./compile/names.js";
+export { PATTERNS, PATTERN_KINDS, isPattern, type PatternSpec, type PatternValue } from "./compile/patterns.js";
 export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 export { format } from "./fmt.js";
 export { applyFixes } from "./fix.js";

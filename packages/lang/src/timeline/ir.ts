@@ -88,14 +88,20 @@ export interface GradientStop<C = Color> {
   color: C;
 }
 
+export type PatternKind = "rings" | "burst" | "dots" | "stripes" | "grid" | "checker" | "paper" | "noise";
+
 /**
  * A gradient has all of its kind's values:
  *   linear: `angle`, in degrees
  *   radial: `x` and `y`, where its middle is, and `r`, how far it reaches; all three are shares of the box's width and height
+ *
+ * So has a pattern, whose table is in compile/patterns.ts: lengths in the layer's own pixels, angles in degrees, shares from
+ * 0 to 1. Its colours are the ground and the marks on it, or the ground alone, and what chance goes by in it is its `seed`.
  */
 export type Paint<C = Color> =
   | { kind: "solid"; color: C }
-  | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> };
+  | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> }
+  | { kind: PatternKind; colors: C[]; values: Record<string, number> };
 
 export type ShapeSpec =
   | { kind: "rect"; w: number; h: number; radius: number }
@@ -182,8 +188,9 @@ export interface Effect {
  *   shapes also: w h radius trimStart trimEnd
  *   a ring, which is a group: radius turn
  *   a gradient: fill.angle, or fill.x fill.y fill.r, and fill.at.0 fill.at.1 ... for the places of its stops
+ *   a pattern: fill.NAME for each of its values, as in fill.gap and fill.phase
  *   a stroke: strokeWidth
- * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient, and
+ * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient or a pattern, and
  * stroke. What has no track stays as `fill` and `stroke` say. An effect has its tracks itself.
  */
 export interface Layer {

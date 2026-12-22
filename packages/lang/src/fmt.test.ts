@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
 import { EFFECTS, isEffect } from "./compile/effects.js";
+import { PATTERNS, PATTERN_KINDS, type PatternKind } from "./compile/patterns.js";
 import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
@@ -980,6 +981,17 @@ function generate(seed: number): string {
     if (kind === "radial") items.push(...shuffle(["x", "y", "r"]).slice(0, int(0, 3)).map((name) => name + pick(["=", " = ", "= "]) + pick(["30%", ".3", "0.25", "(10% + 5%)", "1"])));
     return `${kind}${pick(["(", "( "])}${items.join(pick([",", ", ", " , "]))}${pick([")", " )"])}`;
   };
+  /** A pattern, with some of its values in any order. */
+  const pattern = (kind: PatternKind): string => {
+    const { colors, values } = PATTERNS[kind];
+    const some = shuffle(Object.entries(values)).slice(0, int(0, Object.keys(values).length));
+    const items = [
+      ...Array.from({ length: colors }, colour),
+      ...some.map(([name, v]) => name + pick(["=", " = ", "= "]) + (v.kind === "percent" ? pick(["30%", ".3", "0.25", "(10% + 5%)", "1"]) : v.kind === "length" ? pick(["40", "54px", "(2 *20px)", "12.5"])
+        : v.kind === "angle" ? pick(["45", "-30deg", "(2*15deg)"]) : v.whole === true ? pick(["12", "(3*4)"]) : pick(["0", ".5", "3", "(1/2)"]))),
+    ];
+    return `${kind}(${items.join(pick([",", ", ", " , "]))}${pick([")", " )"])}`;
+  };
   /** What the paints of one line are: both ends of a move are of one kind. */
   let form: () => string = colour;
   /** How many colours each map of one line has. */
@@ -1051,7 +1063,8 @@ function generate(seed: number): string {
     const slots = spec.slots.slice(0, count);
     const moving = (spec.tracks !== null || spec.painted === true) && chance(0.4);
     const [kind, colours] = [pick(["linear", "radial"] as const), int(2, 4)];
-    form = chance(0.5) ? colour : () => gradient(kind, colours);
+    const repeats = pick(PATTERN_KINDS);
+    form = chance(0.4) ? colour : chance(0.5) ? () => gradient(kind, colours) : () => pattern(repeats);
     mapped = colours;
     // What says how often an effect is drawn again, and with which seed, is of the line and not of a step.
     const own = [

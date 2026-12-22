@@ -14,7 +14,7 @@ import { mixColor } from "../timeline/color.js";
 import type { Color, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
 import { EFFECTS, isEffect } from "./effects.js";
-import { PATTERNS } from "./patterns.js";
+import { isPattern } from "./patterns.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
 import { Declarations, put, type PaletteRec } from "./scope.js";
 import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, tidy, type NumberKind } from "./units.js";
@@ -50,10 +50,11 @@ export function describeValue(v: Value): string {
     case "mpos":
       return "a musical position";
     case "paint":
-      return "a gradient";
+      return isPattern(v.paint) ? "a pattern" : "a gradient";
     case "mix":
       return "a mixed colour";
     case "expr":
+      return "kind" in v.node && v.node.kind === "paint" ? describeValue(v.node) : "a calculation";
     case "lost":
       return "a calculation";
   }
@@ -107,7 +108,7 @@ export class Values extends Declarations {
     const v = this.deref(value);
     if (v === undefined) return undefined;
     if (v.kind === "ident") {
-      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name) || Object.hasOwn(PATTERNS, v.name)) {
+      if (this.palette.has(v.name) || namedColor(v.name) !== undefined || v.name === "none" || this.marks.has(v.name) || isPattern(v.name)) {
         this.report("E204", value.span, `${what} takes ${describeKind(kind)}, and "${v.name}" is not a number`);
       } else this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("num"));
       return undefined;

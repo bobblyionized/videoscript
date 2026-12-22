@@ -33,6 +33,8 @@
  * a value has the right unit or count, and everything about names and time.
  */
 
+import type { PatternKind } from "../timeline/ir.js";
+
 /**
  * A source range on one line. Lines and columns are 1-based; the end column is
  * exclusive. Columns count UTF-16 code units, so a column minus one is an index
@@ -121,14 +123,16 @@ export interface MposValue {
 
 /**
  * A gradient, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or
- * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops.
+ * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops;
+ * or a pattern, `rings(GROUND, MARKS, NAME=VALUE, …)`, whose stops are its
+ * colours and have no places.
  * A solid paint is not a `PaintValue`: it is a `ColorValue` or an `IdentValue`
  * (which also covers `none`).
  */
 export interface PaintValue {
   kind: "paint";
   /** `map` is no paint of its own: it is the row of colours that a `gradientmap` takes, `red, blue 40%, black`. */
-  paint: "linear" | "radial" | "map";
+  paint: "linear" | "radial" | "map" | PatternKind;
   /**
    * The colours. In a `linear` the last one may turn out to be the angle: a
    * name or a calculation does not say what it stands for.

@@ -9,11 +9,12 @@
 import type { ElementKind, PaintValue, Value } from "../syntax/ast.js";
 import type { BlendMode, EffectKind } from "../timeline/ir.js";
 import { EFFECTS, EFFECT_KINDS, effectTracks, isEffect } from "./effects.js";
+import { PATTERNS, PATTERN_KINDS, type PatternKind, type PatternSpec, type PatternValue } from "./patterns.js";
 import type { NumberKind } from "./units.js";
 
 /**
  * What one value of a property is: a number of some kind (see `NumberKind`),
- * a solid colour, a paint (a colour, `none` or a gradient), one of a few words,
+ * a solid colour, a paint (a colour, `none`, a gradient or a pattern), one of a few words,
  * the ID of an element, a quoted string, or a row of colours with their places.
  */
 export type SlotKind = NumberKind | "color" | "paint" | "word" | "element" | "string" | "map";
@@ -106,7 +107,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),
   element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1000], rangeText: "a whole number from 1 to 1000" }),
-  element("color", ["text"], "COLOR", ["color"], { painted: true }),
+  element("color", ["text"], "PAINT", ["paint"], { painted: true }),
   element("align", ["text"], "left, center or right", ["word"], { words: ALIGNMENTS }),
   element("tracking", ["text"], "PIXELS", ["length"]),
   element("leading", ["text"], "PERCENT", ["percent"], MORE_THAN_ZERO),
@@ -180,22 +181,17 @@ export const LAYER_TRACKS: readonly string[] = [
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
 
-/** One of the numbers of a gradient. */
-export interface PaintNumber {
-  kind: NumberKind;
-  /** What it is when nothing is written. */
-  default: number;
-  /** The lowest and highest it may be, after conversion. */
-  range: readonly [number, number];
-}
+/** One of the numbers of a gradient or a pattern. */
+export type PaintNumber = PatternValue;
 
 const place: PaintNumber = { kind: "percent", default: 0.5, range: [-100, 100] };
 /**
- * What the kinds of gradient have besides their colours, in the order in which it is written. All but the angle, which
- * stands in the last place, is given by its name.
+ * What the kinds of gradient and of pattern have besides their colours, in the order in which it is written. All but the
+ * angle of a `linear`, which stands in the last place, is given by its name.
  */
-export const GRADIENTS: Readonly<Record<PaintValue["paint"], Readonly<Record<string, PaintNumber>>>> = {
-  linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity] } },
+export const PAINT_NUMBERS: Readonly<Record<PaintValue["paint"], Readonly<Record<string, PaintNumber>>>> = {
+  linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity], period: 360 } },
   radial: { x: place, y: place, r: { ...place, range: [0, 100] } },
   map: {},
+  ...(Object.fromEntries(PATTERN_KINDS.map((kind) => [kind, PATTERNS[kind].values])) as Record<PatternKind, PatternSpec["values"]>),
 };

@@ -4,6 +4,7 @@ import { DEVIATIONS, gaussian, pairsOf, stepFor, varianceAt } from "./blur.js";
 import { isSound, isUntouched, neededFor, planEffects, treatmentReach, type Subject, type Treatment } from "./effects.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Rect } from "./math.js";
+import type { Filling } from "./patterns.js";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
 import { MAX_PAIRS } from "./shaders/blur.frag.js";
 
@@ -113,7 +114,7 @@ describe("what a treatment takes", () => {
   test("all of it: the texture and as far as each step reaches past it, on whole texels", () => {
     const plan = planEffects(subject(102, 102), { effects: [shadow(20, 0, 20)], blur: 10 }, everything)!;
     expect(plan).toMatchObject({ smaller: 1, scale: 1 });
-    expect(plan.steps.map(({ effect }) => effect?.kind ?? "blur")).toEqual(["shadow", "blur"]);
+    expect(plan.steps.map(({ does }) => does)).toEqual([shadow(20, 0, 20), "blur"]);
     expect(plan.steps[0]!.part).toEqual({ x0: -30, y0: -10, x1: 132, y1: 152 });
     const reach = Math.ceil(DEVIATIONS * plan.sigma);
     expect(plan.steps[1]!.part).toEqual({ x0: -30 - reach, y0: -10 - reach, x1: 132 + reach, y1: 152 + reach });
@@ -164,5 +165,29 @@ describe("what a treatment takes", () => {
     for (const { part } of planEffects(subject(side, side), { effects: [shadow(1e5, 3e4, 0), glow(500)], blur: 200 }, everything)!.steps) {
       expect(Math.max(part.x1 - part.x0, part.y1 - part.y0)).toBeLessThanOrEqual(side);
     }
+  });
+
+  test("a pattern comes first, and is drawn as fine as it is seen where a texture cannot be", () => {
+    const filling: Filling = { paint: { kind: "checker", colors: [[0, 0, 0, 1], [1, 1, 1, 1]], values: { size: 10 } }, over: { x: 0, y: 0, w: 100, h: 100 }, stroke: null, strokeUnder: false };
+    expect(isUntouched({ filling, effects: [], blur: 0 }, 1)).toBe(false);
+    const plan = planEffects(subject(102, 102), { filling, effects: [shadow(20, 0, 20)], blur: 0 }, everything)!;
+    expect(plan.steps.map(({ does }) => does)).toEqual([filling, shadow(20, 0, 20)]);
+    expect(plan.steps[0]!.part).toEqual({ x0: 0, y0: 0, x1: 102, y1: 102 });
+
+    // Seen three times as large as the texture is: four texels for each one of it, of the part that shows, and what follows counts in them.
+    const fine = planEffects({ ...subject(1002, 1002), finer: 3 }, { filling, effects: [], blur: 0 }, (all, scale) => {
+      expect([all, scale]).toEqual([{ x0: 0, y0: 0, x1: 1002, y1: 1002 }, 4]);
+      return { x0: 500, y0: 500, x1: 600, y1: 550 };
+    })!;
+    expect(fine).toMatchObject({ smaller: 0.25, scale: 4, box: { x0: 4, y0: 4, x1: 4004, y1: 4004 } });
+    expect(fine.steps[0]!.part).toEqual({ x0: 2000, y0: 2000, x1: 2400, y1: 2200 });
+    // All of it would be too much.
+    expect(planEffects({ ...subject(3002, 3002), finer: 3 }, { filling, effects: [], blur: 0 }, everything)!.smaller).toBe(1);
+
+    const broken = (more: Partial<Filling>): boolean => isSound({ filling: { ...filling, ...more }, effects: [], blur: 0 });
+    expect(broken({})).toBe(true);
+    expect(broken({ paint: { ...filling.paint, values: { size: Number.NaN } } })).toBe(false);
+    expect(broken({ paint: { ...filling.paint, colors: [[0, 0, 0, 1], [1, Number.NaN, 1, 1]] } })).toBe(false);
+    expect(broken({ stroke: [0, 0, 0, Number.POSITIVE_INFINITY] })).toBe(false);
   });
 });

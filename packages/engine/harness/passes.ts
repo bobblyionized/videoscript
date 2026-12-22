@@ -3,16 +3,18 @@
 // frame around it. It exposes two functions on `window`:
 //
 //   vsTreat(job)       draw something, do effects to it one after the other, return what comes out, packed
+//   vsPattern(job)     fill a mask with a pattern and return what comes out, packed
 //   vsBetween(job)     draw two frames and return what a transition makes of them, for as many of its moments as are asked for
 //
 // What is to be drawn is given as the body of a function of a 2D context `c`
 // and the size `w` and `h`. With `times` a job is also drawn so many times over
 // to find how long it takes.
 
-import type { TransitionDraw } from "@videoscript/lang";
+import type { RGBA, TransitionDraw } from "@videoscript/lang";
 import { createContext } from "../src/gl/context.js";
 import { createTexture, deleteTexture } from "../src/gl/targets.js";
 import { Passes, type Lent, type Stage } from "../src/passes.js";
+import { drawPattern, type PatternPaint } from "../src/patterns.js";
 import { TargetPool } from "../src/pool.js";
 import { TRANSITIONS } from "../src/transitions.js";
 import { TREATMENTS, type Asked, type TreatmentKind } from "../src/treatments.js";
@@ -30,6 +32,18 @@ export interface TreatJob {
   past?: number;
   /** The part that is drawn, in the layer's texels from the corner of its box; all of it when left out. */
   part?: [x0: number, y0: number, x1: number, y1: number];
+  times?: number;
+}
+
+/** A pattern on a picture of `w` by `h`, and how much of each pixel of that is filled, 0 to 255: one number for all, or one for each. */
+export interface PatternJob {
+  w: number;
+  h: number;
+  /** Pixels of the picture to one of the layer. */
+  scale: number;
+  paint: PatternPaint;
+  mask: number[];
+  stroke: { color: RGBA; mask: number[]; under: boolean } | null;
   times?: number;
 }
 
@@ -56,6 +70,7 @@ declare global {
   interface Window {
     vsPassesReady?: boolean;
     vsTreat(job: TreatJob): PassPicture;
+    vsPattern(job: PatternJob): PassPicture;
     vsBetween(job: BetweenJob): PassPicture[];
   }
 }
@@ -143,6 +158,25 @@ window.vsTreat = ({ w, h, paint, effects, scale = 1, past = 0, part, times = 0 }
       source = lent = onto;
     });
     return lent!;
+  };
+  const ms = timed(times, once);
+  const drawn = once();
+  const out = packed(drawn, ms);
+  passes.giveBack(drawn);
+  done(tex);
+  return out;
+};
+
+window.vsPattern = ({ w, h, scale, paint, mask, stroke, times = 0 }) => {
+  const every = (all: number[], i: number): number => all[Math.min(i, all.length - 1)]!;
+  const one = mask.length === 1 && (stroke?.mask.length ?? 1) === 1;
+  const size = one ? { width: 1, height: 1 } : { width: w, height: h };
+  const tex = createTexture(gl, size.width, size.height, Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) => (i % 4 === 0 ? every(mask, i >> 2) : i % 4 === 1 && stroke ? every(stroke.mask, i >> 2) : 0)));
+  const source: Stage = { tex, x: 0, y: 0, width: w, height: h, step: 1 };
+  const once = (): Lent => {
+    const onto = passes.lend({ x: 0, y: 0, width: w, height: h });
+    drawPattern(passes, { paint, over: { x: 0, y: 0, w: w / scale, h: h / scale }, stroke: stroke?.color ?? null, strokeUnder: stroke?.under ?? false }, { source, onto, scale, box: { x0: 0, y0: 0, x1: w, y1: h } }, 1);
+    return onto;
   };
   const ms = timed(times, once);
   const drawn = once();

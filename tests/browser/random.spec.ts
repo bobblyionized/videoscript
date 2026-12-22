@@ -19,6 +19,8 @@ function recipesOf(text: string, frames: readonly number[]): FrameRecipe[] | nul
   const { timeline } = compile({ file: "random.vs", text, sources: {}, fonts });
   return timeline && frames.map((f) => frameRecipe(timeline, f));
 }
+/** The same frame with the same chance in all that has some in it. Every thing has its own by its name, and so have the two halves of one. */
+const byOneChance = (recipe: FrameRecipe): FrameRecipe => JSON.parse(JSON.stringify(recipe, (key, value: unknown) => (key === "seed" ? 7 : value))) as FrameRecipe;
 const drawn = async (page: Page, recipe: FrameRecipe): Promise<Uint8Array> =>
   Buffer.from((await page.evaluate(([r]) => window.vsRender(r, { grain: false }), [recipe] as const)).rgba, "base64");
 
@@ -105,7 +107,7 @@ test("what a mask shows of a thing and what it hides are together the thing", as
   const wrong: string[] = [];
   for (const seed of seeds(80)) {
     const { whole, halves } = randomMask(seed);
-    const [a, b] = [await drawn(page, recipesOf(whole, [6])![0]!), await drawn(page, recipesOf(halves, [6])![0]!)];
+    const [a, b] = [await drawn(page, byOneChance(recipesOf(whole, [6])![0]!)), await drawn(page, byOneChance(recipesOf(halves, [6])![0]!))];
     // Three roundings, and at an edge that is seen from the side fewer reads for the part than for the whole.
     const most = a.reduce((far, value, i) => Math.max(far, Math.abs(value - b[i]!)), 0);
     if (most > 8) wrong.push(`${seed}: ${most} at most\n${halves}`);

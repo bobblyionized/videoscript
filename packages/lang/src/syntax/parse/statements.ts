@@ -270,10 +270,10 @@ export class Statements extends Parts {
 
   private bg(first: Token): BgStmt {
     this.pos++;
-    const chain = this.steps("a colour or a gradient");
+    const chain = this.steps("a colour, a gradient or a pattern");
     for (const [paint, more] of [chain.start, ...chain.steps.flatMap((s) => ("hold" in s ? [] : [s.values]))]) {
-      if (paint!.kind !== "color" && paint!.kind !== "ident" && paint!.kind !== "paint" && paint!.kind !== "expr") this.fail(paint!.span, "expected a colour or a gradient");
-      if (more !== undefined) this.fail(more.span, "a background is one colour or one gradient: this value is one too many");
+      if (paint!.kind !== "color" && paint!.kind !== "ident" && paint!.kind !== "paint" && paint!.kind !== "expr") this.fail(paint!.span, "expected a colour, a gradient or a pattern");
+      if (more !== undefined) this.fail(more.span, "a background is one colour, one gradient or one pattern: this value is one too many");
     }
     const t = this.tok;
     if (isWord(t, "at") && chain.steps.length === 0) {

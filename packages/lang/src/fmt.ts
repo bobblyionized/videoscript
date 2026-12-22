@@ -39,7 +39,7 @@
  * is ever lost. The last is not left to the printer being right: `format` reads
  * its own output back and hands over the original text if the two trees differ.
  */
-import { GRADIENTS, PROPERTIES, findProperty, isOldSwitch, type PropertyPlace, type SlotKind } from "./compile/properties.js";
+import { PAINT_NUMBERS, PROPERTIES, findProperty, isOldSwitch, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
 import {
   isHeader, type Chain, type ExprNode, type File, type Header, type MposValue, type Moving, type NumValue, type PaintValue, type PaletteEntry, type Scalar, type Stagger, type Stmt,
@@ -123,7 +123,7 @@ function settle(v: Value | undefined, kind: SlotKind | undefined): void {
   v.unit = unit;
 }
 
-/** The same for the numbers in a gradient, which mean the same wherever it stands: also as a part of a calculation. */
+/** The same for the numbers in a gradient or a pattern, which mean the same wherever it stands: also as a part of a calculation. */
 function settlePaint(n: ExprNode | undefined): void {
   if (n === undefined) return;
   if ("op" in n) {
@@ -135,7 +135,7 @@ function settlePaint(n: ExprNode | undefined): void {
   } else if (n.kind === "expr") settlePaint(n.node);
   else if (n.kind === "paint") {
     for (const place of n.places ?? []) settle(place ?? undefined, "percent");
-    const known = GRADIENTS[n.paint];
+    const known = PAINT_NUMBERS[n.paint];
     for (const { name, value } of n.values ?? []) settle(value, Object.hasOwn(known, name) ? known[name]!.kind : undefined);
   }
 }

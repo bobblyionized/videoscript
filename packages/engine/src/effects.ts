@@ -11,12 +11,16 @@
  * All of it happens on the texels of the texture that the layer is drawn from.
  * What an effect leaves alone is copied texel for texel, and stays as sharp as
  * it was.
+ *
+ * A pattern is the first thing that is done to a layer: what is there of it
+ * until then is the mask that the pattern fills (patterns.ts).
  */
 import { EFFECTS, reachOfEffects, sidesOf, type EffectDraw, type EffectKind, type RGBA, type Sides } from "@videoscript/lang";
 import { DEVIATIONS, common, isEmpty, soften } from "./blur.js";
 import type { LayerTexture } from "./layer-texture.js";
 import type { Reach, Rect } from "./math.js";
 import type { Lent, Passes, Stage } from "./passes.js";
+import { drawPattern, type Filling } from "./patterns.js";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
 import { BLURRED_FRAG, GATHER_FRAG } from "./shaders/blur.frag.js";
 import { GLOW_FRAG, SHADOW_FRAG } from "./shaders/effects.frag.js";
@@ -64,8 +68,9 @@ const RUN: Record<EffectKind, (passes: Passes, asked: Asked, sheet: Sheet) => vo
   },
 };
 
-/** What is to be done to a layer: its effects, and then its blur, in the layer's own pixels. */
+/** What is to be done to a layer: a pattern that fills it, its effects, and then its blur, in the layer's own pixels. */
 export interface Treatment {
+  filling?: Filling | null;
   effects: readonly EffectDraw[];
   blur: number;
 }
@@ -77,13 +82,23 @@ export interface Subject {
   box: Rect;
   /** It is a whole frame: there is nothing past its edges, and nothing is to be missing at them. */
   whole?: true;
+  /** So many texels for one of the texture's there are to be at least, each way: a texture has a largest size, and a pattern is as sharp as it is drawn. */
+  finer?: number;
+}
+
+/** One thing that is done, and the part of the layer's texels that it draws. */
+interface Step {
+  does: EffectDraw | Filling | "blur";
+  part: Rect;
 }
 
 /** What that takes. */
 export interface Plan {
-  /** The effects in their order, and null for the blur; each with the part of the layer's texels that it draws. */
-  steps: { effect: EffectDraw | null; part: Rect }[];
-  /** How many times smaller the layer's texture is made before anything else, because it would be too large with all that is done to it. The parts are counted in the texels it has then. */
+  steps: Step[];
+  /**
+   * How many times smaller the layer's texture is made before anything else, because it would be too large with all that is
+   * done to it. Less than 1 when more texels are wanted than it has. The parts are counted in the texels it has then.
+   */
   smaller: number;
   /** How many of those there are to a pixel of the layer. */
   scale: number;
@@ -93,9 +108,11 @@ export interface Plan {
   box: Rect;
 }
 
+const soundFilling = (filling: Filling | null | undefined): boolean =>
+  !filling || (Object.values(filling.paint.values).every(Number.isFinite) && [...filling.paint.colors, ...(filling.stroke ? [filling.stroke] : [])].every((color) => color.every(Number.isFinite)));
 /** False when a number in it is none. There is no picture of that to draw. */
-export const isSound = ({ effects, blur }: Treatment): boolean =>
-  Number.isFinite(blur) && effects.every(({ values, colors }) => values.every(Number.isFinite) && colors.every((color) => color.every(Number.isFinite)));
+export const isSound = ({ filling, effects, blur }: Treatment): boolean =>
+  Number.isFinite(blur) && soundFilling(filling) && effects.every(({ values, colors }) => values.every(Number.isFinite) && colors.every((color) => color.every(Number.isFinite)));
 
 /** What a pencil has no line for: it would draw a streak or a fringe as more edges, and grain as dirt. */
 const NO_LINE: ReadonlySet<EffectKind> = new Set(["zoomblur", "rgbsplit", "grit"]);
@@ -103,7 +120,7 @@ const NO_LINE: ReadonlySet<EffectKind> = new Set(["zoomblur", "rgbsplit", "grit"
 export const sketched = (effects: readonly EffectDraw[]): readonly EffectDraw[] => effects.filter(({ kind }) => !NO_LINE.has(kind));
 
 /** True when nothing is to be done to a layer whose texture has so many texels to its pixels. */
-export const isUntouched = ({ effects, blur }: Treatment, scale: number): boolean => effects.length === 0 && !(BLUR * blur * scale >= LEAST);
+export const isUntouched = ({ filling, effects, blur }: Treatment, scale: number): boolean => !filling && effects.length === 0 && !(BLUR * blur * scale >= LEAST);
 
 const reaching = (r: Rect, [left, top, right, bottom]: Reach): Rect => ({ x0: r.x0 - left, y0: r.y0 - top, x1: r.x1 + right, y1: r.y1 + bottom });
 /** What has to be there of a picture for a part of what comes out: an effect that puts something 10 px to the right needs what lies 10 px to the left. */
@@ -134,38 +151,39 @@ export function treatmentReach({ effects, blur }: Treatment, all: Rect, box: Rec
 
 /**
  * Works out what a treatment takes on a texture. `wanted` is given all that
- * comes out of it, in the texture's texels, and says which part of that is
- * wanted; `null` for nothing.
+ * comes out of it, in the texture's texels, and how many texels it has to a
+ * pixel of the layer. It says which part of that is wanted; `null` for nothing.
  */
-export function planEffects({ texture, box: own, whole }: Subject, { effects, blur }: Treatment, wanted: (all: Rect) => Rect | null): Plan | null {
-  for (let smaller = 1; ; smaller *= 2) {
+export function planEffects({ texture, box: own, whole, finer = 1 }: Subject, { filling, effects, blur }: Treatment, wanted: (all: Rect, scale: number) => Rect | null): Plan | null {
+  for (let smaller = 2 ** -Math.max(0, Math.ceil(Math.log2(finer))); ; smaller *= 2) {
     const scale = texture.scale / smaller;
     const sigma = BLUR * blur * scale;
     const box: Rect = { x0: own.x0 / smaller, y0: own.y0 / smaller, x1: own.x1 / smaller, y1: own.y1 / smaller };
 
     // All that comes out of each step, from the first to the last; and then from the last to the first, what the one after it needs of that.
     let all: Rect = { x0: 0, y0: 0, x1: Math.ceil(texture.width / smaller), y1: Math.ceil(texture.height / smaller) };
-    const todo: { effect: EffectDraw | null; reach: Reach }[] = [];
+    const todo: { does: Step["does"]; reach: Reach }[] = [];
     const outs: Rect[] = [];
-    const add = (effect: EffectDraw | null, sides: Reach): void => {
+    const add = (does: Step["does"], sides: Reach): void => {
       const reach = sides.map((side) => (whole ? 0 : Math.ceil(side))) as [number, number, number, number];
-      todo.push({ effect, reach });
+      todo.push({ does, reach });
       outs.push((all = reaching(all, reach)));
     };
+    if (filling) add(filling, [0, 0, 0, 0]);
     for (const effect of effects) {
       const [left, top, right, bottom] = sidesOf(EFFECTS[effect.kind].reach(effect.values, fromMiddle(all, box, scale)));
       add(effect, [left * scale, top * scale, right * scale, bottom * scale]);
     }
     const soft = DEVIATIONS * sigma;
-    if (sigma >= LEAST) add(null, [soft, soft, soft, soft]);
-    const part = wanted({ x0: all.x0 * smaller, y0: all.y0 * smaller, x1: all.x1 * smaller, y1: all.y1 * smaller });
+    if (sigma >= LEAST) add("blur", [soft, soft, soft, soft]);
+    const part = wanted({ x0: all.x0 * smaller, y0: all.y0 * smaller, x1: all.x1 * smaller, y1: all.y1 * smaller }, scale);
     if (!part) return null;
     let need: Rect = { x0: part.x0 / smaller, y0: part.y0 / smaller, x1: part.x1 / smaller, y1: part.y1 / smaller };
     const steps: Plan["steps"] = [];
     for (let i = todo.length - 1; i >= 0; i--) {
       const out = common(need, outs[i]!);
       if (isEmpty(out)) return null;
-      steps.unshift({ effect: todo[i]!.effect, part: onTexels(out) });
+      steps.unshift({ does: todo[i]!.does, part: onTexels(out) });
       need = neededFor(out, todo[i]!.reach);
     }
     if (steps.every(({ part: { x0, y0, x1, y1 } }) => x1 - x0 <= MOST && y1 - y0 <= MOST)) return { steps, smaller, scale, sigma, box };
@@ -185,10 +203,13 @@ export function runEffects(passes: Passes, { texture, whole }: Subject, { steps,
     passes.draw("gather", GATHER_FRAG, half, { Source: source }, { uStep: 2, uApart: 0.5, uCorner: [0, 0], uLight: 0 });
     next(half);
   }
-  for (const { effect, part } of steps) {
+  for (const { does, part } of steps) {
     const stage = passes.lend({ x: part.x0, y: part.y0, width: part.x1 - part.x0, height: part.y1 - part.y0 });
-    if (effect) RUN[effect.kind](passes, effect, { source, onto: stage, scale, box, ...(whole && { whole }) });
-    else {
+    if (does !== "blur") {
+      const sheet: Sheet = { source, onto: stage, scale, box, ...(whole && { whole }) };
+      if ("paint" in does) drawPattern(passes, does, sheet, Math.min(1, smaller));
+      else RUN[does.kind](passes, does, sheet);
+    } else {
       const soft = soften(passes, source, sigma, part);
       passes.draw("blurred", BLURRED_FRAG, stage, { Soft: soft }, { uSoftCorner: cornerIn(stage, soft), uStep: soft.step });
       passes.giveBack(soft);

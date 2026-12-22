@@ -5,7 +5,7 @@
  * question always gets the same answer.
  */
 import { EFFECTS } from "./compile/effects.js";
-import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
+import { PAINT_NUMBERS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoteString } from "./syntax/lexer.js";
@@ -13,7 +13,7 @@ import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Effect, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
+import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
 import type { EffectDraw } from "./timeline/picture.js";
 import { isGiven, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
@@ -114,7 +114,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E215", "two paints that cannot turn into each other",
-        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
+        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, a gradient into one of its own kind with as many colours, and a pattern into one of its own kind: each colour, its place and the numbers of the gradient or the pattern then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor "rings(...)" into "dots(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
       ],
       [
         "E216", "nothing to count in this text",
@@ -252,16 +252,21 @@ function hex(color: RGBA): string {
   return `#${byte(color[0])}${byte(color[1])}${byte(color[2])}${alpha === "ff" ? "" : alpha}`;
 }
 
-/** A paint as the language writes it. The stops of a gradient say where they are unless they are spaced evenly, and its numbers are left out where they are what they always are. */
+/** The stops of a gradient, which say where they are unless they are spaced evenly. */
+function stopsOf(stops: readonly GradientStop<RGBA>[]): string[] {
+  const even = stops.every((s, i) => Math.abs(s.at - i / (stops.length - 1)) < 1e-6);
+  return stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
+}
+
+/** A paint as the language writes it. Its numbers are left out where they are what they always are. */
 function paint(p: Paint<RGBA> | null): string {
   if (p === null) return "none";
   if (p.kind === "solid") return hex(p.color);
-  const even = p.stops.every((s, i) => Math.abs(s.at - i / (p.stops.length - 1)) < 1e-6);
-  const inside = p.stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
-  for (const [name, { kind, default: usual }] of Object.entries(GRADIENTS[p.kind])) {
+  const inside = "colors" in p ? p.colors.map(hex) : stopsOf(p.stops);
+  for (const [name, { kind, default: usual }] of Object.entries(PAINT_NUMBERS[p.kind])) {
     const v = p.values[name]!;
-    if (kind === "angle") inside.push(deg(v));
-    else if (v !== usual) inside.push(`${name}=${percent(v)}`);
+    if (p.kind === "linear") inside.push(deg(v));
+    else if (v !== usual) inside.push(`${name}=${kind === "percent" ? percent(v) : kind === "angle" ? deg(v) : kind === "length" ? px(v) : plainNumber(v)}`);
   }
   return `${p.kind}(${inside.join(", ")})`;
 }
@@ -431,9 +436,10 @@ function filled(as: "fill" | "color", { fill, tracks, colors }: Layer, now: Pain
   const what = `${as} ${paint(now)}`;
   if (fill === null) return painted(what, []);
   if (fill.kind === "solid") return painted(what, [[colors.fill, fill.color]]);
+  const still = "colors" in fill ? fill.colors : fill.stops.map((s) => s.color);
   return painted(
-    what, fill.stops.map((s, i) => [colors[`fill.${i}`], s.color] as const),
-    [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...fill.stops.map((_, i) => tracks[`fill.at.${i}`])],
+    what, still.map((color, i) => [colors[`fill.${i}`], color] as const),
+    [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...still.map((_, i) => tracks[`fill.at.${i}`])],
   );
 }
 

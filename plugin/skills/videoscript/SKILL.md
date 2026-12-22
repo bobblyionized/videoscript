@@ -161,7 +161,7 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 - **What lies in one plane is drawn in the order it is written.** Elements above the scenes in the file lie under them; elements below the scenes lie over them. A negative Z brings a layer nearer.
 - **`at` is the last thing on a line and moves the whole chain,** not its last step. A step that has to wait is a statement of its own.
 - **Two animations of one property must not overlap** (`E305`). Put the steps in one chain, or let the second begin where the first has ended.
-- **Only paints of one kind turn into each other** (`E215`): a colour into a colour, a gradient into one of its own kind with as many colours. The font of a text, its size and its breaks are fixed. To change one, lay a second copy over the first and animate its `opacity`.
+- **Only paints of one kind turn into each other** (`E215`): a colour into a colour, a gradient into one of its own kind with as many colours, a pattern into one of its own kind. The font of a text, its size and its breaks are fixed. To change one, lay a second copy over the first and animate its `opacity`.
 - **A group's `opacity` goes to each child.** While it fades, children that overlap show through each other. A `panel`, or a group with `flat on`, fades as one picture.
 - **An ID is letters, digits and `_`,** after two spaces at the end of a line: `#my_card`. With a space after the `#`, it is a comment.
 - **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`. To stand words of different sizes on one line, use `anchor 0% 80%`.
