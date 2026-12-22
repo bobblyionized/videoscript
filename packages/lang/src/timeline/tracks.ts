@@ -106,6 +106,9 @@ function valueOf(keys: readonly Key[], f: number): number {
  * Two keys on one frame are a cut even when their values are the same: a scene
  * can end on the very zoom the next one starts from, and its move must still
  * not be seen in the next one's first frame.
+ *
+ * An easing in steps jumps too, between its keys. In one of those the frame
+ * stands still for as long as its shutter is open.
  */
 export function evalTrackFrom(track: Track | undefined, t: number, frame: number, fallback: number): number {
   const keys = track?.keys;
@@ -115,18 +118,27 @@ export function evalTrackFrom(track: Track | undefined, t: number, frame: number
     const before = keys[i - 1]!;
     return k.f === before.f || (k.ease?.kind === "hold" && k.v !== before.v);
   };
+  const inSteps = (i: number): boolean => keys[i]!.ease?.kind === "steps";
   if (t < frame) {
     // The last step in (t, frame]: the track is read from there.
     for (let i = keys.length - 1; i >= 1; i--) {
       const f = keys[i]!.f;
       if (f <= t) break;
-      if (f <= frame && isStep(i)) return evalTrack(track, f, fallback);
+      if (f > frame) {
+        const from = keys[i - 1]!;
+        if (inSteps(i) && from.f <= frame) {
+          const here = valueOf(keys, frame);
+          if (from.f <= t || here !== from.v) return finished(track, here, t);
+        }
+      } else if (isStep(i) || inSteps(i)) return evalTrack(track, f, fallback);
     }
     return evalTrack(track, t, fallback);
   }
   // The first step in (frame, t]: the track is read up to it. A step holds the value of the key before it.
   for (let i = 1; i < keys.length; i++) {
     const f = keys[i]!.f;
+    const from = keys[i - 1]!;
+    if (inSteps(i) && f > frame && from.f < t) return finished(track, from.f <= frame ? valueOf(keys, frame) : from.v, t);
     if (f > t) break;
     if (f > frame && isStep(i)) return finished(track, keys[i - 1]!.v, f);
   }

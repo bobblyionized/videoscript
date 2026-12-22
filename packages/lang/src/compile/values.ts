@@ -237,7 +237,7 @@ export class Values extends Declarations {
   // ---- properties ----
 
   /** The property a statement names, as it applies in `place`. `undefined`, with a report, when there is none. */
-  protected property(p: PropStmt, place: PropertyPlace): PropertySpec | undefined {
+  protected property(p: Pick<PropStmt, "name" | "nameSpan">, place: PropertyPlace): PropertySpec | undefined {
     const found = findProperty(p.name, place);
     if (typeof found !== "string") return found;
     if (found === "unknown") {

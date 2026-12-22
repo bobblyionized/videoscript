@@ -18,11 +18,16 @@ const ident = (t: IdentToken): IdentValue => ({ kind: "ident", name: t.name, spa
 const asExpr = (v: Value): ExprValue => (v.kind === "expr" ? v : { kind: "expr", node: v, span: v.span });
 
 export class Values extends Expressions {
-  /** One or more values in a row: `50% 42%`. Stops at the first token that cannot be a value. */
-  protected tuple(what: string): Value[] {
+  /**
+   * One or more values in a row: `50% 42%`. Stops at the first token that
+   * cannot be a value, and at one of the words `ends`, which go on with the line.
+   * Those are not reserved: in the first place such a word is still a name.
+   */
+  protected tuple(what: string, ends?: ReadonlySet<string>): Value[] {
     const values: Value[] = [];
     for (;;) {
       const t = this.tok;
+      if (t.kind === "ident" && values.length > 0 && ends?.has(t.name) && !this.computes()) break;
       if (t.kind === "hash" && values.length > 0) {
         // After a complete value, a `#word` that ends the line is the statement's ID, not one more colour.
         if (this.endsLine(1)) break;
@@ -35,7 +40,7 @@ export class Values extends Expressions {
     return values;
   }
 
-  private startsValue(t: Token): boolean {
+  protected startsValue(t: Token): boolean {
     switch (t.kind) {
       case "num": case "str": case "size": case "fps": case "mpos": case "hash": case "var":
         return true;
@@ -152,6 +157,12 @@ export class Values extends Expressions {
     return num(t);
   }
 
+  /** The same between brackets that are open already, where a calculation needs none of its own. */
+  protected scalarInBrackets(what: string): Scalar {
+    const v = this.inBrackets(what);
+    return v.kind === "num" || v.kind === "ident" ? v : asExpr(v);
+  }
+
   protected string(what: string): StrValue {
     const t = this.tok;
     if (t.kind !== "str") return this.expected(what);
@@ -190,7 +201,7 @@ export class Values extends Expressions {
     return ident(t);
   }
 
-  /** A point in time: a time, a position, a name or a calculation, then an optional `+DUR` or `-DUR`. */
+  /** A point in time: a time, a position, a name, a calculation, `<` or `>`, then an optional `+DUR` or `-DUR`. */
   protected time(what: string): TimeExpr {
     const from = this.pos;
     const t = this.tok;
@@ -204,6 +215,7 @@ export class Values extends Expressions {
       ? { kind: "mpos", bar: t.bar, beat: t.beat, span: t.span }
       : { kind: "mpos", bar: t.bar, beat: t.beat, sixteenth: t.sixteenth, span: t.span };
     else if (t.kind === "ident" && !RESERVED.has(t.name)) base = ident(t);
+    else if (isPunct(t, "<") || isPunct(t, ">")) base = { kind: "beside", edge: isPunct(t, "<") ? "start" : "end", span: t.span };
     else return this.expected(what);
     this.pos++;
     const expr: TimeExpr = { base, offsets: [], span: t.span };

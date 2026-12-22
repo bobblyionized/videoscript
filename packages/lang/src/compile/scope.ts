@@ -169,7 +169,7 @@ export class Declarations {
     const info: StatementInfo = { file: stmt.span.file ?? this.input.file, line: stmt.span.line, start: from, end: Math.max(from, Math.ceil(tidy(end))) };
     if (stmt.worked === true) info.became = written(stmt, place);
     const copy = Object.hasOwn(this.copies, key) ? this.copies[key] : undefined;
-    if (copy !== undefined) info.copy = { ...(copy.part !== undefined && { part: copy.part }), ...(copy.n !== undefined && { i: copy.i, n: copy.n, t: copy.t }) };
+    if (copy !== undefined) info.copy = { ...(copy.part !== undefined && { part: copy.part }), ...(copy.n !== undefined && { i: copy.i, n: copy.n, t: copy.t }), ...(copy.d !== undefined && { d: copy.d }) };
     put(this.statements, key, info);
   }
 

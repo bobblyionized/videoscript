@@ -26,11 +26,11 @@ export interface Part {
 }
 
 /** What a unit measures. Two units can be added when some place in the language takes both. */
-type Measure = "length" | "time" | "angle" | "gain" | "plain";
+type Measure = "length" | "time" | "angle" | "gain" | "rate" | "plain";
 const MEASURES: Readonly<Record<Unit, Measure>> = {
-  "": "plain", "%": "length", px: "length", deg: "angle", db: "gain", s: "time", ms: "time", f: "time", b: "time", bar: "time",
+  "": "plain", "%": "length", px: "length", deg: "angle", db: "gain", s: "time", ms: "time", f: "time", b: "time", bar: "time", fps: "rate",
 };
-const MEASURE_NAMES: Readonly<Record<Measure, string>> = { length: "a length", time: "a time", angle: "an angle", gain: "a gain", plain: "a plain number" };
+const MEASURE_NAMES: Readonly<Record<Measure, string>> = { length: "a length", time: "a time", angle: "an angle", gain: "a gain", rate: "a rate", plain: "a plain number" };
 
 /**
  * A number without what binary arithmetic adds to it: `0.7 / 0.1` is 7, not

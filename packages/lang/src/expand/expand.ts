@@ -24,18 +24,20 @@ import { Numbers, fullId } from "../compile/ids.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type {
-  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, PaletteStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, TopStmt, UseStmt, Value,
+  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, MoveStep, NumValue, PaletteStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
+  UseStmt, Value,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
 import { MAX_DEPTH } from "../syntax/parser.js";
-import { asFree, countOf, namesFree, turnsOf, turnsThrough, type Turn } from "./copies.js";
+import { EASINGS } from "../timeline/easing.js";
+import { asFree, countOf, delaysOf, namesFree, turnsOf, turnsThrough, type Turn } from "./copies.js";
 import { evaluate, evaluateGiven, evaluateTime } from "./evaluate.js";
 import { flatten } from "./include.js";
 import { fileScope, lost, namesIn } from "./lets.js";
 import { Defs, bind } from "./parts.js";
 import { Random } from "./random.js";
 import { Scope } from "./scope.js";
-import { bare } from "./sums.js";
+import { bare, sumText } from "./sums.js";
 
 /** The most layers a piece has. */
 export const MAX_LAYERS = 20_000;
@@ -93,7 +95,7 @@ interface At {
 class Stop {}
 
 /** Which lines of one block are about the same thing, so that one can win over another. Null for a line that nothing else replaces. */
-const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : null);
+const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : s.kind === "moveProp" ? `${s.move} ${s.name}` : null);
 
 /** The number of the file's `seed` line, or 1. What is wrong with that line is said where the line itself is worked out, or by the compiler. */
 function seedOf(file: File): number {
@@ -240,7 +242,7 @@ class Expansion {
           break;
         }
         default: {
-          const word = s.kind === "prop" ? s.name : s.kind;
+          const word = subject(s) ?? s.kind;
           const n = nth(word);
           const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
           const made = this.plain(s, { scope: place.scope, random: new Random(this.seed, path) }, { ...place, path });
@@ -308,7 +310,7 @@ class Expansion {
       this.report("E110", s.nameSpan, `"${def.name}" draws something, and only a group can contain other elements`);
       return null;
     }
-    const wrong = s.at?.span ?? s.duration?.span ?? s.idSpan ?? s.body.find((b) => b.kind !== "blank" && b.kind !== "comment")?.span;
+    const wrong = s.at?.span ?? s.duration?.span ?? s.until?.span ?? s.idSpan ?? s.body.find((b) => b.kind !== "blank" && b.kind !== "comment")?.span;
     if (wrong === undefined) return def;
     this.report("E110", wrong, `"${def.name}" is a style: its lines are written here, and a time, an ID or more lines belong to the element it is used in`);
     return null;
@@ -355,41 +357,49 @@ class Expansion {
   // ---- loops ----
 
   private loop(s: RepeatStmt | EachStmt, place: Place, path: string, out: Stmt[]): void {
-    const turns = this.turns(s, { scope: place.scope, random: new Random(this.seed, path) }, place);
-    if (turns === null || this.tooDeep(s.span, place)) return;
+    const at: At = { scope: place.scope, random: new Random(this.seed, path) };
+    const made = this.turns(s, at, place);
+    if (made === null || this.tooDeep(s.span, place)) return;
+    const [n, turns] = made;
+    const delays = s.stagger && delaysOf(
+      s.stagger, n, this.given(s.stagger.by, at, place), s.stagger.from && this.given(s.stagger.from, at, place), new Random(this.seed, `${path} stagger`), this.report);
+    if (delays === null) return;
     this.open.push({ span: s.span, loop: true });
     /** What its times are found wrong for: each copy, and not the loop as a whole. */
-    const times = s.at?.span ?? s.duration?.span ?? s.span;
-    for (const { i, n, t, values } of turns) {
+    const times = s.at?.span ?? s.duration?.span ?? s.until?.span ?? s.span;
+    for (const { i, t, values } of turns) {
       this.effort(LINE, s.span);
+      const later = delays?.[i];
+      if (later !== undefined) values.$d = later;
       this.layer(s.span);
       const id = s.id === undefined ? undefined : `${s.id}.${i + 1}`;
       const name = this.named({ id }, place);
       const own = `${path}.${i + 1}`;
       const scope = new Scope(place.scope, values, own);
-      put(this.copies, name, { ...(place.copy !== undefined && { outer: place.copy }), span: s.span, i, n, t });
+      put(this.copies, name, { ...(place.copy !== undefined && { outer: place.copy }), span: s.span, i, n, t, ...(later && { d: sumText(later) }) });
       const body = this.block(s.body, { ...place, scope, path: own, copy: name, depth: place.depth + 1, holds: true });
       this.findings.at(times, name);
-      out.push(this.group(s, id, { scope, random: new Random(this.seed, own) }, place, body));
+      out.push(this.group(s, id, { scope, random: new Random(this.seed, own) }, place, body, later));
     }
     this.open.pop();
   }
 
-  /** What each copy of a loop is given; null, with a report, when the head of the loop does not say. */
-  private turns(s: RepeatStmt | EachStmt, at: At, place: Place): Iterable<Turn> | null {
+  /** How many copies a loop makes, and what each is given; null, with a report, when the head of the loop does not say. */
+  private turns(s: RepeatStmt | EachStmt, at: At, place: Place): [number, Iterable<Turn>] | null {
     if (s.kind === "each") {
       if (!namesFree(s.names.map((name, i) => ({ name, span: s.nameSpans[i]! })), this.report)) return null;
-      return turnsThrough(s, s.items.map((item) => item.map((v) => this.given(v, at, place))));
+      return [s.items.length, turnsThrough(s, s.items.map((item) => item.map((v) => this.given(v, at, place))))];
     }
     if (!asFree(s, this.report)) return null;
     const count = countOf(s, this.given(s.count, at, place), place.scope, this.report);
     if (count === null) return null;
     // Known to be too many before the first is made.
-    if (this.layers + count.cols * count.rows > MAX_LAYERS) {
+    const n = count.cols * count.rows;
+    if (this.layers + n > MAX_LAYERS) {
       this.open.push({ span: s.span, loop: true });
-      this.layer(s.span, count.cols * count.rows);
+      this.layer(s.span, n);
     }
-    return turnsOf(s, count);
+    return [n, turnsOf(s, count)];
   }
 
   /** The path of a copy: its ID in the whole piece, or what the compiler will call a group without one. */
@@ -398,14 +408,16 @@ class Expansion {
     return id === undefined ? number : fullId(copy, id);
   }
 
-  /** The group a copy is. */
-  private group(s: UseStmt | RepeatStmt | EachStmt, id: string | undefined, at: At, place: Place, body: Stmt[]): ElementStmt {
-    const start = this.time(s.at, at);
-    const duration = this.optional(s.duration, at);
+  /** The group a copy is. `later` is how much later than the loop it starts. */
+  private group(s: UseStmt | RepeatStmt | EachStmt, id: string | undefined, at: At, place: Place, body: Stmt[], later?: NumValue): ElementStmt {
+    const { start: written, ...rest } = this.times(s, at);
+    const start = later === undefined || later.value === 0 ? written
+      : written === undefined ? { base: later, offsets: [], span: later.span }
+      : { ...written, offsets: [...written.offsets, { sign: "+" as const, value: later }] };
     return {
       kind: "element", element: "group", args: [], span: s.span,
-      ...(id !== undefined && { id, idSpan: s.idSpan }), ...(place.copy !== undefined && { copy: place.copy }), ...((start !== s.at || duration !== s.duration) && { worked: true as const }),
-      ...(start && { at: start }), ...(duration && { duration }), body: body as BlockStmt[],
+      ...(id !== undefined && { id, idSpan: s.idSpan }), ...(place.copy !== undefined && { copy: place.copy }), ...((start !== s.at || rest.duration !== s.duration || rest.until !== s.until) && { worked: true as const }),
+      ...(start && { at: start }), ...rest, body: body as BlockStmt[],
     };
   }
 
@@ -426,12 +438,19 @@ class Expansion {
     const args = mapped(s.args, (a) => this.value(a, at) as Scalar | StrValue);
     for (const a of args) if (a.kind === "str") this.effort(a.value.length / CHARACTERS, s.span);
     const radius = this.optional(s.radius, at);
-    const start = this.time(s.at, at);
-    const duration = this.optional(s.duration, at);
-    const worked = !(args === s.args && radius === s.radius && start === s.at && duration === s.duration);
+    const { start, duration, until } = this.times(s, at);
+    const worked = !(args === s.args && radius === s.radius && start === s.at && duration === s.duration && until === s.until);
     const body = this.block(s.body, { ...place, path, depth: place.depth + 1, holds: s.element === "group" }) as BlockStmt[];
     if (!worked && body === s.body && place.copy === undefined) return s;
-    return this.stamped({ ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), body }, worked, place);
+    return this.stamped({ ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), ...(until && { until }), body }, worked, place);
+  }
+
+  /** When something is there, from its header. */
+  private times(s: Timed, at: At): { start?: TimeExpr; duration?: Scalar; until?: TimeExpr } {
+    const start = this.time(s.at, at);
+    const duration = this.optional(s.duration, at);
+    const until = this.time(s.until, at);
+    return { ...(start && { start }), ...(duration && { duration }), ...(until && { until }) };
   }
 
   /** A statement with its values worked out: the same object when it had none that had to be. */
@@ -440,6 +459,13 @@ class Expansion {
       case "prop": {
         const chain = this.chain(s.chain, at);
         return chain === s.chain ? s : { ...s, chain };
+      }
+      case "moveProp": {
+        const amounts = mapped(s.amounts, (v) => this.value(v, at));
+        const every = this.value(s.every, at) as Scalar;
+        const seed = this.optional(s.seed, at);
+        const start = this.time(s.at, at);
+        return amounts === s.amounts && every === s.every && seed === s.seed && start === s.at ? s : { ...s, amounts, every, ...(seed && { seed }), ...(start && { at: start }) };
       }
       case "scene": {
         const duration = this.optional(s.duration, at);
@@ -532,16 +558,33 @@ class Expansion {
 
   private chain(c: Chain, at: At): Chain {
     const start = mapped(c.start, (v) => this.value(v, at));
-    const steps = mapped(c.steps, (step) => {
-      const values = mapped(step.values, (v) => this.value(v, at));
-      const over = this.optional(step.over, at);
-      if (values === step.values && over === step.over) return step;
-      const out: ChainStep = { ...step, values };
-      if (over !== undefined) out.over = over;
-      return out;
-    });
+    const steps = mapped(c.steps, (step) => this.step(step, at));
+    const every = this.optional(c.every, at);
+    const times = this.optional(c.times, at);
     const when = this.time(c.at, at);
-    return start === c.start && steps === c.steps && when === c.at ? c : { start, steps, ...(when && { at: when }) };
+    if (start === c.start && steps === c.steps && every === c.every && times === c.times && when === c.at) return c;
+    return { ...c, start, steps, ...(every && { every }), ...(times && { times }), ...(when && { at: when }) };
+  }
+
+  private step(step: ChainStep, at: At): ChainStep {
+    if ("hold" in step) {
+      const hold = this.value(step.hold, at) as Scalar;
+      return hold === step.hold ? step : { ...step, hold };
+    }
+    const values = mapped(step.values, (v) => this.value(v, at));
+    const over = this.optional(step.over, at);
+    const easeArgs = step.easeArgs && mapped(step.easeArgs, (v) => this.value(v, at) as Scalar);
+    const ease = this.easing(step, at);
+    if (values === step.values && over === step.over && easeArgs === step.easeArgs && ease === step.ease) return step;
+    return { ...step, values, ...(over && { over }), ...(easeArgs && { easeArgs }), ...(ease !== undefined && { ease }) };
+  }
+
+  /** The name of a step's easing: what a loop or a part gives for it, when it is not one of the language's own. */
+  private easing(step: MoveStep, at: At): string | undefined {
+    const { ease } = step;
+    if (ease === undefined || step.easeArgs !== undefined || Object.hasOwn(EASINGS, ease)) return ease;
+    const given = at.scope.given(ease);
+    return given?.kind === "ident" ? given.name : ease;
   }
 }
 

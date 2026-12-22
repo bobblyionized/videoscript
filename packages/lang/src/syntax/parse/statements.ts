@@ -17,7 +17,7 @@ import { Parts } from "./parts.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed", "use", "repeat", "each", "def", "include",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
@@ -54,6 +54,8 @@ export class Statements extends Parts {
       case "def": this.only(t, atTop, "at the top level: a part is defined there, and used anywhere"); return this.def(t);
       case "include": this.only(t, atTop, "at the top level"); return this.include(t);
       case "use": return this.use(t);
+      case "wiggle":
+      case "sway": return this.moveProp(t, t.name);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
       case "each": this.holdsElements(t, context); return this.each(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);

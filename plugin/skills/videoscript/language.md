@@ -101,9 +101,39 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 - Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
 - `at` is the last thing in a statement and moves all of it: `A -> B over 20f -> C over 10f at 1s` leaves A at one second and reaches C half a second later. A step that has to wait is a statement of its own.
 - An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
+- `until T` in place of `for D` says when it is gone, counted like `at`: `rect 9 9 at 1s until hit`. What stands directly in a scene can stay past its end, up to that of the piece: `until pour.end+5f`, `until next.start+5f`, where `next` is the scene after this one.
+- `<` is the start of the statement before and `>` its end: `at <+3f`, `at >`, `at >-6f`. An element counts from the element before it in its scene or group, an animation from the one before it in its element, a flash from the flash before. A loop is one statement: its copies count from what is before the loop, and what follows from the last of them to end.
 - What starts when its block is over is an error (`E302`): a property after its element, a camera move or a flash after its scene, music from past the end of its file.
 - A beat may fall between two frames. What appears, goes or jumps then (an element, a scene, a flash, a still value with `at`) does so on the nearest frame, the same one for all of them; what moves keeps the exact time.
 - An animation that starts late holds its first value from the start of its block. A still value written with `at` does not: before it, the property has the value of the statement before, or the value it has without any.
+
+### Moves
+
+`VALUE -> VALUE [ease NAME] [over D] -> … [at T]`: a property goes from value to value. The last step without `over` takes the time that is left.
+
+| Written | What it does |
+|---|---|
+| `A -> B over 9f -> hold 20f -> C over 9f` | `hold D` is a step in which nothing changes |
+| `A -> B -> C smooth ease pro over 2s` | One curved move through all the values, at an even speed, with one easing and one `over` after `smooth` |
+| `A -> B over 9f every 1b [times N]` | Starts again every beat, N times or until its element or scene ends. The last step may leave out `over`: it then lasts until the next start |
+| `A -> B over 9f -> A over 9f loop [times N]` | The same, starting again as soon as it is over |
+| `wiggle PROPERTY AMOUNT every D [seed N]` | Adds a random drift of at most that much to whatever the property does, one turn in about D. Two with the same `seed` drift alike |
+| `sway PROPERTY AMOUNT every D` | Adds an even swing, out and back both ways, in D |
+| `step 12fps` | Shows an element, or a group with all in it, in that many pictures a second |
+
+- The words come in this order, and `at` last. A run that ends on another value than it starts with jumps back; a whole turn (`0deg -> 360deg`) goes on without a seam.
+- `wiggle` and `sway` take an amount for each value of the property (`wiggle pos 16px 8px every 2s`), several of them add up, and they work on the camera too: `sway look 14px 10px every 3s`.
+
+```vs-scene
+rect 200 200:  #tile
+  scale 0% -> 100% ease spring(0.5) over 30f -> hold 1s -> 0% ease depart over 12f
+  rotate 0deg -> 90deg over 10f every 1b times 3 at >-1s
+  pos 20% 50% -> 50% 40% -> 80% 50% smooth ease pro over 1.5s
+  sway tilt 0deg 6deg every 2s
+rect 40 40 at <+6f until end-10f:
+  step 12fps
+  wiggle pos 12px 12px every 1s
+```
 
 ## Elements
 
@@ -160,11 +190,13 @@ scene list for 3s:
 |---|---|
 | `def NAME(VALUE, VALUE = DEFAULT, …):` | At the top level. With an element under it, it is a **part**; with properties only, a **style**. The brackets can be left out. Its lines see the names of the file and its own values |
 | `use NAME(A, NAME=B, …) [at T] [for D][:]` | Of a part: a group with the part in it. Properties under it are the group's, and win over the part's own. Of a style, in an element: writes its lines there. The element's own lines win, then the style used last |
-| `repeat N [as NAME] [at T] [for D]:` | N copies of its lines, each a group of its own that starts at `at`. `repeat 4x3:` makes 4 columns and 3 rows |
-| `each NAME, … in ITEM, … [at T] [for D]:` | The same, one copy for each item. An item has one value for each name, with a space between: `each word, tint in "a" red, "b" blue:` |
+| `repeat N [as NAME] [stagger D] [at T] [for D]:` | N copies of its lines, each a group of its own that starts at `at`. `repeat 4x3:` makes 4 columns and 3 rows |
+| `each NAME, … in ITEM, … [stagger D] [at T] [for D]:` | The same, one copy for each item. An item has one value for each name, with a space between: `each word, tint in "a" red, "b" blue:` |
 | `include "PATH"` | At the top level: everything in another file, as if it stood here. All paths, those in that file too, go from the folder of the script that is compiled |
 
 In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` goes from 0 to 1 over them. `repeat 4x3` also gives `$col` and `$row`. `repeat 3 as big:` gives `$big`, for a loop inside it, where `$i` is the inner one's. They work in what the loop uses, and in its own `at` and `for`.
+
+`stagger 3f` starts each copy three frames after the one before; `spread 1s` starts the last a second after the first, and the others evenly between. `from end`, `from center`, `from edges` or `from random` after it changes the order from `from start`. `$d` is how much later than the loop a copy starts, so `at (1s - $d)` in a copy is the same moment for all of them.
 
 - A property directly under a loop is of the group each copy is, so times in a copy count from that copy.
 - IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
@@ -190,13 +222,14 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
+| `step` | pictures a second: `12fps` | every frame | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | colour; text | `white` | no |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
+A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity` and `step`.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
@@ -260,8 +293,10 @@ In a scene or at the top level. All of them move.
 | `shakeDecay` | shakes and calms down | an impact |
 | `linear` | even | only what is mechanical: a turning wheel, a ticker |
 
+Three are given numbers, with the bracket right after the name. `spring(DAMPING)`: from 0.05, which swings for long, to 1, which does not go past; 0.36 goes 30% past, 0.5 goes 16%. `bezier(X1, Y1, X2, Y2)`: the curve of CSS. `steps(N)`: N jumps, the last one at the end.
+
 A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
 
 ## Limits
 
-Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, also one that is worked out, a scale to 100000000%. Brackets nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, also one that is worked out, a scale to 100000000%. One line runs up to 10,000 keys with `every` or `loop`, and all of them together with the curves of `smooth` make 500,000. Brackets nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.

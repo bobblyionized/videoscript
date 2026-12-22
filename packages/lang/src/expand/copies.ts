@@ -1,14 +1,17 @@
 /**
- * The copies a loop makes: how many there are, and what each is given.
+ * The copies a loop makes: how many there are, what each is given, and how
+ * much later than the loop it starts.
  */
 import { TAKEN, put } from "../compile/scope.js";
 import { suggest } from "../compile/names.js";
 import { correction } from "../diagnostics.js";
 import { plainNumber } from "../fmt.js";
-import type { EachStmt, NumValue, RepeatStmt, SizeValue, Span, Value } from "../syntax/ast.js";
+import type { EachStmt, NumValue, RepeatStmt, SizeValue, Span, Stagger, Value } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
+import type { Random } from "./random.js";
 import type { Scope } from "./scope.js";
-import { bare, named } from "./sums.js";
+import { STAGGER_FROM, delays } from "./stagger.js";
+import { bare, isTime, named, partsOf, scale } from "./sums.js";
 
 /** What every loop gives, by the name it is asked for with. */
 const GIVEN: ReadonlyMap<string, string> = new Map([
@@ -30,6 +33,32 @@ const plain = (value: number, span: Span): NumValue => ({ kind: "num", value, un
 function turn(i: number, n: number, span: Span): Turn {
   const t = n > 1 ? i / (n - 1) : 0;
   return { i, n, t, values: { $i: plain(i, span), $n: plain(n, span), $t: plain(t, span), $d: plain(0, span) } };
+}
+
+/**
+ * How much later than the loop each of `n` copies starts, in the unit the
+ * `stagger` is written in: how long a beat is, or a frame, is not known here.
+ * `by` and `from` are what is written there, worked out. Null, with a report,
+ * when they say nothing of the kind.
+ */
+export function delaysOf(s: Stagger, n: number, by: Value, from: Value | undefined, random: Random, report: Report): NumValue[] | null {
+  const word = s.total ? "spread" : "stagger";
+  if (by.kind === "lost" || from?.kind === "lost") return null;
+  if (by.kind !== "num" || !isTime(by)) {
+    report("E204", s.by.span, `"${word}" is a time: write it in s, ms, f, b or bar, not as ${named(by)}`);
+    return null;
+  }
+  if (partsOf(by).some((p) => p.value < 0)) {
+    report("E209", s.by.span, `a copy cannot start before the loop does: "${word}" is zero or more, and "from end" turns the order round`);
+    return null;
+  }
+  const order = from === undefined ? "start" : STAGGER_FROM.find((name) => from.kind === "ident" && from.name === name);
+  if (order === undefined) {
+    const wrong = from!.kind === "ident" ? from!.name : null;
+    report("E209", from!.span, `"from" is one of: ${STAGGER_FROM.join(", ")}; ${named(from!)} is not`, wrong === null ? undefined : correction(from!.span, suggest(wrong, STAGGER_FROM)));
+    return null;
+  }
+  return delays(n, s.total ? { total: 1 } : { each: 1 }, order, random).map((times) => scale(by, times));
 }
 
 /**

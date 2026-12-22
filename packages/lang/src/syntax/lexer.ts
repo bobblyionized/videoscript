@@ -59,7 +59,7 @@ export type Token =
 export const MAX_NUMBER = 1e9;
 const tooLarge = (n: number): boolean => Math.abs(n) > MAX_NUMBER;
 
-const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar"]);
+const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar", "fps"]);
 const PUNCT = ":,=()+-*/<>";
 /** What is read as one sign when the two characters touch. */
 const PAIRS: ReadonlySet<string> = new Set(["->", "<=", ">=", "==", "!="]);
@@ -94,27 +94,33 @@ export function quoteString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 }
 
+/** A place in one line, from one index to another, in a file that another includes or in the main one. */
+const place = (line: number, from: number, to: number, file: string | undefined): Span =>
+  (file === undefined ? { line, col: from + 1, endLine: line, endCol: to + 1 } : { line, col: from + 1, endLine: line, endCol: to + 1, file });
+
 /**
  * Lexes the part of one line from index `from` (its first character that is
  * not indentation) and appends the tokens to `out`. Stops at the first
  * character it cannot read.
  */
-function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[], place: (from: number, to: number) => Span): void {
+function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[], file: string | undefined): void {
   const len = line.length;
   let i = from;
+  /** Where the token begins. */
+  let start = i;
+  const span = (end: number): Span => place(lineNo, start, end, file);
+  /** Reports a problem from the token's start to `end` and closes the line. */
+  const stop = (code: string, end: number, message: string): void => {
+    report(code, span(end), message);
+    out.push({ kind: "error", text: line.slice(start, end), span: span(end) });
+  };
   while (i < len) {
     const c = line[i]!;
     if (isSpace(c)) {
       i++;
       continue;
     }
-    const start = i;
-    const span = (end: number): Span => place(start, end);
-    /** Reports a problem from the token's start to `end` and closes the line. */
-    const stop = (code: string, end: number, message: string): void => {
-      report(code, span(end), message);
-      out.push({ kind: "error", text: line.slice(start, end), span: span(end) });
-    };
+    start = i;
 
     if (c === "#") {
       if (isNameChar(line[i + 1])) {
@@ -144,7 +150,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
           else if (escaped === "n") value += "\n";
           else {
             // Guessing here would silently change a Windows path such as "assets\badge.png".
-            report("E101", place(j, j + 2), `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
+            report("E101", place(lineNo, j, j + 2, file), `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
             out.push({ kind: "error", text: line.slice(start, j + 2), span: span(j + 2) });
             return;
           }
@@ -205,7 +211,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       if (line[k] === "%") k++;
       else while (isLetter(line[k])) k++;
       const unit = line.slice(j, k);
-      if (unit !== "" && !UNITS.has(unit)) return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar)`);
+      if (unit !== "" && !UNITS.has(unit)) return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar fps)`);
       // "|| 0" turns the negative zero of "-0" into a plain zero.
       const value = Number(line.slice(i, j)) || 0;
       if (tooLarge(value)) return stop("E209", k, `this number is too large: a number goes up to ${MAX_NUMBER}`);
@@ -246,9 +252,9 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
 
-    const pair = c + (line[i + 1] ?? "");
-    if (PAIRS.has(pair)) {
-      out.push({ kind: "punct", text: pair as PunctToken["text"], span: span(i + 2) });
+    const next = line[i + 1];
+    if ((next === "=" || next === ">") && PAIRS.has(c + next)) {
+      out.push({ kind: "punct", text: (c + next) as PunctToken["text"], span: span(i + 2) });
       i += 2;
       continue;
     }
@@ -355,9 +361,7 @@ export function lex(text: string, report: Report, file?: string): Token[] {
     let end = line.length;
     while (end > i && isSpace(line[end - 1])) end--;
     lastEnd = end;
-    const at = file === undefined
-      ? (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1 })
-      : (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1, file });
+    const at = (from: number, to: number): Span => place(lineNo, from, to, file);
     const newline: Token = { kind: "newline", text: "", span: at(end, end + 1) };
 
     if (i === line.length) {
@@ -380,7 +384,7 @@ export function lex(text: string, report: Report, file?: string): Token[] {
       flush(width, lineNo);
       if (depth() < width) out.push({ kind: "misdent", text: "", span: at(bom, i) });
     }
-    lexLine(line, i, lineNo, report, out, at);
+    lexLine(line, i, lineNo, report, out, file);
     out.push(newline);
   }
 

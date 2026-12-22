@@ -348,6 +348,7 @@ describe("properties", () => {
     angle: { bare: "0.5", canonical: "0.5deg" },
     number: { bare: "0.5", canonical: "0.5" },
     gain: { bare: "0.5", canonical: "0.5db" },
+    rate: { bare: "0.5", canonical: "0.5fps" },
     color: { bare: "#abc", canonical: "#abc" },
     paint: { bare: "#abc", canonical: "#abc" },
     word: { bare: "left", canonical: "left" },
@@ -416,6 +417,35 @@ describe("animations", () => {
     ["trim 0 0 -> 0 1 ease linear over 20f", "trim 0% 0% -> 0% 100% ease linear over 20f"],
   ])("%s", (src, expected) => {
     expect(under("rect 10 10", src)).toEqual([expected]);
+  });
+
+  test.each([
+    ["scale 0->1 over 10f->hold  20f->1.2 over 5f", "scale 0% -> 100% over 10f -> hold 20f -> 120% over 5f"],
+    ["pos 0 0->50 5%->9 9   smooth over 1b ease linear at <", "pos 0px 0px -> 50px 5% -> 9px 9px smooth ease linear over 1b at <"],
+    ["rotate 0->90 over 2f every   5f times 2 at > + 1f", "rotate 0deg -> 90deg over 2f every 5f times 2 at >+1f"],
+    ["rotate 0->90 times 2 every 5f", "rotate 0deg -> 90deg every 5f times 2"],
+    ["scale 1->1.1 over 1b->1 over 1b loop at <-2f", "scale 100% -> 110% over 1b -> 100% over 1b loop at <-2f"],
+    ["scale 0->1 ease spring( .36 ) over 9f", "scale 0% -> 100% ease spring(0.36) over 9f"],
+    ["scale 0->1 ease bezier(.2,.8, 1/2 ,max(0,1))->2 ease steps(4)", "scale 0% -> 100% ease bezier(0.2, 0.8, 1 / 2, max(0, 1)) -> 200% ease steps(4)"],
+    ["wiggle  pos 6 .5% every  2s", "wiggle pos 6px 0.5% every 2s"],
+    ["sway rotate 3 every (1b*3) at 1s", "sway rotate 3deg every (1b * 3) at 1s"],
+    ["wiggle scale .05 seed 4 every 1s at >", "wiggle scale 5% every 1s seed 4 at >"],
+    ["step 12", "step 12fps"],
+  ])("time: %s", (src, expected) => {
+    expect(under("rect 10 10", src)).toEqual([expected]);
+    expect(under("rect 10 10", expected)).toEqual([expected]);
+  });
+
+  test.each([
+    ["rect 1 1 until   9f at 3f", "rect 1 1 at 3f until 9f"],
+    ["rect 1 1 until next.end - 5f", "rect 1 1 until next.end-5f"],
+    ["rect 1 1 for 2f at >", "rect 1 1 at > for 2f"],
+    ["rect 1 1 at < + 1b", "rect 1 1 at <+1b"],
+    ["repeat 3 stagger 2f from  center at 5f", "repeat 3 stagger 2f from center at 5f"],
+    ["repeat 3 as big until 9f spread 1b", "repeat 3 as big spread 1b until 9f"],
+    ["each a in 1,2 stagger ( 1b/4 ) for 5f", "each a in 1, 2 stagger (1b / 4) for 5f"],
+  ])("time in a header: %s", (src, expected) => {
+    expect(inScene(`${src}:`, "  scale 1")[0]).toBe(`${expected}:`);
   });
 
   test("an easing the language does not have is kept: the formatter does not judge", () => {
@@ -927,6 +957,8 @@ function generate(seed: number): string {
         return spec.name === "weight" ? String(int(1, 9) * 100) : pick(["-1", "-0.5", "0", "0.25", "1"]);
       case "gain":
         return `${int(-12, 0)}${chance(0.5) ? "db" : ""}`;
+      case "rate":
+        return `${int(1, 30)}${chance(0.5) ? "fps" : ""}`;
       case "color":
         return colour();
       case "paint":
@@ -946,14 +978,34 @@ function generate(seed: number): string {
     let text = words(spec.name, tuple());
     if (!moving) return text;
     const steps = int(1, 3);
+    /** So that it is over in eighteen frames. */
+    const holds = steps < 3 ? 0.3 : 0;
+    const arrow = (): string => pick([" -> ", "->", " ->", "-> "]);
+    const ease = (): string => words("ease", chance(0.8) ? pick(Object.keys(EASINGS)) : pick(["spring(.4)", "spring( 1/2 )", "bezier(.2, 0,1 ,1.5)", "steps( 3 )"]));
+    const smooth = spec.name !== "fill" && chance(0.15);
+    // What starts again has to be over by then, and has to have an end.
+    const again = chance(0.25) ? pick([["loop"], ["loop", "times 2"], ["every 20f"], ["every (1s - 10f)", "times  1"]]) : [];
     for (let i = 1; i <= steps; i++) {
       const clauses: string[] = [];
-      if (chance(0.5)) clauses.push(words("ease", pick(Object.keys(EASINGS))));
-      if (i < steps || chance(0.5)) clauses.push(words("over", pick(["3f", "5f", "100ms", "0.1s"])));
-      text += pick([" -> ", "->", " ->", "-> "]) + words(tuple(), ...shuffle(clauses));
+      const last = i === steps;
+      if (!smooth || last) {
+        if (chance(0.5)) clauses.push(ease());
+        if (!last || again[0] === "loop" || chance(0.5)) clauses.push(words("over", pick(["3f", "5f", "100ms", "0.1s"])));
+      }
+      text += arrow() + words(tuple(), ...(smooth && last ? ["smooth"] : []), ...shuffle(clauses));
+      if (!smooth && (!last || again[0] === "loop") && chance(holds)) text += arrow() + words("hold", pick(["2f", "(1f+1f)", "50ms"]));
     }
-    if (chance(0.3)) text = words(text, "at", pick(["2f", "0.1s", "end-18f", "end - 19f"]));
+    text = words(text, ...shuffle([...again]));
+    if (chance(0.3)) text = words(text, "at", pick(again.length > 1 ? ["2f", "0.1s"] : ["2f", "0.1s", "end-18f", "end - 19f"]));
     return text;
+  };
+  /** A motion on top of a property. */
+  const added = (place: PropertyPlace): string => {
+    const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && p.name !== "fill" && findProperty(p.name, place) === p));
+    const amounts = spec.slots.slice(0, int(spec.min, spec.slots.length)).map((k, i) => value(spec, k, i, true));
+    const move = pick(["wiggle", "sway"]);
+    const clauses = [words("every", pick(["1s", "20f", "(2 * .5b)"])), ...(move === "wiggle" && chance(0.3) ? [words("seed", pick(["4", "(1+2)"]))] : [])];
+    return words(move, spec.name, ...amounts, ...shuffle(clauses), ...(chance(0.2) ? ["at", pick(["2f", "end-18f"])] : []));
   };
   const propertiesOf = (place: PropertyPlace): PropertySpec[] => {
     const seen = new Set<string>();
@@ -975,15 +1027,17 @@ function generate(seed: number): string {
       () => words("each", "a,", "b", "in", pick(["1 red, 2 c1", "(1+ 1) blue,3 mix(red,c2,50%)"])),
       () => "use " + "part" + pick(["", " "]) + spaced("(", ")", ...pick([['"x"'], ['"x"', "red"], ['word="x"', "tone = c2"], ['"a"+"b"', "turn=2*3deg"], ["pad(3,2)", "c1", "-(4deg)"]])),
     ];
-    const clauses = depth === 0 && chance(0.4) ? [words("at", pick(["5f", "(2f*2)", "(end -2s)+2f"])), ...(chance(0.5) ? [words("for", pick(["20f", "(2s/2)"]))] : [])] : [];
+    const clauses = depth === 0 && chance(0.4) ? [words("at", pick(["5f", "(2f*2)", "(end -2s)+2f"])), ...(chance(0.5) ? [pick(["for 20f", "for\t(2s/2)", "until  scene.start + 45f"])] : [])] : [];
     const which = int(0, heads.length - 1);
-    const text = words(heads[which]!(), ...clauses);
     const isUse = which === 3;
+    if (!isUse && depth === 0 && chance(0.4)) clauses.push(words(pick(["stagger", "spread"]), pick(["2f", "50ms", "(1f*2)"]), ...(chance(0.5) ? ["from", pick(["start", "end", "center", "edges", "random"])] : [])));
+    const text = words(heads[which]!(), ...shuffle(clauses));
     const specs = propertiesOf("group");
     if (isUse && specs.length === 0) return emit(indent, text + tail());
     emit(indent, text + pick([":", " :"]) + tail());
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    if (chance(0.15)) emit(inner, added("group") + tail());
     if (!isUse) for (let i = int(1, 2); i > 0; i--) element(inner, depth + 1);
   };
 
@@ -1006,7 +1060,7 @@ function generate(seed: number): string {
     if (kind === "rect" && chance(0.4)) clauses.push(words("radius", size()));
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
-    if (depth === 0 && chance(0.3)) clauses.push(words("for", pick(["20f", "1s", "40f"])));
+    if (depth === 0 && chance(0.3)) clauses.push(pick(["for 20f", "for  1s", "for 40f", "until 45f", "until  end-5f"]));
     const specs = propertiesOf(kind);
     const children = kind === "group" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const hasBody = specs.length + children > 0;
@@ -1014,6 +1068,7 @@ function generate(seed: number): string {
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    if (specs.length > 0 && chance(0.15)) emit(inner, added(kind) + tail());
     if (kind !== "group" && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
     for (let i = 0; i < children; i++) element(inner, depth + 1);
   };
@@ -1044,6 +1099,7 @@ function generate(seed: number): string {
     if (chance(0.3)) emit(inner, words("bg", colour()) + tail());
     for (let k = int(1, 3); k > 0; k--) element(inner, 0);
     for (const spec of propertiesOf("scene").slice(0, 3)) emit(inner, property(spec) + tail());
+    if (chance(0.15)) emit(inner, added("scene") + tail());
     if (chance(0.3)) emit(inner, words("flash", colour(), pick(["2f", "0.1s"]), ...(chance(0.5) ? ["at", pick(["5f", "end-10f"])] : [])) + tail());
   }
   if (chance(0.3)) out.push("", "   ", "# the end");

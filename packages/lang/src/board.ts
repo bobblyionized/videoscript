@@ -138,15 +138,15 @@ export function boardPanels(tl: Timeline): Panel[] {
 
 /**
  * Whether anything in the piece moves: some track goes from one value to
- * another over time. A step is a cut and not a move, and so is a scene with a
+ * another over time, or wiggles or sways. A step is a cut and not a move, and so is a scene with a
  * `zoom` or a `saturation` of its own: a storyboard laid out that way is still a
  * piece without motion.
  */
 export function hasMotion(tl: Timeline): boolean {
   const moves = (tracks: Tracks): boolean =>
-    Object.values(tracks).some((track) => track !== undefined && track.keys.some((k, i) => {
+    Object.values(tracks).some((track) => track !== undefined && ((track.moves ?? []).some((m) => m.amount !== 0) || track.keys.some((k, i) => {
       const before = track.keys[i - 1];
       return before !== undefined && k.f > before.f && k.ease?.kind !== "hold" && k.v !== before.v && !Object.is(k.v, before.v);
-    }));
+    })));
   return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish)) || tl.layers.some((l) => moves(l.tracks));
 }

@@ -7,18 +7,18 @@
  * an element without an ID its name.
  */
 import { correction } from "../diagnostics.js";
-import type { BgStmt, ElementStmt, PropStmt, Scalar, StrValue, Value } from "../syntax/ast.js";
+import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { Layer, RGBA } from "../timeline/ir.js";
 import { restPosition } from "../timeline/placement.js";
-import { Motions, type Motion } from "./motion.js";
+import { Motions, type Added, type Motion } from "./motion.js";
 import { lineOf } from "./findings.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import { suggest } from "./names.js";
 import { isFontFile } from "./paths.js";
 import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS } from "./properties.js";
 import { put } from "./scope.js";
-import { SLACK, round, type Block, type Counter } from "./times.js";
+import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
 import { describeValue, isNone } from "./values.js";
 
@@ -65,8 +65,11 @@ export class Elements extends Motions {
     const number = this.unnamed.next(parent.scene?.info.name ?? null, stmt.copy);
     const id = stmt.id === undefined ? number : fullId(stmt.copy, stmt.id);
     // The head of a loop is a line of each copy it makes; everything else is of the copy it is in.
-    this.findings.at(stmt.span, Object.hasOwn(this.copies, id) && this.copies[id]!.n !== undefined ? id : stmt.copy);
-    const block = this.bounds(stmt, parent);
+    const loop = Object.hasOwn(this.copies, id) && this.copies[id]!.n !== undefined;
+    this.findings.at(stmt.span, loop ? id : stmt.copy);
+    const line = loop ? this.copies[id]!.span : stmt.span;
+    const block = this.bounds(stmt, parent, line);
+    noted(parent, "element", { t0: block.t0, t1: block.t1, line, sound: block.sound, open: stmt.duration === undefined && stmt.until === undefined ? 'a "for"' : undefined, before: undefined });
     const layer = this.newLayer(id, block, parentId);
     this.header(stmt, layer);
     this.layers.push(layer);
@@ -78,14 +81,15 @@ export class Elements extends Motions {
     }
   }
 
-  /** When an element starts and ends: its parent's bounds, unless `at` and `for` say otherwise. */
-  private bounds(stmt: ElementStmt, parent: Block): Block {
+  /** When an element starts and ends: its parent's bounds, unless `at` and `for` or `until` say otherwise. `line` is what `<` and `>` count from. */
+  private bounds(stmt: ElementStmt, parent: Block, line: Span): Block {
     let { t0, t1, sound } = parent;
+    const near = stmt.at === undefined && stmt.until === undefined ? undefined : nearOf(parent, "element", line);
     // Only a group has elements in it.
     const home = parent.kind === "element" ? "the group it is in" : this.where(parent);
     if (stmt.at !== undefined) {
-      const t = this.time(stmt.at, parent, '"at"');
-      if (t === undefined) sound = false;
+      const t = this.time(stmt.at, parent, '"at"', near);
+      if (t === undefined || this.waitsForEver(stmt.at, t, parent, near!)) sound = false;
       else if (t <= parent.t0 - SLACK) {
         if (parent.sound) this.report("E304", stmt.at.span, `this element starts before ${home} does`);
         sound = false;
@@ -102,17 +106,30 @@ export class Elements extends Motions {
         if (t1 > parent.t1 && t1 < parent.t1 + SLACK) t1 = parent.t1;
       }
     }
+    // An element of a scene that says until when it is there may still be there in the next one.
+    const outlives = stmt.until !== undefined && parent.kind === "scene";
+    const limit = outlives ? this.piece() : parent;
+    if (stmt.until !== undefined) {
+      const t = this.time(stmt.until, parent, '"until"', near);
+      if (t === undefined) sound = false;
+      else if (sound && round(t) <= round(t0) && round(t0) < parent.end) {
+        this.report("E303", stmt.until.span, "this element is gone before it has begun");
+        sound = false;
+      } else t1 = t > limit.t1 && t < limit.t1 + SLACK ? limit.t1 : t;
+    }
     const start = round(t0);
     const end = round(t1);
-    if (sound && (start > parent.end || end > parent.end)) {
-      const over = start > parent.end ? "starts" : "ends";
-      this.report("E302", stmt.span, `this element ${over} after ${home} ends (frame ${over === "starts" ? start : end}, and the end is frame ${parent.end})`);
+    if (sound && start > parent.end) {
+      this.report("E302", stmt.span, `this element starts after ${home} ends (frame ${start}, and the end is frame ${parent.end})`);
+      sound = false;
+    } else if (sound && end > limit.end) {
+      this.report("E302", stmt.span, `this element ends after ${outlives ? "the piece" : home} ends (frame ${end}, and the end is frame ${limit.end})`);
       sound = false;
     } else if (sound && start >= end) {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound, last: {} };
   }
 
   /** What the header of an element says it is: a shape with its numbers, a text, or an image. */
@@ -208,15 +225,21 @@ export class Elements extends Motions {
 
   /** The properties written under an element: the fixed ones go on the layer, the rest become tracks. */
   private properties(stmt: ElementStmt, layer: Layer, block: Block): void {
-    const props = stmt.body.filter((s): s is PropStmt => s.kind === "prop");
     // A fill that is only ever one paint is a fact about the layer. One that steps or moves is four tracks, and then every fill statement is.
-    const movingFill = props.some((p) => p.name === "fill" && (p.chain.steps.length > 0 || p.chain.at !== undefined));
+    const movingFill = stmt.body.some((p) => p.kind === "prop" && p.name === "fill" && (p.chain.steps.length > 0 || p.chain.at !== undefined));
     const motions: Motion[] = [];
+    const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
     let stroke: { color: RGBA; width: number } | null = null;
     let dash: number[] | null = null;
 
-    for (const p of props) {
+    let additions = 0;
+    for (const p of stmt.body) {
+      if (p.kind === "moveProp") {
+        const more = this.moveProp(p, stmt.element, block, `${layer.id} ${additions++}`);
+        if (more !== undefined) added.push(more);
+      }
+      if (p.kind !== "prop") continue;
       this.findings.at(p.span, p.copy);
       const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
@@ -268,6 +291,12 @@ export class Elements extends Motions {
           if (color === undefined || width === undefined) break;
           if (width < 0) this.report("E209", values[1]!.span, "the width of a stroke cannot be negative");
           else stroke = { color, width };
+          break;
+        }
+        case "step": {
+          const rate = this.numbers(spec, values);
+          // A step is never shorter than a frame.
+          if (rate !== undefined) layer.step = Math.max(1, tidy(this.fps / rate[0]!));
           break;
         }
         case "dash":
@@ -326,7 +355,7 @@ export class Elements extends Motions {
     if (stroke !== null && layer.text !== null) layer.text.stroke = stroke;
     else if (stroke !== null) layer.stroke = { color: stroke.color, width: stroke.width, dash };
 
-    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track));
+    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
     const { fillR, fillG, fillB, fillA } = layer.tracks;
     if (fillR !== undefined && fillG !== undefined && fillB !== undefined && fillA !== undefined) {
       // The colour the tracks start from, so that the layer reads the same with and without them.

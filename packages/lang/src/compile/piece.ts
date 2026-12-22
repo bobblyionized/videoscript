@@ -8,7 +8,7 @@
  * through everything written in the piece, and `pieceTracks` makes tracks of
  * what `walk` has found for the camera and the finish.
  */
-import type { FlashStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
+import type { FlashStmt, MovePropStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import { EASINGS } from "../timeline/easing.js";
 import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
@@ -16,10 +16,10 @@ import { evalTrack } from "../timeline/tracks.js";
 import { Elements } from "./elements.js";
 import { lineOf } from "./findings.js";
 import { TOP } from "./ids.js";
-import { copyEase, hold, jump, type Motion } from "./motion.js";
+import { copyEase, copyTrack, hold, jump, type Added, type Motion } from "./motion.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
-import { EPS, SLACK, round, type Block, type SceneRec } from "./times.js";
+import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
 import { tidy } from "./units.js";
 
 /**
@@ -51,6 +51,8 @@ export class Piece extends Elements {
   protected readonly audio: AudioClip[] = [];
   /** The camera and finish statements written at the top level. */
   private readonly pieceMotions: Motion[] = [];
+  /** What is added to them there. */
+  private readonly pieceAdded: Added[] = [];
   private readonly flashes: Flash[] = [];
   /** Whether the piece animates its camera's `look`. */
   private pieceLooksAround = false;
@@ -71,6 +73,7 @@ export class Piece extends Elements {
     if (s === undefined) return;
     const seed = this.number(s.value, "number", "the seed");
     if (seed !== undefined && !Number.isInteger(seed)) this.report("E209", s.value.span, "the seed is a whole number");
+    else if (seed !== undefined) this.seed = seed;
   }
 
   protected readMusic(): void {
@@ -142,7 +145,9 @@ export class Piece extends Elements {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [] };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [] };
+      const before = this.scenes.at(-1);
+      if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
       if (first === undefined) this.sceneByName.set(s.name, rec);
@@ -177,6 +182,9 @@ export class Piece extends Elements {
         case "prop":
           this.pieceProperty(s, piece);
           break;
+        case "moveProp":
+          this.pieceAddition(s, piece);
+          break;
         case "flash":
           this.flash(s, piece);
           break;
@@ -191,7 +199,7 @@ export class Piece extends Elements {
   }
 
   private sceneBlock(rec: SceneRec): Block {
-    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound };
+    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound, last: {} };
   }
 
   private scene(rec: SceneRec): void {
@@ -212,6 +220,9 @@ export class Piece extends Elements {
           break;
         case "prop":
           this.pieceProperty(s, block);
+          break;
+        case "moveProp":
+          this.pieceAddition(s, block);
           break;
         case "flash":
           this.flash(s, block);
@@ -242,6 +253,13 @@ export class Piece extends Elements {
     if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
   }
 
+  /** A `wiggle` or a `sway` of the camera or the finish. */
+  private pieceAddition(s: MovePropStmt, block: Block): void {
+    const list = block.scene?.added ?? this.pieceAdded;
+    const more = this.moveProp(s, "scene", block, `${block.scene?.info.name ?? TOP} ${list.length}`);
+    if (more !== undefined) list.push(more);
+  }
+
   private flash(stmt: FlashStmt, block: Block): void {
     this.findings.at(stmt.span, stmt.copy);
     const color = this.color(stmt.color, '"flash"');
@@ -257,7 +275,8 @@ export class Piece extends Elements {
       }
     }
     if (!failed && stmt.at !== undefined) {
-      const at = this.time(stmt.at, block, '"at"');
+      const near = nearOf(block, "flash", stmt.span);
+      const at = this.time(stmt.at, block, '"at"', near);
       if (at === undefined) failed = true;
       else if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", stmt.at.span, `a flash cannot start before ${this.where(block)} does`);
@@ -265,6 +284,7 @@ export class Piece extends Elements {
       } else if (this.startsTooLate("a flash", at, block, stmt.at.span)) failed = true;
       else t0 = block.sound ? Math.max(at, block.t0) : at;
     }
+    noted(block, "flash", { t0, t1: t0 + (length ?? 0), line: stmt.span, sound: !failed, open: undefined, before: undefined });
     if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, t0, t1: t0 + length, color });
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
   }
@@ -287,7 +307,7 @@ export class Piece extends Elements {
    * the world: a scene either leaves the camera on it or looks by itself.
    */
   private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks): void {
-    const { info, motions } = rec;
+    const { info, motions, added } = rec;
     const block = this.sceneBlock(rec);
     /** Where the scene's camera looks, on one axis, for as long as the scene does not say so. */
     const home = (axis: number): number => {
@@ -299,15 +319,26 @@ export class Piece extends Elements {
       const axis = LOOK.indexOf(track);
       return axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis);
     };
-    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest);
-    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest);
+    /** What the scene adds to where it says nothing itself goes on top of what the piece does there. */
+    const under = (track: string): Track => {
+      const piece = camera[track] ?? finish[track];
+      if (piece !== undefined && (this.pieceLooksAround || !LOOK.includes(track))) return copyTrack(piece);
+      return { keys: [{ f: info.start, v: atRest(track) }], ...swayed(track) };
+    };
+    /** What the piece adds to a `look` goes along with the scene's camera to wherever it is. */
+    const swayed = (track: string): Pick<Track, "moves"> => {
+      const moves = camera[track]?.moves;
+      return moves === undefined ? {} : { moves: moves.map((m) => ({ ...m })) };
+    };
+    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest, added, under);
+    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest, added, under);
 
     const look: Tracks = {};
     const alongOrigin = !this.pieceLooksAround || motions.some((m) => m.name === "look");
     LOOK.forEach((name, axis) => {
       const written = own[name];
       if (written !== undefined) look[name] = written;
-      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0)) look[name] = { keys: [{ f: info.start, v: home(axis) }] };
+      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0)) look[name] = { keys: [{ f: info.start, v: home(axis) }], ...swayed(name) };
     });
     info.camera = { ...look, ...own };
   }
@@ -350,8 +381,8 @@ export class Piece extends Elements {
   /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   protected pieceTracks(): { camera: Tracks; finish: Tracks } {
     const atRest = (track: string): number => this.untouched(track);
-    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest);
-    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest);
+    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest, this.pieceAdded);
+    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest, this.pieceAdded);
     this.pieceLooksAround = LOOK.some((name) => (camera[name]?.keys.length ?? 0) > 1);
     for (const rec of this.scenes) this.sceneTracks(rec, camera, finish);
     // Every flash is the piece's, wherever it is written: one at the end of a scene goes on in the next.

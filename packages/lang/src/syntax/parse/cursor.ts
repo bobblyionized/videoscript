@@ -19,7 +19,12 @@ export const ABANDON_LINE = Symbol("abandon line");
 // Plain booleans, not type guards: "not this word" must not narrow a token to "not a word".
 export const isWord = (t: Token, word: string): boolean => t.kind === "ident" && t.name === word;
 export const isPunct = (t: Token, text: string): boolean => t.kind === "punct" && t.text === text;
-export const join = (a: Span, b: Span): Span => ({ ...a, endLine: b.endLine, endCol: b.endCol });
+/** From the start of one place to the end of another. Written out, because every line needs it and a spread is several times as slow. */
+export const join = (a: Span, b: Span): Span => {
+  const { line, col, file } = a;
+  const { endLine, endCol } = b;
+  return file === undefined ? { line, col, endLine, endCol } : { line, col, endLine, endCol, file };
+};
 
 /** How a token is named in a message. */
 export function describe(t: Token): string {

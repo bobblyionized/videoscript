@@ -9,10 +9,10 @@ import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
-import { DEFAULT_EASE, EASINGS } from "./timeline/easing.js";
+import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
-import { restPosition } from "./timeline/placement.js";
+import { layersAt, restPosition } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { evalTrack } from "./timeline/tracks.js";
 
@@ -54,7 +54,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -66,15 +66,15 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E203", "unknown easing",
-        `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in when it is one slip away and no other is.`,
+        `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}, and three that are given numbers: ${list(Object.values(EASE_FUNCTIONS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in when it is one slip away and no other is.`,
       ],
       [
         "E204", "wrong unit",
-        'A value has a unit, or is a kind of value, that its place cannot take. Times and durations are written in s, ms, f, b or bar; a length in px, or as a percent of the frame for the X and Y of "pos" and "look"; a percent in %, or as a bare ratio, so that "scale 1.05" is 105%; an angle in deg; a gain in db. The code is also given to a unit the language does not have ("40pt"), to a string or a colour where a number is needed, and to "none" where a colour is required. Rewrite the value in a unit the message names.',
+        'A value has a unit, or is a kind of value, that its place cannot take. Times and durations are written in s, ms, f, b or bar; a length in px, or as a percent of the frame for the X and Y of "pos" and "look"; a percent in %, or as a bare ratio, so that "scale 1.05" is 105%; an angle in deg; a gain in db; the rate of "step" in fps. The code is also given to a unit the language does not have ("40pt"), to a string or a colour where a number is needed, and to "none" where a colour is required. Rewrite the value in a unit the message names.',
       ],
       [
         "E205", "unknown mark or scene",
-        'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one, and leaves it to you to put it in.',
+        'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, where "next" is the scene after this one, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one, and leaves it to you to put it in.',
       ],
       [
         "E206", "duplicate name or ID",
@@ -98,7 +98,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt" and "opacity". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -114,11 +114,11 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E302", "element extends past its scene",
-        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
+        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. What ends with "until" can be there past its scene, up to the end of the piece, when it stands directly in the scene. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
       ],
       [
         "E303", "zero or negative duration",
-        'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, and to a last step that finds none left. Give the duration a positive value, or add the "over" that is missing.',
+        'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, to a last step that finds none left, to what starts again with "every" before it is over, and to an "until" that comes before the start. Give the duration a positive value, or add the "over" that is missing.',
       ],
       [
         "E304", "time before the start",
@@ -135,6 +135,10 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       [
         "E307", "a file that cannot be included",
         'The file an include line names is not there or cannot be read, or it is being read already: a file cannot include itself, nor one that includes it. Paths are relative to the folder of the .vs file that is compiled, and that holds for a line in an included file too, wherever that file is. Check the path, its spelling and its upper and lower case; where two files include each other, move what both need into a third.',
+      ],
+      [
+        "E308", "nothing before this",
+        'A time counts from "<" or ">", and there is nothing it could count from. "<" is the start of the statement before and ">" its end: for an element, the element before it in the same scene or group; for an animation, the one before it in the same element, which is any line that changes over time or has an "at"; for a flash, the flash before it. A loop counts as one statement, from its first copy to its last. The code is given to the first of its kind in a block, to a mark or another line that has no such neighbour, and to a ">" after something that has no end of its own and lasts as long as its block: give that one a "for", an "over" or a "times", or count from its start with "<".',
       ],
       [
         "W401", "unused let, image, palette colour or part",
@@ -215,14 +219,16 @@ function movingUntil(track: Track | undefined, frame: number): number | null {
   return null;
 }
 
-/** One value of the answer, with a note when it is in the middle of a move. */
+/** One value of the answer, with a note when it is in the middle of a move, or has one added to it. */
 function entry(text: string, tracks: readonly (Track | undefined)[], frame: number): string {
   let until: number | null = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until)) until = end;
   }
-  return until === null ? text : `${text} (moving until frame ${show(until)})`;
+  const notes = until === null ? [] : [`moving until frame ${show(until)}`];
+  for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]] as const) if (tracks.some((track) => track?.moves?.some((m) => m.kind === kind))) notes.push(does);
+  return notes.length === 0 ? text : `${text} (${notes.join(", ")})`;
 }
 
 /** Where the statement behind an ID is: `file:line`, or nothing when the timeline does not say. */
@@ -235,7 +241,7 @@ function where(tl: Timeline, id: string): string {
 function origin(tl: Timeline, id: string): string {
   const copy = Object.hasOwn(tl.statements, id) ? tl.statements[id]!.copy : undefined;
   if (copy === undefined) return "";
-  return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)})`;
+  return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)}${copy.d === undefined ? "" : `, $d ${copy.d}`})`;
 }
 
 /** What a drawn layer is, in the words of its header. */
@@ -267,11 +273,12 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
 /**
  * The placement of a layer at a frame: the properties written for it (those
  * that have a track), in the units of the language. What is not listed is at
- * its default.
+ * its default. `now` is the time it is read at, which for what moves in steps
+ * is a little before the frame.
  */
-function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: number | null): string[] {
+function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawnOpacity: number | null): string[] {
   const t = layer.tracks;
-  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
+  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, now, fallback);
   const out: string[] = [];
   if (t.posX || t.posY || t.posZ) {
     const rest = restPosition(layer, tl.width, tl.height);
@@ -289,6 +296,7 @@ function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: numb
   // An element inside a faded group is fainter than its own opacity says.
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
   if (t.opacity || faded) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity], frame));
+  if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
   return out;
 }
 
@@ -389,6 +397,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const { clock } = layersAt(tl, frame);
   const shown = new Set<string>();
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values. */
   const describe = (layer: Layer, kind: string, values: string[]): void => {
@@ -405,7 +414,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   for (const draw of recipe.layers) {
     const layer = byId.get(draw.id);
     if (layer === undefined) continue;
-    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, draw.opacity);
+    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, clock(layer, frame), draw.opacity);
     describe(layer, what(tl, layer, draw), [...placed, ...appearance(layer, draw, frame)]);
   }
 
@@ -420,7 +429,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   };
   const groups = tl.layers.filter((l) => l.kind === "group" && alive(l));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, null));
+  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;

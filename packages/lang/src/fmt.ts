@@ -10,10 +10,13 @@
  *   - clauses in the order of the language reference: `project "NAME" WxH @FPS`,
  *     `scene NAME for D origin X Y Z intent "…"`, `rect W H radius R at T for D`,
  *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
- *     `use NAME(VALUE, NAME=VALUE) at T for D`, `repeat N as NAME at T for D`;
+ *     `use NAME(VALUE, NAME=VALUE) at T for D`,
+ *     `repeat N as NAME stagger D from WORD at T until T`,
+ *     `-> VALUES smooth ease NAME over DUR every D times N at T`,
+ *     `wiggle NAME AMOUNT every D seed N at T`;
  *   - a number in plain digits (`0.5`, never `.5`, `+5`, `1.50` or `5e-7`), and
  *     a time moved by a duration with no spaces (`end-6f`);
- *   - a bare number that stands for a percent, a length, an angle or a gain is
+ *   - a bare number that stands for a percent, a length, an angle, a gain or a rate is
  *     given its unit (`scale 1.05` is `scale 105%`, `pos 5 6` is `pos 5px 6px`).
  *     The numbers of an element header are left as they are written, and so is
  *     the value of a `let`, whose kind only the place it is used in knows;
@@ -36,7 +39,7 @@
  */
 import { PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
-import { isHeader, type ExprNode, type File, type Header, type MposValue, type NumValue, type Scalar, type Stmt, type TimeExpr, type Unit, type Value } from "./syntax/ast.js";
+import { isHeader, type ExprNode, type File, type Header, type MposValue, type NumValue, type Scalar, type Stagger, type Stmt, type TimeExpr, type Timed, type Unit, type Value } from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { parse } from "./syntax/parser.js";
 
@@ -85,6 +88,8 @@ function unitFor(kind: SlotKind | undefined): Unit | undefined {
       return "deg";
     case "gain":
       return "db";
+    case "rate":
+      return "fps";
     default:
       return undefined;
   }
@@ -143,7 +148,12 @@ function settleUnits(file: File): void {
       switch (s.kind) {
         case "prop": {
           const slots = slotsOf(s.name, block.place);
-          for (const tuple of [s.chain.start, ...s.chain.steps.map((step) => step.values)]) tuple.forEach((v, i) => settle(v, slots[i]));
+          for (const tuple of [s.chain.start, ...s.chain.steps.map((step) => ("hold" in step ? [] : step.values))]) tuple.forEach((v, i) => settle(v, slots[i]));
+          break;
+        }
+        case "moveProp": {
+          const slots = slotsOf(s.name, block.place);
+          s.amounts.forEach((v, i) => settle(v, slots[i]));
           break;
         }
         case "music":
@@ -239,7 +249,7 @@ const inBrackets = (v: Value): string => (v.kind === "expr" ? node(v.node) : val
 const tuple = (values: readonly Value[]): string => values.map(value).join(" ");
 
 function time(t: TimeExpr): string {
-  return value(t.base) + t.offsets.map((o) => o.sign + value(o.value)).join("");
+  return (t.base.kind === "beside" ? (t.base.edge === "start" ? "<" : ">") : value(t.base)) + t.offsets.map((o) => o.sign + value(o.value)).join("");
 }
 
 /** A comment as it is written: `# text`. One that starts with another `#` keeps its row of marks unbroken (`## heading`, `#######`). */
@@ -248,8 +258,11 @@ function comment(text: string): string {
   return text.startsWith("#") ? `#${text}` : `# ${text}`;
 }
 
-/** `at T for D`, as far as they are there. */
-const when = (s: { at?: TimeExpr; duration?: Scalar }): string => (s.at === undefined ? "" : ` at ${time(s.at)}`) + (s.duration === undefined ? "" : ` for ${value(s.duration)}`);
+const clause = (word: string, v: Scalar | undefined): string => (v === undefined ? "" : ` ${word} ${value(v)}`);
+const timeClause = (word: string, t: TimeExpr | undefined): string => (t === undefined ? "" : ` ${word} ${time(t)}`);
+/** `at T for D` or `at T until T`, as far as they are there. */
+const when = (s: Timed): string => timeClause("at", s.at) + clause("for", s.duration) + timeClause("until", s.until);
+const staggered = (s: Stagger | undefined): string => (s === undefined ? "" : clause(s.total ? "spread" : "stagger", s.by) + (s.from === undefined ? "" : ` from ${value(s.from)}`));
 
 /** A statement without its colon, its ID and its comment. */
 function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
@@ -290,15 +303,20 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return out + when(s);
     }
     case "prop": {
-      let out = `${s.name} ${tuple(s.chain.start)}`;
-      for (const step of s.chain.steps) {
-        out += ` -> ${tuple(step.values)}`;
-        if (step.ease !== undefined) out += ` ease ${step.ease}`;
-        if (step.over !== undefined) out += ` over ${value(step.over)}`;
-      }
-      if (s.chain.at !== undefined) out += ` at ${time(s.chain.at)}`;
-      return out;
+      const { start, steps, smooth, every, loop, times, at } = s.chain;
+      let out = `${s.name} ${tuple(start)}`;
+      steps.forEach((step, i) => {
+        if ("hold" in step) out += ` -> hold ${value(step.hold)}`;
+        else {
+          out += ` -> ${tuple(step.values)}${smooth && i === steps.length - 1 ? " smooth" : ""}`;
+          if (step.ease !== undefined) out += ` ease ${step.ease}${step.easeArgs === undefined ? "" : `(${step.easeArgs.map(inBrackets).join(", ")})`}`;
+          out += clause("over", step.over);
+        }
+      });
+      return out + clause("every", every) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
     }
+    case "moveProp":
+      return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
     case "include":
       return `include ${quoteString(s.path.value)}`;
     case "def": {
@@ -310,9 +328,9 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `use ${s.name}${args.length === 0 ? "" : `(${args.join(", ")})`}${when(s)}`;
     }
     case "repeat":
-      return `repeat ${value(s.count)}${s.as === undefined ? "" : ` as ${s.as}`}${when(s)}`;
+      return `repeat ${value(s.count)}${s.as === undefined ? "" : ` as ${s.as}`}${staggered(s.stagger)}${when(s)}`;
     case "each":
-      return `each ${s.names.join(", ")} in ${s.items.map(tuple).join(", ")}${when(s)}`;
+      return `each ${s.names.join(", ")} in ${s.items.map(tuple).join(", ")}${staggered(s.stagger)}${when(s)}`;
     case "flash":
       return `flash ${value(s.color)} ${value(s.duration)}${s.at === undefined ? "" : ` at ${time(s.at)}`}`;
   }
@@ -321,15 +339,16 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
 /** What a line came to once it was worked out, for whoever shows a statement of an expanded tree. `place` is what a property is in. */
 export function written(s: Stmt, place: PropertyPlace): string {
   if (s.kind === "blank" || s.kind === "comment") return "";
-  if (s.kind !== "prop") return head(s);
+  if (s.kind !== "prop" && s.kind !== "moveProp") return head(s);
   const slots = slotsOf(s.name, place);
   const settled = (values: readonly Value[]): Value[] => values.map((v, i) => {
     const own = { ...v };
     settle(own, slots[i]);
     return own;
   });
+  if (s.kind === "moveProp") return head({ ...s, amounts: settled(s.amounts) });
   const { start, steps } = s.chain;
-  return head({ ...s, chain: { ...s.chain, start: settled(start), steps: steps.map((step) => ({ ...step, values: settled(step.values) })) } });
+  return head({ ...s, chain: { ...s.chain, start: settled(start), steps: steps.map((step) => ("hold" in step ? step : { ...step, values: settled(step.values) })) } });
 }
 
 const hasBlock = (s: Stmt): s is Header => isHeader(s) && s.body.length > 0;

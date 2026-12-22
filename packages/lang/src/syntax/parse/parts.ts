@@ -1,15 +1,19 @@
 /**
  * What is written once and drawn many times: `def` and `use`, the loops
- * `repeat` and `each`, and `include`.
+ * `repeat` and `each` with their `stagger`, and `include`.
  *
  * Built on elements.ts, as one of the classes that make up the parser (parser.ts
  * lists them). Only the form is read here. What a name stands for, how many
  * values a part takes and what comes of a loop is for expand/expand.ts.
  */
-import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, UseStmt, Value } from "../ast.js";
+import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, Stagger, UseStmt, Value } from "../ast.js";
+import { STAGGER_FROM } from "../../expand/stagger.js";
 import type { Token } from "../lexer.js";
 import { isPunct, isWord } from "./cursor.js";
 import { Elements } from "./elements.js";
+
+/** The words that can follow the list of an `each`. */
+const AFTER_ITEMS: ReadonlySet<string> = new Set(["stagger", "spread", "until"]);
 
 export class Parts extends Elements {
   /** `( ITEM, ITEM, … )` after the name of a part, which may be left out, and so may what is in it. */
@@ -83,10 +87,27 @@ export class Parts extends Elements {
         const name = this.name('a name after "as"');
         stmt.as = name.name;
         stmt.asSpan = name.span;
-      } else if (!this.when(stmt)) break;
+      } else if (!this.staggered(stmt) && !this.when(stmt)) break;
     }
     this.needColon('":" and, under it, what to repeat');
     return this.finish(stmt, first);
+  }
+
+  /** Takes `stagger D` or `spread D`, with `from WORD`. False when there is neither here. */
+  private staggered(stmt: { stagger?: Stagger }): boolean {
+    const t = this.tok;
+    if (!isWord(t, "stagger") && !isWord(t, "spread")) return false;
+    if (stmt.stagger !== undefined) {
+      this.once(t, stmt.stagger.total === isWord(t, "spread") ? stmt.stagger : undefined);
+      this.fail(t.span, '"stagger" is from one copy to the next, and "spread" from the first to the last: write one of the two');
+    }
+    this.pos++;
+    stmt.stagger = { total: isWord(t, "spread"), by: this.scalar(isWord(t, "spread") ? "how much later the last copy starts than the first" : "how much later each copy starts than the one before"), span: t.span };
+    if (isWord(this.tok, "from")) {
+      this.pos++;
+      stmt.stagger.from = this.nameValue(`which copy goes first after "from": ${STAGGER_FROM.join(", ")}`);
+    }
+    return true;
   }
 
   protected each(first: Token): EachStmt {
@@ -103,13 +124,13 @@ export class Parts extends Elements {
     if (!isWord(this.tok, "in")) this.expected('"in" and a list, as in: each word in "one", "two":');
     this.pos++;
     for (;;) {
-      const item = this.tuple("an item of the list");
+      const item = this.tuple("an item of the list", AFTER_ITEMS);
       this.checkItem(stmt.names, item);
       stmt.items.push(item);
       if (!isPunct(this.tok, ",")) break;
       this.pos++;
     }
-    while (this.when(stmt));
+    while (this.staggered(stmt) || this.when(stmt));
     this.needColon('":" and, under it, what to draw for each item');
     return this.finish(stmt, first);
   }

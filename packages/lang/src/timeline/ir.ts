@@ -15,6 +15,8 @@ export type EaseSpec =
   | { kind: "bezier"; p: [number, number, number, number] }
   | { kind: "spring"; mass: number; stiffness: number; damping: number }
   | { kind: "fn"; name: "bounce" | "shakeDecay" }
+  /** `n` jumps, the last of them at the end, and nothing in between. */
+  | { kind: "steps"; n: number }
   | { kind: "hold" };
 
 /** One keyframe. `ease` shapes the segment that ends at this key; without it the segment is linear. */
@@ -237,8 +239,8 @@ export interface StatementInfo {
   end: number;
   /** What the line came to, for one that had something to work out: a line in a loop comes to something else in every copy. */
   became?: string;
-  /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. */
-  copy?: { part?: string; i?: number; n?: number; t?: number };
+  /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. `d` is how much later than the loop it starts, as it is written, when the loop has a stagger. */
+  copy?: { part?: string; i?: number; n?: number; t?: number; d?: string };
 }
 
 /** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */

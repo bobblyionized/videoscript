@@ -21,12 +21,15 @@
  *     may be fractional.
  *   - A time that misses its block by less than a frame is on the block's
  *     edge: that much is rounding, and is never an error.
+ *   - `<` and `>` are the exact start and end of the statement of the same kind
+ *     that is before in the block. The copies of a loop are one statement.
  */
 import { correction } from "../diagnostics.js";
 import { partsOf } from "../expand/sums.js";
-import type { MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
+import type { BesideValue, MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
 import type { SceneInfo } from "../timeline/ir.js";
-import type { Motion } from "./motion.js";
+import { lineOf } from "./findings.js";
+import type { Added, Motion } from "./motion.js";
 import { suggest } from "./names.js";
 import type { MarkRec } from "./scope.js";
 import { durationFrames, namedColor, positionFrames, tidy, type Tempo } from "./units.js";
@@ -50,6 +53,23 @@ const MAX_FRAMES = 1e9;
 /** What stands in for a missing `tempo`, once its absence has been reported. */
 const STAND_IN_TEMPO: Tempo = { bpm: 120, offset: 0 };
 
+/** What can count from the one before it with `<` and `>`, each kind for itself. */
+export type Kind = "element" | "animation" | "flash";
+
+/** A statement that the next one of its kind can count from. */
+export interface Beside {
+  t0: number;
+  t1: number;
+  /** Its line; of a copy that of the loop. */
+  line: Span;
+  /** False when something is wrong with its times, which has been said. */
+  sound: boolean;
+  /** What would give it an end of its own, when it has none and goes on for as long as its block. */
+  open: string | undefined;
+  /** The one before it. `noted` fills it in. */
+  before: Beside | undefined;
+}
+
 /** A block of time that statements are written in: the piece, a scene, or an element. */
 export interface Block {
   /** The exact bounds: what the times written in the block are measured from. */
@@ -63,6 +83,34 @@ export interface Block {
   kind: "piece" | "scene" | "element";
   /** False when the bounds are a stand-in after a problem, or the block is empty: then nothing inside is blamed for not fitting. */
   sound: boolean;
+  /** The last statement of each kind so far. */
+  last: { [K in Kind]?: Beside };
+}
+
+/** What `<` and `>` mean for one statement. */
+export interface Near {
+  kind: Kind;
+  before: Beside | undefined;
+}
+/** The statement before the one on `line`. When that is a copy of the same loop, it is the one before the loop. */
+export function nearOf(block: Block, kind: Kind, line: Span): Near {
+  const last = block.last[kind];
+  return { kind, before: last?.line === line ? last.before : last };
+}
+/** Notes a statement for the next one of its kind. The copies of a loop, which have one line, become one. */
+export function noted(block: Block, kind: Kind, own: Beside): void {
+  const last = block.last[kind];
+  if (last?.line === own.line) {
+    last.t0 = Math.min(last.t0, own.t0);
+    last.t1 = Math.max(last.t1, own.t1);
+    last.sound &&= own.sound;
+    last.open ??= own.open;
+    return;
+  }
+  // Nobody asks for the one before that.
+  if (last !== undefined) last.before = undefined;
+  own.before = last;
+  block.last[kind] = own;
 }
 
 export interface Counter {
@@ -78,6 +126,10 @@ export interface SceneRec {
   counter: Counter;
   /** The camera and finish statements written in the scene. */
   motions: Motion[];
+  /** What the scene adds to the camera and the finish. */
+  added: Added[];
+  /** The scene after it. */
+  next?: SceneRec;
 }
 
 /**
@@ -112,13 +164,13 @@ export class Times extends Values {
     if (s.offset === undefined) return;
     // The offset is read with an offset of zero, and before marks and scenes, which may be written in beats themselves.
     this.plain = true;
-    const frames = this.time(s.offset, { t0: 0, t1: 0, start: 0, end: 0, scene: null, kind: "piece", sound: false }, "the tempo's offset");
+    const frames = this.time(s.offset, { t0: 0, t1: 0, start: 0, end: 0, scene: null, kind: "piece", sound: false, last: {} }, "the tempo's offset");
     this.plain = false;
     if (frames !== undefined) this.tempo.offset = tidy(frames / this.fps);
   }
 
   protected piece(): Block {
-    return { t0: 0, t1: this.t1, start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0 };
+    return { t0: 0, t1: this.t1, start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0, last: {} };
   }
 
   /** How a block is named in a message about a statement written in it. */
@@ -140,6 +192,31 @@ export class Times extends Values {
       ? `${what} starts ${frames(f - block.start)} into its element, which is ${frames(block.end - block.start)} long: a bare time counts from the start of the element, not of the scene`
       : `${what} starts when ${this.where(block)} is over (on frame ${f}, and it ends on frame ${block.end})`);
     return true;
+  }
+
+  /** The block a statement is in, in a message. Only a group has elements in it. */
+  private around(block: Block, kind: Kind): string {
+    return kind === "element" && block.kind === "element" ? "the group it is in" : this.where(block);
+  }
+
+  /**
+   * Reports what starts at the end of something that has none of its own, so
+   * that nothing is left of the block for it. Says whether it did.
+   */
+  protected waitsForEver(at: TimeExpr | undefined, t: number, block: Block, { kind, before }: Near): boolean {
+    if (at?.base.kind !== "beside" || at.base.edge !== "end" || before?.open === undefined || !block.sound || round(t) < block.end) return false;
+    this.report("E308", at.span, `">" is the end of the ${kind} on ${lineOf(before.line, at.span)}, which ${kind === "element" ? "is there" : "goes on"} until ${this.around(block, kind)} ends: give that one ${before.open}`);
+    return true;
+  }
+
+  /** `<` or `>`: the start or the end of the statement before. */
+  private beside(base: BesideValue, block: Block, what: string, near: Near | undefined): number | undefined {
+    const sign = base.edge === "start" ? "<" : ">";
+    if (near === undefined) this.report("E308", base.span, `"${sign}" is the ${base.edge} of the element or the animation before, and has no meaning in ${what}`);
+    else if (near.before === undefined) {
+      this.report("E308", base.span, `there is no ${near.kind} before this one in ${this.around(block, near.kind)}, and "<" and ">" are the start and the end of that`);
+    } else if (near.before.sound) return base.edge === "start" ? near.before.t0 : near.before.t1;
+    return undefined;
   }
 
   /** Beats were written and there is no tempo. Said once, with a stand-in tempo from then on: one missing line is one diagnostic. */
@@ -207,9 +284,12 @@ export class Times extends Values {
     return f;
   }
 
-  /** The absolute frame of a point in time written in `block`. May be fractional, and may lie outside the block: the caller decides what that means. */
-  protected time(expr: TimeExpr, block: Block, what: string): number | undefined {
-    let t = this.timeBase(expr.base, block, what, expr.base.span);
+  /**
+   * The absolute frame of a point in time written in `block`. May be fractional, and may lie outside the block: the caller
+   * decides what that means. `near` is for a statement that can count from the one before it.
+   */
+  protected time(expr: TimeExpr, block: Block, what: string, near?: Near): number | undefined {
+    let t = expr.base.kind === "beside" ? this.beside(expr.base, block, what, near) : this.timeBase(expr.base, block, what, expr.base.span);
     if (t === undefined) return undefined;
     for (const { sign, value } of expr.offsets) {
       const d = this.duration(value, "the amount a time is moved by");
@@ -219,7 +299,7 @@ export class Times extends Values {
     return t;
   }
 
-  private timeBase(base: TimeExpr["base"], block: Block, what: string, at: Span): number | undefined {
+  private timeBase(base: Exclude<TimeExpr["base"], BesideValue>, block: Block, what: string, at: Span): number | undefined {
     if (base.kind === "mpos") return this.position(base, at);
     if (base.kind === "num") {
       const d = this.frames(base, what, at);
@@ -245,7 +325,7 @@ export class Times extends Values {
     return undefined;
   }
 
-  /** `NAME.start` or `NAME.end`: an edge of a scene. `scene` names the enclosing one. */
+  /** `NAME.start` or `NAME.end`: an edge of a scene. `scene` names the enclosing one, and `next` the one after it. */
   private sceneEdge(name: string, span: Span, block: Block): number | undefined {
     const parts = name.split(".");
     const sceneName = parts[0]!;
@@ -256,13 +336,17 @@ export class Times extends Values {
         correction(span, near && { suggestion: `${sceneName}.${near.suggestion}`, safe: near.safe }));
       return undefined;
     }
-    const rec = sceneName === "scene" && block.scene !== null ? block.scene : this.sceneByName.get(sceneName);
+    const named = this.sceneByName.get(sceneName);
+    const rec = sceneName === "scene" && block.scene !== null ? block.scene : sceneName === "next" ? (named ?? block.scene?.next) : named;
     if (rec !== undefined && !this.plain) return edge === "start" ? rec.t0 : rec.t1;
     if (this.plain) {
       this.report("E205", span, "the tempo's offset is a plain time: scenes are placed after it, and may depend on it");
       return undefined;
     }
-    const message = sceneName === "scene" ? '"scene" means the enclosing scene, and there is none here' : `unknown scene "${sceneName}"`;
+    const message = sceneName === "scene" ? '"scene" means the enclosing scene, and there is none here'
+      : sceneName !== "next" ? `unknown scene "${sceneName}"`
+      : block.scene === null ? '"next" means the scene after the enclosing one, and there is none here'
+      : `there is no scene after "${block.scene.info.name}"`;
     // Never a fix, for the reason `unknownName` in scope.ts gives.
     const found = suggest(sceneName, [...this.sceneByName.keys()]);
     this.report("E205", span, message, found && { suggestion: `${found.suggestion}.${edge}` });

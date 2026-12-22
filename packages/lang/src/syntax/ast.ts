@@ -16,7 +16,7 @@
  *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
  *   - an element has other elements in its body only when it is a `group`; so
  *     has a `def`, a `repeat` and an `each`, and they count as elements here.
- *   - `use`, `prop`, `blank` and `comment` can appear in any body. In that of a
+ *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
  *     `use` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
  * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
@@ -42,7 +42,7 @@ export interface Span {
 }
 
 /** The unit written after a number. `""` is a bare number. */
-export type Unit = "" | "%" | "px" | "deg" | "db" | "s" | "ms" | "f" | "b" | "bar";
+export type Unit = "" | "%" | "px" | "deg" | "db" | "s" | "ms" | "f" | "b" | "bar" | "fps";
 
 export interface NumValue {
   kind: "num";
@@ -184,13 +184,20 @@ export type Value = NumValue | ColorValue | StrValue | IdentValue | SizeValue | 
  */
 export type Scalar = NumValue | IdentValue | ExprValue | LostValue;
 
+/** `<` or `>` in a time: the start or the end of the statement of the same kind that is before this one in its block. */
+export interface BesideValue {
+  kind: "beside";
+  edge: "start" | "end";
+  span: Span;
+}
+
 /**
  * A point in time: a base, moved by some durations. The base is a time
  * (`12f`), a musical position (`@17:3`), a name (`hit`, `end`, `scene.start`,
- * `logo.end`) or a calculation (`(hit + 1b - 2f)`).
+ * `logo.end`), a calculation (`(hit + 1b - 2f)`), or `<` or `>`.
  */
 export interface TimeExpr {
-  base: NumValue | IdentValue | MposValue | ExprValue | LostValue;
+  base: NumValue | IdentValue | MposValue | ExprValue | BesideValue | LostValue;
   /**
    * `+DUR` and `-DUR`. The sign is kept apart, so `value` is the duration as a
    * reader would say it. The parser writes one at most, and a calculation may
@@ -200,24 +207,43 @@ export interface TimeExpr {
   span: Span;
 }
 
-/** One `-> VALUES [ease NAME] [over DUR]` of an animation. */
-export interface ChainStep {
+/** One `-> VALUES [ease EASE] [over DUR]` of an animation. */
+export interface MoveStep {
   values: Value[];
+  /** The name of the easing. */
   ease?: string;
+  /** The span of the name. */
   easeSpan?: Span;
+  /** What the easing is given: `spring(0.36)`, `bezier(0.2, 0.8, 0.2, 1)`, `steps(4)`. */
+  easeArgs?: Scalar[];
   over?: Scalar;
   /** From the arrow to the end of the step. */
   span: Span;
 }
+/** One `-> hold DUR`: the value stays what it is for that long. */
+export interface HoldStep {
+  hold: Scalar;
+  span: Span;
+}
+export type ChainStep = MoveStep | HoldStep;
 
 /**
- * The right-hand side of a property: `V0 [-> V1 [ease NAME] [over DUR]]… [at T]`.
+ * The right-hand side of a property:
+ * `V0 [-> V1 [ease EASE] [over DUR] | -> hold DUR]… [smooth] [every D | loop] [times N] [at T]`.
  * A static property has no steps. `start` and every step's `values` are tuples
  * of one or more values (`tilt 0deg 28deg`).
  */
 export interface Chain {
   start: Value[];
   steps: ChainStep[];
+  /** One curved move through all the values. Its easing and its length are those of the last step, and no other step has any. */
+  smooth?: true;
+  /** The chain starts again each time this much has gone by. */
+  every?: Scalar;
+  /** The chain starts again as soon as it is over. */
+  loop?: true;
+  /** How many times it runs, with `every` or `loop`. */
+  times?: Scalar;
   /** When the chain starts; it belongs to the whole chain, not to the last step. */
   at?: TimeExpr;
 }
@@ -345,6 +371,26 @@ export interface NoteStmt extends StmtBase {
   text: StrValue;
 }
 
+/** `[at T] [for D | until T]`: when something is there. */
+export interface Timed {
+  at?: TimeExpr;
+  /** `for D`. */
+  duration?: Scalar;
+  /** `until T`, in place of `for D`. */
+  until?: TimeExpr;
+}
+
+/** `stagger D [from WORD]`: each copy starts `D` later than the one before. `spread D` says how much later the last one does. */
+export interface Stagger {
+  /** True for `spread`. */
+  total: boolean;
+  by: Scalar;
+  /** Which copy goes first: one of `STAGGER_FROM`. */
+  from?: IdentValue;
+  /** The word. */
+  span: Span;
+}
+
 export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
 
 /**
@@ -355,15 +401,12 @@ export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line
  * Numbers may be names or calculations (`Scalar`), and so may the string of
  * `path` and `text`; the argument of `image` is always a name.
  */
-export interface ElementStmt extends StmtBase {
+export interface ElementStmt extends StmtBase, Timed {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
   /** `radius R` in a `rect` header. */
   radius?: Scalar;
-  at?: TimeExpr;
-  /** `for D`. */
-  duration?: Scalar;
   body: BlockStmt[];
 }
 
@@ -376,6 +419,22 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
+}
+
+/**
+ * `wiggle NAME AMOUNT… every D [seed N] [at T]`, and the same with `sway` and
+ * without a seed: a motion without an end, added to what the property does.
+ */
+export interface MovePropStmt extends StmtBase {
+  kind: "moveProp";
+  move: "wiggle" | "sway";
+  /** The property. */
+  name: string;
+  nameSpan: Span;
+  amounts: Value[];
+  every: Scalar;
+  seed?: Scalar;
+  at?: TimeExpr;
 }
 
 /** `flash COLOR DUR [at T]`. */
@@ -411,36 +470,32 @@ export interface Arg {
   value: Value;
 }
 
-/** `use NAME[(VALUE, NAME=VALUE, …)] [at T] [for D]`, and lines of its own for a part. */
-export interface UseStmt extends StmtBase {
+/** `use NAME[(VALUE, NAME=VALUE, …)] [at T] [for D | until T]`, and lines of its own for a part. */
+export interface UseStmt extends StmtBase, Timed {
   kind: "use";
   name: string;
   nameSpan: Span;
   args: Arg[];
-  at?: TimeExpr;
-  duration?: Scalar;
   body: BlockStmt[];
 }
 
-/** `repeat N [as NAME] [at T] [for D]:`, or `repeat COLSxROWS`. */
-export interface RepeatStmt extends StmtBase {
+/** `repeat N [as NAME] [stagger …] [at T] [for D | until T]:`, or `repeat COLSxROWS`. */
+export interface RepeatStmt extends StmtBase, Timed {
   kind: "repeat";
   count: Scalar | SizeValue;
   as?: string;
   asSpan?: Span;
-  at?: TimeExpr;
-  duration?: Scalar;
+  stagger?: Stagger;
   body: BlockStmt[];
 }
 
-/** `each NAME[, NAME …] in ITEM, ITEM, … [at T] [for D]:`. Every item has a value for each name. */
-export interface EachStmt extends StmtBase {
+/** `each NAME[, NAME …] in ITEM, ITEM, … [stagger …] [at T] [for D | until T]:`. Every item has a value for each name. */
+export interface EachStmt extends StmtBase, Timed {
   kind: "each";
   names: string[];
   nameSpans: Span[];
   items: Value[][];
-  at?: TimeExpr;
-  duration?: Scalar;
+  stagger?: Stagger;
   body: BlockStmt[];
 }
 
@@ -465,10 +520,10 @@ export interface CommentStmt extends StmtBase {
 export type TopStmt =
   | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
-  | BgStmt | SceneStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 
@@ -488,6 +543,8 @@ export interface Copy {
   i?: number;
   n?: number;
   t?: number;
+  /** How much later than the loop it starts, as it could be written. Only with a `stagger`. */
+  d?: string;
 }
 
 export interface File {

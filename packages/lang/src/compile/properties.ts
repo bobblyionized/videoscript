@@ -83,6 +83,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("size", ["text"], "SIZE", ["lengthY"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("radius", ["rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
   element("shadow", DRAWN, "COLOR BLUR X Y", ["color", "length", "length", "length"]),
+  element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),
   element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1000], rangeText: "a whole number from 1 to 1000" }),
   element("color", ["text"], "COLOR", ["color"]),

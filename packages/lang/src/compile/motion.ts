@@ -7,17 +7,26 @@
  * and says which keys it asks for; `write` puts them on a track, after what is
  * there already, and rounds what has to be on a whole frame. `tracksOf` does
  * that for all the statements of a block, whatever they are about: a layer, or
- * the camera and the finish of a scene or of the piece.
+ * the camera and the finish of a scene or of the piece. What `wiggle` and `sway`
+ * add is read by `addition` and goes on the same tracks, on top.
  */
 import { correction } from "../diagnostics.js";
-import type { ChainStep, PropStmt, Value } from "../syntax/ast.js";
-import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
-import type { EaseSpec, Key, Tracks } from "../timeline/ir.js";
+import { Random } from "../expand/random.js";
+import type { Chain, MovePropStmt, MoveStep, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
+import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "../timeline/easing.js";
+import type { EaseSpec, Key, Move, Track, Tracks } from "../timeline/ir.js";
+import { arcSpline } from "../timeline/spline.js";
+import { evalTrack } from "../timeline/tracks.js";
 import { lineOf } from "./findings.js";
-import type { PropertySpec } from "./properties.js";
-import { EPS, SLACK, Times, round, type Block } from "./times.js";
+import { fullId } from "./ids.js";
+import type { PropertyPlace, PropertySpec } from "./properties.js";
+import { EPS, SLACK, Times, nearOf, noted, round, type Block } from "./times.js";
 import { tidy } from "./units.js";
 import { isNone } from "./values.js";
+
+/** The most keys one line may ask for, and all that go on by themselves together: each counts once for every track it is on, and so does each point of a curve. */
+const MAX_KEYS = 10_000;
+const MAX_ALL_KEYS = 500_000;
 
 /** One property statement, resolved: the keys it asks for on each of its tracks. */
 export interface Motion {
@@ -25,14 +34,22 @@ export interface Motion {
   name: string;
   /** The tracks it writes; a key's `v` has one number for each. */
   tracks: readonly string[];
-  /** The first key has no ease. */
-  keys: { f: number; v: number[]; ease?: EaseSpec }[];
+  /**
+   * The first key has no ease. One with `again` is where the chain starts over, and has none either: with a cut, or going
+   * on when it ends as it began, be it a whole number of turns further.
+   */
+  keys: { f: number; v: number[]; ease?: EaseSpec; again?: "cut" | "on" }[];
+  /** The way of a `smooth` move, whose keys say with their one value how far along it is. A point has one number for each track. */
+  curve?: { at: number[]; points: number[][] };
   /** When the first key and the last one are. Exact, as the keys are: only `write` rounds what has to be. */
   t0: number;
   t1: number;
   /** A still value written with `at`: a step at that time, not a value for the whole block. */
   step: boolean;
 }
+
+/** One `wiggle` or `sway`, resolved: what it adds to each track that it moves. */
+export type Added = [track: string, move: Move][];
 
 /** A copy of an easing, so that a timeline is a tree of its own and shares nothing with the table or with another timeline. */
 export function copyEase(e: EaseSpec): EaseSpec {
@@ -43,10 +60,18 @@ export function copyEase(e: EaseSpec): EaseSpec {
       return { kind: "spring", mass: e.mass, stiffness: e.stiffness, damping: e.damping };
     case "fn":
       return { kind: "fn", name: e.name };
+    case "steps":
+      return { kind: "steps", n: e.n };
     case "hold":
       return { kind: "hold" };
   }
 }
+/** A copy of a track, for the same reason. */
+export const copyTrack = ({ keys, curve, moves }: Track): Track => ({
+  keys: keys.map((k) => ({ ...k, ...(k.ease && { ease: copyEase(k.ease) }) })),
+  ...(curve && { curve: { at: [...curve.at], v: [...curve.v] } }),
+  ...(moves && { moves: moves.map((m) => ({ ...m })) }),
+});
 export const hold = (): EaseSpec => ({ kind: "hold" });
 
 /**
@@ -86,20 +111,121 @@ export function write(keys: Key[], m: Motion, i: number): void {
     jump(keys, f, v);
     if (f < start) keys.push({ f: start, v, ease: hold() });
   } else if (last === undefined || start > last.f + EPS) keys.push({ f: start, v, ease: hold() });
-  // Never back in time, not even by the fraction of a frame that a jump just before it was rounded up.
-  for (const k of steps) keys.push({ f: Math.max(k.f, keys[keys.length - 1]!.f), v: k.v[i]!, ease: copyEase(k.ease!) });
+  for (const k of steps) {
+    if (k.again) {
+      startOver(keys, k.f, k.v[i]!, k.again === "on");
+      continue;
+    }
+    // Never back in time, not even by the fraction of a frame that a jump just before it was rounded up.
+    const f = Math.max(k.f, keys[keys.length - 1]!.f);
+    // What was a curve has none: it is a line from each key to the next.
+    keys.push(k.ease === undefined ? { f, v: k.v[i]! } : { f, v: k.v[i]!, ease: copyEase(k.ease) });
+  }
 }
 
+/**
+ * Has a chain start over at `t`. The value it ended on is there up to then, and
+ * two keys on one frame are the cut; the move that follows keeps its exact
+ * time, as in `write`. A chain that ends on the value it began with goes on
+ * without a cut. One that `goesOn` to the eye though the number is another, as
+ * a wheel does after a whole turn, starts over between two frames: on a whole
+ * one it would stumble once a turn.
+ */
+function startOver(keys: Key[], t: number, v: number, goesOn: boolean): void {
+  const end = keys[keys.length - 1]!;
+  if (end.v === v) {
+    if (t > end.f + EPS) keys.push({ f: t, v, ease: hold() });
+    return;
+  }
+  const f = goesOn ? t : Math.min(round(t), t);
+  for (let i = keys.length - 1; i >= 0 && keys[i]!.f > f; i--) keys[i]!.f = f;
+  if (end.f < f) keys.push({ f, v: end.v, ease: hold() });
+  keys.push({ f, v, ease: hold() });
+  if (f < t) keys.push({ f: t, v, ease: hold() });
+}
+
+/** How many straight pieces stand for the way from one key to the next of a move with a curve. */
+const piecesOf = (frames: number): number => Math.min(1000, Math.max(16, Math.ceil(2 * frames)));
+
+/**
+ * The same move without its curve: many keys, close enough together that nobody
+ * can tell the difference. A track has one curve for all of its keys, so this
+ * is for a `smooth` move that is not alone on its property.
+ */
+function straightened(m: Motion): Motion {
+  const { at, points } = m.curve!;
+  const curves = m.tracks.map((_, i): Track => ({ keys: [], curve: { at, v: points.map((p) => p[i]!) } }));
+  const pointAt = (along: number): number[] => curves.map((c) => tidy(evalTrack({ ...c, keys: [{ f: 0, v: along }] }, 0, 0)));
+  const keys: Motion["keys"] = [{ f: m.keys[0]!.f, v: pointAt(m.keys[0]!.v[0]!) }];
+  for (let i = 1; i < m.keys.length; i++) {
+    const [a, b] = [m.keys[i - 1]!, m.keys[i]!];
+    if (b.again) {
+      keys.push({ f: b.f, v: pointAt(b.v[0]!), again: b.again });
+      continue;
+    }
+    const count = piecesOf(b.f - a.f);
+    const way: Track = { keys: [{ f: 0, v: a.v[0]! }, { f: count, v: b.v[0]!, ...(b.ease && { ease: b.ease }) }] };
+    for (let j = 1; j <= count; j++) keys.push({ f: tidy(a.f + ((b.f - a.f) * j) / count), v: pointAt(evalTrack(way, j, 0)) });
+  }
+  const { curve: _, ...rest } = m;
+  return { ...rest, keys };
+}
+
+/** Whether the eye sees no jump from the end of a chain to its start: every value is the same there, or a whole number of turns further. */
+const isSeamless = (start: readonly number[], end: readonly number[], { slots }: PropertySpec): boolean =>
+  start.every((v, i) => v === end[i] || (slots[0] === "angle" && (end[i]! - v) % 360 === 0));
+
 export class Motions extends Times {
-  private ease(step: ChainStep): EaseSpec | undefined {
+  /** What the random numbers of the piece come from. */
+  protected seed = 1;
+  /** How many keys there are so far. */
+  private allKeys = 0;
+
+  private ease(step: MoveStep): EaseSpec | undefined {
     const name = step.ease ?? DEFAULT_EASE;
+    if (step.easeArgs !== undefined) return this.easeFrom(name, step.easeArgs, step.easeSpan!);
     const spec = Object.hasOwn(EASINGS, name) ? EASINGS[name] : undefined;
     if (spec !== undefined) return spec;
     const span = step.easeSpan ?? step.span;
     const message = `unknown easing "${name}"`;
     // `spring` is the name of the whole family. The one that is meant by it is its default.
     if (name === "spring") this.report("E203", span, message, correction(span, { suggestion: "spring.default", safe: true }));
+    else if (name === "bezier" || name === "steps") this.report("E203", span, `"${name}" needs its numbers: ${EASE_FUNCTIONS[name]}`);
     else this.misspelt("E203", span, message, name, Object.keys(EASINGS));
+    return undefined;
+  }
+
+  /** An easing that is given numbers: `spring(0.36)`. */
+  private easeFrom(name: string, args: readonly Scalar[], at: Span): EaseSpec | undefined {
+    if (name !== "spring" && name !== "bezier" && name !== "steps") {
+      if (Object.hasOwn(EASINGS, name)) this.report("E203", at, `"${name}" takes nothing in brackets: only ${EASE_FUNCTIONS.spring}, ${EASE_FUNCTIONS.bezier} and ${EASE_FUNCTIONS.steps} do`);
+      else this.misspelt("E203", at, `unknown easing "${name}"`, name, Object.keys(EASE_FUNCTIONS));
+      return undefined;
+    }
+    const usage = EASE_FUNCTIONS[name];
+    const want = name === "bezier" ? 4 : 1;
+    if (args.length !== want) {
+      this.report("E110", at, `${usage} takes ${want === 1 ? "one number" : `${want} numbers`}, and there ${args.length === 0 ? "is none" : args.length === 1 ? "is one" : `are ${args.length}`} here`);
+      return undefined;
+    }
+    const what = name === "spring" ? "the damping of a spring" : name === "steps" ? "the number of steps" : usage;
+    const n: number[] = [];
+    for (const arg of args) {
+      const value = this.number(arg, "number", what);
+      if (value === undefined) return undefined;
+      n.push(value);
+    }
+    if (name === "spring") {
+      if (n[0]! >= 0.05 && n[0]! <= 1) return { kind: "spring", mass: 1, stiffness: 100, damping: tidy(20 * n[0]!) };
+      this.report("E209", args[0]!.span, "the damping of a spring is between 0.05 and 1: at 1 it does not overshoot");
+    } else if (name === "steps") {
+      if (Number.isInteger(n[0]) && n[0]! >= 1) return { kind: "steps", n: n[0]! };
+      this.report("E209", args[0]!.span, "the number of steps is a whole number, 1 or more");
+    } else {
+      const wrong = [0, 2].find((i) => !(n[i]! >= 0 && n[i]! <= 1));
+      if (wrong === undefined) return { kind: "bezier", p: [n[0]!, n[1]!, n[2]!, n[3]!] };
+      this.report("E209", args[wrong]!.span, `X1 and X2 of ${usage} are times, between 0 and 1`);
+    }
     return undefined;
   }
 
@@ -125,16 +251,44 @@ export class Motions extends Times {
     return out;
   }
 
-  /** Resolves one statement of a property that can change over time: its values, its easings, and when each key falls. */
+  /**
+   * Resolves one statement of a property that can change over time: its values,
+   * its easings, and when each key falls. Notes it for the animation after it.
+   */
   protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[]): Motion | undefined {
+    const m = this.resolved(p, spec, block, origin);
+    const { steps, at, every, loop, times } = p.chain;
+    if (steps.length === 0 && at === undefined) return m;
+    const last = steps[steps.length - 1];
+    const open = (every !== undefined || loop) && times === undefined ? 'a "times"' : last !== undefined && "values" in last && last.over === undefined && every === undefined ? 'an "over"' : undefined;
+    noted(block, "animation", { t0: m?.t0 ?? 0, t1: m?.t1 ?? 0, line: p.span, sound: m !== undefined, open, before: undefined });
+    return m;
+  }
+
+  private resolved(p: PropStmt, spec: PropertySpec, block: Block, origin: readonly number[] | undefined): Motion | undefined {
     const { chain } = p;
-    const tuples: number[][] = [];
-    for (const values of [chain.start, ...chain.steps.map((s) => s.values)]) {
-      const t = this.tuple(spec, values, origin);
+    // That there is no more room has been said, once.
+    if (this.allKeys > MAX_ALL_KEYS && (chain.smooth || chain.every !== undefined || chain.loop)) return undefined;
+    if (chain.smooth && spec.name === "fill") {
+      this.report("E212", p.nameSpan, 'a "smooth" move is a line through places or numbers, and a colour has neither');
+      return undefined;
+    }
+    const start = this.tuple(spec, chain.start, origin);
+    if (start === undefined) return undefined;
+    // Most lines are one still value.
+    if (chain.steps.length === 0) {
+      const t = chain.at === undefined ? block.t0 : this.begins(chain.at, `"${p.name}"`, p.span, block);
+      if (t === undefined) return undefined;
+      const f = tidy(t);
+      return { stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, start.length), keys: [{ f, v: start }], t0: f, t1: f, step: chain.at !== undefined };
+    }
+    const tuples = [start];
+    for (const step of chain.steps) {
+      const t = "hold" in step ? tuples[tuples.length - 1] : this.tuple(spec, step.values, origin);
       if (t === undefined) return undefined;
       tuples.push(t);
     }
-    const parts = tuples[0]!.length;
+    const parts = start.length;
     const odd = tuples.findIndex((t) => t.length !== parts);
     if (odd > 0) {
       this.report("E110", chain.steps[odd - 1]!.span, `"${p.name}" starts with ${parts} values, so every step needs ${parts} too`);
@@ -142,52 +296,175 @@ export class Motions extends Times {
     }
     const eases: EaseSpec[] = [];
     for (const step of chain.steps) {
-      const ease = this.ease(step);
+      const ease = "hold" in step ? hold() : this.ease(step);
       if (ease === undefined) return undefined;
       eases.push(ease);
     }
 
-    let t = block.t0;
+    let t0 = block.t0;
     if (chain.at !== undefined) {
-      const at = this.time(chain.at, block, '"at"');
+      const at = this.begins(chain.at, `"${p.name}"`, p.span, block);
       if (at === undefined) return undefined;
-      if (block.sound && at <= block.t0 - SLACK) {
-        this.report("E304", chain.at.span, `"${p.name}" cannot start before ${this.where(block)} does`);
+      t0 = at;
+    }
+    const period = chain.every && this.period(chain.every, "what starts again does so after more than zero");
+    if (chain.every !== undefined && period === undefined) return undefined;
+    // All the steps of a smooth move are one.
+    const from = chain.smooth ? chain.steps.length - 1 : 0;
+    const lengths: number[] = [];
+    let length = 0;
+    for (let i = from; i < chain.steps.length; i++) {
+      const d = this.stepLength(chain, i, t0 + length, block, period === undefined ? undefined : period - length);
+      if (d === undefined) return undefined;
+      lengths.push(d);
+      length += d;
+    }
+
+    const curve = chain.smooth ? arcSpline(tuples) : undefined;
+    if (curve !== undefined) {
+      curve.at = curve.at.map(tidy);
+      curve.points = curve.points.map((point) => point.map(tidy));
+    }
+    const stops = curve === undefined ? tuples : [start.map(() => 0), start.map(() => 1)];
+    const runs = this.runs(p, t0, length, period, block);
+    if (runs === undefined) return undefined;
+    if ((runs.count > 1 || curve !== undefined) && !this.room(p.span, runs.count * stops.length, parts, (curve?.at.length ?? 0) * parts)) return undefined;
+    const keys: Motion["keys"] = [];
+    for (let run = 0; run < runs.count; run++) {
+      let t = t0 + run * runs.period;
+      keys.push(run === 0 ? { f: tidy(t), v: stops[0]! } : { f: tidy(t), v: stops[0]!, again: isSeamless(start, tuples[tuples.length - 1]!, spec) ? "on" : "cut" });
+      for (let i = 0; i < lengths.length; i++) keys.push({ f: tidy((t += lengths[i]!)), v: stops[i + 1]!, ease: eases[from + i]! });
+    }
+    const m: Motion = { stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, parts), keys, t0: keys[0]!.f, t1: tidy(runs.end), step: false };
+    if (curve !== undefined) m.curve = curve;
+    return m;
+  }
+
+  /** When an animation starts that has an `at`. `line` is its own, which `<` and `>` count from. */
+  private begins(at: Exclude<Chain["at"], undefined>, what: string, line: Span, block: Block): number | undefined {
+    const near = nearOf(block, "animation", line);
+    const t = this.time(at, block, '"at"', near);
+    if (t === undefined) return undefined;
+    if (block.sound && t <= block.t0 - SLACK) {
+      this.report("E304", at.span, `${what} cannot start before ${this.where(block)} does`);
+      return undefined;
+    }
+    if (this.waitsForEver(at, t, block, near) || this.startsTooLate(what, t, block, at.span)) return undefined;
+    return block.sound ? Math.max(t, block.t0) : t;
+  }
+
+  /** The duration after `every`. */
+  private period(every: Scalar, zero: string): number | undefined {
+    const d = this.duration(every, '"every"');
+    if (d === undefined || d > 0) return d;
+    this.report("E303", every.span, zero);
+    return undefined;
+  }
+
+  /** How long one step of a chain takes that starts at `t`. `left` is what a chain with an `every` has left of that. */
+  private stepLength(chain: Chain, i: number, t: number, block: Block, left: number | undefined): number | undefined {
+    const step = chain.steps[i]!;
+    const given = "hold" in step ? step.hold : step.over;
+    if (given !== undefined) {
+      const d = this.duration(given, "hold" in step ? '"hold"' : '"over"');
+      if (d === undefined || d > 0) return d;
+      this.report("E303", given.span, "hold" in step ? "a hold is longer than zero" : "a step takes longer than zero");
+      return undefined;
+    }
+    if (i < chain.steps.length - 1) {
+      this.report("E303", step.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
+      return undefined;
+    }
+    if (chain.loop) {
+      this.report("E303", step.span, 'this step needs "over": what loops starts again when it is over, and without "over" it never is');
+      return undefined;
+    }
+    // The time left in the block. In a block that is not sound that is not known, and one frame stands in.
+    const length = left ?? (block.sound ? block.t1 - t : 1);
+    if (length > EPS) return length;
+    this.report("E303", step.span, left === undefined
+      ? `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`
+      : 'no time is left for this step before it all starts again: give it "over", or start again later');
+    return undefined;
+  }
+
+  /** How often a chain of this length runs from `t0` on, how long it is from one start to the next, and when all of it is over. */
+  private runs({ chain, span }: PropStmt, t0: number, length: number, every: number | undefined, block: Block): { count: number; period: number; end: number } | undefined {
+    if (every === undefined && !chain.loop) return { count: 1, period: 0, end: t0 + length };
+    const period = every ?? length;
+    if (length >= period + SLACK) {
+      const frames = (n: number): string => `${tidy(n)}`;
+      this.report("E303", chain.every!.span, `this takes ${frames(length)} frames and starts again after ${frames(period)}: give it less time, or let it start again later`);
+      return undefined;
+    }
+    let times = Infinity;
+    if (chain.times !== undefined) {
+      const n = this.number(chain.times, "number", '"times"');
+      if (n === undefined) return undefined;
+      if (!Number.isInteger(n) || n < 1) {
+        this.report("E209", chain.times.span, '"times" is a whole number, 1 or more');
         return undefined;
       }
-      if (this.startsTooLate(`"${p.name}"`, at, block, chain.at.span)) return undefined;
-      t = block.sound ? Math.max(at, block.t0) : at;
+      times = n;
     }
-    const keys: Motion["keys"] = [{ f: tidy(t), v: tuples[0]! }];
-    for (let i = 0; i < chain.steps.length; i++) {
-      const step = chain.steps[i]!;
-      let length: number;
-      if (step.over !== undefined) {
-        const over = this.duration(step.over, '"over"');
-        if (over === undefined) return undefined;
-        if (over <= 0) {
-          this.report("E303", step.over.span, "a step takes longer than zero");
-          return undefined;
-        }
-        length = over;
-      } else if (i < chain.steps.length - 1) {
-        this.report("E303", step.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
-        return undefined;
-      } else {
-        // The time left in the block. In a block that is not sound that is not known, and one frame stands in.
-        length = block.sound ? block.t1 - t : 1;
-        if (length <= EPS) {
-          this.report("E303", step.span, `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`);
-          return undefined;
-        }
-      }
-      t += length;
-      keys.push({ f: tidy(t), v: tuples[i + 1]!, ease: eases[i]! });
+    // Those that would start when the block is over are not there. In a block that is not sound one stands for all.
+    const fit = block.sound ? Math.max(1, Math.ceil((block.t1 - t0 - EPS) / period)) : 1;
+    const count = Math.min(times, fit);
+    if (count * chain.steps.length > MAX_KEYS) {
+      this.report("E209", chain.every?.span ?? span, `this runs ${count} times, which is more than ${MAX_KEYS} keys: let it start again less often, or say how often with "times"`);
+      return undefined;
     }
-    return {
-      stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, parts), keys,
-      t0: keys[0]!.f, t1: keys[keys.length - 1]!.f, step: chain.steps.length === 0 && chain.at !== undefined,
+    // Without a "times" it is the block that ends it, also in the middle of a run.
+    return { count, period, end: times < Infinity ? t0 + (times - 1) * period + length : block.sound ? block.t1 : t0 + length };
+  }
+
+  /** Whether there is room for this many keys, each on so many tracks, and the points of a curve. Said once when there is not. */
+  private room(at: Span, keys: number, tracks: number, points = 0): boolean {
+    const before = this.allKeys;
+    this.allKeys += keys * tracks + points;
+    if (this.allKeys <= MAX_ALL_KEYS) return true;
+    if (before <= MAX_ALL_KEYS) this.report("E209", at, `the piece has more than ${MAX_ALL_KEYS} keys: what starts again and again, or is smooth, adds up in many copies, so do it less often or in fewer of them`);
+    return false;
+  }
+
+  /**
+   * What a `wiggle` or a `sway` adds, for each track that it moves. `place` is
+   * where the statement is, which its way through the noise belongs to when it
+   * has no seed of its own.
+   */
+  protected moveProp(s: MovePropStmt, home: PropertyPlace, block: Block, place: string): Added | undefined {
+    this.findings.at(s.span, s.copy);
+    const spec = this.property(s, home);
+    const added = spec && this.addition(s, spec, block, place);
+    if (s.id !== undefined) this.statement(fullId(s.copy, s.id), s, added?.[0]?.[1].from ?? block.start, block.end, home);
+    return added;
+  }
+
+  private addition(s: MovePropStmt, spec: PropertySpec, block: Block, place: string): Added | undefined {
+    if (spec.tracks === null || spec.name === "fill") {
+      this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has none`);
+      return undefined;
+    }
+    // The range of a property is one for its value, and this is no value of it.
+    const { range: _, ...free } = spec;
+    const amounts = this.numbers(free, s.amounts);
+    if (amounts === undefined) return undefined;
+    const period = this.period(s.every, "one turn takes longer than zero");
+    if (period === undefined) return undefined;
+    const own = s.seed && this.number(s.seed, "number", "a seed");
+    if (s.seed !== undefined && own === undefined) return undefined;
+    const from = s.at === undefined ? block.t0 : this.begins(s.at, `this "${s.move}"`, s.span, block);
+    if (from === undefined) return undefined;
+    // One amount of scale is that of both axes, and both go the same way.
+    const together = spec.name === "scale" && amounts.length === 1;
+    const seedOf = (track: string): number => {
+      if (s.move === "sway") return 0;
+      return Math.floor(2 ** 31 * new Random(this.seed, `${own === undefined ? place : `=${own}`} ${together ? s.name : track}`).next());
     };
+    return spec.tracks.flatMap((track, i): Added => {
+      const amount = together ? amounts[0]! : (amounts[i] ?? 0);
+      return amount === 0 ? [] : [[track, { kind: s.move, amount, period: tidy(period), from: tidy(from), seed: seedOf(track) }]];
+    });
   }
 
   /**
@@ -219,13 +496,35 @@ export class Motions extends Times {
    * opens a track starts from the value at rest, and so does a track that the
    * first statement leaves out: the Z that only a later `pos` has must not show
    * before that one starts.
+   *
+   * What is `added` goes on top. Where no statement says anything of a track,
+   * it is added to `under`: the value at rest, unless the caller has more.
    */
-  protected tracksOf(motions: readonly Motion[], names: readonly string[], block: Block, atRest: (track: string) => number): Tracks {
+  protected tracksOf(
+    motions: readonly Motion[], names: readonly string[], block: Block, atRest: (track: string) => number, added: readonly Added[] = [],
+    under = (track: string): Track => ({ keys: [{ f: block.start, v: atRest(track) }] }),
+  ): Tracks {
     const built = new Map<string, Key[]>();
-    const own = motions.filter((m) => names.includes(m.tracks[0]!));
-    for (const name of new Set(own.map((m) => m.name))) {
-      this.inOrder(own.filter((other) => other.name === name)).forEach((m, nth) => {
+    let curves: Map<string, Exclude<Track["curve"], undefined>> | undefined;
+    /** The statements on each property. */
+    const rows: Motion[][] = [];
+    for (const m of motions) {
+      if (!names.includes(m.tracks[0]!)) continue;
+      const row = rows.find(([first]) => first!.name === m.name);
+      if (row === undefined) rows.push([m]);
+      else row.push(m);
+    }
+    for (const written of rows) {
+      const row = written.length === 1 ? written : this.inOrder(written);
+      row.forEach((one, nth) => {
+        let m = one;
+        if (m.curve !== undefined && row.length > 1) {
+          const pieces = m.keys.reduce((sum, k, i) => sum + (i === 0 || k.again ? 1 : piecesOf(k.f - m.keys[i - 1]!.f)), 0);
+          if (!this.room(m.stmt.span, pieces, m.tracks.length)) return;
+          m = straightened(m);
+        }
         m.tracks.forEach((track, i) => {
+          if (m.curve !== undefined) (curves ??= new Map()).set(track, { at: [...m.curve.at], v: m.curve.points.map((point) => point[i]!) });
           let keys = built.get(track);
           if (keys === undefined) built.set(track, (keys = []));
           if (keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start) keys.push({ f: block.start, v: atRest(track) });
@@ -239,6 +538,13 @@ export class Motions extends Times {
     for (const name of names) {
       const keys = built.get(name);
       if (keys !== undefined) tracks[name] = { keys };
+      const curve = curves?.get(name);
+      if (curve !== undefined) tracks[name]!.curve = curve;
+      if (added.length === 0) continue;
+      const more = added.flatMap((one) => one.filter(([track]) => track === name).map(([, move]) => move));
+      if (more.length === 0) continue;
+      const track = (tracks[name] ??= under(name));
+      track.moves = [...(track.moves ?? []), ...more];
     }
     return tracks;
   }

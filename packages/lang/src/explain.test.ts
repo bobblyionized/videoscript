@@ -74,6 +74,7 @@ const TITLES: Record<string, string> = {
   E305: "overlapping animations of one property",
   E306: "a part that uses itself",
   E307: "a file that cannot be included",
+  E308: "nothing before this",
   W401: "unused `let`, `image`, palette colour or part",
   W404: "no scenes",
   W405: "file not found (an image draws as a placeholder; music is silent)",

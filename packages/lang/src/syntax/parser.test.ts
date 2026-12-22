@@ -82,13 +82,12 @@ describe("the tests named in the plan", () => {
     const { ast } = parse("zoom 100% -> 120% ease snap over 6f -> 100% ease arrive at 2s\n", "t.vs");
     const p = ast.body[0] as PropStmt;
     expect(p.chain.steps).toHaveLength(2);
-    expect(p.chain.steps[0]!.ease).toBe("snap");
+    expect(p.chain.steps[0]).toMatchObject({ ease: "snap" });
   });
   test("tuple values in a chain", () => {
     const p = parse("tilt 0deg 28deg -> 0deg 0deg ease spring.default over 36f\n", "t.vs").ast.body[0] as PropStmt;
     expect(p.chain.start).toHaveLength(2);
-    expect(p.chain.steps[0]!.values).toHaveLength(2);
-    expect(p.chain.steps[0]!.ease).toBe("spring.default");
+    expect(p.chain.steps[0]).toMatchObject({ values: [{ value: 0 }, { value: 0 }], ease: "spring.default" });
   });
   test("paint functions", () => {
     const p = parse("fill linear(#fff, signal, 45deg)\n", "t.vs").ast.body[0] as PropStmt;
@@ -379,8 +378,8 @@ describe("properties and animation chains", () => {
       { values: [{ value: 95 }], ease: "soft", over: { value: 4, unit: "f" } },
       { values: [{ value: 100 }] },
     ]);
-    expect(c.steps[2]!.ease).toBeUndefined();
-    expect(c.steps[2]!.over).toBeUndefined();
+    expect(c.steps[2]).not.toHaveProperty("ease");
+    expect(c.steps[2]).not.toHaveProperty("over");
     expect(c.at).toBeUndefined();
   });
   test("at ends the chain and belongs to the whole of it", () => {
@@ -450,7 +449,7 @@ describe("ids, colours and comments at the end of a line", () => {
     expect(top<PropStmt>("color #bed\n")).toMatchObject({ chain: { start: [{ kind: "color", hex: "bed" }] } });
     const fade = top<PropStmt>("fill #f00 -> #00f\n");
     expect(fade.id).toBeUndefined();
-    expect(fade.chain.steps[0]!.values).toMatchObject([{ kind: "color", hex: "00f" }]);
+    expect(fade.chain.steps[0]).toMatchObject({ values: [{ kind: "color", hex: "00f" }] });
     expect(top<PropStmt>("fill #f00 -> #00f  #k\n")).toMatchObject({ id: "k", chain: { steps: [{ values: [{ hex: "00f" }] }] } });
     expect(top<PaletteStmt>("palette ink #0d0d0e, signal #ff5b2e\n").id).toBeUndefined();
     expect(top<PaletteStmt>("palette ink #0d0d0e, signal #ff5b2e  #pal\n")).toMatchObject({ id: "pal" });
@@ -584,7 +583,9 @@ describe("lexical errors", () => {
   });
   test("E204 for a unit that does not exist", () => {
     expect(diags("zoom 10pt\n")).toMatchObject([{ code: "E204", line: 1, col: 6, endCol: 10 }]);
-    expect(codes("zoom 12fps\n")).toEqual(["E204"]);
+    expect(codes("zoom 12fpm\n")).toEqual(["E204"]);
+    // It is one since a layer can have a rate of its own. Only `step` takes it, which is for the compiler to say.
+    expect(codes("zoom 12fps\n")).toEqual([]);
   });
   test("a number has a limit, and past it is E209", () => {
     expect(codes("lens 1000000000\nroll -1000000000deg\nlens 999999999.999\n")).toEqual([]);
@@ -765,11 +766,11 @@ describe("syntax errors", () => {
 
 describe("unknown statements", () => {
   test("no suggestion when nothing is close", () => {
-    const [d] = diags("wibble 3\n");
+    const [d] = diags("gobble 3\n");
     expect(d).toMatchObject({ code: "E111", severity: "error", file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 7 });
     expect(d!.suggestion).toBeUndefined();
     expect(d!.fix).toBeUndefined();
-    expect(codes("wibble\n")).toEqual(["E111"]);
+    expect(codes("gobble\n")).toEqual(["E111"]);
   });
   test("the nearest keyword comes with a fix, and the block under it does not cascade", () => {
     expect(diags("scen logo for 2s:\n  rect 10 10\n")).toMatchObject([
