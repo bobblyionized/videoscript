@@ -1,13 +1,16 @@
 import { describe, expect, test } from "vitest";
 import { explainElement, unknownElement } from "./explain-element.js";
 import * as lang from "./index.js";
-import { compileOk, layerOf, scene, timelineOf } from "./testing.js";
+import { HEAD, compileOk, inputOf, layerOf, scene, timelineOf } from "./testing.js";
+import { compile } from "./compile/compile.js";
 import type { Timeline } from "./timeline/ir.js";
 
 /** What is told of an element, line by line. */
 const told = (tl: Timeline, id: string, frame: number | null = null): string[] => explainElement(tl, id, frame)!.trimEnd().split("\n");
 /** The lines without those that say more of the one before. */
 const short = (tl: Timeline, id: string, frame: number | null = null): string[] => told(tl, id, frame).filter((line) => !line.startsWith("    "));
+/** The frames that its life is told on. */
+const stopsOf = (tl: Timeline, id: string): number[] => told(tl, id).flatMap((line) => /^ {2}frame (\d+)/.exec(line)?.slice(1).map(Number) ?? []);
 
 test("the package exports them", () => {
   expect(lang).toMatchObject({ explainElement, unknownElement });
@@ -164,6 +167,94 @@ describe("an element on one frame", () => {
   });
 });
 
+describe("a word, a letter or a part of a drawing", () => {
+  const words = compileOk(scene('group:  #row\n  text "ab cd ef":  #t\n    size 10px\n    each word stagger 2f:\n      pos 0px 10px -> 0px 0px ease linear over 4f\n      color red'));
+
+  test("that does something by itself is told of by itself: where it is, and what is said of it", () => {
+    // Eight letters of 6 px are 48, so the second word is from 44 to 56, and 12 high.
+    expect(told(words, "t.2")).toEqual([
+      '#t.2 "cd"  part 2 of 3 in #t  t.vs:6',
+      "there on frames 2 to 9 (0.2s to 0.9s), in scene a",
+      "  frame 2 (0.2s): x 44 to 56, y 54 to 66",
+      '    pos 0px 10px (moving until frame 6), font "Inter", size 10px, weight 700, color #ff0000',
+      "  frame 6 (0.6s): x 44 to 56, y 44 to 56",
+      '    pos 0px 0px',
+      "  frame 9 (0.9s): the same place",
+    ]);
+    expect(told(words, "#t.1").slice(0, 2)).toEqual(['#t.1 "ab"  part 1 of 3 in #t  t.vs:6', "  came to: pos 0px 10px -> 0px 0px ease linear over 4f; color red"]);
+  });
+
+  test("on one frame it stands in its text, and the text in its group", () => {
+    const all = short(words, "t.2", 4);
+    expect(all).toEqual([
+      "frame 4 (0.4s), in scene a", '  #t.2 "cd"  part 2 of 3 in #t  t.vs:6', "it is at x 44 to 56, y 49 to 61", "it is in:", '  #t  text "ab cd ef" 48x12  in #row  t.vs:4', "  #row  t.vs:3",
+    ]);
+    expect(told(words, "t.3", 1)).toEqual(["#t.3 is not there on frame 1: it is there on frames 4 to 9"]);
+  });
+
+  test("the groups around it, its text among them, have a say in where it is", () => {
+    const tl = compileOk(scene('text "ab cd":  #t\n  size 10px\n  pos 50px 50px -> 50px 70px ease linear over 5f\n  each word:\n    opacity 50%'));
+    expect(short(tl, "t.1").slice(3)).toEqual(["  frame 0 (0s): x 35 to 47, y 44 to 56; #t moves until frame 5", "  frame 5 (0.5s): x 35 to 47, y 64 to 76", "  frame 9 (0.9s): the same place"]);
+  });
+
+  test("what lies over it for a while is told of with it, and not what lies over the others", () => {
+    const tl = compileOk(scene('text "ab cd":  #t\n  size 10px\n  in cover red 4f by word stagger 3f'));
+    /** Of the word itself, and not of the text that it is in. */
+    const ofIt = (id: string, frame: number): string[] => told(tl, id, frame).slice(0, told(tl, id, frame).indexOf("it is in:")).filter((line) => line.includes("over it"));
+    expect(ofIt("t.1", 1)).toEqual(["    over it now: a block #ff0000"]);
+    expect(ofIt("t.1", 5)).toEqual([]);
+    expect(ofIt("t.2", 5)).toEqual(["    over it now: a block #ff0000"]);
+  });
+
+  test("with marked words in it, it is still one thing", () => {
+    const tl = compileOk(scene('text "ab c*d*":  #t\n  size 10px\n  em:\n    color red\n  each word:\n    opacity 50%'));
+    const all = told(tl, "t.2");
+    expect(all[0]).toBe('#t.2 "cd"  part 2 of 2 in #t  t.vs:7');
+    expect(all.filter((line) => line.startsWith("holds"))).toEqual([]);
+    expect(all[2]).toBe("  frame 0 (0s): x 53 to 65, y 44 to 56");
+  });
+
+  test("of a drawing says how it is painted", () => {
+    const logo = '<svg viewBox="0 0 10 10"><rect width="4" height="4" fill="#f00"/><path d="M5 5 L10 10" fill="none" stroke="#0f0"/></svg>';
+    const { timeline, diagnostics } = compile({ ...inputOf(`${HEAD}\nsvg logo = "logo.svg"\nscene a for 1s:\n  svg logo 20px:  #l\n    each path stagger 2f:\n      scale 0% -> 100% ease linear over 4f\n`), drawings: { "logo.svg": logo } });
+    expect(diagnostics).toEqual([]);
+    expect(told(timeline!, "l.2", 4).slice(0, 4)).toEqual([
+      "frame 4 (0.4s), in scene a", "  #l.2  part 2 of 2 in #l  t.vs:5", "    scale 50% (moving until frame 6), stroke #00ff00 2px", "it is at x 52 to 58, y 52 to 58",
+    ]);
+    // All of it is told of where its parts begin to move, and where the last of them arrives.
+    expect(stopsOf(timeline!, "l")).toEqual([0, 6, 9]);
+  });
+
+  test("what the words do one after the other is one move of the whole, also with time between them, and what each does later is another", () => {
+    const moving = (stagger: string, more = ""): Timeline => compileOk(HEAD + `\nscene a for 3s:\n  text "ab cd ef":  #t\n    size 10px\n    each word stagger ${stagger}:\n      opacity 0% -> 100% over 2f\n${more}`);
+    expect(stopsOf(moving("1f"), "t")).toEqual([0, 4, 29]);
+    expect(stopsOf(moving("3f"), "t")).toEqual([0, 8, 29]);
+    expect(stopsOf(moving("3f"), "t.2")).toEqual([3, 5, 29]);
+    expect(stopsOf(moving("3f", "      pos 0px 0px -> 0px 9px over 2f at 12f\n"), "t")).toEqual([0, 8, 12, 20, 29]);
+    // A line that names a move says from when until when it is.
+    expect(stopsOf(compileOk(scene('text "ab cd ef":  #t\n  size 10px\n  in rise 2f by word stagger 3f')), "t")).toEqual([0, 8, 9]);
+  });
+
+  test("a word that does nothing by itself is told of with its text", () => {
+    const tl = compileOk(scene('text "ab cd":  #t\n  size 10px\nrect around t.2  #box'));
+    expect(told(tl, "t.2")).toEqual(['#t.2 is the word "cd" in #t, and does nothing by itself', ...told(tl, "t")]);
+    expect(told(tl, "t.2", 3)).toEqual(['#t.2 is the word "cd" in #t, and does nothing by itself', ...told(tl, "t", 3)]);
+    expect(explainElement(tl, "t.3")).toBeNull();
+    expect(explainElement(tl, "box.1")).toBeNull();
+    expect(unknownElement(tl, "t.3")).toBe("nothing is called #t.3: #t has 2 words");
+  });
+
+  test("what goes round something that fades says with what it does", () => {
+    const tl = compileOk(scene('rect 10 10:  #a\n  opacity 40%\nrect around a  #box'));
+    expect(told(tl, "box", 0)[2]).toContain("opacity 100% (40% with #a)");
+  });
+
+  test("a cursor that blinks is no move", () => {
+    const tl = compileOk(HEAD + '\nscene a for 9s:\n  text "ab":  #t\n    size 10px\n    type 5f cursor block\n');
+    expect(stopsOf(tl, "t")).toEqual([0, 5, 89]);
+  });
+});
+
 test("an ID is written with its # or without, and what nothing is called has no explanation", () => {
   const tl = compileOk(scene("rect 10 10  #box"));
   expect(explainElement(tl, " #box ")).toBe(explainElement(tl, "box"));
@@ -175,6 +266,8 @@ test("for an ID that nothing has there is the nearest one, and those there are",
   expect(unknownElement(tl, "#titel")).toBe("nothing is called #titel → did you mean #title?: the IDs are #title, #box, #push");
   expect(unknownElement(tl, "wibble")).toBe("nothing is called #wibble: the IDs are #title, #box, #push");
   expect(unknownElement(compileOk(scene("rect 10 10")), "a")).toBe("nothing is called #a: no line of the file has an ID");
+  // The letters of a text are not among them: whoever is asked for one of those knows the text.
+  expect(unknownElement(compileOk(scene('text "abc":  #t\n  type 1f\nrect 9 9  #box')), "x")).toBe("nothing is called #x: the IDs are #t, #box");
   const many = compileOk(scene(Array.from({ length: 14 }, (_, i) => `rect 4 4  #dot${i}`).join("\n")));
   expect(unknownElement(many, "nothing")).toMatch(/: the IDs are #dot0, .*, #dot11 and 2 more$/);
 });

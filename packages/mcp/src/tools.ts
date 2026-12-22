@@ -70,7 +70,7 @@ export const TOOLS: readonly Tool[] = [
   tool(
     "vs_explain", "Explain a frame, an element or a code",
     "Gives numbers and causes in words. at: everything on screen at that time, with its values and the line that wrote them. id: where one element is over its life, and where on the frame it ends up; with at, only at that time. code: what a diagnostic code such as E305 means, which needs no file.",
-    { file, at: { type: "string", description: "A time, as 1.5s or 90f" }, id: { type: "string", description: "The element, as #title" }, code: { type: "string" }, detail: full }, [],
+    { file, at: { type: "string", description: "A time, as 1.5s or 90f" }, id: { type: "string", description: "The element, as #title; or one letter, word or part of it, as #title.2" }, code: { type: "string" }, detail: full }, [],
   ),
   tool(
     "vs_render", "Render the video",

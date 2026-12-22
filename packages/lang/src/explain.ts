@@ -470,7 +470,9 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   const own = Math.min(1, Math.max(0, at(t.opacity, 1) * at(t.dOpacity, 1)));
   // An element inside a faded group is fainter than its own opacity says.
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
-  if (t.opacity || faded || own !== 1) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity, t.dOpacity], frame));
+  // What goes round something fades with that, by way of a group that nobody has written.
+  const beside = layer.parent === `${layer.id}:home` && Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.beside : undefined;
+  if (t.opacity || faded || own !== 1) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with ${beside === undefined ? "its groups" : name(beside.of)})` : ""}`, [t.opacity, t.dOpacity], frame));
   if (layer.kind === "group" && layer.shape === null && t.radius) out.push(entry(`radius ${px(at(t.radius, 0))}`, [t.radius], frame));
   if (t.turn) out.push(entry(`turn ${deg(at(t.turn, 0))}`, [t.turn], frame));
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
@@ -573,6 +575,13 @@ const OF_A_UNIT: readonly (readonly [what: string, tracks: readonly string[]])[]
   ["pos", ["posX", "posY", "posZ", "posXShare", "posYShare"]], ["scale", ["scaleX", "scaleY"]], ["rotate", ["rotate"]], ["tilt", ["tiltX", "tiltY"]], ["opacity", ["opacity"]], ["blur", ["blur"]],
   ["trim", ["trimStart", "trimEnd"]],
 ];
+
+/** For a part of a text that does something by itself, or a part of a drawing, both of which have a number behind a dot: what it is a part of, which one, and of how many. */
+export function partOf(tl: Timeline, { id, of }: Layer): { whole: string; number: number; count: number } | null {
+  const numberOf = (other: string): number => (of !== null && other.startsWith(`${of}.`) && /^\d+$/.test(other.slice(of.length + 1)) ? Number(other.slice(of.length + 1)) : 0);
+  const number = numberOf(id);
+  return of === null || number === 0 ? null : { whole: of, number, count: tl.layers.filter((l) => l.of === of && numberOf(l.id) > 0).length };
+}
 
 /** What a letter, a word or a line is called, or a part of a drawing, which has no words. */
 const unitName = ({ id, words }: Layer): string => (words === null ? name(id) : `${name(id)} ${quoted(words)}`);
@@ -692,8 +701,8 @@ export interface Described {
  */
 export const explainAt = (tl: Timeline, frame: number): string => describedAt(tl, frame).text;
 
-/** The same, and besides the text what it says of each element and group, by its ID. */
-export function describedAt(tl: Timeline, frame: number): { text: string; of: ReadonlyMap<string, Described> } {
+/** The same, and besides the text what it says of each element and group, by its ID. Of a `part` of one, which the text only counts, there is something to be said too. */
+export function describedAt(tl: Timeline, frame: number, part: Layer | null = null): { text: string; of: ReadonlyMap<string, Described> } {
   const lines: string[] = [];
   const of = new Map<string, Described>();
   const done = (): ReturnType<typeof describedAt> => ({ text: lines.map((l) => `${l}\n`).join(""), of });
@@ -773,8 +782,10 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
   const shown = new Set<string>();
   /** What lies over each element for a while, by the element's ID. */
   const over = new Map<string, DrawLayer[]>();
+  const drawnOf = new Map<string, DrawLayer>();
   const gather = (layers: readonly DrawLayer[]): void => {
     for (const draw of layers) {
+      drawnOf.set(draw.id, draw);
       const layer = byId.get(draw.id);
       if (layer !== undefined && isOver(layer) && draw.opacity > 0) over.set(layer.of!, [...(over.get(layer.of!) ?? []), draw]);
       if (draw.picture !== null) gather(draw.picture.layers);
@@ -885,6 +896,24 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
     ], byThemselves(units));
   };
 
+  /** One word, letter or line, or one part of a drawing: what it does by itself, and how it is painted. The rest is said of the whole. */
+  const describePart = (one: Layer): void => {
+    const { whole, number, count } = partOf(tl, one)!;
+    const pieces = one.shape === null ? tl.layers.filter((l) => l.parent === one.id) : [one];
+    const looks = new Set(pieces.flatMap((piece) => {
+      const draw = drawnOf.get(piece.id);
+      if (draw === undefined) return [];
+      if (draw.kind === "text") return [lettering(piece, draw, paints(piece)).join(", ")];
+      return [[...(draw.fill === null ? [] : [filled("fill", piece, draw.fill, paints(piece))]), ...(draw.stroke === null ? [] : [edged(piece, draw.stroke, paints(piece))]), ...bent(piece)].join(", ")];
+    }));
+    of.set(one.id, {
+      head: `${unitName(one)}  part ${number} of ${count} in ${name(whole)}  ${where(tl, one.id)}`,
+      became: Object.hasOwn(tl.statements, one.id) ? tl.statements[one.id]!.became : undefined,
+      values: [...pieceNow(one), ...(looks.size === 1 ? looks : [])],
+      more: laidOver((over.get(whole) ?? []).filter(({ id }) => id.startsWith(`${one.id}/`))),
+    });
+  };
+
   const masks = new Map<string, DrawLayer>();
   /** The layers of one picture. What is in a picture among them comes after it. */
   const tell = (layers: readonly DrawLayer[]): void => {
@@ -921,6 +950,7 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
   if (recipe.picture.layers.length === 0) lines.push("drawn: nothing");
   else lines.push("drawn, back to front:");
   tell(recipe.picture.layers);
+  if (part !== null) describePart(part);
   if (masks.size > 0) lines.push("masks, which are not drawn themselves:");
   // A mask may have a mask, and then the list grows while it is read.
   for (const mask of masks.values()) tell([mask]);
