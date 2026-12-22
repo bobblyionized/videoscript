@@ -6,7 +6,7 @@
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ChainStep, ElementKind, ElementStmt, FlashStmt, PropStmt } from "../ast.js";
+import type { Chain, ChainStep, ElementKind, ElementStmt, FlashStmt, PropStmt, Scalar, TimeExpr } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
@@ -42,6 +42,21 @@ export const PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 
 export class Elements extends Values {
+  /** Takes `at T` or `for D` for the header of something that is there for a time. False when there is neither here. */
+  protected when(stmt: { at?: TimeExpr; duration?: Scalar }): boolean {
+    const t = this.tok;
+    if (isWord(t, "at")) {
+      this.once(t, stmt.at);
+      this.pos++;
+      stmt.at = this.time('a time after "at"');
+    } else if (isWord(t, "for")) {
+      this.once(t, stmt.duration);
+      this.pos++;
+      stmt.duration = this.scalar('a duration after "for"');
+    } else return false;
+    return true;
+  }
+
   protected element(first: Token, kind: ElementKind, args: readonly string[]): ElementStmt {
     this.pos++;
     const stmt: ElementStmt = { kind: "element", element: kind, args: [], body: [], span: first.span };
@@ -58,15 +73,7 @@ export class Elements extends Values {
         this.once(t, stmt.radius);
         this.pos++;
         stmt.radius = this.scalar('a corner radius after "radius"');
-      } else if (isWord(t, "at")) {
-        this.once(t, stmt.at);
-        this.pos++;
-        stmt.at = this.time('a time after "at"');
-      } else if (isWord(t, "for")) {
-        this.once(t, stmt.duration);
-        this.pos++;
-        stmt.duration = this.scalar('a duration after "for"');
-      } else break;
+      } else if (!this.when(stmt)) break;
     }
     this.blockColon();
     return this.finish(stmt, first);

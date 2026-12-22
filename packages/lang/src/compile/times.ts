@@ -66,7 +66,6 @@ export interface Block {
 }
 
 export interface Counter {
-  elements: number;
   backdrops: number;
 }
 export interface SceneRec {

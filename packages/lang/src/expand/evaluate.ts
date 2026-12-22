@@ -10,7 +10,7 @@
 import { plainNumber } from "../fmt.js";
 import { suggest } from "../compile/names.js";
 import { correction } from "../diagnostics.js";
-import type { ColorLike, ExprNode, IdentValue, MposValue, NumValue, Operator, PaintValue, Scalar, Span, TimeExpr, Value, VarValue } from "../syntax/ast.js";
+import type { ColorLike, ExprNode, ExprValue, IdentValue, MposValue, NumValue, Operator, PaintValue, Scalar, Span, TimeExpr, Value, VarValue } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
 import { FUNCTIONS, between, isSolid } from "./functions.js";
 import type { Random } from "./random.js";
@@ -28,6 +28,20 @@ interface Point {
 }
 type Result = Value | Point;
 
+/**
+ * Where the calculation stands. In a time, a name nobody here knows is a point
+ * in time. A value given to a part, and an item of a list, may be a point or not:
+ * there a name has to be known as one.
+ */
+type Where = "value" | "time" | "given";
+
+/** A point in time as a value that can be handed on: the one calculation that is a result. */
+const handed = ({ base, plus }: Point, span: Span): ExprValue => ({ kind: "expr", node: { op: "+", a: base, b: plus }, span });
+const unhanded = ({ node }: ExprValue, span: Span): Point => {
+  const { a, b } = node as { a: Point["base"]; b: NumValue };
+  return { kind: "point", base: { ...a, span }, plus: { ...b, span } };
+};
+
 const nothing = (span: Span): NumValue => ({ kind: "num", value: 0, unit: "", span });
 const isNumber = (v: Result): v is NumValue => v.kind === "num";
 
@@ -35,8 +49,7 @@ class Evaluator {
   constructor(
     private readonly scope: Scope,
     private readonly random: Random,
-    /** True where a time stands: there a name nobody here knows is a point in time. */
-    private readonly inTime: boolean,
+    private readonly where: Where,
   ) {}
 
   run(node: ExprNode): Result {
@@ -53,8 +66,7 @@ class Evaluator {
       case "ident": {
         const v = this.scope.get(node.name);
         if (v === undefined) return node;
-        if (v.kind === "lost") throw new Lost();
-        return placed(v, node.span);
+        return this.found(v, node.span);
       }
       case "paint":
         return this.paint(node);
@@ -63,6 +75,12 @@ class Evaluator {
       default:
         return node;
     }
+  }
+
+  /** The value of a name, at the place the name is. */
+  private found(v: Value, span: Span): Result {
+    if (v.kind === "lost") throw new Lost();
+    return v.kind === "expr" ? unhanded(v, span) : placed(v, span);
   }
 
   /** What is asked for as a value by name, not as a point in time with something added. */
@@ -83,13 +101,10 @@ class Evaluator {
     return p.stops.every((s) => s.kind === "color") ? p : { ...p, stops: p.stops.map(stop) };
   }
 
-  private variable(v: VarValue): Value {
+  private variable(v: VarValue): Result {
     const name = `$${v.name}`;
     const found = this.scope.get(name);
-    if (found !== undefined) {
-      if (found.kind === "lost") throw new Lost();
-      return found;
-    }
+    if (found !== undefined) return this.found(found, v.span);
     const given = this.scope.names().filter((n) => n.startsWith("$"));
     throw new Problem(given.length === 0 ? `"${name}" is given by a loop, and this line is in none` : `no loop around this line gives "${name}": there ${given.length === 1 ? "is" : "are"} ${given.join(", ")}`,
       "E201", v.span, correction(v.span, suggest(name, given)));
@@ -109,7 +124,7 @@ class Evaluator {
     const what = this.scope.what(v.name) ?? (v.name.includes(".") ? "a point in time" : undefined);
     if (what === undefined) return new Problem(`unknown name "${v.name}"`, "E201", v.span, correction(v.span, suggest(v.name, this.scope.names())));
     if (what !== "a mark" && what !== "a point in time") return new Problem(`"${v.name}" is ${what}, and ${op} takes numbers`);
-    return new Problem(this.inTime
+    return new Problem(this.where !== "value"
       ? `"${v.name}" is ${what}: it can be moved with "+" and "-", and nothing else is done with it`
       : `"${v.name}" is ${what}, and what is worked out from one is a point in time too: give it a name with "mark", as in: mark later at ${v.name}+1s`);
   }
@@ -151,8 +166,11 @@ class Evaluator {
   /** A name in a time that has no value here is a point the compiler knows, or will say it does not. */
   private point(v: Result): Point | null {
     if (v.kind === "point") return v;
-    if (!this.inTime || (v.kind !== "ident" && v.kind !== "mpos")) return null;
-    if (v.kind === "ident" && this.scope.what(v.name) === "a colour") return null;
+    if (this.where === "value" || (v.kind !== "ident" && v.kind !== "mpos")) return null;
+    if (v.kind === "ident") {
+      const what = this.scope.what(v.name) ?? (v.name.includes(".") || this.where === "time" ? "a point in time" : undefined);
+      if (what !== "a mark" && what !== "a point in time") return null;
+    }
     return { kind: "point", base: v, plus: nothing(v.span) };
   }
 
@@ -286,13 +304,31 @@ export const placed = (v: Value, at: Span): Value => (v.span === at ? v : { ...v
 export function evaluate(value: Value, scope: Scope, random: Random, report: Report): Value | null {
   if (value.kind === "ident") {
     const given = scope.given(value.name);
-    return given === undefined ? value : placed(given, value.span);
+    if (given === undefined) return value;
+    if (given.kind !== "expr") return placed(given, value.span);
+    report("E214", value.span, `"${value.name}" is given as a point in time here, which cannot stand in this place`);
+    return null;
   }
   if (value.kind !== "expr" && value.kind !== "paint") return value;
   return attempt(value.span, report, () => {
-    const v = new Evaluator(scope, random, false).value(value);
+    const v = new Evaluator(scope, random, "value").value(value);
     // A name that was taken stands in the calculation, and that is where to put it right.
     return v.kind === "ident" ? v : placed(v, value.span);
+  });
+}
+
+/**
+ * What is given to a part, or an item of a list: a value for the names in the
+ * part or the loop. It is worked out where it is written, so a let is its value
+ * here. A word that has none is handed on as it is, with the copy it was
+ * written in, and a later line gives it its meaning.
+ */
+export function evaluateGiven(value: Value, scope: Scope, random: Random, report: Report, copy: string): Value | null {
+  if (value.kind === "ident") return scope.get(value.name) ?? (scope.what(value.name) === undefined ? { ...value, copy } : value);
+  if (value.kind !== "expr" && value.kind !== "paint") return value;
+  return attempt(value.span, report, () => {
+    const v = new Evaluator(scope, random, "given").run(value);
+    return v.kind === "point" ? handed(v, value.span) : v.kind === "ident" ? v : placed(v, value.span);
   });
 }
 
@@ -302,7 +338,10 @@ export function evaluateTime(time: TimeExpr, scope: Scope, random: Random, repor
   let offsets = time.offsets;
   if (base.kind === "expr" || base.kind === "ident") {
     const from = base;
-    const found: Result | null = base.kind === "ident" ? (scope.given(base.name) ?? base) : attempt(base.span, report, () => new Evaluator(scope, random, true).run(from));
+    const given = base.kind === "ident" ? scope.given(base.name) : undefined;
+    const found: Result | null = given?.kind === "expr" ? unhanded(given, base.span)
+      : base.kind === "ident" ? (given ?? base)
+      : attempt(base.span, report, () => new Evaluator(scope, random, "time").run(from));
     if (found === null) return null;
     if (found.kind === "point") {
       base = found.base;

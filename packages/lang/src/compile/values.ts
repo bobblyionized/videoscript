@@ -9,6 +9,7 @@
  */
 import { partsOf, sumText } from "../expand/sums.js";
 import type { PropStmt, Span, Value } from "../syntax/ast.js";
+import { ELEMENTS } from "../syntax/parse/elements.js";
 import { mixColor } from "../timeline/color.js";
 import type { GradientStop, Paint, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
@@ -243,7 +244,11 @@ export class Values extends Declarations {
       const turn = TURNS.get(p.name.toLowerCase());
       if (turn !== undefined) this.report("E202", p.nameSpan, `unknown property "${p.name}": ${turn.message}`, { suggestion: turn.suggestion });
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
-      else this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
+      // Where something can be drawn, the word may as well be meant for that.
+      else {
+        const drawn = place === "scene" || place === "group" ? ELEMENTS.keys() : [];
+        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
+      }
       return undefined;
     }
     const spec = PROPERTIES.find((s) => s.name === p.name)!;

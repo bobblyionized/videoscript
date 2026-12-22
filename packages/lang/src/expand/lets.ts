@@ -77,15 +77,17 @@ export function fileScope(file: File, seed: number, report: Report): Scope {
   return new Scope(null, values, "", known);
 }
 
-/** Adds every bare name in a calculation, taken or not. */
-export function namesIn(node: ExprNode, into: Set<string>): void {
+/** Adds every bare name in a calculation, taken or not, and says how many parts the calculation has. */
+export function namesIn(node: ExprNode, into: Set<string>): number {
+  let parts = 1;
   if ("op" in node) {
-    if (node.op === "call") for (const a of node.args) namesIn(a, into);
+    if (node.op === "call") for (const a of node.args) parts += namesIn(a, into);
     else {
-      namesIn(node.a, into);
-      if (node.op !== "neg") namesIn(node.b, into);
+      parts += namesIn(node.a, into);
+      if (node.op !== "neg") parts += namesIn(node.b, into);
     }
   } else if (node.kind === "ident") into.add(node.name);
-  else if (node.kind === "expr") namesIn(node.node, into);
-  else if (node.kind === "paint") for (const s of node.stops) namesIn(s, into);
+  else if (node.kind === "expr") parts += namesIn(node.node, into);
+  else if (node.kind === "paint") for (const s of node.stops) parts += namesIn(s, into);
+  return parts;
 }

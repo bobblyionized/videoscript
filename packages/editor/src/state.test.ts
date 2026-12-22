@@ -77,6 +77,12 @@ describe("layerRows", () => {
     expect(at("early")).toBe(at("g") + 1);
   });
 
+  test("where a layer is written: the line, and the file when that is not the script", () => {
+    const at = (file: string, line: number): Timeline["statements"][string] => ({ file, line, start: 0, end: 1 });
+    const tl = timeline({ layers: [layer("dot.1"), layer("dot.1.ring"), layer("x")], statements: { "dot.1": at("t.vs", 4), "dot.1.ring": at("parts.vs", 9) } });
+    expect(layerRows(tl, "t.vs").map((r) => r.line)).toEqual(["line 4", "line 9 of parts.vs", null]);
+  });
+
   test("where a layer moves: between keys that differ, not over a hold or a step", () => {
     const track = (...keys: Track["keys"]): Track => ({ keys });
     const [row] = layerRows(timeline({

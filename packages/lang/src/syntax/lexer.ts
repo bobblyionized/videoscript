@@ -99,7 +99,7 @@ export function quoteString(value: string): string {
  * not indentation) and appends the tokens to `out`. Stops at the first
  * character it cannot read.
  */
-function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[]): void {
+function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[], place: (from: number, to: number) => Span): void {
   const len = line.length;
   let i = from;
   while (i < len) {
@@ -109,7 +109,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
     const start = i;
-    const span = (end: number): Span => ({ line: lineNo, col: start + 1, endLine: lineNo, endCol: end + 1 });
+    const span = (end: number): Span => place(start, end);
     /** Reports a problem from the token's start to `end` and closes the line. */
     const stop = (code: string, end: number, message: string): void => {
       report(code, span(end), message);
@@ -144,7 +144,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
           else if (escaped === "n") value += "\n";
           else {
             // Guessing here would silently change a Windows path such as "assets\badge.png".
-            report("E101", { line: lineNo, col: j + 1, endLine: lineNo, endCol: j + 3 }, `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
+            report("E101", place(j, j + 2), `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
             out.push({ kind: "error", text: line.slice(start, j + 2), span: span(j + 2) });
             return;
           }
@@ -162,7 +162,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
     if (isNameStart(c)) {
       let j = i + 1;
       while (isNameChar(line[j])) j++;
-      while (line[j] === "." && isNameStart(line[j + 1])) {
+      while (line[j] === "." && isNameChar(line[j + 1])) {
         j += 2;
         while (isNameChar(line[j])) j++;
       }
@@ -297,8 +297,11 @@ interface Waiting {
  *
  * A byte order mark at the start of the file is skipped; it still counts as
  * column 1, so that a column stays an index into the line.
+ *
+ * `file` is given for a file that another includes, and is then a part of every
+ * span.
  */
-export function lex(text: string, report: Report): Token[] {
+export function lex(text: string, report: Report, file?: string): Token[] {
   const out: Token[] = [];
   const lines = text.split("\n");
   // A final "\n" ends the last line; it does not start an empty one.
@@ -352,7 +355,9 @@ export function lex(text: string, report: Report): Token[] {
     let end = line.length;
     while (end > i && isSpace(line[end - 1])) end--;
     lastEnd = end;
-    const at = (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1 });
+    const at = file === undefined
+      ? (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1 })
+      : (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1, file });
     const newline: Token = { kind: "newline", text: "", span: at(end, end + 1) };
 
     if (i === line.length) {
@@ -375,7 +380,7 @@ export function lex(text: string, report: Report): Token[] {
       flush(width, lineNo);
       if (depth() < width) out.push({ kind: "misdent", text: "", span: at(bom, i) });
     }
-    lexLine(line, i, lineNo, report, out);
+    lexLine(line, i, lineNo, report, out, at);
     out.push(newline);
   }
 

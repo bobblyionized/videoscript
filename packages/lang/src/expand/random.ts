@@ -14,17 +14,17 @@ function hash(text: string): number {
  * does not shuffle them.
  */
 export class Random {
-  private readonly own: number;
+  /** Worked out when it is first needed: most places have no number to draw. */
+  private own: number | undefined;
   private drawn = 0;
 
   constructor(
     private readonly seed: number,
-    path: string,
-  ) {
-    this.own = Math.imul(seed, 0x9e3779b1) ^ hash(path);
-  }
+    private readonly path: string,
+  ) {}
 
   next(): number {
+    this.own ??= Math.imul(this.seed, 0x9e3779b1) ^ hash(this.path);
     return chance(this.own, this.drawn++);
   }
 

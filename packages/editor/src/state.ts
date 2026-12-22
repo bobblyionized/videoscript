@@ -192,15 +192,15 @@ export interface Row {
   moves: [number, number][];
   /** What it shows, in words: a text's own words, an image's file. Empty for the rest. */
   words: string;
-  /** The line of the file it is written on, when that is known. */
-  line: number | null;
+  /** The line it is written on, when that is known: its number, and its file as well when that is not the script. */
+  line: string | null;
 }
 
 /** Whether a row's layer is there at a frame. */
 export const alive = (row: Row, frame: number): boolean => frame >= row.start && frame < row.end;
 
-/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. */
-export function layerRows(tl: Timeline): Row[] {
+/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. `file` is the name of the script. */
+export function layerRows(tl: Timeline, file = ""): Row[] {
   const ids = new Set(tl.layers.map((layer) => layer.id));
   const inside = new Map<string | null, Layer[]>();
   for (const layer of tl.layers) {
@@ -216,13 +216,18 @@ export function layerRows(tl: Timeline): Row[] {
     placed.add(layer);
     const start = Math.max(from, layer.start);
     const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: tl.statements[layer.id]?.line ?? null });
+    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
   // Groups that are inside each other cannot come out of the compiler. If they did, they would still be shown.
   for (const layer of tl.layers) place(layer, 0, 0, tl.duration);
   return rows;
+}
+
+function lineOf(tl: Timeline, id: string, file: string): string | null {
+  const at = tl.statements[id];
+  return at === undefined ? null : `line ${at.line}${file === "" || at.file === file ? "" : ` of ${at.file}`}`;
 }
 
 function wordsOf(tl: Timeline, layer: Layer): string {

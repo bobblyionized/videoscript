@@ -38,6 +38,14 @@ export class Scope {
     return Object.hasOwn(this.known, name) ? this.known[name] : this.parent?.what(name);
   }
 
+  /** What the loops around this place give, by its name with the `$`: that of the innermost where two give the same. */
+  loops(): Record<string, Value> {
+    if (this.parent === null) return {};
+    const out = this.parent.loops();
+    for (const name of Object.keys(this.values)) if (name.startsWith("$")) out[name] = this.values[name]!;
+    return out;
+  }
+
   /** Every name that has a value here, the nearest first. */
   names(): string[] {
     return [...Object.keys(this.values), ...(this.parent?.names() ?? [])];

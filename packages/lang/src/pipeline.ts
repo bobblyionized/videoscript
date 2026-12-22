@@ -3,10 +3,11 @@
  * the file is saved, answering with what there is to show and what has to be
  * drawn again.
  *
- * A save goes through three stages:
+ * A save goes through four stages:
  *
- *   text → tree           `parse`
- *   tree → timeline       `compileParsed`, with the sources and the fonts
+ *   text → tree           `parse`, of the file and of each file it includes
+ *   tree → plain tree     `expandParsed`, which works out calculations and copies
+ *   plain tree → timeline `compileExpanded`, with the sources and the fonts
  *   timeline → segments   `segmentKey` of each two-second range, hashed
  *
  * Each stage remembers the hash of what it was last given and what it made of
@@ -32,9 +33,10 @@
  * Everything here is pure: no clock, no randomness, no file access, no Node
  * API. The hash function is the caller's, so this runs in a browser too.
  */
-import { compileParsed, type CompileInput, type CompileResult } from "./compile/compile.js";
+import { compileExpanded, eachInclude, expandParsed, type CompileInput, type CompileResult, type ParsedFile } from "./compile/compile.js";
+import { put } from "./compile/scope.js";
 import type { Diagnostic } from "./diagnostics.js";
-import type { File } from "./syntax/ast.js";
+import type { Expanded } from "./expand/expand.js";
 import { parse } from "./syntax/parser.js";
 import type { Timeline } from "./timeline/ir.js";
 import { dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
@@ -69,12 +71,6 @@ export interface ProjectState {
   dirtyRanges: [number, number][];
 }
 
-/** A file as the parser left it. */
-interface Parsed {
-  ast: File;
-  diagnostics: Diagnostic[];
-}
-
 /**
  * The two hashes of a timeline. A frame is drawn from everything in a timeline
  * but `statements`, which only says where in the file each statement is; so
@@ -90,14 +86,27 @@ interface Print {
 interface ParseMemo {
   /** Hash of the file name and the text. */
   key: string;
-  out: Parsed;
+  out: ParsedFile;
   /** Hash of `out`. */
   hash: string;
 }
 
+/** The files of a project as they were last parsed: the script, and those it includes by their paths. */
+interface ParsedFiles {
+  main: ParseMemo;
+  includes: Record<string, ParseMemo>;
+}
+
+/** What the expansion last did. */
+interface ExpandMemo {
+  /** The file name and the hashes of all the trees. */
+  key: string;
+  out: Expanded;
+}
+
 /** What the compile stage last did. */
 interface CompileMemo {
-  /** Hash of the tree's hash, the file name, the sources and the fonts. */
+  /** Hash of the expansion's key, the sources and the fonts. */
   key: string;
   out: CompileResult;
   /** The hashes of `out.timeline`; null when there is none. */
@@ -145,6 +154,8 @@ function exactText(value: unknown): string {
   }
 }
 
+const own = <T>(record: Record<string, T> | undefined, key: string): T | undefined => (record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined);
+
 function sameSegments(a: Segment[], b: Segment[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((s, i) => {
@@ -175,7 +186,8 @@ function frameRanges(dirty: number[], segments: Segment[]): [number, number][] {
 export class Project {
   private readonly settings: ExportSettings;
   private readonly hash: (text: string) => string;
-  private parsed: ParseMemo | null = null;
+  private parsed: ParsedFiles | null = null;
+  private expanded: ExpandMemo | null = null;
   private compiled: CompileMemo | null = null;
   private good: Good | null = null;
   private revision = 0;
@@ -227,8 +239,12 @@ export class Project {
 
   private *steps(input: CompileInput): Generator<undefined, ProjectState> {
     // Everything is worked out first and stored at the end, in one go.
-    const parsed = this.parseStage(input);
-    const compiled = this.compileStage(parsed, input);
+    const parsed: ParsedFiles = {
+      main: this.parseStage(input.text, input.file, false, this.parsed?.main),
+      includes: eachInclude(input.includes, (text, path) => this.parseStage(text, path, true, own(this.parsed?.includes, path))),
+    };
+    const expanded = this.expandStage(parsed, input.file);
+    const compiled = this.compileStage(expanded, input);
     const before = this.good;
     const timeline = compiled.out.timeline;
 
@@ -245,6 +261,7 @@ export class Project {
     const dirtyRanges = frameRanges(dirty, segments);
 
     this.parsed = parsed;
+    this.expanded = expanded;
     this.compiled = compiled;
     this.good = good;
     this.revision = revision;
@@ -252,22 +269,31 @@ export class Project {
   }
 
   /** Text → tree. */
-  private parseStage(input: CompileInput): ParseMemo {
-    const last = this.parsed;
-    const key = this.hash(exactText([input.file, input.text]));
-    if (last !== null && last.key === key) return last;
-    const out = parse(input.text, input.file);
+  private parseStage(text: string, file: string, included: boolean, last: ParseMemo | undefined): ParseMemo {
+    const key = this.hash(exactText([file, text]));
+    if (last !== undefined && last.key === key) return last;
+    const out = parse(text, file, included);
     const hash = this.hash(exactText([out.ast, out.diagnostics]));
     // Other text, the same tree: spaces at the end of a line, another kind of line end.
-    return last !== null && last.hash === hash ? { key, out: last.out, hash } : { key, out, hash };
+    return last !== undefined && last.hash === hash ? { key, out: last.out, hash } : { key, out, hash };
   }
 
-  /** Tree → timeline. */
-  private compileStage(parsed: ParseMemo, input: CompileInput): CompileMemo {
-    const last = this.compiled;
-    const key = this.hash(exactText([parsed.hash, input.file, input.sources, input.fonts]));
+  /** Tree → plain tree. */
+  private expandStage({ main, includes }: ParsedFiles, file: string): ExpandMemo {
+    const last = this.expanded;
+    const key = exactText([file, main.hash, Object.entries(includes).map(([path, memo]) => [path, memo.hash])]);
     if (last !== null && last.key === key) return last;
-    const out = compileParsed(parsed.out, input);
+    const trees: Record<string, ParsedFile> = {};
+    for (const [path, memo] of Object.entries(includes)) put(trees, path, memo.out);
+    return { key, out: expandParsed(main.out, file, trees) };
+  }
+
+  /** Plain tree → timeline. */
+  private compileStage(expanded: ExpandMemo, input: CompileInput): CompileMemo {
+    const last = this.compiled;
+    const key = this.hash(exactText([expanded.key, input.sources, input.fonts]));
+    if (last !== null && last.key === key) return last;
+    const out = compileExpanded(expanded.out, input);
     if (out.timeline === null) return { key, out, print: null };
     const { statements, ...picture } = out.timeline;
     const print: Print = { picture: this.hash(exactText(picture)), lines: this.hash(exactText(statements)) };

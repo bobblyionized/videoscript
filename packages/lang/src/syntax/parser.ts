@@ -13,6 +13,7 @@
  *   parse/expressions.ts  calculations, functions and variables
  *   parse/values.ts       values, paints and points in time
  *   parse/elements.ts     elements, properties and flashes
+ *   parse/parts.ts        parts, what uses them, loops and included files
  *   parse/statements.ts   which statement a line is, and all the others
  *   this file             lines and blocks: the tree, and what is dropped
  *
@@ -30,13 +31,13 @@
  *     back, if they were real, when the first problem is fixed.
  */
 import type { Diagnostic } from "../diagnostics.js";
-import type { File, Stmt } from "./ast.js";
+import { isHeader, type File, type Stmt } from "./ast.js";
 import type { Token } from "./lexer.js";
 import { ABANDON_LINE } from "./parse/cursor.js";
 import { Statements, type Context } from "./parse/statements.js";
 
 /** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
-const MAX_DEPTH = 32;
+export const MAX_DEPTH = 32;
 
 interface Frame {
   body: Stmt[];
@@ -124,9 +125,11 @@ class Parser extends Statements {
       if (quiet) return lost;
       this.report("E102", indent.span, 'unexpected indent: the line above does not end with ":"');
     }
-    // A scene or an element that only lacks its colon still gets its block, so nothing under it is lost.
+    // A header that only lacks its colon still gets its block, so nothing under it is lost.
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
     if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" ? "group" : "leaf" };
+    if (stmt.kind === "use") return { body: stmt.body, context: "use" };
+    if (isHeader(stmt)) return { body: stmt.body, context: "group" };
     return lost;
   }
 
@@ -146,13 +149,14 @@ class Parser extends Statements {
 }
 
 /**
- * Parses the text of a `.vs` file. `file` is only the name diagnostics carry.
+ * Parses the text of a `.vs` file. `file` is only the name diagnostics carry;
+ * for a file that another includes, every place in the tree has it too.
  * Never throws: whatever the text, the result is a tree of the lines that
  * could be read and a list of diagnostics, in source order, for those that
  * could not.
  */
-export function parse(text: string, file: string): { ast: File; diagnostics: Diagnostic[] } {
-  const parser = new Parser(text, file);
+export function parse(text: string, file: string, included = false): { ast: File; diagnostics: Diagnostic[] } {
+  const parser = new Parser(text, file, included);
   const ast = parser.file();
   return { ast, diagnostics: parser.diagnostics };
 }

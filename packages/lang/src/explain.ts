@@ -50,15 +50,15 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E110", "unexpected token",
-        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
+        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
-        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
+        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
       ],
       [
         "E202", "unknown property",
@@ -78,7 +78,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E206", "duplicate name or ID",
-        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
+        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
       ],
       [
         "E208", "unknown font",
@@ -86,7 +86,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups or brackets nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E213", "path on the network",
-        'An image, a music line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.',
+        'An image, a music line, an include line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.',
       ],
       [
         "E214", "a calculation without a result",
@@ -129,8 +129,16 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
         'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; and two flashes cannot overlap. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
       ],
       [
-        "W401", "unused let, image or palette colour",
-        "A let, an image or a palette colour is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. It is a warning: the file still compiles and renders. Use the name or delete its definition.",
+        "E306", "a part that uses itself",
+        'The lines of a part use the part they belong to, directly or by way of other parts, so drawing it once would never come to an end. The message gives the way round, as in "a, b, a", and the line it points to is the one that closes the circle. Take that "use" out. For something inside itself a few times over, define one part for each size, or draw the copies with "repeat" and work out their sizes from "$i".',
+      ],
+      [
+        "E307", "a file that cannot be included",
+        'The file an include line names is not there or cannot be read, or it is being read already: a file cannot include itself, nor one that includes it. Paths are relative to the folder of the .vs file that is compiled, and that holds for a line in an included file too, wherever that file is. Check the path, its spelling and its upper and lower case; where two files include each other, move what both need into a third.',
+      ],
+      [
+        "W401", "unused let, image, palette colour or part",
+        "A let, an image, a palette colour or a part is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. What an included file defines is not reported, since other pieces may use it. It is a warning: the file still compiles and renders. Use the name or delete its definition.",
       ],
       [
         "W404", "no scenes",
@@ -223,6 +231,13 @@ function where(tl: Timeline, id: string): string {
   return s === undefined ? "" : `${s.file}:${s.line}`;
 }
 
+/** Which copy a group is, and what the loop gave it, or the part it was made of. */
+function origin(tl: Timeline, id: string): string {
+  const copy = Object.hasOwn(tl.statements, id) ? tl.statements[id]!.copy : undefined;
+  if (copy === undefined) return "";
+  return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)})`;
+}
+
 /** What a drawn layer is, in the words of its header. */
 function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
   if (draw.kind === "backdrop") return "bg";
@@ -310,7 +325,9 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
  * the scene, the camera, the finish, every layer that is drawn (back to
  * front, with the values written for it as they stand at that frame), the
  * groups those layers are in, and the other statements with an ID that are in
- * effect. Each layer and statement is named by its ID and its `file:line`.
+ * effect. Each layer and statement is named by its ID and its `file:line`. What
+ * comes from a part or a loop says which copy it is, and a line with something
+ * in it to work out is shown as it came out.
  *
  * A frame outside the piece, and a piece with no frames, get one line that
  * says so.
@@ -378,6 +395,8 @@ export function explainAt(tl: Timeline, frame: number): string {
     shown.add(layer.id);
     const parts = [name(layer.id), kind, layer.parent === null ? "" : `in ${name(layer.parent)}`, where(tl, layer.id)];
     lines.push(`  ${parts.filter((p) => p !== "").join("  ")}`);
+    const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
+    if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
   };
 
@@ -401,7 +420,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   };
   const groups = tl.layers.filter((l) => l.kind === "group" && alive(l));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, "", placement(tl, group, frame, null));
+  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, null));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;
@@ -411,6 +430,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   for (const id of named) {
     const s = tl.statements[id]!;
     lines.push(`  ${name(id)}  ${s.file}:${s.line}  ${frames(s.start, s.end)}`);
+    if (s.became !== undefined) lines.push(`    came to: ${s.became}`);
   }
   return done();
 }

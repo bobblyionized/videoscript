@@ -11,15 +11,18 @@
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
  *   - `project`, `palette`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`,
- *     `seed` and `scene` appear only in `File.body`.
+ *     `seed`, `scene`, `def` and `include` appear only in `File.body`.
  *   - `note` appears only directly in a scene's body.
  *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
- *   - an element has other elements in its body only when it is a `group`.
- *   - `prop`, `blank` and `comment` can appear in any body.
+ *   - an element has other elements in its body only when it is a `group`; so
+ *     has a `def`, a `repeat` and an `each`, and they count as elements here.
+ *   - `use`, `prop`, `blank` and `comment` can appear in any body. In that of a
+ *     `use` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
  * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
  * form. The expansion (expand/expand.ts) puts what they come to in their place,
- * so the compiler never meets one.
+ * and so it does with `def`, `use`, `repeat`, `each` and `include`: the compiler
+ * never meets one of them.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
@@ -34,6 +37,8 @@ export interface Span {
   col: number;
   endLine: number;
   endCol: number;
+  /** The file, as the script names it, when that is not the main one but one it includes. */
+  file?: string;
 }
 
 /** The unit written after a number. `""` is a bare number. */
@@ -72,6 +77,12 @@ export interface StrValue {
 export interface IdentValue {
   kind: "ident";
   name: string;
+  /**
+   * The copy the word was written in, `""` for none, when that is another than
+   * the statement's: a word that was given to a part. If it names an element, it
+   * is one that can be named from there. No parser writes it, only the expansion.
+   */
+  copy?: string;
   span: Span;
 }
 
@@ -220,6 +231,14 @@ export interface StmtBase {
   idSpan?: Span;
   /** A trailing `# text`: the text after the `#`, without the one space that follows it and without trailing spaces. */
   comment?: string;
+  /**
+   * The path of the copy the statement is in, a key of `File.copies`: `dot.3`,
+   * `new`, `new.left`. Its own ID is one within that copy, so in the whole piece
+   * it is `dot.3.ID`. No parser writes it, only the expansion.
+   */
+  copy?: string;
+  /** Set by the expansion on a statement that had something to work out: what is in it now is not what is on its line. */
+  worked?: true;
 }
 
 /** `project "NAME" [WxH] [@FPS]`. The size and the rate are optional here so that the compiler can report their absence (E211). */
@@ -265,6 +284,8 @@ export interface ImageDeclStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   path: StrValue;
+  /** As that of a let. */
+  used?: true;
 }
 
 /** `let NAME = VALUE`. */
@@ -365,6 +386,70 @@ export interface FlashStmt extends StmtBase {
   at?: TimeExpr;
 }
 
+export interface Param {
+  name: string;
+  nameSpan: Span;
+  default?: Value;
+}
+
+/**
+ * `def NAME[(PARAM [= DEFAULT], …)]:`. With something to draw in it, it is a part;
+ * with nothing but properties, a style.
+ */
+export interface DefStmt extends StmtBase {
+  kind: "def";
+  name: string;
+  nameSpan: Span;
+  params: Param[];
+  body: BlockStmt[];
+}
+
+/** One value given to a part: by its place, or by the name of the parameter. */
+export interface Arg {
+  name?: string;
+  nameSpan?: Span;
+  value: Value;
+}
+
+/** `use NAME[(VALUE, NAME=VALUE, …)] [at T] [for D]`, and lines of its own for a part. */
+export interface UseStmt extends StmtBase {
+  kind: "use";
+  name: string;
+  nameSpan: Span;
+  args: Arg[];
+  at?: TimeExpr;
+  duration?: Scalar;
+  body: BlockStmt[];
+}
+
+/** `repeat N [as NAME] [at T] [for D]:`, or `repeat COLSxROWS`. */
+export interface RepeatStmt extends StmtBase {
+  kind: "repeat";
+  count: Scalar | SizeValue;
+  as?: string;
+  asSpan?: Span;
+  at?: TimeExpr;
+  duration?: Scalar;
+  body: BlockStmt[];
+}
+
+/** `each NAME[, NAME …] in ITEM, ITEM, … [at T] [for D]:`. Every item has a value for each name. */
+export interface EachStmt extends StmtBase {
+  kind: "each";
+  names: string[];
+  nameSpans: Span[];
+  items: Value[][];
+  at?: TimeExpr;
+  duration?: Scalar;
+  body: BlockStmt[];
+}
+
+/** `include "PATH"`. */
+export interface IncludeStmt extends StmtBase {
+  kind: "include";
+  path: StrValue;
+}
+
 /** An empty line. */
 export interface BlankStmt extends StmtBase {
   kind: "blank";
@@ -379,16 +464,37 @@ export interface CommentStmt extends StmtBase {
 /** What can stand at the top level of a file. */
 export type TopStmt =
   | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
+  | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
   | BgStmt | SceneStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | BgStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
+
+/** A statement that other lines can stand under. */
+export type Header = Extract<Stmt, { body: BlockStmt[] }>;
+export const isHeader = (s: Stmt): s is Header => "body" in s;
+
+/** One copy that a loop or a part has made, and what the loop gave it. */
+export interface Copy {
+  /** The path of the copy this one is in. */
+  outer?: string;
+  /** Where the loop or the `use` is written. */
+  span: Span;
+  /** The name of the part, for a `use`. */
+  part?: string;
+  /** For a loop: which one it is, counted from 0, of how many, and how far along that is, from 0 to 1. */
+  i?: number;
+  n?: number;
+  t?: number;
+}
 
 export interface File {
   kind: "file";
   body: TopStmt[];
   /** True when something in it has to be worked out (see `ExprValue`) before it can be compiled. A file that says nothing of the kind skips that stage. */
   live?: true;
+  /** Every copy in the file by its path. Only a tree that the expansion has made has any. */
+  copies?: Record<string, Copy>;
 }

@@ -12,6 +12,8 @@ import { quoteString } from "../syntax/lexer.js";
 import type { Layer, RGBA } from "../timeline/ir.js";
 import { restPosition } from "../timeline/placement.js";
 import { Motions, type Motion } from "./motion.js";
+import { lineOf } from "./findings.js";
+import { Numbers, TOP, fullId } from "./ids.js";
 import { suggest } from "./names.js";
 import { isFontFile } from "./paths.js";
 import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS } from "./properties.js";
@@ -24,11 +26,10 @@ const DEFAULT_FONT = "Inter";
 /** A text's default size, as a percent of the frame's height. */
 const DEFAULT_TEXT_PERCENT = 8;
 const DEFAULT_WEIGHT = 700;
-/** The first part of the ID of an element outside every scene, as a scene's name is for the elements inside it. */
-export const TOP = "top";
-
 export class Elements extends Motions {
-  private readonly counter: Counter = { elements: 0, backdrops: 0 };
+  private readonly unnamed = new Numbers();
+  /** How many backdrops the top level has had. */
+  private readonly counter: Counter = { backdrops: 0 };
   /** Top-level backdrops come first in the timeline, so that a scene's own backdrop is always drawn over them. */
   protected readonly globalBackdrops: Layer[] = [];
   protected readonly layers: Layer[] = [];
@@ -44,6 +45,7 @@ export class Elements extends Motions {
 
   /** `bg PAINT`: a layer that fills the frame for as long as its block lasts. */
   protected backdrop(stmt: BgStmt, block: Block): void {
+    this.findings.at(stmt.span, stmt.copy);
     const counter = block.scene?.counter ?? this.counter;
     // Counted whether or not it has an ID of its own, so that naming one backdrop does not rename the others.
     const number = ++counter.backdrops;
@@ -59,10 +61,11 @@ export class Elements extends Motions {
   }
 
   protected element(stmt: ElementStmt, parent: Block, parentId: string | null): void {
-    const counter = parent.scene?.counter ?? this.counter;
-    // Every element is counted, named or not, so that naming one does not renumber the rest.
-    const number = ++counter.elements;
-    const id = stmt.id ?? `${parent.scene?.info.name ?? TOP}/${number}`;
+    // Asked for in any case, since an element with an ID is counted too.
+    const number = this.unnamed.next(parent.scene?.info.name ?? null, stmt.copy);
+    const id = stmt.id === undefined ? number : fullId(stmt.copy, stmt.id);
+    // The head of a loop is a line of each copy it makes; everything else is of the copy it is in.
+    this.findings.at(stmt.span, Object.hasOwn(this.copies, id) && this.copies[id]!.n !== undefined ? id : stmt.copy);
     const block = this.bounds(stmt, parent);
     const layer = this.newLayer(id, block, parentId);
     this.header(stmt, layer);
@@ -214,14 +217,16 @@ export class Elements extends Motions {
     let dash: number[] | null = null;
 
     for (const p of props) {
+      this.findings.at(p.span, p.copy);
+      const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
       if (spec !== undefined && spec.tracks !== null && (spec.name !== "fill" || movingFill)) {
         const m = this.motion(p, spec, block);
         if (m !== undefined) motions.push(m);
-        if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
+        if (id !== undefined) this.statement(id, p, m === undefined ? block.start : round(m.t0), block.end, stmt.element);
         continue;
       }
-      if (p.id !== undefined) this.statement(p.id, p, block.start, block.end);
+      if (id !== undefined) this.statement(id, p, block.start, block.end, stmt.element);
       if (spec === undefined) continue;
       if (p.chain.steps.length > 0 || p.chain.at !== undefined) {
         this.report("E212", p.nameSpan, `"${p.name}" is fixed for the whole element: it cannot change over time`);
@@ -229,7 +234,7 @@ export class Elements extends Motions {
       }
       const first = fixed.get(p.name);
       if (first !== undefined) {
-        this.report("E305", p.span, `"${p.name}" is already set on line ${first.span.line}`);
+        this.report("E305", p.span, `"${p.name}" is already set on ${lineOf(first.span, p.span)}`);
         continue;
       }
       fixed.set(p.name, p);

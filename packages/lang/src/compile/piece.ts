@@ -13,7 +13,9 @@ import { quoteString } from "../syntax/lexer.js";
 import { EASINGS } from "../timeline/easing.js";
 import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
-import { Elements, TOP } from "./elements.js";
+import { Elements } from "./elements.js";
+import { lineOf } from "./findings.js";
+import { TOP } from "./ids.js";
 import { copyEase, hold, jump, type Motion } from "./motion.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
@@ -117,7 +119,7 @@ export class Piece extends Elements {
       if (s.kind !== "scene") continue;
       const first = this.sceneByName.get(s.name);
       if (s.name === TOP) this.report("E206", s.nameSpan, `a scene cannot be named "${TOP}": that name numbers the elements outside every scene`);
-      else if (first !== undefined) this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on line ${first.stmt.span.line}`);
+      else if (first !== undefined) this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on ${lineOf(first.stmt.span, s.span)}`);
 
       let frames: number | undefined;
       if (s.duration === undefined) this.report("E301", s.span, `the scene "${s.name}" needs a duration: write it as "scene ${s.name} for 2s"`);
@@ -140,7 +142,7 @@ export class Piece extends Elements {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { elements: 0, backdrops: 0 }, motions: [] };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [] };
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
       if (first === undefined) this.sceneByName.set(s.name, rec);
@@ -224,6 +226,7 @@ export class Piece extends Elements {
 
   /** A camera or finish statement, in a scene or at the top level. */
   private pieceProperty(p: PropStmt, block: Block): void {
+    this.findings.at(p.span, p.copy);
     const spec = this.property(p, "scene");
     let m: Motion | undefined;
     if (spec !== undefined) {
@@ -240,6 +243,7 @@ export class Piece extends Elements {
   }
 
   private flash(stmt: FlashStmt, block: Block): void {
+    this.findings.at(stmt.span, stmt.copy);
     const color = this.color(stmt.color, '"flash"');
     let t0 = block.t0;
     let length: number | undefined;
@@ -322,7 +326,7 @@ export class Piece extends Elements {
       const prev = kept[kept.length - 1];
       if (prev !== undefined && (fl.t0 < prev.t1 - EPS || fl.t0 <= prev.t0 + EPS)) {
         const [first, second] = prev.stmt.span.line <= fl.stmt.span.line ? [prev, fl] : [fl, prev];
-        this.report("E305", second.stmt.span, `this flash overlaps the one on line ${first.stmt.span.line}`);
+        this.report("E305", second.stmt.span, `this flash overlaps the one on ${lineOf(first.stmt.span, second.stmt.span)}`);
         continue;
       }
       kept.push(fl);

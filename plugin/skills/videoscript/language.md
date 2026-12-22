@@ -44,6 +44,7 @@ scene pour for 3s intent "the cup arrives":
 | `let NAME = VALUE` | A value to use by name. |
 | `mark NAME at TIME` | A moment to use by name. |
 | `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
+| `def NAME(…):`, `include "PATH"` | A part to draw many times, and a file of them (see [Parts and copies](#parts-and-copies)). |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
 | `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
@@ -123,6 +124,52 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
 **What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
+
+## Parts and copies
+
+```vs
+project "chips" 1080x1920 @60
+palette ink #16181d, paper #eceae4, sun #ffb52e
+bg paper
+
+def chip(label, tint = sun):
+  rect 300 110 radius 55:  #plate
+    fill tint
+  text label:
+    size 48px
+    use quiet
+
+def quiet:
+  color ink
+  tracking 1px
+
+scene list for 3s:
+  use chip("New", tint=white) at 5f:  #new
+    pos 540px 400px
+  repeat 3 at ($i * 6f):  #row
+    pos 540px (700px + $i * 160px)
+    scale 0% -> 100% ease spring.stiff over 30f
+    use chip("No. " + pad($i + 1, 2))
+  each word, x in "in" 300px, "out" 780px:
+    text word:
+      pos x 1400px
+      use quiet
+```
+
+| Statement | Meaning |
+|---|---|
+| `def NAME(VALUE, VALUE = DEFAULT, …):` | At the top level. With an element under it, it is a **part**; with properties only, a **style**. The brackets can be left out. Its lines see the names of the file and its own values |
+| `use NAME(A, NAME=B, …) [at T] [for D][:]` | Of a part: a group with the part in it. Properties under it are the group's, and win over the part's own. Of a style, in an element: writes its lines there. The element's own lines win, then the style used last |
+| `repeat N [as NAME] [at T] [for D]:` | N copies of its lines, each a group of its own that starts at `at`. `repeat 4x3:` makes 4 columns and 3 rows |
+| `each NAME, … in ITEM, … [at T] [for D]:` | The same, one copy for each item. An item has one value for each name, with a space between: `each word, tint in "a" red, "b" blue:` |
+| `include "PATH"` | At the top level: everything in another file, as if it stood here. All paths, those in that file too, go from the folder of the script that is compiled |
+
+In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` goes from 0 to 1 over them. `repeat 4x3` also gives `$col` and `$row`. `repeat 3 as big:` gives `$big`, for a loop inside it, where `$i` is the inner one's. They work in what the loop uses, and in its own `at` and `for`.
+
+- A property directly under a loop is of the group each copy is, so times in a copy count from that copy.
+- IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
+- A loop makes no group around its copies. To move them all, write the loop in a `group`.
+- A piece has at most 20,000 layers, copies and what is in them included. Parts go 16 deep.
 
 ## Element properties
 

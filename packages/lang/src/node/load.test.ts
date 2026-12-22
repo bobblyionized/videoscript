@@ -436,6 +436,57 @@ describe("on a real disk", () => {
   });
 });
 
+describe("included files", () => {
+  const main = join("work", "main.vs");
+  const at = (...names: string[]): string => join("work", ...names);
+  const scene = "scene s for 1s:\n  use dot\n";
+
+  test("one is read next to the main file, and so is what an included file names, wherever that file is", async () => {
+    const pic = image("1111111111111111", at("pic.png"));
+    const { io, read, probed } = fakeIO({
+      [main]: `${P}include "parts/dots.vs"\n${scene}`,
+      [at("parts", "dots.vs")]: 'include "base.vs"\nimage pic = "pic.png"\ndef dot:\n  image pic\n  use ring\n',
+      [at("base.vs")]: "def ring:\n  ellipse 9 9\n",
+    }, { [pic.path]: pic });
+    const input = await loadProject(main, io);
+    expect(read).toEqual([main, at("parts", "dots.vs"), at("base.vs")]);
+    expect(probed).toEqual([at("pic.png")]);
+    expect(Object.keys(input.includes!)).toEqual(["parts/dots.vs", "base.vs"]);
+    expect(input.sources).toEqual({ "pic.png": pic });
+    const { diagnostics, timeline } = compile(input);
+    expect(diagnostics).toEqual([]);
+    expect(timeline!.layers.map((l) => l.kind)).toEqual(["group", "image", "group", "shape"]);
+  });
+
+  test("one that is missing is E307 on the line that asks for it, and does not keep the rest from being read", async () => {
+    const { io } = fakeIO({ [main]: `${P}include "gone.vs"\ninclude "there.vs"\n${scene}`, [at("there.vs")]: "def dot:\n  rect 1 1\n" });
+    const input = await loadProject(main, io);
+    expect(input.includes).toEqual({ "there.vs": "def dot:\n  rect 1 1\n" });
+    expect(compile(input).diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["E307 main.vs:2"]);
+  });
+
+  test("files that include each other are each read once, and that ends", async () => {
+    const { io, read } = fakeIO({ [at("a.vs")]: `${P}include "b.vs"\n${scene}`, [at("b.vs")]: 'include "./a.vs"\ninclude "b.vs"\ndef dot:\n  rect 1 1\n' });
+    const input = await loadProject(at("a.vs"), io);
+    expect(read).toEqual([at("a.vs"), at("b.vs")]);
+    expect(compile(input).diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["E307 b.vs:1", "E307 b.vs:2"]);
+  });
+
+  test("nothing on another machine is asked for, and a script without any has no list of them", async () => {
+    const { io, read } = fakeIO({ [main]: `${P}include "//host/share/p.vs"\ninclude ""\n`, [at("plain.vs")]: P });
+    await loadProject(main, io);
+    expect(read).toEqual([main]);
+    expect(await loadProject(at("plain.vs"), io)).not.toHaveProperty("includes");
+  });
+
+  test("a chain of files that never ends is read no further than 256", async () => {
+    let read = 0;
+    const io: LoaderIO = { fonts: [], probe: async () => null, readFile: async () => `include "p${++read}.vs"\n` };
+    await loadProject(main, io);
+    expect(read).toBeLessThanOrEqual(258);
+  });
+});
+
 describe("the node entry", () => {
   test("exports the loader beside the hash", () => {
     expect(nodeEntry.loadProject).toBe(loadProject);

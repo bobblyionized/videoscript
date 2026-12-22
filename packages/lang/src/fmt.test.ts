@@ -966,7 +966,29 @@ function generate(seed: number): string {
     return shuffle(specs).slice(0, int(0, 5));
   };
 
+  /** A loop, or a use of the part that the file starts with: a header that makes groups, with what is in it. */
+  const copies = (indent: number, depth: number): void => {
+    const spaced = (open: string, close: string, ...items: string[]): string => open + pick(["", " "]) + items.join(pick([",", ", ", " , "])) + pick(["", " "]) + close;
+    const heads: (() => string)[] = [
+      () => words("repeat", pick(["2", "3", "2x2", "(1+1)", "max(1,2)"]), ...(chance(0.3) ? ["as", "big"] : [])),
+      () => words("each", "a", "in", pick(["1, 2", "5,(2*3)", "lift , 4px"])),
+      () => words("each", "a,", "b", "in", pick(["1 red, 2 c1", "(1+ 1) blue,3 mix(red,c2,50%)"])),
+      () => "use " + "part" + pick(["", " "]) + spaced("(", ")", ...pick([['"x"'], ['"x"', "red"], ['word="x"', "tone = c2"], ['"a"+"b"', "turn=2*3deg"], ["pad(3,2)", "c1", "-(4deg)"]])),
+    ];
+    const clauses = depth === 0 && chance(0.4) ? [words("at", pick(["5f", "(2f*2)", "(end -2s)+2f"])), ...(chance(0.5) ? [words("for", pick(["20f", "(2s/2)"]))] : [])] : [];
+    const which = int(0, heads.length - 1);
+    const text = words(heads[which]!(), ...clauses);
+    const isUse = which === 3;
+    const specs = propertiesOf("group");
+    if (isUse && specs.length === 0) return emit(indent, text + tail());
+    emit(indent, text + pick([":", " :"]) + tail());
+    const inner = indent + int(1, 4);
+    for (const spec of specs) emit(inner, property(spec) + tail());
+    if (!isUse) for (let i = int(1, 2); i > 0; i--) element(inner, depth + 1);
+  };
+
   const element = (indent: number, depth: number): void => {
+    if (depth < 2 && chance(0.25)) return copies(indent, depth);
     const kind = pick<ElementKind>(depth < 2 ? ["group", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
     const size = (): string => `${int(1, 400)}${chance(0.2) ? "px" : ""}`;
     const args: Record<ElementKind, () => string[]> = {
@@ -992,6 +1014,7 @@ function generate(seed: number): string {
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    if (kind !== "group" && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);
     for (let i = 0; i < children; i++) element(inner, depth + 1);
   };
 
@@ -1001,6 +1024,14 @@ function generate(seed: number): string {
   emit(0, words("image", "pic", pick(["=", " = "]), '"a.png"') + tail());
   emit(0, words("let", "lift", "=", pick(["-90px", "40", "12.5%"])) + tail());
   if (chance(0.5)) emit(0, words("mark", "hit", "at", pick(["1s", "@1:2", "10f + 5f"])) + tail());
+  const [first, second] = [int(1, 4), int(1, 4)];
+  emit(0, `def${gap()}part${pick(["", " "])}(word,${gap()}tone=c1 , turn = 3*4deg )${pick([":", " :"])}${tail()}`);
+  emit(first, words("rect", "10", "9:") + tail());
+  emit(first + second, words("fill", "tone") + tail());
+  emit(first, words("text", "word:") + tail());
+  emit(first + second, words("rotate", "turn") + tail());
+  emit(0, `def quiet${pick([" ( o=50% )", "(o = 0.5)"])}:${tail()}`);
+  emit(first, words("opacity", "o") + tail());
   if (chance(0.5)) emit(0, words("lens", pick(["35", "50", "85"])) + tail());
   if (chance(0.5)) emit(0, words("bg", pick(["black", "linear(#fff,#000,90)", "radial(c1, c2)"])) + tail());
   for (let n = int(1, 3), i = 1; i <= n; i++) {

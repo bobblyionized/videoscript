@@ -1,9 +1,8 @@
 /**
  * The statements: which one a line is, whether it may stand where it does, and
- * the reading of all but elements, properties and flashes, which are in
- * elements.ts.
+ * the reading of all but those in elements.ts and parts.ts.
  *
- * Built on elements.ts, as one of the classes that make up the parser
+ * Built on parts.ts, as one of the classes that make up the parser
  * (parser.ts lists them). The way in is `statement`, which reads one line.
  */
 import { suggest } from "../../compile/names.js";
@@ -13,19 +12,20 @@ import type {
 } from "../ast.js";
 import type { Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
-import { ELEMENTS, Elements, PROPERTIES } from "./elements.js";
+import { ELEMENTS, PROPERTIES } from "./elements.js";
+import { Parts } from "./parts.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "seed", "use", "repeat", "each", "def", "include",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
 
 /** Where a line sits. `lost` is a block whose header could not be trusted: anything is accepted there, so one mistake is not reported again on every line under it. */
-export type Context = "top" | "scene" | "group" | "leaf" | "lost";
+export type Context = "top" | "scene" | "group" | "leaf" | "use" | "lost";
 
-export class Statements extends Elements {
+export class Statements extends Parts {
   protected statement(context: Context): Stmt {
     const t = this.tok;
     if (t.kind === "blank") {
@@ -40,7 +40,7 @@ export class Statements extends Elements {
 
     const lost = context === "lost";
     const atTop = context === "top" || lost;
-    const inSceneOrTop = context !== "group" && context !== "leaf";
+    const inSceneOrTop = context === "scene" || atTop;
     switch (t.name) {
       case "project": this.only(t, atTop, "at the top level"); return this.project(t);
       case "palette": this.only(t, atTop, "at the top level"); return this.palette(t);
@@ -51,6 +51,11 @@ export class Statements extends Elements {
       case "lens": this.only(t, atTop, "at the top level"); return this.lens(t);
       case "seed": this.only(t, atTop, "at the top level"); return this.seed(t);
       case "scene": this.only(t, atTop, "at the top level: a scene cannot be inside a block"); return this.scene(t);
+      case "def": this.only(t, atTop, "at the top level: a part is defined there, and used anywhere"); return this.def(t);
+      case "include": this.only(t, atTop, "at the top level"); return this.include(t);
+      case "use": return this.use(t);
+      case "repeat": this.holdsElements(t, context); return this.repeat(t);
+      case "each": this.holdsElements(t, context); return this.each(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
@@ -64,7 +69,7 @@ export class Statements extends Elements {
     }
     const element = ELEMENTS.get(t.name);
     if (element !== undefined) {
-      if (context === "leaf") this.fail(t.span, "only a group can contain other elements");
+      this.holdsElements(t, context);
       return this.element(t, element.kind, element.args);
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.
@@ -72,6 +77,12 @@ export class Statements extends Elements {
       return this.fail(t.span, `unknown statement "${t.name}"`, "E111", correction(t.span, suggest(t.name, KEYWORDS)));
     }
     return this.prop(t);
+  }
+
+  /** Reports something that is drawn, or draws, in a block that cannot have it. */
+  private holdsElements(t: Token, context: Context): void {
+    if (context === "leaf") this.fail(t.span, "only a group can contain other elements");
+    if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 
   /** True when the rest of the line ends with a colon, before any ID and comment. */

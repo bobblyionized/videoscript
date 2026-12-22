@@ -64,8 +64,20 @@ const size = (a: number[]): number => Math.hypot(...a);
 const hundredth = (v: number): number => Math.round(v * 100) / 100 + 0;
 const rounded = ([x, y]: Point): Point => [hundredth(x), hundredth(y)];
 
-/** The name the author gave a layer. One the compiler made has a slash in it, which an author's cannot have. */
-const givenName = (layer: Layer): string | null => (layer.id.includes("/") ? null : layer.id);
+/**
+ * The name the author gave a layer: its ID without what the compiler has put to it. That is the number of a copy
+ * (`dot.3`), and a number after a slash for what has no name: `a/3` has none, and `a/3.plate` is a `plate`.
+ */
+function givenName({ id }: Layer): string | null {
+  const said = id.slice(id.lastIndexOf("/") + 1).split(".").filter((part) => !/^\d+$/.test(part));
+  return said.length === 0 ? null : said.join(".");
+}
+
+/** The line a layer is written on. Layers of one line are copies of each other. */
+function lineOf(tl: Timeline, { id }: Layer): string {
+  const info = Object.hasOwn(tl.statements, id) ? tl.statements[id] : undefined;
+  return info === undefined ? id : `${info.file}:${info.line}`;
+}
 
 /** What a thing is called on the board: by its given name, its words or its file; a group without a name by the only thing in it that has one. */
 function nameOf(tl: Timeline, part: Part): string | null {
@@ -322,15 +334,33 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     return at !== null && inFrame(tl, at);
   }));
 
-  interface Mark { names: string[]; label: string | null; part: Part; weight: number; order: number; shown: boolean; from: Point; to: Point | null; degrees: number; reach: number }
+  interface Mark { names: string[]; label: string | null; line: string; copies: number; part: Part; weight: number; order: number; shown: boolean; from: Point; to: Point | null; degrees: number; reach: number }
   const marks: Mark[] = [];
-  /** Takes a move to the marks, or to one that is already there in the same place. */
+  /** Whether a move is much the same as that of a mark, wherever the two are. */
+  const goAlike = (m: Mark, at: Point, to: Point | null, degrees: number): boolean => {
+    if (to === null || m.to === null) return to === null && m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees);
+    const [way, other] = [minus(m.to, m.from), minus(to, at)];
+    return size(minus(way, other)) <= NEARLY * size(way);
+  };
+  /** Takes a move to the marks, or to one that is already there: in the same place, or of another copy that goes the same way. */
   const mark = (move: Move, { at, reach }: { at: Point; reach: number }, to: Point | null, degrees: number, weight: number, inPicture: boolean): void => {
+    const line = lineOf(tl, move.part.layer);
+    const copy = marks.find((m) => m.line === line && goAlike(m, at, to, degrees));
+    if (copy !== undefined) {
+      // One arrow for them all, from the middle of where they are to the middle of where they go. A turn stays on the first of them.
+      const mean = (a: Point, b: Point): Point => [0, 1].map((i) => (a[i]! * copy.copies + b[i]!) / (copy.copies + 1)) as Point;
+      if (copy.to !== null && to !== null) Object.assign(copy, { from: mean(copy.from, at), to: mean(copy.to, to) });
+      copy.copies++;
+      copy.weight = Math.max(copy.weight, weight);
+      copy.shown ||= inPicture;
+      if (copy.label !== move.name) copy.label = null;
+      return;
+    }
     const close = (a: Point, b: Point): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= SAME_PLACE * diagonal;
     const same = marks.find((m) => close(m.from, at) && (to === null ? m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees) : m.to !== null && close(m.to, to)));
     const names = move.given ? [move.name!] : [];
     if (same === undefined) {
-      if (inPicture || isSeen(move)) marks.push({ names, label: move.name, part: move.part, weight, order: marks.length, shown: inPicture, from: at, to, degrees, reach });
+      if (inPicture || isSeen(move)) marks.push({ names, label: move.name, line, copies: 1, part: move.part, weight, order: marks.length, shown: inPicture, from: at, to, degrees, reach });
       return;
     }
     // A name that the author gave says more than the words of a text or no name at all.
@@ -360,13 +390,20 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     mark(move, place, null, degrees, (Math.abs(degrees) * Math.PI * place.reach) / 180, inFrame(tl, place.at));
   }
 
-  // What the author named first, then what goes farthest.
-  const ranked = [...marks].sort((a, b) => Number(b.names.length > 0) - Number(a.names.length > 0) || b.weight - a.weight);
+  // What the author named first, then what goes farthest. Copies that fly apart leave room for others: one of them stands for all.
+  const lines = new Map<string, Mark>();
+  for (const m of marks) if (!lines.has(m.line)) lines.set(m.line, m);
+  const first = (m: Mark): boolean => lines.get(m.line) === m;
+  const ranked = [...marks].sort((a, b) => Number(b.names.length > 0) - Number(a.names.length > 0) || Number(first(b)) - Number(first(a)) || b.weight - a.weight);
   const kept = ranked.filter((m) => m.shown).slice(0, MOST);
   const others = ranked.filter((m) => !kept.includes(m));
   kept.sort((a, b) => a.order - b.order);
-  /** A label has room for two names. */
-  const labelOf = (m: Mark): string | null => (m.names.length > 0 ? m.names.slice(0, 2).join(", ") : m.label);
+  /** A label has room for two names. Copies that go different ways have one name, which is said once. */
+  const labelOf = (m: Mark): string | null => {
+    const names = m.names.slice(0, 2).join(", ");
+    return names === "" ? m.label : kept.find((k) => k.names.slice(0, 2).join(", ") === names && k.part !== m.part) === undefined || firstNamed(m, names) ? names : null;
+  };
+  const firstNamed = (m: Mark, names: string): boolean => kept.find((k) => k.names.slice(0, 2).join(", ") === names) === m;
   const said = new Set(kept.flatMap((m) => m.names.slice(0, 2)));
   const drawn = new Set(kept.map((m) => m.part));
   return {

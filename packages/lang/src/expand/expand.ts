@@ -1,28 +1,51 @@
 /**
- * The expansion: from the tree of what is written to the tree of what it
- * comes to, with every calculation worked out.
+ * The expansion: from the tree of what is written to the tree of what it comes
+ * to, with every calculation worked out and every copy written out.
  *
  * It stands between the parser and the compiler. What it gives back is a tree
  * like the one it was given, in which each `ExprValue` has made way for a plain
- * value; statements that had none are the same objects. A value that has no
- * result is reported here and becomes a `LostValue`, about which the compiler
- * says nothing more.
+ * value, each `use` of a part and each copy of a loop is a group of its own,
+ * and included files stand in their place; statements that had nothing of this
+ * are the same objects. A value that has no result is reported here and becomes
+ * a `LostValue`, about which the compiler says nothing more.
+ *
+ * Everything is written out depth first, with a running count of the layers and
+ * of the work done, and stops as soon as either is too much: a script that
+ * multiplies without end is one error, long before it fills the memory.
  *
  * Random numbers have to stay what they are while the rest of the script is
  * worked on, so each belongs to a place that has nothing to do with lines: the
- * element (its ID, or how many elements are before it in its block), the
- * property, which of the statements on that property it is, and which `rand` of
- * that statement.
+ * copy it is in, the element (its ID, or how many elements are before it in its
+ * block), the property, which of the statements on that property it is, and
+ * which `rand` of that statement.
  */
+import { Findings } from "../compile/findings.js";
+import { Numbers, fullId } from "../compile/ids.js";
+import { everyStatement, put } from "../compile/scope.js";
+import type { Diagnostic } from "../diagnostics.js";
 import type {
-  BlockStmt, Chain, ChainStep, ElementStmt, File, PaletteStmt, Scalar, Stmt, StrValue, TimeExpr, TopStmt, Value,
+  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, PaletteStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, TopStmt, UseStmt, Value,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
-import { evaluate, evaluateTime } from "./evaluate.js";
+import { MAX_DEPTH } from "../syntax/parser.js";
+import { asFree, countOf, namesFree, turnsOf, turnsThrough, type Turn } from "./copies.js";
+import { evaluate, evaluateGiven, evaluateTime } from "./evaluate.js";
+import { flatten } from "./include.js";
 import { fileScope, lost, namesIn } from "./lets.js";
+import { Defs, bind } from "./parts.js";
 import { Random } from "./random.js";
 import { Scope } from "./scope.js";
 import { bare } from "./sums.js";
+
+/** The most layers a piece has. */
+export const MAX_LAYERS = 20_000;
+/** How many parts can be inside each other. */
+const MAX_PARTS = 16;
+/** The most work a piece can be, counted in parts of calculations. All of it, and compiling what it comes to, is well under a second. */
+const MAX_WORK = 1_200_000;
+/** How much of that one line of one copy is, and how many characters of a text are one. */
+const LINE = 5;
+const CHARACTERS = 16;
 
 /** `items` with each one replaced; the same array when that has changed none. */
 function mapped<T>(items: T[], f: (item: T) => T): T[] {
@@ -36,11 +59,41 @@ function mapped<T>(items: T[], f: (item: T) => T): T[] {
   return out ?? items;
 }
 
+/** Adds every word that stands as a value in a part of a tree. */
+function wordsIn(part: unknown, into: Set<string>): void {
+  if (typeof part !== "object" || part === null) return;
+  if ("kind" in part && part.kind === "ident" && "name" in part) into.add(part.name as string);
+  for (const inner of Object.values(part)) wordsIn(inner, into);
+}
+
+/** Where a block is, for what is in it. */
+interface Place {
+  /** The names it can use. The path of the scope is the place that belongs to the copy the block is in; an ID starts from there. */
+  scope: Scope;
+  /** The place of the block itself, for the random numbers in it. */
+  path: string;
+  /** The path of the copy it is in. */
+  copy: string | undefined;
+  scene: string | null;
+  /** How many groups it is in. */
+  depth: number;
+  /** The parts it is in, from the outside. */
+  parts: readonly string[];
+  /** Whether something can be drawn in it. */
+  holds: boolean;
+}
+
 /** The place of one statement, which its values are worked out for. */
 interface At {
   scope: Scope;
   random: Random;
 }
+
+/** Thrown to end the expansion of a piece that nothing can be made of, once that has been reported. */
+class Stop {}
+
+/** Which lines of one block are about the same thing, so that one can win over another. Null for a line that nothing else replaces. */
+const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : null);
 
 /** The number of the file's `seed` line, or 1. What is wrong with that line is said where the line itself is worked out, or by the compiler. */
 function seedOf(file: File): number {
@@ -56,63 +109,333 @@ function seedOf(file: File): number {
 class Expansion {
   private readonly seed: number;
   private readonly scope: Scope;
+  private readonly body: readonly TopStmt[];
+  private readonly defs: Defs;
+  private readonly report: Report;
   /** The names in all the calculations worked out so far. */
   private readonly taken = new Set<string>();
+  /** The calculations that have been looked through for names, with how much work each is. */
+  private readonly sizes = new Map<ExprNode, number>();
+  private readonly unnamed = new Numbers();
+  private readonly copies: Record<string, Copy> = {};
+  private layers = 0;
+  private work = 0;
+  /** The loops and the uses that are being written out, from the outside: where to look when it gets too much. */
+  private readonly open: { span: Span; loop: boolean }[] = [];
 
   constructor(
-    private readonly file: File,
-    private readonly report: Report,
+    file: File,
+    main: string,
+    includes: Readonly<Record<string, File>>,
+    private readonly findings: Findings,
   ) {
-    this.seed = seedOf(file);
-    this.scope = fileScope(file, this.seed, report);
+    this.report = findings.report;
+    const body = flatten(file, main, includes, this.report);
+    if (body === null) throw new Stop();
+    this.body = body;
+    const whole: File = { kind: "file", body: this.body as TopStmt[] };
+    this.seed = seedOf(whole);
+    this.scope = fileScope(whole, this.seed, this.report);
+    this.defs = new Defs(this.body, this.report);
   }
 
   run(): File {
-    const body = this.block(this.file.body, this.scope, "") as TopStmt[];
-    return { kind: "file", body: body.map((s) => this.noteTaken(s)) };
+    const place: Place = { scope: this.scope, path: "", copy: undefined, scene: null, depth: 0, parts: [], holds: true };
+    const body = this.block(this.body, place) as TopStmt[];
+    this.warnUnused();
+    return { kind: "file", body: body.map((s) => this.noteTaken(s)), copies: this.copies };
   }
 
-  /** Lets and colours that only a calculation names are marked as used, since nothing in the new tree says so. */
+  /** What only a calculation or an unused part names is marked as used, since nothing in the new tree says so. */
   private noteTaken(s: TopStmt): TopStmt {
-    if (s.kind === "let" && this.taken.has(s.name)) return { ...s, used: true };
+    if ((s.kind === "let" || s.kind === "imageDecl") && this.taken.has(s.name)) return { ...s, used: true };
     if (s.kind !== "palette" || !s.entries.some((e) => this.taken.has(e.name))) return s;
     return { ...s, entries: s.entries.map((e) => (this.taken.has(e.name) ? { ...e, used: true as const } : e)) };
   }
 
-  // ---- statements ----
+  /** A part of the main file that nothing uses. What a shared file has and this piece does not need is no mistake, and a file without scenes is one that others share. */
+  private warnUnused(): void {
+    if (!this.body.some((s) => s.kind === "scene")) return;
+    this.findings.back(null);
+    const used = new Set<string>();
+    for (const s of everyStatement(this.body)) if (s.kind === "use") used.add(s.name);
+    for (const s of this.body) {
+      if (s.kind !== "def" || used.has(s.name)) continue;
+      if (s.span.file === undefined) this.report("W401", s.nameSpan, `"${s.name}" is never used`);
+      // What it names is not missing its use: that would be the same thing said again.
+      wordsIn(s.body, this.taken);
+    }
+  }
 
-  /** The statements of a block. `path` is the place of the block, for the random numbers in it. */
-  private block(body: readonly Stmt[], scope: Scope, path: string): Stmt[] {
+  // ---- limits ----
+
+  private layer(span: Span, count = 1): void {
+    this.layers += count;
+    if (this.layers > MAX_LAYERS) this.stop(span, "the piece has more than 20,000 layers: every copy of a loop is one, and so is everything in it");
+  }
+
+  private effort(amount: number, span: Span): void {
+    this.work += amount;
+    if (this.work > MAX_WORK) this.stop(span, "the piece is too much to work out: its loops and parts come to millions of lines and calculations");
+  }
+
+  /** Ends the expansion, and blames the innermost loop that is being written out, or else the use, or else what is at `span`. */
+  private stop(span: Span, message: string): never {
+    const at = [...this.open].reverse().find((o) => o.loop) ?? this.open.at(-1);
+    this.findings.back(null);
+    this.report("E209", at?.span ?? span, message);
+    throw new Stop();
+  }
+
+  // ---- blocks ----
+
+  /** The statements of a block. The same array when none of them has anything to write out. */
+  private block(body: readonly Stmt[], place: Place): Stmt[] {
     /** How many elements came before, and how many statements that start with the same word. */
     let elements = 0;
     const count = new Map<string, number>();
-    return mapped(body as Stmt[], (s) => {
-      if (s.kind === "blank" || s.kind === "comment" || s.kind === "note") return s;
-      if (s.kind === "element") {
-        const own = s.id === undefined ? `${path}/${elements}` : `#${s.id}`;
-        elements++;
-        return this.element(s, scope, own);
+    const nth = (word: string): number => {
+      const n = count.get(word) ?? 0;
+      count.set(word, n + 1);
+      return n;
+    };
+    const out: Stmt[] = [];
+    let changed = false;
+    /** What the styles have written, as places in `out`. */
+    const styles: [number, number][] = [];
+    for (const s of body) {
+      if (s.kind === "blank" || s.kind === "comment" || s.kind === "note") {
+        if (place.copy === undefined) out.push(s);
+        continue;
       }
-      const word = s.kind === "prop" ? s.name : s.kind;
-      const nth = count.get(word) ?? 0;
-      count.set(word, nth + 1);
-      const own = s.kind === "scene" ? `${path}/scene ${s.name}` : `${path} ${word} ${nth}`;
-      return this.plain(s, { scope, random: new Random(this.seed, own) }, own);
-    });
+      this.findings.at(s.span, place.copy);
+      this.effort(LINE, s.span);
+      switch (s.kind) {
+        case "def":
+        case "include":
+          changed = true;
+          break;
+        case "use": {
+          changed = true;
+          const def = this.found(s, place);
+          if (def === null) break;
+          if (this.defs.draws(def)) {
+            out.push(...this.part(s, def, place, this.placeOf(s, place, elements++)));
+            break;
+          }
+          const from = out.length;
+          out.push(...this.style(s, def, place, `${place.path} use ${s.name} ${nth(`use ${s.name}`)}`));
+          styles.push([from, out.length]);
+          break;
+        }
+        case "repeat":
+        case "each":
+          changed = true;
+          this.loop(s, place, this.placeOf(s, place, elements++), out);
+          break;
+        case "element": {
+          const made = this.element(s, place, this.placeOf(s, place, elements++));
+          if (made !== s) changed = true;
+          if (made !== null) out.push(made);
+          break;
+        }
+        default: {
+          const word = s.kind === "prop" ? s.name : s.kind;
+          const n = nth(word);
+          const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
+          const made = this.plain(s, { scope: place.scope, random: new Random(this.seed, path) }, { ...place, path });
+          const own = this.stamped(made, made !== s && s.kind !== "scene", place);
+          if (own !== s) changed = true;
+          out.push(own);
+        }
+      }
+    }
+    if (styles.length > 0) return this.settled(out, styles);
+    return changed || place.copy !== undefined ? out : (body as Stmt[]);
   }
 
-  private element(s: ElementStmt, scope: Scope, path: string): ElementStmt {
-    const at: At = { scope, random: new Random(this.seed, path) };
+  /** The place of an element for the random numbers in it. One with an ID keeps its own wherever it is moved to. */
+  private placeOf(s: Stmt, place: Place, nth: number): string {
+    return s.id === undefined ? `${place.path}/${nth}` : `${place.scope.path}#${s.id}`;
+  }
+
+  /** A statement as one of the copy it is in. */
+  private stamped<T extends Stmt>(s: T, worked: boolean, { copy }: Place): T {
+    if (copy === undefined && !worked) return s;
+    return { ...s, ...(copy !== undefined && { copy }), ...(worked && { worked: true as const }) };
+  }
+
+  /** The lines of a block with styles in it: what a style says about something gives way to the block's own lines about it, and to a later style. */
+  private settled(lines: readonly Stmt[], styles: readonly [number, number][]): Stmt[] {
+    const kept = [...lines] as (Stmt | null)[];
+    const said = new Set<string | null>();
+    let own = 0;
+    for (const [from, to] of [...styles, [lines.length, lines.length] as const]) {
+      for (; own < from; own++) said.add(subject(lines[own]!));
+      own = to;
+    }
+    said.delete(null);
+    for (const [from, to] of [...styles].reverse()) {
+      const here = new Set<string>();
+      for (let i = from; i < to; i++) {
+        const about = subject(lines[i]!);
+        if (about === null) continue;
+        if (said.has(about)) kept[i] = null;
+        else here.add(about);
+      }
+      for (const about of here) said.add(about);
+    }
+    return kept.filter((s) => s !== null);
+  }
+
+  // ---- parts ----
+
+  /** The part or the style a `use` names; null, with a report, when it cannot be used here. */
+  private found(s: UseStmt, place: Place): DefStmt | null {
+    const def = this.defs.find(s, this.report);
+    if (def === null) return null;
+    if (place.parts.includes(def.name)) {
+      const round = [...place.parts.slice(place.parts.indexOf(def.name)), def.name];
+      this.report("E306", s.nameSpan, `"${def.name}" uses itself, and so would never end${round.length > 2 ? `: ${round.join(", ")}` : ""}`);
+      return null;
+    }
+    if (place.parts.length >= MAX_PARTS) {
+      this.report("E209", s.nameSpan, `parts can be nested ${MAX_PARTS} deep at most`);
+      return null;
+    }
+    if (this.defs.draws(def)) {
+      if (place.holds) return def;
+      this.report("E110", s.nameSpan, `"${def.name}" draws something, and only a group can contain other elements`);
+      return null;
+    }
+    const wrong = s.at?.span ?? s.duration?.span ?? s.idSpan ?? s.body.find((b) => b.kind !== "blank" && b.kind !== "comment")?.span;
+    if (wrong === undefined) return def;
+    this.report("E110", wrong, `"${def.name}" is a style: its lines are written here, and a time, an ID or more lines belong to the element it is used in`);
+    return null;
+  }
+
+  /** The names in a part: those of the file, what the `use` gives it, and what the loops around that give. */
+  private inside(s: UseStmt, def: DefStmt, place: Place, path: string): Scope | null {
+    const given: At = { scope: place.scope, random: new Random(this.seed, `${path} given`) };
+    const own = new Random(this.seed, `${path} own`);
+    const around = place.scope.loops();
+    const values = bind(def, s, this.report,
+      (v) => this.given(v, given, place),
+      (v, sofar) => this.given(v, { scope: new Scope(this.scope, { ...around, ...sofar }, path), random: own }, place));
+    return values && new Scope(this.scope, Object.assign(around, values), path);
+  }
+
+  private style(s: UseStmt, def: DefStmt, place: Place, path: string): Stmt[] {
+    // Its lines are the element's own, IDs and all, so the place of the copy stays what it is.
+    const scope = this.inside(s, def, place, place.scope.path);
+    if (scope === null) return [];
+    this.open.push({ span: s.span, loop: false });
+    const lines = this.block(def.body, { ...place, scope, path, parts: [...place.parts, def.name], holds: false });
+    this.open.pop();
+    return lines.filter((l) => l.kind !== "blank" && l.kind !== "comment");
+  }
+
+  private part(s: UseStmt, def: DefStmt, place: Place, path: string): ElementStmt[] {
+    if (this.tooDeep(s.span, place)) return [];
+    this.layer(s.span);
+    const name = this.named(s, place);
+    const scope = this.inside(s, def, place, path);
+    if (scope === null) return [];
+    put(this.copies, name, { ...(place.copy !== undefined && { outer: place.copy }), span: s.span, part: def.name });
+    this.open.push({ span: s.span, loop: false });
+    const made = this.block(def.body, { ...place, scope, path, copy: name, depth: place.depth + 1, parts: [...place.parts, def.name], holds: true });
+    this.open.pop();
+    const own = this.block(s.body, { ...place, path: `${path} use`, depth: place.depth + 1, holds: false });
+    const said = new Set(own.map(subject));
+    const at: At = { scope: place.scope, random: new Random(this.seed, path) };
+    this.findings.back(s.span, place.copy);
+    return [this.group(s, s.id, at, place, [...made.filter((l) => subject(l) === null || !said.has(subject(l))), ...own])];
+  }
+
+  // ---- loops ----
+
+  private loop(s: RepeatStmt | EachStmt, place: Place, path: string, out: Stmt[]): void {
+    const turns = this.turns(s, { scope: place.scope, random: new Random(this.seed, path) }, place);
+    if (turns === null || this.tooDeep(s.span, place)) return;
+    this.open.push({ span: s.span, loop: true });
+    /** What its times are found wrong for: each copy, and not the loop as a whole. */
+    const times = s.at?.span ?? s.duration?.span ?? s.span;
+    for (const { i, n, t, values } of turns) {
+      this.effort(LINE, s.span);
+      this.layer(s.span);
+      const id = s.id === undefined ? undefined : `${s.id}.${i + 1}`;
+      const name = this.named({ id }, place);
+      const own = `${path}.${i + 1}`;
+      const scope = new Scope(place.scope, values, own);
+      put(this.copies, name, { ...(place.copy !== undefined && { outer: place.copy }), span: s.span, i, n, t });
+      const body = this.block(s.body, { ...place, scope, path: own, copy: name, depth: place.depth + 1, holds: true });
+      this.findings.at(times, name);
+      out.push(this.group(s, id, { scope, random: new Random(this.seed, own) }, place, body));
+    }
+    this.open.pop();
+  }
+
+  /** What each copy of a loop is given; null, with a report, when the head of the loop does not say. */
+  private turns(s: RepeatStmt | EachStmt, at: At, place: Place): Iterable<Turn> | null {
+    if (s.kind === "each") {
+      if (!namesFree(s.names.map((name, i) => ({ name, span: s.nameSpans[i]! })), this.report)) return null;
+      return turnsThrough(s, s.items.map((item) => item.map((v) => this.given(v, at, place))));
+    }
+    if (!asFree(s, this.report)) return null;
+    const count = countOf(s, this.given(s.count, at, place), place.scope, this.report);
+    if (count === null) return null;
+    // Known to be too many before the first is made.
+    if (this.layers + count.cols * count.rows > MAX_LAYERS) {
+      this.open.push({ span: s.span, loop: true });
+      this.layer(s.span, count.cols * count.rows);
+    }
+    return turnsOf(s, count);
+  }
+
+  /** The path of a copy: its ID in the whole piece, or what the compiler will call a group without one. */
+  private named({ id }: { id?: string | undefined }, { scene, copy }: Place): string {
+    const number = this.unnamed.next(scene, copy);
+    return id === undefined ? number : fullId(copy, id);
+  }
+
+  /** The group a copy is. */
+  private group(s: UseStmt | RepeatStmt | EachStmt, id: string | undefined, at: At, place: Place, body: Stmt[]): ElementStmt {
+    const start = this.time(s.at, at);
+    const duration = this.optional(s.duration, at);
+    return {
+      kind: "element", element: "group", args: [], span: s.span,
+      ...(id !== undefined && { id, idSpan: s.idSpan }), ...(place.copy !== undefined && { copy: place.copy }), ...((start !== s.at || duration !== s.duration) && { worked: true as const }),
+      ...(start && { at: start }), ...(duration && { duration }), body: body as BlockStmt[],
+    };
+  }
+
+  // ---- elements and lines ----
+
+  /** Reports a group that is in more groups than the rest of the program follows. The parser has seen to those that are written so, and cannot see what a part brings with it. */
+  private tooDeep(span: Span, place: Place): boolean {
+    if (place.depth < MAX_DEPTH) return false;
+    this.report("E209", span, `groups can be nested ${MAX_DEPTH} deep at most`);
+    return true;
+  }
+
+  private element(s: ElementStmt, place: Place, path: string): ElementStmt | null {
+    if (s.element === "group" && this.tooDeep(s.span, place)) return null;
+    this.layer(s.span);
+    this.unnamed.next(place.scene, place.copy);
+    const at: At = { scope: place.scope, random: new Random(this.seed, path) };
     const args = mapped(s.args, (a) => this.value(a, at) as Scalar | StrValue);
+    for (const a of args) if (a.kind === "str") this.effort(a.value.length / CHARACTERS, s.span);
     const radius = this.optional(s.radius, at);
     const start = this.time(s.at, at);
     const duration = this.optional(s.duration, at);
-    const body = this.block(s.body, scope, path) as BlockStmt[];
-    if (args === s.args && radius === s.radius && start === s.at && duration === s.duration && body === s.body) return s;
-    return { ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), body };
+    const worked = !(args === s.args && radius === s.radius && start === s.at && duration === s.duration);
+    const body = this.block(s.body, { ...place, path, depth: place.depth + 1, holds: s.element === "group" }) as BlockStmt[];
+    if (!worked && body === s.body && place.copy === undefined) return s;
+    return this.stamped({ ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), body }, worked, place);
   }
 
-  private plain(s: Exclude<Stmt, { kind: "element" | "blank" | "comment" | "note" }>, at: At, path: string): Stmt {
+  /** A statement with its values worked out: the same object when it had none that had to be. */
+  private plain(s: Exclude<Stmt, { kind: "element" | "blank" | "comment" | "note" | "def" | "use" | "repeat" | "each" | "include" }>, at: At, place: Place): Stmt {
     switch (s.kind) {
       case "prop": {
         const chain = this.chain(s.chain, at);
@@ -121,7 +444,7 @@ class Expansion {
       case "scene": {
         const duration = this.optional(s.duration, at);
         const origin = s.origin && (mapped(s.origin, (v) => this.value(v, at) as Scalar) as typeof s.origin);
-        const body = this.block(s.body, at.scope, path) as BlockStmt[];
+        const body = this.block(s.body, { ...place, scene: s.name }) as BlockStmt[];
         if (duration === s.duration && origin === s.origin && body === s.body) return s;
         return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
       }
@@ -179,8 +502,22 @@ class Expansion {
   // ---- values ----
 
   private value(v: Value, at: At): Value {
-    if (v.kind === "expr") namesIn(v.node, this.taken);
+    if (v.kind === "expr") this.count(v.node, v.span);
     return evaluate(v, at.scope, at.random, this.report) ?? lost(v.span);
+  }
+
+  /** What is given to a part or a loop. A let is its value from here on, and has been used by that. */
+  private given(v: Value, at: At, { copy }: Place): Value {
+    if (v.kind === "expr") this.count(v.node, v.span);
+    else if (v.kind === "ident" && at.scope.given(v.name) === undefined && at.scope.get(v.name) !== undefined) this.taken.add(v.name);
+    return evaluateGiven(v, at.scope, at.random, this.report, copy ?? "") ?? lost(v.span);
+  }
+
+  /** Counts the work a calculation is, and the names in it as used. Of one that is in many copies the names are looked up once. */
+  private count(node: ExprNode, span: Span): void {
+    let size = this.sizes.get(node);
+    if (size === undefined) this.sizes.set(node, (size = namesIn(node, this.taken)));
+    this.effort(size, span);
   }
 
   private optional(v: Scalar | undefined, at: At): Scalar | undefined {
@@ -188,8 +525,8 @@ class Expansion {
   }
 
   private time(t: TimeExpr | undefined, at: At): TimeExpr | undefined {
-    if (t?.base.kind === "expr") namesIn(t.base.node, this.taken);
-    for (const { value } of t?.offsets ?? []) if (value.kind === "expr") namesIn(value.node, this.taken);
+    if (t?.base.kind === "expr") this.count(t.base.node, t.span);
+    for (const { value } of t?.offsets ?? []) if (value.kind === "expr") this.count(value.node, t!.span);
     return t && (evaluateTime(t, at.scope, at.random, this.report) ?? { base: lost(t.base.span), offsets: [], span: t.span });
   }
 
@@ -208,10 +545,28 @@ class Expansion {
   }
 }
 
+/** A file with everything worked out, and what was found wrong on the way. */
+export interface Expanded {
+  ast: File;
+  diagnostics: Diagnostic[];
+  /** True when the piece is too much, or a file it includes is missing. That has been said, and there is nothing to compile. */
+  stopped: boolean;
+}
+
 /**
- * The file with everything worked out. A file that has nothing to work out
- * comes back as it is.
+ * The file with everything worked out and written out. A file that has nothing
+ * of the kind comes back as it is. `includes` has the files it includes, and
+ * those that they do, by the path that is written. `main` is the file's own
+ * name, which diagnostics carry.
  */
-export function expand(ast: File, report: Report): File {
-  return ast.live === true ? new Expansion(ast, report).run() : ast;
+export function expand(ast: File, includes: Readonly<Record<string, File>>, main: string): Expanded {
+  if (ast.live !== true) return { ast, diagnostics: [], stopped: false };
+  const findings = new Findings(main);
+  try {
+    const made = new Expansion(ast, main, includes, findings).run();
+    return { ast: made, diagnostics: findings.list(made.copies), stopped: false };
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+    return { ast: { kind: "file", body: [] }, diagnostics: findings.list(), stopped: true };
+  }
 }

@@ -235,6 +235,10 @@ export interface StatementInfo {
   /** Frames the statement affects, [start, end). */
   start: number;
   end: number;
+  /** What the line came to, for one that had something to work out: a line in a loop comes to something else in every copy. */
+  became?: string;
+  /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. */
+  copy?: { part?: string; i?: number; n?: number; t?: number };
 }
 
 /** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */

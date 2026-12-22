@@ -49,7 +49,9 @@ export const ALL_CODES: string[] = [
   "E303", // zero or negative duration
   "E304", // time before the start
   "E305", // overlapping animations of one property
-  "W401", // unused let, image or palette colour
+  "E306", // a part that uses itself
+  "E307", // a file that cannot be included
+  "W401", // unused let, image, part or palette colour
   "W404", // no scenes
   "W405", // file not found
 ];
@@ -61,13 +63,13 @@ export function severityOf(code: string): Diagnostic["severity"] {
   return "info";
 }
 
-/** Builds a diagnostic for a source range. Optional parts that are not given are left out, not set to undefined. */
+/** Builds a diagnostic for a source range, in the file the range names or else in `file`. Optional parts that are not given are left out, not set to undefined. */
 export function diagnostic(
   code: string, file: string, span: Span, message: string,
   extra: { suggestion?: string; fix?: Diagnostic["fix"] } = {},
 ): Diagnostic {
   const d: Diagnostic = {
-    code, severity: severityOf(code), file,
+    code, severity: severityOf(code), file: span.file ?? file,
     line: span.line, col: span.col, endLine: span.endLine, endCol: span.endCol,
     message,
   };

@@ -13,6 +13,7 @@ import { correction } from "../diagnostics.js";
 import type { ChainStep, PropStmt, Value } from "../syntax/ast.js";
 import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type { EaseSpec, Key, Tracks } from "../timeline/ir.js";
+import { lineOf } from "./findings.js";
 import type { PropertySpec } from "./properties.js";
 import { EPS, SLACK, Times, round, type Block } from "./times.js";
 import { tidy } from "./units.js";
@@ -202,7 +203,7 @@ export class Motions extends Times {
       if (prev !== undefined && (m.t0 < prev.t1 - EPS || m.t0 <= prev.t0 + EPS)) {
         // Blame the one written second, whichever starts first.
         const [first, second] = prev.stmt.span.line <= m.stmt.span.line ? [prev, m] : [m, prev];
-        this.report("E305", second.stmt.span, `"${m.name}" is already set for this time, on line ${first.stmt.span.line}: two statements on one property cannot overlap`);
+        this.report("E305", second.stmt.span, `"${m.name}" is already set for this time, on ${lineOf(first.stmt.span, second.stmt.span)}: two statements on one property cannot overlap`);
         continue;
       }
       kept.push(m);

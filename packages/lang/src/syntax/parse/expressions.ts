@@ -69,6 +69,17 @@ export abstract class Expressions extends Cursor {
     return { kind: "expr", node, span: join(first.span, this.prevSpan()) };
   }
 
+  /** The value at the cursor, between brackets that are open already: those of a part. Operators are read. */
+  protected inBrackets(what: string): Value {
+    const first = this.tok;
+    this.enter(first);
+    const node = this.comparison(what);
+    this.leave();
+    if (isValue(node)) return node;
+    this.live = true;
+    return { kind: "expr", node, span: join(first.span, this.prevSpan()) };
+  }
+
   // ---- the grammar, loosest first ----
 
   /** `SUM [< > <= >= == != SUM]`. */
@@ -169,7 +180,7 @@ export abstract class Expressions extends Cursor {
     return { op: "call", name: name.name, args, span: name.span };
   }
 
-  private close(what = '")"'): void {
+  protected close(what = '")"'): void {
     if (!isPunct(this.tok, ")")) this.expected(what);
     this.pos++;
   }
