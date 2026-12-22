@@ -1234,7 +1234,7 @@ describe.skipIf(!builtIsCurrent)("the built command (skipped until `npm run buil
   /** Runs `node dist/cli.js` as a user would, with no shell in between. */
   const vs = (args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
     spawnSync(process.execPath, [builtCli, ...args], { encoding: "utf8", windowsHide: true, cwd: options.cwd ?? root, env: options.env ?? process.env });
-  /** The environment with neither data variable, so only --data and ./.vsdata are left. */
+  /** The environment with neither data variable, so only --data and the repository's own .vsdata are left. */
   const bare = (): NodeJS.ProcessEnv => {
     const env = { ...process.env };
     delete env.VIDEOSCRIPT_DATA;
@@ -1281,17 +1281,21 @@ describe.skipIf(!builtIsCurrent)("the built command (skipped until `npm run buil
     expect(vs(["explain", "nothing-here"], { cwd: dir }).stdout).toMatch(/^unknown code "nothing-here": /);
   });
 
-  test("with no flag and no variable the data directory is ./.vsdata", async () => {
-    // A working directory whose .vsdata describes the same toolchain.
-    await mkdir(p("cwd", ".vsdata"), { recursive: true });
-    await copyFile(join(dataDir, "toolchain.json"), p("cwd", ".vsdata", "toolchain.json"));
-    expect(vs(["check", entry], { cwd: p("cwd"), env: bare() }).status).toBe(0);
+  test("with no flag and no variable a .vsdata in the working directory is not looked at", async () => {
+    // A project that brings a toolchain of its own: what its toolchain.json names would be run.
+    await mkdir(p("theirs", ".vsdata"), { recursive: true });
+    const tool = p("theirs", ".vsdata", "tool.exe");
+    await writeFile(tool, "not a program");
+    await writeFile(p("theirs", ".vsdata", "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ffmpeg: tool, ffprobe: tool } }));
+    // The premise: named on the command line, it is used.
+    expect(vs(["check", entry, "--data", ".vsdata"], { cwd: p("theirs"), env: bare() }).stdout).toContain(tool);
 
-    // And one with no .vsdata: the toolchain is missing.
-    await mkdir(p("elsewhere"));
-    const none = vs(["check", entry], { cwd: p("elsewhere"), env: bare() });
-    expect(none.status).toBe(2);
-    expect(none.stdout).toMatch(/^X001 toolchain missing/);
-    expect(none.stdout).toContain(p("elsewhere", ".vsdata"));
+    const got = vs(["check", entry], { cwd: p("theirs"), env: bare() });
+    expect(got.stdout + got.stderr).not.toContain("theirs");
+    // The repository's own is, wherever the command is run from; when it has none, it is named.
+    const own = join(root, ".vsdata");
+    if (existsSync(join(own, "toolchain.json"))) expect(got).toMatchObject({ status: 0, stdout: "" });
+    else expect(got).toMatchObject({ status: 2, stdout: expect.stringMatching(/^X001 toolchain missing/) as unknown });
+    expect(vs(["check", entry], { cwd: dir, env: bare() }).stdout).toBe(got.stdout);
   });
 });

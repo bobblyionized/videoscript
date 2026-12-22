@@ -5,8 +5,8 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFil
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { setupCommand } from "./folders.js";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { repository, setupCommand } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
 import * as api from "./index.js";
 import { probe } from "./probe.js";
@@ -139,25 +139,29 @@ describe("toolchain", () => {
     expect(() => findToolchain(dir)).toThrow(/X001/);
     await manifest({ ffmpeg: { ok: false, reason: "npm install failed: offline" } });
     expect(() => findToolchain(dir)).toThrow(/X001.*npm install failed: offline/);
-    await manifest({ ffmpeg: { ok: true, ffmpeg: t("gone/ffmpeg.exe"), ffprobe: tc.ffprobe } }); // the data directory was emptied
-    expect(() => findToolchain(dir)).toThrow(/X001/);
-    await manifest({ ffmpeg: { ok: true, ffmpeg: tc.ffmpeg, ffprobe: t("gone/ffprobe.exe") } });
-    expect(() => findToolchain(dir)).toThrow(/X001/);
-    await manifest({ ffmpeg: { ok: true, ffmpeg: 7, ffprobe: tc.ffprobe } });
-    expect(() => findToolchain(dir)).toThrow(/X001/);
+    const there = join(dir, "tool.exe");
+    await writeFile(there, "");
+    await manifest({ ffmpeg: { ok: true, ffmpeg: join(dir, "gone", "ffmpeg.exe"), ffprobe: there } }); // the data directory was emptied
+    expect(() => findToolchain(dir)).toThrow(/X001.*ffmpeg is not at/);
+    await manifest({ ffmpeg: { ok: true, ffmpeg: there, ffprobe: join(dir, "gone", "ffprobe.exe") } });
+    expect(() => findToolchain(dir)).toThrow(/X001.*ffprobe is not at/);
+    await manifest({ ffmpeg: { ok: true, ffmpeg: 7, ffprobe: there } });
+    expect(() => findToolchain(dir)).toThrow(/X001.*names no ffmpeg/);
   });
 
   test("optional parts are optional", async () => {
     const dir = t("lean-data");
     await mkdir(dir);
-    const write = (extra: object) =>
-      writeFile(join(dir, "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ffmpeg: tc.ffmpeg, ffprobe: tc.ffprobe }, ...extra }));
+    // Two files that are there: whether they are programs is seen when they are run.
+    const tools = { ffmpeg: join(dir, "ffmpeg.exe"), ffprobe: join(dir, "ffprobe.exe") };
+    for (const path of Object.values(tools)) await writeFile(path, "");
+    const write = (extra: object) => writeFile(join(dir, "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ...tools }, ...extra }));
 
     await write({});
-    expect(findToolchain(dir)).toEqual({ dataDir: dir, ffmpeg: tc.ffmpeg, ffprobe: tc.ffprobe, encoders: {}, playwright: null });
+    expect(findToolchain(dir)).toEqual({ dataDir: dir, ...tools, encoders: {}, playwright: null });
     await write({ playwright: { ok: false, reason: "no browser" } });
     expect(findToolchain(dir).playwright).toBeNull();
-    await write({ playwright: { ok: true, module: t("gone/playwright-core") } }); // recorded, then deleted
+    await write({ playwright: { ok: true, module: join(dir, "gone", "playwright-core") } }); // recorded, then deleted
     expect(findToolchain(dir).playwright).toBeNull();
 
     const module = join(dir, "node_modules", "playwright-core");
@@ -166,7 +170,7 @@ describe("toolchain", () => {
     await writeFile(
       join(dir, "toolchain.json"),
       JSON.stringify({
-        ffmpeg: { ok: true, ffmpeg: tc.ffmpeg, ffprobe: tc.ffprobe, encoders: { libx264: true, h264_qsv: false, odd: "yes" } },
+        ffmpeg: { ok: true, ...tools, encoders: { libx264: true, h264_qsv: false, odd: "yes" } },
         playwright: { ok: true, module },
       }),
     );
@@ -175,7 +179,7 @@ describe("toolchain", () => {
     expect(found.encoders).toEqual({ libx264: true, h264_qsv: false }); // only real yes/no answers survive
   });
 
-  test("the data directory is the flag, then VIDEOSCRIPT_DATA, then CLAUDE_PLUGIN_DATA, then ./.vsdata", () => {
+  test("the data directory is the flag, then VIDEOSCRIPT_DATA, then CLAUDE_PLUGIN_DATA, then .vsdata of the repository the package is in", () => {
     process.env.VIDEOSCRIPT_DATA = t("from-vs");
     process.env.CLAUDE_PLUGIN_DATA = t("from-plugin");
     expect(resolveDataDir(t("from-flag"))).toBe(t("from-flag"));
@@ -183,12 +187,69 @@ describe("toolchain", () => {
     delete process.env.VIDEOSCRIPT_DATA;
     expect(resolveDataDir()).toBe(t("from-plugin"));
     delete process.env.CLAUDE_PLUGIN_DATA;
-    expect(resolveDataDir()).toBe(resolve(".vsdata"));
+    expect(resolveDataDir()).toBe(join(root, ".vsdata"));
 
-    process.env.VIDEOSCRIPT_DATA = ""; // set but empty is not a choice
-    expect(resolveDataDir()).toBe(resolve(".vsdata"));
-    expect(resolveDataDir("")).toBe(resolve(".vsdata"));
+    process.env.VIDEOSCRIPT_DATA = ""; // set but empty is not a choice; and neither is a variable's empty value given as a flag
+    expect(resolveDataDir()).toBe(join(root, ".vsdata"));
+    expect(resolveDataDir("")).toBe(join(root, ".vsdata"));
     expect(resolveDataDir("some/relative dir")).toBe(resolve("some/relative dir")); // always absolute
+
+    // Never the folder a command is run from: that is a project, and a project can be somebody else's.
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(tmp);
+    try {
+      expect(resolveDataDir()).toBe(join(root, ".vsdata"));
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
+  test("only a checkout of this repository has a .vsdata of its own", async () => {
+    const at = async (place: string, name: string | null): Promise<string> => {
+      const base = await mkdtemp(join(tmp, "repo-"));
+      await mkdir(join(base, place), { recursive: true });
+      if (name !== null) await writeFile(join(base, "package.json"), JSON.stringify({ name }));
+      return base;
+    };
+    for (const place of ["packages/media/src", "packages/media/dist", "plugin/dist"]) {
+      const ours = await at(place, "videoscript-monorepo");
+      expect(repository(join(ours, place)), place).toBe(ours);
+      // The plugin as it is installed, a project that has it in a folder of the same name, and one beside it.
+      for (const name of [null, "mine"]) expect(repository(join(await at(place, name), place)), `${place} ${name}`).toBeNull();
+      expect(repository(ours), place).toBeNull();
+    }
+    const deeper = await at("vendor/plugin/dist", "videoscript-monorepo");
+    expect(repository(join(deeper, "vendor", "plugin", "dist"))).toBeNull();
+    expect(repository()).toBe(join(root, "."));
+  });
+
+  test("a program outside the data directory is not run, whoever names it", async () => {
+    const dir = t("pointing-out");
+    const inside = join(dir, "node_modules", "tool.exe");
+    await mkdir(join(dir, "node_modules", "playwright-core"), { recursive: true });
+    await writeFile(inside, "");
+    await writeFile(join(dir, "node_modules", "playwright-core", "package.json"), "{}");
+    await writeFile(t("tool.exe"), "");
+    await mkdir(`${dir}-beside`);
+    await writeFile(join(`${dir}-beside`, "tool.exe"), "");
+    const write = (ffmpeg: string, ffprobe: string, module = join(dir, "node_modules", "playwright-core")) =>
+      writeFile(join(dir, "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ffmpeg, ffprobe }, playwright: { ok: true, module } }));
+
+    await write(inside, inside);
+    expect(findToolchain(dir)).toMatchObject({ ffmpeg: inside, ffprobe: inside, playwright: join(dir, "node_modules", "playwright-core") });
+    for (const outside of [t("tool.exe"), join(`${dir}-beside`, "tool.exe"), `${dir}/../tool.exe`, "../tool.exe", dir, "."]) {
+      await write(outside, inside);
+      expect(() => findToolchain(dir), outside).toThrow(/^X001 .*ffmpeg.*outside the data folder/);
+      await write(inside, outside);
+      expect(() => findToolchain(dir), outside).toThrow(/^X001 .*ffprobe.*outside the data folder/);
+    }
+    // One that is not written in full is looked for in the data directory too, and not where the command is run.
+    await write("node_modules/tool.exe", inside);
+    expect(findToolchain(dir).ffmpeg).toBe(inside);
+    // The driver is code this program loads. One from elsewhere is as good as none.
+    await mkdir(t("elsewhere/playwright-core"), { recursive: true });
+    await writeFile(t("elsewhere/playwright-core/package.json"), "{}");
+    await write(inside, inside, t("elsewhere/playwright-core"));
+    expect(findToolchain(dir).playwright).toBeNull();
   });
 });
 

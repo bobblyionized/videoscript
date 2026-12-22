@@ -61,7 +61,7 @@ const USAGE: readonly string[] = [
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
   "                                     the project is read again whenever a file changes, unless --no-watch; Ctrl+C stops it",
   "",
-  "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
+  "  --data DIR    the data directory with the toolchain; else the one in VIDEOSCRIPT_DATA, else in CLAUDE_PLUGIN_DATA",
   "  -h, --help    this text",
   "",
   "exit codes: 0 done, 1 the file needs work, 2 the command could not be run, 3 no usable browser or GPU",
@@ -114,7 +114,7 @@ class UsageError extends Error {}
 // Files
 // ---------------------------------------------------------------------------
 
-/** The toolchain of the data directory: `--data`, then the two variables, then `./.vsdata`. */
+/** The toolchain of the data directory: `--data`, then what `resolveDataDir` finds without it. */
 function toolchain(flags: Flags): Toolchain {
   return findToolchain(resolveDataDir(flags.data));
 }
@@ -219,7 +219,7 @@ async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
 const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X001",
-    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.',
+    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when no data directory is named, when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else, in a checkout of the repository, .vsdata there. The working directory is never looked in, and a program that toolchain.json names outside the data directory is not run. Run the setup command the message gives, or point --data at a directory that has been set up.',
   ],
   [
     "X002",
