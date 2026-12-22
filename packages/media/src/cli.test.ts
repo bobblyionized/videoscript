@@ -222,7 +222,7 @@ describe("the command line", () => {
   });
 
   test("a command with no file, or with too many, is a usage error", async () => {
-    for (const args of [["check"], ["fmt"], ["compile"], ["explain"], ["check", entry, entry], ["compile", entry, "extra"], ["explain", entry, "@1s", "@2s"]]) {
+    for (const args of [["check"], ["fmt"], ["compile"], ["explain"], ["check", entry, entry], ["compile", entry, "extra"], ["explain", entry, "#dot", "@1s", "@2s"]]) {
       const r = await run(args);
       expect(r.code, args.join(" ")).toBe(2);
       expect(r.text, args.join(" ")).toMatch(/^usage: vs /m);
@@ -820,6 +820,37 @@ describe("explain FILE @TIME", () => {
   test("a piece with no scenes is answered, not refused", async () => {
     const r = await run(["explain", await script("empty.vs", P30), "@0s"]);
     expect(r).toMatchObject({ code: 0, lines: ["the piece has no frames: it has no scenes"] });
+  });
+});
+
+describe("explain FILE ID", () => {
+  test("one element over its life, or at a time, with its # or without", async () => {
+    const life = await run(["explain", entry, "#dot"]);
+    expect(life.code).toBe(0);
+    expect(life.lines.slice(0, 3)).toEqual([
+      expect.stringMatching(/^#dot {2}ellipse 400x400 {2}mini\.vs:22$/),
+      "there on frames 120 to 179 (4s to 5.967s), in scene three",
+      expect.stringMatching(/^ {2}frame 120 \(4s\): x \d+ to \d+, y \d+ to \d+; the camera moves until frame 180$/),
+    ]);
+    expect((await run(["explain", entry, "dot"])).lines).toEqual(life.lines);
+
+    const then = await run(["explain", entry, "#dot", "@5s"]);
+    expect(then).toMatchObject({ code: 0 });
+    expect(then.lines[0]).toBe("frame 150 (5s), in scene three");
+    expect((await run(["explain", entry, "dot", "150f"])).lines).toEqual(then.lines);
+    expect((await run(["explain", entry, "#dot", "@1s"])).lines).toEqual(["#dot is not there on frame 30: it is there on frames 120 to 179"]);
+  });
+
+  test("a name that is a mark as well is the mark, unless it has its #", async () => {
+    const path = await script("both.vs", `${TIMES}\n  rect 10 10  #hit\n`);
+    expect((await run(["explain", path, "hit"])).lines[0]).toMatch(/^frame 75 /);
+    expect((await run(["explain", path, "#hit"])).lines[0]).toMatch(/^#hit {2}rect 10x10 {2}both\.vs:/);
+  });
+
+  test("an ID that nothing has, and a time that is none, exit 2 and say what there is", async () => {
+    expect(await run(["explain", entry, "#dott"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^nothing is called #dott → did you mean #dot\?: the IDs are /)] });
+    expect(await run(["explain", entry, "#wibble", "@1s"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^nothing is called #wibble: the IDs are /)] });
+    expect(await run(["explain", entry, "#dot", "@wibble"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^unknown mark "wibble"/)] });
   });
 });
 

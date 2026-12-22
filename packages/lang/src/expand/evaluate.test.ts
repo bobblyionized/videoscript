@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workedOn } from "../../../../tests/helpers/time.js";
 import { compile, type CompileInput } from "../compile/compile.js";
 import { applyFixes } from "../fix.js";
 import { format } from "../fmt.js";
@@ -264,9 +265,8 @@ describe("a calculation nobody could mean", () => {
 
   it("is refused when it is too long or too deep, without a crash", () => {
     const quick = (line: string): string[] => {
-      const t0 = performance.now();
-      const found = codesFor(line);
-      expect(performance.now() - t0).toBeLessThan(1000);
+      let found: string[] = [];
+      expect(workedOn(() => void (found = codesFor(line)))).toBeLessThan(1000);
       return found.map((c) => c.split(" ")[0]!);
     };
     expect(quick(`rotate ${"(".repeat(20000)}1${")".repeat(20000)}`)).toEqual(["E209"]);
@@ -281,10 +281,10 @@ describe("a calculation nobody could mean", () => {
   it("does not fill the memory by way of lets that double", () => {
     const doubling = (first: string, join: (name: string) => string): string =>
       `project "t" 100x100 @10\nlet a0 = ${first}\n${Array.from({ length: 60 }, (_, i) => `let a${i + 1} = ${join(`a${i}`)}\n`).join("")}scene s for 1s:\n`;
-    const t0 = performance.now();
-    expect(codes(`${doubling('"xxxxxxxx"', (a) => `(${a} + ${a})`)}  text a60\n`).map((c) => c.split(" ")[0])).toEqual(["E209"]);
-    expect(codes(`${doubling("red", (a) => `mix(${a}, ${a}, 50%)`)}  rect 1 1:\n    fill a60\n`).map((c) => c.split(" ")[0])).toEqual(["E209"]);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(workedOn(() => {
+      expect(codes(`${doubling('"xxxxxxxx"', (a) => `(${a} + ${a})`)}  text a60\n`).map((c) => c.split(" ")[0])).toEqual(["E209"]);
+      expect(codes(`${doubling("red", (a) => `mix(${a}, ${a}, 50%)`)}  rect 1 1:\n    fill a60\n`).map((c) => c.split(" ")[0])).toEqual(["E209"]);
+    })).toBeLessThan(1000);
   });
 });
 

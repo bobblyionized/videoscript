@@ -11,10 +11,9 @@
 import { cameraWords } from "./board/camera.js";
 import { looksTheSame, poseFrames, recipeAt } from "./board/frames.js";
 import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
-import { areaOf, boxOf, cutTo, outlineIn, stageOf, wholeFrames, type Stage } from "./board/stage.js";
+import { areaOf, outlineOf, stageOf, wholeFrames, type Stage } from "./board/stage.js";
 import { isMove } from "./timeline/color.js";
 import type { ColorTracks, Layer, SceneInfo, Timeline, Track, Tracks } from "./timeline/ir.js";
-import { isPanel } from "./timeline/picture.js";
 
 export interface Panel extends Moves {
   /** Name of the scene. */
@@ -46,15 +45,8 @@ function isSeen(stage: Stage, layer: Layer, pieces: Layer[], frame: number): boo
   if (!(stage.at(frame).opacity(layer) >= VISIBLE)) return false;
   const { tl } = stage;
   const { viewProj } = stage.camera(frame);
-  /** How much of a piece there is on the picture, or, with `whole`, in all. */
-  const [inside, all] = [false, true].map((whole) => pieces.reduce((sum, piece) => {
-    let outline = outlineIn(tl, viewProj, stage.at(frame).world(piece, frame), boxOf(stage, piece, frame), whole);
-    // What a panel cuts off cannot be read either.
-    for (let cur = stage.parentOf(piece), i = 0; !whole && cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) {
-      if (isPanel(cur) && cur.clip) outline = cutTo(outline, outlineIn(tl, viewProj, stage.at(frame).world(cur, frame), boxOf(stage, cur, frame), true));
-    }
-    return sum + areaOf(outline);
-  }, 0)) as [number, number];
+  /** How much of the pieces there is on the picture, and how much in all. */
+  const [inside, all] = [false, true].map((whole) => pieces.reduce((sum, piece) => sum + areaOf(outlineOf(tl, stage.at(frame), stage.parentOf, viewProj, piece, frame, whole)), 0)) as [number, number];
   const picture = tl.width * tl.height;
   return inside > SPECK * picture && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture);
 }

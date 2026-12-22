@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, parse, videoSize,
+  ALL_CODES, applyFixes, explainAt, explainCode, explainElement, format, formatDiagnostic, parse, unknownElement, videoSize,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
@@ -55,6 +55,8 @@ const USAGE: readonly string[] = [
   "  vs explain CODE                    what a diagnostic code means",
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
+  "  vs explain FILE \"#ID\" [@TIME]      one element over its life: when it is there, where on the frame, and what moves it; or only",
+  "                                     at that time, with what it is in and what it holds. The shell wants the # in quotes",
   "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH, which ends in .json, or to standard output",
   "  vs board FILE [-o DIR] [--headed] [--browser NAME]",
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
@@ -261,27 +263,41 @@ async function explain(args: string[], flags: Flags, out: Out): Promise<number> 
     }
     // PowerShell drops an unquoted @1s before the program sees it, so this is what a time lost on the way looks like.
     if (/\.vs$/i.test(asked) || /[\\/]/.test(asked) || existsSync(asked)) {
-      throw new UsageError('a file is explained at a time: vs explain FILE @TIME, as in @1s, @45f or @hit (PowerShell drops an unquoted @1s: write 1s or "@1s")');
+      throw new UsageError('a file is explained at a time: vs explain FILE @TIME, as in @1s, @45f or @hit (PowerShell drops an unquoted @1s: write 1s or "@1s"); or by an element of it: vs explain FILE "#title", in quotes');
     }
     out(`unknown code "${asked}": the codes are ${[...ALL_CODES, ...TOOL_CODES.keys()].join(", ")}`);
     return 2;
   }
 
-  const session = await Session.open(args[0]!, toolchain(flags));
+  const session = await opened(args[0]!, toolchain(flags));
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
     printDiagnostics(diagnostics, out);
     return 1;
   }
-  let frame: number;
+  const [, what, when] = args as [string, string, string?];
+  const isElement = when !== undefined || what.startsWith("#");
   try {
-    frame = frameAt(timeline, args[1]!);
+    if (!isElement) printText(explainAt(timeline, frameAt(timeline, what)), out);
+    else {
+      const frame = when === undefined ? null : frameAt(timeline, when);
+      const text = explainElement(timeline, what, frame);
+      if (text === null) {
+        out(unknownElement(timeline, what));
+        return 2;
+      }
+      printText(text, out);
+    }
   } catch (error) {
     if (!(error instanceof TimeProblem)) throw error;
-    out(error.message);
-    return 2;
+    // A name without its # is a mark first, and then an element.
+    const element = isElement ? null : explainElement(timeline, what);
+    if (element === null) {
+      out(error.message);
+      return 2;
+    }
+    printText(element, out);
   }
-  printText(explainAt(timeline, frame), out);
   return 0;
 }
 
@@ -634,7 +650,7 @@ async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): P
 const COMMANDS: Readonly<Record<string, Command>> = {
   check: { options: ["fix", "json"], args: [1, 1], takes: "one file", run: check },
   fmt: { options: ["write", "check"], args: [1, 1], takes: "one file", run: fmt },
-  explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
+  explain: { options: [], args: [1, 3], takes: "a code, or a file with a time, an element or both", run: explain },
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   frame: { options: ["out", "headed", "browser"], args: [2, 2], takes: "a file and a time", run: frame },

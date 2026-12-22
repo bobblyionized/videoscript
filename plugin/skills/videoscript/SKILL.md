@@ -35,6 +35,7 @@ If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a br
 | `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
 | `vs explain CODE` | What a problem code means. |
 | `vs explain FILE 2.5s` | What is on screen at that time, with every value and the line that wrote it. |
+| `vs explain FILE "#title"` | One element over its life: when it is there, where on the frame it ends up, what moves it. With a time after it, only then. |
 | `vs compile FILE` | The timeline as JSON. You will rarely need it. |
 
 Exit codes: 0 done, 1 the file needs work, 2 the command could not run, 3 no usable browser or GPU.
