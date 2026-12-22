@@ -631,6 +631,11 @@ class Compiler {
       return;
     }
     if (failed) return;
+    // A length of zero is one that is not known.
+    if (s.from !== undefined && meta.duration > 0 && sourceIn >= meta.duration - EPS / this.fps) {
+      this.report("E302", s.from.span, `the music starts ${sourceIn}s into ${quoteString(path)}, which is ${tidy(meta.duration)}s long: there is nothing left of it to hear`);
+      return;
+    }
     put(this.sources, meta.id, { id: meta.id, kind: "audio", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height });
     this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
@@ -844,6 +849,21 @@ class Compiler {
   private where(block: Block): string {
     if (block.kind === "element") return "its element";
     return block.scene !== null ? `the scene "${block.scene.info.name}"` : "the piece";
+  }
+
+  /**
+   * Reports a statement that starts when its block is over: it could never be
+   * seen, and is nearly always a time counted from the wrong start. It is
+   * measured in frames, like what is drawn. Says whether it did.
+   */
+  private startsTooLate(what: string, t: number, block: Block, at: Span): boolean {
+    const f = round(t);
+    if (!block.sound || f < block.end) return false;
+    const frames = (n: number): string => `${n} frame${n === 1 ? "" : "s"}`;
+    this.report("E302", at, block.kind === "element"
+      ? `${what} starts ${frames(f - block.start)} into its element, which is ${frames(block.end - block.start)} long: a bare time counts from the start of the element, not of the scene`
+      : `${what} starts when ${this.where(block)} is over (on frame ${f}, and it ends on frame ${block.end})`);
+    return true;
   }
 
   /** Beats were written and there is no tempo. Said once, with a stand-in tempo from then on: one missing line is one diagnostic. */
@@ -1509,6 +1529,7 @@ class Compiler {
         this.report("E304", chain.at.span, `"${p.name}" cannot start before ${this.where(block)} does`);
         return undefined;
       }
+      if (this.startsTooLate(`"${p.name}"`, at, block, chain.at.span)) return undefined;
       t = block.sound ? Math.max(at, block.t0) : at;
     }
     const keys: Motion["keys"] = [{ f: tidy(t), v: tuples[0]! }];
@@ -1631,7 +1652,8 @@ class Compiler {
       else if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", stmt.at.span, `a flash cannot start before ${this.where(block)} does`);
         failed = true;
-      } else t0 = block.sound ? Math.max(at, block.t0) : at;
+      } else if (this.startsTooLate("a flash", at, block, stmt.at.span)) failed = true;
+      else t0 = block.sound ? Math.max(at, block.t0) : at;
     }
     if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, t0, t1: t0 + length, color });
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));

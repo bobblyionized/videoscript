@@ -927,13 +927,13 @@ describe("time expressions", () => {
   });
 
   test("inside an element, times are local to the element and `end` is its end", () => {
-    const tl = beats("rect 1 1 at 1b for 2b:", "  opacity 0% -> 100% over 6f at 6f", "  rotate 0 -> 90 over 6f at end-6f", "  scale 1 -> 2 over 6f at hit+6f", "  trim 0% 0% -> 0% 100% over 6f at scene.end-1b");
+    const tl = beats("rect 1 1 at 1b for 2b:", "  opacity 0% -> 100% over 6f at 6f", "  rotate 0 -> 90 over 6f at end-6f", "  scale 1 -> 2 over 6f at hit+6f", "  trim 0% 0% -> 0% 100% over 6f at scene.end-36f");
     const layer = tl.layers[0]!;
     expect([layer.start, layer.end]).toEqual([150, 210]);
     expect(keys(layer, "opacity")!.map((k) => k.f)).toEqual([156, 162]);
     expect(keys(layer, "rotate")!.map((k) => k.f)).toEqual([204, 210]);
     expect(keys(layer, "scaleX")!.map((k) => k.f)).toEqual([156, 162]);
-    expect(keys(layer, "trimEnd")!.map((k) => k.f)).toEqual([210, 216]);
+    expect(keys(layer, "trimEnd")!.map((k) => k.f)).toEqual([204, 210]);
   });
 
   test("at the scene level, times are local to the scene", () => {
@@ -1456,6 +1456,54 @@ describe("diagnostics", () => {
     });
   });
 
+  describe("E302 a statement that starts when its block is over", () => {
+    test("on an element: the message says how long that is, and what a bare time counts from", () => {
+      // Meant for one second into the scene, and written as one second into an element that lasts half of one.
+      const d = diag(scene("text \"hi\" at 0.5s:", "  opacity 100% -> 0% over 5f at 1s"), "E302");
+      expect(d).toMatchObject({ line: 4, col: 35, severity: "error" });
+      expect(d.message).toBe('"opacity" starts 30 frames into its element, which is 15 frames long: a bare time counts from the start of the element, not of the scene');
+      expect(codes(scene("rect 1 1 for 10f:", "  opacity 0% at 10f"))).toEqual(["E302"]);
+      expect(codes(scene("rect 1 1 for 10f:", "  opacity 0% at 9f"))).toEqual([]);
+      expect(codes(scene("rect 1 1 for 10f:", "  fill red -> blue over 5f at 1s"))).toEqual(["E302"]);
+      expect(codes(scene("group for 10f:", "  rect 1 1:", "    pos 1 1 at 12f"))).toEqual(["E302"]);
+      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 at end"))).toEqual(["E302"]);
+      expect(codes(`${P30}\nmark late at 2s\nrect 1 1 for 1s:\n  rotate 0 -> 90 over 5f at late\nscene s for 3s\n`)).toEqual(["E302"]);
+    });
+    test("on the camera and the finish, in a scene and at the top level", () => {
+      const d = diag(scene("zoom 100% -> 120% over 5f at 2s"), "E302");
+      expect(d).toMatchObject({ line: 3, col: 32 });
+      expect(d.message).toBe('"zoom" starts when the scene "s" is over (on frame 60, and it ends on frame 30)');
+      expect(codes(scene("saturation 0% at 1s"))).toEqual(["E302"]);
+      expect(codes(scene("saturation 0% at 29f"))).toEqual([]);
+      expect(diag(`${P30}\nzoom 120% at 2s\nscene s for 1s\n`, "E302").message).toMatch(/^"zoom" starts when the piece is over /);
+      expect(codes(`${P30}\ngrain 0% -> 5% over 2s at 1s\nscene s for 1s\n`)).toEqual(["E302"]);
+      // An animation of the whole piece may still run past its end: what is there of it is seen.
+      expect(codes(`${P30}\ngrain 0% -> 5% over 2s\nscene s for 1s\n`)).toEqual([]);
+    });
+    test("on a flash", () => {
+      const d = diag(scene("flash white 4f at 1s"), "E302");
+      expect(d).toMatchObject({ line: 3, col: 21 });
+      expect(d.message).toBe('a flash starts when the scene "s" is over (on frame 30, and it ends on frame 30)');
+      expect(codes(`${P30}\nflash white 4f at 40f\nscene s for 1s\n`)).toEqual(["E302"]);
+      expect(codes(scene("flash white 4f at 29f"))).toEqual([]);
+    });
+    test("on the music: where its file is over", () => {
+      // The file is eight seconds long.
+      const d = diag(`${P30}\nmusic "bed.wav" from 9s\nscene s for 1s\n`, "E302");
+      expect(d).toMatchObject({ line: 2, col: 22 });
+      expect(d.message).toBe('the music starts 9s into "bed.wav", which is 8s long: there is nothing left of it to hear');
+      expect(codes(`${P30}\nmusic "bed.wav" from 8s\nscene s for 1s\n`)).toEqual(["E302"]);
+      expect(codes(`${P30}\nmusic "bed.wav" from 7.9s\nscene s for 1s\n`)).toEqual([]);
+      // A file that says nothing of its length is taken at its word.
+      const unknown = compile({ ...input(`${P30}\nmusic "bed.wav" from 9s\nscene s for 1s\n`), sources: { "bed.wav": { ...SOURCES["bed.wav"]!, duration: 0 } } });
+      expect(unknown.diagnostics).toEqual([]);
+    });
+    test("one mistake is one diagnostic: nothing is said of a block whose own times are wrong", () => {
+      expect(codes(scene("rect 1 1 for 2s:", "  opacity 0% at 3s"))).toEqual(["E302"]);
+      expect(codes(`${P30}\nscene s:\n  zoom 120% at 9s\n`)).toEqual(["E301"]);
+    });
+  });
+
   describe("E303 zero or negative duration", () => {
     test("scenes, elements, steps and flashes", () => {
       expect(codes(`${P30}\nscene s for 0s\n`)).toEqual(["E303"]);
@@ -1469,7 +1517,7 @@ describe("diagnostics", () => {
       expect(codes(scene("flash white 0f"))).toEqual(["E303"]);
     });
     test("a step with no time left, and a step that leaves none for the next", () => {
-      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 at end"))).toEqual(["E303"]);
+      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 over 1s -> 2"))).toEqual(["E303"]);
       const d = diag(scene("rect 1 1:", "  scale 0 -> 1 -> 2 over 5f"), "E303");
       expect(d).toMatchObject({ line: 4, col: 13 });
       expect(d.message).toMatch(/over/);

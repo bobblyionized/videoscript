@@ -152,7 +152,7 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 - **A group's `opacity` goes to each child.** While it fades, children that overlap show through each other.
 - **An ID is letters, digits and `_`,** after two spaces at the end of a line: `#my_card`. With a space after the `#`, it is a comment.
 - **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`.
-- **`E302`** means an element or a scene-level move runs past the end of its scene. What has to live through a cut is written outside the scenes.
+- **`E302`** means an element or a scene-level move runs past the end of its scene, or a property starts when its element is already gone: see the first point. What has to live through a cut is written outside the scenes.
 
 ## What it cannot do yet
 
