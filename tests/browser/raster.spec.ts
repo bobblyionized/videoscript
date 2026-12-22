@@ -800,7 +800,8 @@ test("the cache evicts past its byte budget and keeps drawing", async ({ page })
   expect(at(await render(page, withSquare(colours[0]!), 0), 100, 100)).toEqual(byte(colours[0]!));
   expect((await rasterStats(page)).rasters).toBe(14);
 
-  // A budget too small for even one texture: every frame still has all of its layers, though each is rasterized afresh.
+  // A budget too small for even one texture: every frame still has all of its layers, and as long as they are the same
+  // none is rasterized again. To throw one out only to need it in the next frame would save nothing: they are all needed at once.
   await rasterBudget(page, 1);
   const three = scene([rect("a", 60, 60, RED, { posX: 40, posY: 40 }), rect("b", 60, 60, GREEN, { posX: 160, posY: 40 }), rect("c", 60, 60, BLUE, { posX: 100, posY: 150 })], {}, NAVY);
   const first = await render(page, three, 0);
@@ -809,10 +810,16 @@ test("the cache evicts past its byte budget and keeps drawing", async ({ page })
   expect(at(first, 100, 150)).toEqual([0, 0, 255, 255]);
   expect(at(first, 100, 90)).toEqual([0, 0, 128, 255]);
   expect(count(first, (r, g, b) => r === 255 && g === 0 && b === 0)).toBe(60 * 60);
-  expect(await rasterStats(page)).toMatchObject({ textures: 1, rasters: 4 });
+  expect(await rasterStats(page)).toMatchObject({ textures: 4, rasters: 4 });
   expect(differing(await render(page, three, 0), first)).toBe(0);
   expect(differing(await render(page, three, 0), first)).toBe(0);
-  expect(await rasterStats(page)).toMatchObject({ textures: 1, rasters: 12 });
+  expect(await rasterStats(page)).toMatchObject({ textures: 4, rasters: 4 });
+  // What a frame does not use any more goes as soon as there is something new, or with the next frame.
+  await render(page, withSquare(colours[3]!), 0);
+  expect(await rasterStats(page)).toMatchObject({ textures: 2, rasters: 5 });
+  await render(page, scene([], {}, NAVY), 0);
+  await render(page, scene([], {}, NAVY), 0);
+  expect(await rasterStats(page)).toMatchObject({ textures: 1, rasters: 5 });
 
   // Back on the default budget everything is kept again.
   await rasterBudget(page);

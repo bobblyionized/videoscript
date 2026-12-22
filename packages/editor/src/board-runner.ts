@@ -54,12 +54,11 @@ async function drawSheets(take: (sheet: number, png: Blob) => Promise<void> | vo
   // The sheets are lettered here in the page; the Worker loads its fonts for itself.
   const fonts = loadFonts(FONTS);
   fonts.catch(() => undefined);
-  const player = new Player(element("view", HTMLCanvasElement), { mediaBase: MEDIA, fontsBase: FONTS, workerUrl: new URL(workerUrl, import.meta.url) });
+  const player = new Player(element("view", HTMLCanvasElement), { mediaBase: MEDIA, fontsBase: FONTS, workerUrl: new URL(workerUrl, import.meta.url), preview: false });
   try {
     await player.ready();
     await fonts;
-    // Nothing is played, so the music need not be loaded.
-    player.setTimeline({ ...timeline, audio: [] });
+    player.setTimeline(timeline);
     // A sheet at a time: the pictures of a long piece do not all fit in memory at once.
     for (const sheet of sheets) {
       const bitmaps = await player.renderBoard(panelsOf(sheet));

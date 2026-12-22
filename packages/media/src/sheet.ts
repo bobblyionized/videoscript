@@ -12,6 +12,7 @@
  */
 import { mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { tile } from "@videoscript/lang";
 import { clearAway, discard, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
 import { complaint, run } from "./export.js";
 import { ffFile } from "./ffpath.js";
@@ -86,21 +87,6 @@ export async function lookAt(tc: Toolchain, path: string, signal: AbortSignal): 
 
 /** How many frames those are. */
 export const countOf = ({ from, to, every }: Shown): number => Math.floor((to - from) / every) + 1;
-
-/** The rows and columns that make the tiles of this shape largest, and that size. */
-function layout(tiles: number, { width, height }: Video): { columns: number; rows: number; width: number; height: number } {
-  const enlarged = Math.max(1, MIN_TILE / width);
-  let best = { columns: 1, rows: tiles, width: 0, height: 0 };
-  for (let columns = 1; columns <= tiles; columns++) {
-    const rows = Math.ceil(tiles / columns);
-    const room = (n: number) => (MAX_SIDE - GAP * (n + 1)) / n;
-    const scale = Math.min(enlarged, room(columns) / width, room(rows) / height);
-    const size = { columns, rows, width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
-    // Of two that are as large, the wider one: a sheet is read along its rows.
-    if (size.width >= best.width) best = size;
-  }
-  return best;
-}
 
 const SIGNATURE_LENGTH = 8;
 
@@ -181,7 +167,7 @@ export async function drawSheets(tc: Toolchain, video: Video, shown: Shown, out:
   const sheets = Math.ceil(count / MAX_TILES);
   // Spread evenly: a last sheet with one tile on it is easily missed.
   const tiles = Math.ceil(count / sheets);
-  const { columns, rows, width, height } = layout(tiles, video);
+  const { columns, rows, width, height } = tile(tiles, video, { side: MAX_SIDE, gap: GAP, strip: 0, largest: Math.max(1, MIN_TILE / video.width) });
   const target = out ?? join(pictureFolder(video.path), `${stemOf(video.path)}-sheet.png`);
   const stem = stemOf(target);
   const numbered = (sheet: number) => join(dirname(target), `${stem}-${String(sheet).padStart(2, "0")}${extname(target)}`);

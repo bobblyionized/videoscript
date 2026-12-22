@@ -63,6 +63,36 @@ describe("Lru", () => {
     expect(lru.bytes).toBe(10);
   });
 
+  test("what a round has used is not evicted in it, however much it is together; what the round before used goes only for want of room", () => {
+    const { lru, evicted } = make(100);
+    lru.set("old", "OLD", 60);
+    lru.begin();
+    lru.set("a", "A", 60);
+    expect(evicted).toEqual(["OLD"]);
+    lru.set("b", "B", 60);
+    lru.set("c", "C", 60);
+    expect(evicted).toEqual(["OLD"]);
+    expect(lru.bytes).toBe(180);
+
+    // The next round finds all of it, and uses two.
+    lru.begin();
+    expect([lru.get("a"), lru.get("c")]).toEqual(["A", "C"]);
+    expect(evicted).toEqual(["OLD"]);
+
+    // When the one after begins, the third has had its time. The two are still too much, but they are likely to be used again.
+    lru.begin();
+    expect(evicted).toEqual(["OLD", "B"]);
+    expect(lru.bytes).toBe(120);
+    // Unless something new comes first.
+    lru.set("d", "D", 10);
+    expect(evicted).toEqual(["OLD", "B", "A"]);
+    expect(lru.bytes).toBe(70);
+    // Within the budget nothing goes, whoever used it.
+    lru.begin();
+    lru.begin();
+    expect(lru.size).toBe(2);
+  });
+
   test("setting a key again replaces its value and evicts the old one", () => {
     const { lru, evicted } = make(100);
     lru.set("a", "A1", 40);

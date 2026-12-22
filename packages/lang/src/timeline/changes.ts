@@ -19,15 +19,15 @@ const APART = 6;
 /** Numbers that are nearer to each other than this, or than this share of them, are the same to anyone who looks. */
 const NEAR = 1e-5;
 
-/** Whether two recipes draw the same. An ID is what a thing is called, not how it looks; and the outlines are of all the letters of the piece, while a letter that is drawn has the hash of its own in its key. */
-export function looksSame(a: unknown, b: unknown): boolean {
+/** Whether two recipes draw the same, `but` for what these keys hold. An ID is what a thing is called, not how it looks; and the outlines are of all the letters of the piece, while a letter that is drawn has the hash of its own in its key. */
+export function looksSame(a: unknown, b: unknown, but?: ReadonlySet<string>): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= NEAR * Math.max(1, Math.abs(a));
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => key === "id" || key === "glyphs" || (Object.hasOwn(b, key) && looksSame(a[key as keyof typeof a], b[key as keyof typeof b])));
+  return keys.every((key) => key === "id" || key === "glyphs" || but?.has(key) || (Object.hasOwn(b, key) && looksSame(a[key as keyof typeof a], b[key as keyof typeof b], but)));
 }
 
 // ---------------------------------------------------------------------------

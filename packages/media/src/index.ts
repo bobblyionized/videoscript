@@ -1,4 +1,4 @@
-/** Videoscript media: the Node side. The toolchain, probing, hashing, an open project, the localhost server, export assembly, the browser that draws for the command line, storyboard sheets, the headless render and the `vs` command. */
+/** Videoscript media: the Node side. The toolchain, probing, hashing, an open project, the localhost server, export assembly, the browser that draws for the command line, storyboard sheets, single frames, the headless render and the `vs` command. */
 export const MEDIA_VERSION = "0.0.1";
 
 export { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
@@ -9,6 +9,7 @@ export { ExportStore, MAX_BITRATE, MIN_BITRATE, UnknownExport, exportFileName, s
 export { DEFAULT_PORT, startServer, type ExportMessage, type ServerHandle, type ServerOptions, type SheetSink, type StatePayload } from "./server.js";
 export { BROWSERS, openPage, pageDone, type BrowserName, type OpenOptions, type OpenedPage } from "./browser.js";
 export { boardFile, boardProject, type BoardOptions } from "./board.js";
+export { SHEET_SIDE, StillsPage, type Sheet, type SheetPlan, type StillsOptions } from "./stills.js";
 export { renderFile, renderProject, type RenderOptions, type RenderProgress, type RenderResult } from "./render.js";
 export { type RawEncoder } from "./rawpipe.js";
 export { main, type RunOptions } from "./cli.js";

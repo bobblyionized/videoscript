@@ -1,5 +1,5 @@
 /**
- * How this tool knows its own pictures again.
+ * How this tool writes its pictures, and knows them again.
  *
  * `vs board` and `vs sheet` number the sheets they write, and a later run with
  * fewer of them has to take the rest away, or an old sheet would be read as
@@ -7,8 +7,11 @@
  * named with -o may hold someone's `board-07.png`. So every sheet carries a
  * mark, and no file without it is deleted or replaced.
  */
-import { open } from "node:fs/promises";
+import { mkdir, open, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import { crc32 } from "node:zlib";
+import { clearAway, discard, inUse, patiently, temporaryIn, writeThrough } from "./disk.js";
+import { fileProblem } from "./session.js";
 import { VsError } from "./toolchain.js";
 
 /** A PNG starts with its signature and a chunk of a fixed length, and other chunks may come from there on. */
@@ -46,4 +49,28 @@ export async function madeBy(path: string): Promise<"ours" | "theirs" | "nobody"
 export async function refuseTheirs(path: string, command: string): Promise<void> {
   if ((await madeBy(path)) !== "theirs") return;
   throw new VsError("X003", `cannot write "${path}": a picture that "${command}" did not make has this name: move it, or name another ${command === "vs board" ? "folder" : "file"} with -o`);
+}
+
+/**
+ * Writes a picture with the mark in it, making its folder, over an earlier one
+ * of this tool's if there is one.
+ *
+ * @throws VsError `X003` when it cannot be written, or someone else's picture has the name.
+ */
+export async function writePicture(path: string, png: Buffer, command: string): Promise<void> {
+  const folder = dirname(path);
+  const temporary = temporaryIn(folder);
+  try {
+    await mkdir(folder, { recursive: true });
+    await writeThrough(temporary, marked(png));
+    await refuseTheirs(path, command);
+    await patiently(() => rename(temporary, path));
+  } catch (error) {
+    if (error instanceof VsError) throw error;
+    throw new VsError("X003", `cannot write "${path}": ${inUse(error) ? "it is open in another program: close it there and try again" : fileProblem(error)}`);
+  } finally {
+    await discard(temporary);
+    // What a run that was killed has left of its own.
+    await clearAway(folder);
+  }
 }

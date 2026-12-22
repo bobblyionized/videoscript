@@ -1,4 +1,4 @@
-import type { ExportSettings, Panel, Segment, Timeline } from "@videoscript/lang";
+import type { ExportSettings, Segment, Timeline } from "@videoscript/lang";
 
 /**
  * What the page and the engine's Worker say to each other. Every message is
@@ -10,10 +10,11 @@ import type { ExportSettings, Panel, Segment, Timeline } from "@videoscript/lang
  * with the timeline it was last given, and answers each frame it draws with
  * `frame`. It answers anything that goes wrong with `error` and carries on.
  *
- * A storyboard is a job beside that: `board` asks for panels, each comes back
- * as a `boardPanel`, and what the preview shows is not touched. The messages
- * of a job carry its number, because the last panels of one job can still be
- * on their way when the next is asked for.
+ * Pictures are a job beside that: `pictures` asks for frames, as the panels of
+ * a storyboard or as the video has them, each comes back as a `picture`, and
+ * what the preview shows is not touched. The messages of a job carry its
+ * number, because the last pictures of one job can still be on their way when
+ * the next is asked for.
  *
  * An export is a job of the same kind. It carries its own timeline, so neither
  * the preview nor a new timeline has a part in it. `export` starts it; the
@@ -26,6 +27,12 @@ import type { ExportSettings, Panel, Segment, Timeline } from "@videoscript/lang
  * is, with `exportRaw`, and it is the frames that are answered with
  * `exportTaken`: a few of them are on their way at a time, and no more.
  */
+
+/** What pictures are drawn for: a storyboard, in its own look, or to see frames as they are in the video. */
+export type PictureKind = "board" | "stills";
+
+/** What they are called, with the verb, when something has to be said of them. */
+export const CALLED: Readonly<Record<PictureKind, string>> = { board: "the storyboard was", stills: "the pictures were" };
 
 export type ToWorker =
   /**
@@ -43,12 +50,13 @@ export type ToWorker =
    */
   | { t: "seek"; frame: number; quality: "play" | "final" }
   /**
-   * Draw these panels of the timeline as it is now, in the storyboard's look.
-   * Each is answered with a `boardPanel`, or the job as a whole with one
-   * `boardFailed`. The newest job wins: another `board`, or a new timeline,
-   * ends the one before without a word.
+   * Draw these frames of the timeline as it is now; "stills" no wider than
+   * `width` pixels, when it is given. A frame outside the timeline is the
+   * nearest one inside it. Each is answered with a `picture`, or the job as a
+   * whole with one `picturesFailed`. Of each kind the newest job wins: another
+   * one, or a new timeline, ends the one before without a word.
    */
-  | { t: "board"; job: number; panels: Panel[] }
+  | { t: "pictures"; kind: PictureKind; job: number; frames: number[]; width?: number }
   /**
    * Draw and encode these segments. The newest job wins: another `export` ends
    * the one before without a word.
@@ -65,10 +73,10 @@ export type FromWorker =
   /** A seek was drawn: the frame (after clamping) and how long it took, from taking the seek up to the GPU being done. */
   | { t: "frame"; frame: number; ms: number }
   | { t: "error"; message: string }
-  /** A panel of a storyboard. `index` is its place in the job's list. The bitmap is the receiver's to close. */
-  | { t: "boardPanel"; job: number; index: number; bitmap: ImageBitmap }
-  /** The job cannot be finished: no more of its panels will come. */
-  | { t: "boardFailed"; job: number; message: string }
+  /** One of the pictures of a job. `index` is its place in the job's list. The bitmap is the receiver's to close. */
+  | { t: "picture"; job: number; index: number; bitmap: ImageBitmap }
+  /** The job cannot be finished: no more of its pictures will come. */
+  | { t: "picturesFailed"; job: number; message: string }
   /** The job has drawn `done` of its `total` frames, counted over all its segments. `index` is the segment it is at. */
   | { t: "exportProgress"; job: number; index: number; done: number; total: number }
   /** A segment of the job as an MP4 file. `index` and `hash` are the segment's own. */

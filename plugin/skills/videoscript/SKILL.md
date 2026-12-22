@@ -30,6 +30,7 @@ If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a br
 | `vs fmt FILE --write` | Rewrites the file in its one canonical form. |
 | `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
 | `vs render FILE` | Makes the MP4 and prints its path last. It is called after the `project` line, and `-o OUT.mp4` puts it elsewhere. It repeats the warnings of `check`. The first render takes one to seven times as long as the piece lasts; after that, only the two-second parts that changed are drawn again. |
+| `vs frame FILE 2.5s` | Draws that one frame as it will be in the video, at full size, and prints the path of the picture. Nothing has to be rendered first. |
 | `vs sheet FILE` | Lays the frames of the video out on one picture, each with its number, and prints the path. This is how you watch: see below. |
 | `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
 | `vs explain CODE` | What a problem code means. |
@@ -60,7 +61,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - Only names that you gave appear. Name what matters (`#knob`), and the board can tell you about it.
 - `also moving:` lists what there was no room for. A long list means that too much moves at once.
 - `on screen:` lists only words that can be seen. A line that is missing there is outside the picture or too faint.
-- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a rendered frame, not on the board, where nothing is blurred.
+- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a frame of the piece (`vs frame`), not on the board, where nothing is blurred.
 - A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes.
 
 **What to look for on a board**

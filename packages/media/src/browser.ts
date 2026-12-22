@@ -58,7 +58,7 @@ const ARGS: readonly string[] = [
 const START_MS = 60_000;
 
 /** The first line of an error's words, without what Playwright puts around them (the call's name, colours, a log). */
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const lines = text.replace(/\u001b\[[0-9;]*m/g, "").split("\n").map((line) => line.trim());
   return (lines.find((line) => line !== "") ?? "no reason was given").replace(/^[A-Za-z]+\.[A-Za-z]+: /, "");

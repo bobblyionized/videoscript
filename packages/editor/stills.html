@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Videoscript frames</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html { background: #24262c; color: #e9e7e2; font: 15px/1.5 "JetBrains Mono", Consolas, monospace; }
+      body { margin: 0; }
+      #status { margin: 32px; }
+      /* The player's own canvas: it has to be on the page and there is nothing to see on it. */
+      #view { position: absolute; width: 1px; height: 1px; visibility: hidden; }
+    </style>
+    <script>
+      // Whoever opened this page waits for its title. What goes wrong before the page's own script runs, or outside of
+      // it (a file that does not load, an error nobody caught), is said there too.
+      addEventListener("error", function (event) {
+        if (/^vs:(done|error)/.test(document.title)) return;
+        document.title = "vs:error " + (event.message || "a part of the page could not be loaded");
+      }, true);
+    </script>
+  </head>
+  <body>
+    <p id="status">Getting ready</p>
+    <canvas id="view" width="16" height="16"></canvas>
+    <script type="module" src="./src/stills-runner.ts"></script>
+  </body>
+</html>

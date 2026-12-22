@@ -15,7 +15,7 @@ export {
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
-export { cameraAt } from "./timeline/camera.js";
+export { cameraAt, sceneAt } from "./timeline/camera.js";
 export { layerIndex, shapeBox, type LayerIndex } from "./timeline/placement.js";
 export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";
 export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";
@@ -37,3 +37,5 @@ export { applyFixes } from "./fix.js";
 export { explainAt, explainCode } from "./explain.js";
 export { Project, type ProjectState } from "./pipeline.js";
 export { boardPanels, hasMotion, type Panel } from "./board.js";
+export { evenFrames, tellingFrames } from "./board/telling.js";
+export { tile, type Room, type Tiling } from "./board/tiles.js";

@@ -454,7 +454,7 @@ test.describe("renderBoard", () => {
       window.vsPlayer.on("frame", (data) => order.push(`frame ${(data as { frame: number }).frame}`));
       let arrived = 0;
       window.vsPlayer.worker.addEventListener("message", (event) => {
-        if (event.data.t === "boardPanel" && ++arrived === 5) window.vsPlayer.seek(150);
+        if (event.data.t === "picture" && ++arrived === 5) window.vsPlayer.seek(150);
       });
       const bitmaps = await window.vsPlayer.renderBoard(panels);
       order.push(`board of ${bitmaps.length}`);
@@ -525,7 +525,7 @@ test.describe("renderBoard", () => {
       };
       window.vsPlayer.worker.addEventListener("message", (event) => {
         // Called off with some panels here and more on their way.
-        if (event.data.t === "boardPanel" && ++came === 3) window.vsPlayer.renderBoard([]).catch(() => undefined);
+        if (event.data.t === "picture" && ++came === 3) window.vsPlayer.renderBoard([]).catch(() => undefined);
       });
       const said = await window.vsPlayer.renderBoard([...panels, ...panels, ...panels]).then(() => "drawn", (error: Error) => error.name);
       // The Worker stops too: long after, no more has come.

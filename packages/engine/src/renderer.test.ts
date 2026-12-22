@@ -1,7 +1,7 @@
 import { type FinishDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import {
-  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_DRAFT, QUALITY_FINAL, QUALITY_PLAY, finishUniforms, outputSize, sketchReach,
+  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_DRAFT, QUALITY_FINAL, QUALITY_PLAY, finishUniforms, outputSize, sketchReach, stillQuality,
 } from "./renderer.js";
 
 // Only the parts of the renderer that need no GPU are tested here. Everything that
@@ -14,10 +14,18 @@ const neutral: FinishDraw = {
 describe("quality", () => {
   test("presets", () => {
     expect(QUALITY_FINAL).toEqual({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
-    expect(QUALITY_DRAFT).toEqual({ scale: 0.5, blurTaps: 4, grain: true, look: "normal" });
+    expect(QUALITY_DRAFT).toEqual({ scale: 0.5, blurTaps: 64, grain: true, look: "normal" });
     expect(QUALITY_PLAY).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
     expect(QUALITY_BOARD).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
     expect(ENGINE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  test("a single frame is as in the video, and one that is less wide has no grain", () => {
+    expect(stillQuality({ width: 1080 })).toEqual(QUALITY_FINAL);
+    expect(stillQuality({ width: 1080 }, 270)).toEqual({ scale: 0.25, blurTaps: 64, grain: false, look: "normal" });
+    // Never larger than the piece, and a width that is none is the piece's own.
+    for (const width of [1080, 4000, 0, -3, Number.NaN]) expect(stillQuality({ width: 1080 }, width), String(width)).toEqual(QUALITY_FINAL);
+    expect(outputSize(1080, 1920, stillQuality({ width: 1080 }, 253).scale)).toEqual({ width: 253, height: 450 });
   });
 
   test("the canvas is the frame times the quality scale", () => {

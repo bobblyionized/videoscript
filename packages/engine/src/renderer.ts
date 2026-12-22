@@ -50,12 +50,23 @@ export interface Quality {
 
 /** Export, and the preview when paused. */
 export const QUALITY_FINAL: Quality = Object.freeze({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
-/** The export of a draft: half as wide and high, and with less motion blur. */
-export const QUALITY_DRAFT: Quality = Object.freeze({ scale: 0.5, blurTaps: 4, grain: true, look: "normal" });
+/** The export of a draft: half as wide and high, and otherwise the video as it will be. At this size its motion blur costs next to nothing. */
+export const QUALITY_DRAFT: Quality = Object.freeze({ scale: 0.5, blurTaps: 64, grain: true, look: "normal" });
 /** The preview while playing or scrubbing. */
 export const QUALITY_PLAY: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
 /** Storyboard panels. */
 export const QUALITY_BOARD: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
+
+/**
+ * A single frame to look at: as it is in the video, or, when `width` is less
+ * than the piece's, that many pixels wide and as it looks from farther away.
+ * From there its grain is too fine to be seen, and at full strength in fewer
+ * pixels it would be coarser than it is.
+ */
+export function stillQuality(piece: { width: number }, width?: number): Quality {
+  if (width === undefined || !(width > 0 && width < piece.width)) return QUALITY_FINAL;
+  return { ...QUALITY_FINAL, scale: width / piece.width, grain: false };
+}
 
 /**
  * The passes of one frame, in order. Layers are composited into the scene
