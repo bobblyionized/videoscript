@@ -87,6 +87,11 @@ export interface Block {
   holder?: ElementKind;
   /** Inside a panel, near or far: the size of its box where that is largest. A percent in a place or a size is a share of the box. */
   panel?: { w: number; h: number } | undefined;
+  /**
+   * In a copy of a loop that has no place of its own, which stands in the middle of the frame: where the frame's corner is
+   * from there. What is in it is placed in the frame all the same, as it would be without the loop.
+   */
+  corner?: readonly [x: number, y: number, z: number] | undefined;
   /** False when the bounds are a stand-in after a problem, or the block is empty: then nothing inside is blamed for not fitting. */
   sound: boolean;
   /** The last statement of each kind so far. */

@@ -402,14 +402,19 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
       return `burst ${show(shape.count)} ${show(shape.inner)} ${show(shape.outer)}`;
     case "cells":
       return rowsOf(shape);
-    case "line":
-      return `line ${show(shape.x1)} ${show(shape.y1)} ${show(shape.x2)} ${show(shape.y2)}`;
+    case "line": {
+      const [x, y] = cornerOf(tl, layer);
+      return `line ${show(shape.x1 - x)} ${show(shape.y1 - y)} ${show(shape.x2 - x)} ${show(shape.y2 - y)}`;
+    }
     case "path":
       return `path ${quoted(shape.d)}`;
     case "glyphs":
       return `letters ${show(shape.w)}x${show(shape.h)}`;
   }
 }
+
+/** What the script's places count from, for something that is in a copy of a loop and is placed in the frame all the same. Its layer counts from the copy. */
+const cornerOf = (tl: Timeline, { id }: Layer): readonly [x: number, y: number] => (Object.hasOwn(tl.statements, id) ? tl.statements[id]!.corner : undefined) ?? [0, 0];
 
 /** In brackets, what a place or a size is of the panel around it, when it was written as a share of that. */
 function shared(shares: readonly (Track | undefined)[], pixels: readonly (Track | undefined)[], now: number): string {
@@ -450,7 +455,8 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   if (t.posX || t.posY || t.posZ) {
     const rest = restPosition(layer, tl.width, tl.height);
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
-    const [x, y] = [at(t.posX, rest[0]) + at(t.posXShare, 0) * panel.width, at(t.posY, rest[1]) + at(t.posYShare, 0) * panel.height];
+    const corner = cornerOf(tl, layer);
+    const [x, y] = [at(t.posX, rest[0]) + at(t.posXShare, 0) * panel.width - corner[0], at(t.posY, rest[1]) + at(t.posYShare, 0) * panel.height - corner[1]];
     out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame));
   }
   if (t.scaleX || t.scaleY) {
@@ -646,7 +652,8 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   if (draw.trim !== null) out.push(entry(`trim ${percent(draw.trim[0])} ${percent(draw.trim[1])}`, [t.trimStart, t.trimEnd], frame));
   // What a panel is painted with is the first thing in its picture.
   const own = draw.kind === "picture" ? draw.picture?.layers.find((l) => l.id === draw.id) : draw;
-  if (own !== undefined && (own.kind === "shape" || own.kind === "backdrop")) out.push(filled("fill", layer, own.fill, painted));
+  // What is only lines has no inside that a fill could be seen in.
+  if (own !== undefined && (own.kind === "backdrop" || (own.kind === "shape" && own.shape?.kind !== "line" && own.shape?.kind !== "burst"))) out.push(filled("fill", layer, own.fill, painted));
   const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
   if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
   if (draw.kind !== "text") out.push(...bent(layer));

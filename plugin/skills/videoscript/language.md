@@ -453,7 +453,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 `stagger 3f` starts each copy three frames after the one before; `spread 1s` starts the last a second after the first, and the others evenly between. `from end`, `from center`, `from edges` or `from random` after it changes the order from `from start`. `$d` is how much later than the loop a copy starts, so `at (1s - $d)` in a copy is the same moment for all of them.
 
 - A property directly under a loop is of the group each copy is, so times in a copy count from that copy.
-- Place the copy, and not what is in it: `pos` right under the loop is a place in the frame. The `pos` of an element in the copy counts from the copy's own place, which is the middle of the frame when it has none.
+- A loop changes nothing about places: what is in a copy stands where it would stand without the loop, so in a scene its `pos` is a place in the frame. With a `pos` or a `pin` right under the loop each copy has a place of its own, and what is in it counts from there. A copy without one grows and turns about the middle of the frame.
 - IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
 - A loop makes no group around its copies. To move them all, write the loop in a `group`.
 - A piece has at most 20,000 layers, the copies of loops and echoes and what is in them included, and 200,000 letters. Parts go 16 deep.

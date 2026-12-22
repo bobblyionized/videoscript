@@ -47,6 +47,8 @@ export interface Beside {
 }
 
 const isPinLine = (s: { kind: string }): boolean => s.kind === "prop" && (s as PropStmt).name === "pin";
+/** Whether a line says where the element it is under stands. */
+const isPlaceLine = (s: { kind: string }): boolean => isPinLine(s) || (s.kind === "prop" && (s as PropStmt).name === "pos");
 
 export class Elements extends Drawings {
   private readonly unnamed = new Numbers();
@@ -112,9 +114,18 @@ export class Elements extends Drawings {
     // What has a slot counts from there. Which slot it is comes out when all of them are there.
     if (beside || (parent.holder !== undefined && isLayout(parent.holder) && !stmt.body.some(isPinLine))) layer.slot = { x: 0, y: 0, z: 0, rotate: 0 };
     const text = this.header(stmt, layer);
+    // What goes round something counts from that, and what is pinned from the edge, wherever they are written.
+    if (beside || stmt.body.some(isPinLine)) block.corner = undefined;
+    const { corner } = block;
+    // The points of a line are places as well.
+    if (corner !== undefined && layer.shape?.kind === "line") {
+      const { x1, y1, x2, y2 } = layer.shape;
+      layer.shape = { kind: "line", x1: tidy(x1 + corner[0]), y1: tidy(y1 + corner[1]), x2: tidy(x2 + corner[0]), y2: tidy(y2 + corner[1]) };
+    }
     if (beside) this.addBeside(stmt, layer, block);
     else this.add(layer);
     this.statement(id, stmt, block.start, block.end);
+    if (corner !== undefined && Object.hasOwn(this.statements, id)) this.statements[id]!.corner = [corner[0], corner[1]];
     const lines: LineLook = text === null ? {} : text.line;
     const ways: Ways = { lines: new Map() };
     const point = this.properties(stmt, layer, block, text, lines, ways);
@@ -130,7 +141,12 @@ export class Elements extends Drawings {
     if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
     if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines, ways)) this.add(piece);
     if (!holdsOthers(stmt.element)) return;
-    const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
+    // A loop changes nothing about places. A copy that has one of its own is a group like any other, and what is in that counts from it.
+    const through = loop && (parentId === null || parent.corner !== undefined) && !stmt.body.some(isPlaceLine);
+    const within: Block = {
+      ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel,
+      corner: through ? [-this.width / 2, -this.height / 2, 0] : undefined,
+    };
     for (const child of stmt.body) {
       if (child.kind === "element") this.element(child, within, id);
     }
@@ -347,7 +363,7 @@ export class Elements extends Drawings {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", panel: parent.panel, sound, last: {} };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", panel: parent.panel, corner: parent.corner, sound, last: {} };
   }
 
   /** What the header of an element says it is: a shape with its numbers, a text, which comes back as it is until its properties say more, or an image. */
@@ -535,7 +551,7 @@ export class Elements extends Drawings {
           }
           m = pin?.motion;
         } else {
-          const one = this.motion(p, spec, block);
+          const one = this.motion(p, spec, block, spec.name === "pos" ? block.corner : undefined);
           if (one !== undefined) motions.push(one);
           m = one;
         }

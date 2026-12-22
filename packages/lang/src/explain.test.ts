@@ -462,7 +462,7 @@ scene one for 2s:
   #title  text "one two" 420x120  t.vs:24
     font "Inter", size 100px, weight 700, color #ffffff
   #rule  line 0 0 170 0  under #title.2  t.vs:26
-    fill #ffffff, stroke #ffffff 2px
+    stroke #ffffff 2px
 groups:
   #swatches  row of 3, 90 x 20 px  t.vs:3
     pin bottom left at 50px 960px (moving until frame 20)

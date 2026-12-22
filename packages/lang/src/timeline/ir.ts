@@ -353,6 +353,8 @@ export interface StatementInfo {
   slot?: { n: number; x: number; y: number } | { n: number; ring: number };
   /** For what is pinned: the point it is pinned by, as in "top left". */
   pin?: string;
+  /** For what is in a copy of a loop, but placed in the frame as if it were in none: where the frame's corner is from the point of the copy. Its script counts from there, and its layer from the copy. */
+  corner?: [x: number, y: number];
   /** For what goes round or under something: the ID of that, or `ID.N` for a word of it. */
   beside?: { word: "around" | "under"; of: string };
   /** For a drawing: its name, how large it is, and how many parts it has. */
