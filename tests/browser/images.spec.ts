@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Layer, RGBA, Timeline } from "@videoscript/lang";
 import { PNG } from "pngjs";
 import {
-  assetReport, backdrop, bounds, boundsIn, count, differing, expectGolden, image, openHarness, px, rasterStats, rect, render, renderPicture, rgb,
+  assetReport, backdrop, bounds, boundsIn, count, differing, expectGolden, image, openHarness, pngOf, px, rasterStats, rect, render, renderPicture, rgb,
   source, sources, tlOf, type Picture,
 } from "./helpers.js";
 
@@ -46,15 +46,6 @@ interface Decoded {
 function readMedia(name: string): Decoded {
   const png = PNG.sync.read(readFileSync(join(MEDIA, name)));
   return { width: png.width, height: png.height, data: png.data };
-}
-
-/** A PNG file made of a function of its pixels. */
-function pngOf(width: number, height: number, color: (x: number, y: number) => readonly [number, number, number, number]): Buffer {
-  const png = new PNG({ width, height });
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) png.data.set(color(x, y), (y * width + x) * 4);
-  }
-  return PNG.sync.write(png);
 }
 
 /** Serves `body` to the page as /gen/NAME. */

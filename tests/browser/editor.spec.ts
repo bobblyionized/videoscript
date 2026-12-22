@@ -522,12 +522,56 @@ test("the storyboard shows at least one panel per scene with its caption", async
     const before = places[i]!;
     expect(place.y > before.y + 1 || (Math.abs(place.y - before.y) <= 1 && place.x > before.x), `panel ${i + 2} comes after panel ${i + 1}`).toBe(true);
   }
-  // The square travels: an arrow with its ID, on the first panel of its scene and no other.
+  // Each says when it is, in the two ways the language writes a time.
+  for (const [i, frame] of [0, 36, 96, 120, 156, 179].entries()) await expect(panels[i]!).toContainText(`${(frame / 30).toFixed(2)}s${frame}f`);
+  // The square travels: an arrow with its name, on the first panel of its scene and no other.
   await expect(panels[0]!.locator("[data-arrow]")).toHaveCount(1);
   await expect(panels[0]!).toContainText("sq");
   await expect(panels[1]!.locator("[data-arrow]")).toHaveCount(0);
-  // The camera moves in scene three.
-  for (const [i, panel] of panels.entries()) await expect(panel.locator("[data-camera]")).toHaveCount(i >= 3 ? 1 : 0);
+  // The camera moves in scene three: from its start to its pose, and from there to its end.
+  for (const [i, panel] of panels.entries()) await expect(panel.locator("[data-camera]")).toHaveText(i === 3 || i === 4 ? "pushes in" : "");
+  for (const [i, panel] of panels.entries()) await expect(panel.locator("[data-camera] svg")).toHaveCount(i === 3 || i === 4 ? 1 : 0);
+});
+
+test("the storyboard says what turns, what stays unnamed, and what else moves", async ({ page }) => {
+  // Eight squares that each go their own way, one of them without a name, and a hand that turns.
+  const ways = Array.from({ length: 8 }, (_, i) => `  rect ${i === 7 ? "" : `go${i} `}90 90 pos ${10 + i * 11}% 12%:\n    fill #0d0d0e\n    pos -> ${90 - i * 11}% ${20 + i * 9}% ease soft over 2s\n`).join("");
+  await writeFile(project.entry, `project "ways" 1080x1080 @30\nbg #f4f1ea\nscene one for 2s:\n  rect hand 60 500 pos 50% 50%:\n    fill #ff5b2e\n    rot 0deg -> 240deg ease soft over 2s\n${ways}`);
+  await open(page);
+  await vs(page, "tab-board").click();
+  const first = vs(page, "panel").first();
+  await expect(first.locator("[data-turn]")).toHaveCount(1);
+  await expect(first).toContainText(/hand \d+°/);
+  // Six at most, and the others in words. What has no name has an arrow and is called nothing: never by the name the language gave it.
+  await expect(first.locator("[data-arrow], [data-turn]")).toHaveCount(6);
+  await expect(first.locator("[data-moving]")).toContainText(/^also moving: go\d/);
+  await expect(vs(page, "board")).not.toContainText("one/");
+});
+
+test("a scene of seven panels goes on in a second row, and each of them is drawn", async ({ page }) => {
+  await writeFile(project.entry, `project "long" 1080x1920 @30\nbg #f4f1ea\nscene long for 15s intent "it walks across":\n  rect walker 200 200 pos 10% 50%:\n    fill #ff5b2e\n    pos -> 90% 50% ease linear over 15s\nscene short for 1s:\n  rect 300 300\n`);
+  await open(page);
+  await vs(page, "tab-board").click();
+  await expect(vs(page, "panel")).toHaveCount(8);
+  for (const [width, height] of [[1280, 800], [1920, 1080], [900, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(100);
+    const boxes = await Promise.all((await vs(page, "panel").all()).map(async (panel) => (await panel.boundingBox())!));
+    // All as wide as each other, inside the board and in reading order.
+    for (const [i, box] of boxes.entries()) {
+      expect(Math.abs(box.width - boxes[0]!.width), `panel ${i + 1} at ${width}`).toBeLessThan(2);
+      expect(box.x + box.width, `panel ${i + 1} at ${width}`).toBeLessThanOrEqual(width);
+      const before = boxes[i - 1];
+      if (before) expect(box.y > before.y + 1 || box.x >= before.x + before.width, `panel ${i + 1} at ${width}`).toBe(true);
+    }
+    expect(await spills(page), String(width)).toEqual([]);
+  }
+  // Five poses of one scene have one label: each has its own picture all the same, also after a save.
+  const pictures = async (): Promise<string[]> => Promise.all((await vs(page, "panel").all()).slice(0, 7).map((panel) => panel.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())));
+  await expect.poll(async () => new Set(await pictures()).size, { timeout: 15_000 }).toBe(7);
+  await save((text) => text.replace("200 200", "400 400"));
+  await expect(vs(page, "status")).toContainText("Revision 2");
+  await expect.poll(async () => new Set(await pictures()).size, { timeout: 15_000 }).toBe(7);
 });
 
 test("clicking a panel opens the timeline at its frame", async ({ page }) => {
@@ -963,13 +1007,16 @@ async function openOn(page: Page, change: (state: StatePayload) => void): Promis
 
 const MARKUP = `<img src=x onerror="window.pwned=1"><b>bold</b>&amp;<script>window.pwned=1</script>`;
 
+/** The same for a layer, whose name has no slash when an author gave it. */
+const NAMED = MARKUP.replaceAll("/", "");
+
 test("names that hold HTML are shown as text and never parsed", async ({ page }) => {
   await openOn(page, (state) => {
     const tl = state.timeline as Timeline;
     tl.name = MARKUP;
     const [scene] = tl.scenes;
     Object.assign(scene!, { name: MARKUP, intent: MARKUP, notes: [MARKUP] });
-    for (const layer of tl.layers) if (layer.scene === "one") Object.assign(layer, { id: MARKUP, scene: MARKUP });
+    for (const layer of tl.layers) if (layer.scene === "one") Object.assign(layer, { id: NAMED, scene: MARKUP });
     tl.layers.find((layer) => layer.kind === "text")!.text!.text = MARKUP;
     state.file = `${MARKUP}.vs`;
     state.diagnostics = [{ code: "E201", severity: "error", file: MARKUP, line: 1, col: 1, endLine: 1, endCol: 1, message: MARKUP, suggestion: MARKUP }];
@@ -981,6 +1028,7 @@ test("names that hold HTML are shown as text and never parsed", async ({ page })
   await expect(vs(page, "board")).toContainText("<b>bold</b>&amp;");
   await expect(vs(page, "panel")).toHaveCount(6);
   await expect(vs(page, "panel").first().locator("[data-arrow]")).toHaveCount(1);
+  await expect(vs(page, "panel").first()).toContainText("<img src=x");
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => ({ pwned: (window as { pwned?: number }).pwned ?? 0, parsed: document.querySelectorAll("body b, body img, body script:not([type=module])").length }))).toEqual({ pwned: 0, parsed: 0 });
 });

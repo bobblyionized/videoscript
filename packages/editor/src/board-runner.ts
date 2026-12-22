@@ -4,7 +4,7 @@
 //   board.html?auto=1   draws them and hands each to the server that serves the page (PUT /api/board/sheet/N): `vs board`
 //
 // How it is getting on is in the page's title: `vs:running`, then `vs:done`, or `vs:error` and the reason.
-import { PANELS_PER_SHEET, Player, composeSheets, loadFonts } from "@videoscript/engine";
+import { Player, composeSheet, loadFonts, panelsOf, planSheets } from "@videoscript/engine";
 import workerUrl from "@videoscript/engine/worker?worker&url";
 import { boardPanels, type Timeline } from "@videoscript/lang";
 
@@ -48,8 +48,8 @@ async function drawSheets(take: (sheet: number, png: Blob) => Promise<void> | vo
   const { timeline } = (await response.json()) as State;
   if (!timeline) throw new Error('the file does not compile: "vs check" says why');
   const panels = boardPanels(timeline);
-  const sheets = Math.ceil(panels.length / PANELS_PER_SHEET);
-  if (sheets > MAX_SHEETS) throw new Error(`the piece has ${panels.length} panels, and a storyboard has room for ${MAX_SHEETS * PANELS_PER_SHEET}`);
+  const sheets = planSheets(panels, timeline);
+  if (sheets.length > MAX_SHEETS) throw new Error(`the piece has ${panels.length} panels on ${sheets.length} sheets, and a storyboard has room for ${MAX_SHEETS}`);
 
   // The sheets are lettered here in the page; the Worker loads its fonts for itself.
   const fonts = loadFonts(FONTS);
@@ -61,17 +61,16 @@ async function drawSheets(take: (sheet: number, png: Blob) => Promise<void> | vo
     // Nothing is played, so the music need not be loaded.
     player.setTimeline({ ...timeline, audio: [] });
     // A sheet at a time: the pictures of a long piece do not all fit in memory at once.
-    for (let sheet = 1; sheet <= sheets; sheet++) {
-      const some = panels.slice((sheet - 1) * PANELS_PER_SHEET, sheet * PANELS_PER_SHEET);
-      const bitmaps = await player.renderBoard(some);
-      const [composed] = composeSheets(some, bitmaps, timeline);
+    for (const sheet of sheets) {
+      const bitmaps = await player.renderBoard(panelsOf(sheet));
+      const { canvas } = composeSheet(sheet, bitmaps, timeline);
       for (const bitmap of bitmaps) bitmap.close();
-      await take(sheet, await composed!.canvas.convertToBlob({ type: "image/png" }));
+      await take(sheet.number, await canvas.convertToBlob({ type: "image/png" }));
     }
   } finally {
     player.dispose();
   }
-  return sheets;
+  return sheets.length;
 }
 
 const status = element("status", HTMLParagraphElement);

@@ -4,7 +4,7 @@ import { createProgram, deleteProgram, uniform, type Program } from "./gl/progra
 import { createTarget, deleteTarget, makeLevels, resizeTarget, type Target } from "./gl/targets.js";
 import { MAX_BLUR_TAPS, filterReads, invert3, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
-import { LAYER_FRAG } from "./shaders/layer.frag.js";
+import { CALM_LAYER_FRAG, LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 
 /**
@@ -34,7 +34,11 @@ export interface Quality {
   blurTaps: number;
   /** Whether the finish pass adds grain. */
   grain: boolean;
-  /** "sketch" is the storyboard's look: pencil lines and four flat greys on paper. Grain has no place in it, whatever `grain` says. */
+  /**
+   * "sketch" is the storyboard's look: pencil lines and four flat greys on
+   * paper, and a light wash where a colour is strong. Grain has no place in it,
+   * whatever `grain` says, and neither has the grain of a picture.
+   */
   look: "normal" | "sketch";
 }
 
@@ -67,10 +71,13 @@ export interface LayerTexture {
   /**
    * Whether the coarser levels of the texture have been made. The renderer
    * makes them, and notes it here, the first time a layer is squeezed so far
-   * that it needs them: most layers never do, and they take a third more
-   * memory. Who changes the texture's picture has to clear this.
+   * that it needs them, or is a picture on a storyboard: most layers never do,
+   * and they take a third more memory. Who changes the texture's picture has to
+   * clear this.
    */
   levels?: boolean;
+  /** Whether it is a picture from a file: the storyboard draws those without their grain. */
+  picture?: boolean;
 }
 
 /** The box of the layer a texture was made for, in layer pixels: the one it carries, else the one its size implies. */
@@ -210,6 +217,8 @@ function writeNormalized(out: Float32Array, offset: number, m: number[]): void {
 
 /** A sketch line is a pixel thick for each time this many output pixels go into the width of the frame. */
 const SKETCH_WIDTH = 270;
+/** How far apart the reads are that take the grain out of a picture, in widths of a line. Five of them make a row. */
+const CALM = 1.5;
 
 /**
  * How thick the sketch's lines are, in output pixels, on a frame that many
@@ -247,6 +256,8 @@ interface PlacedLayer {
   taps: number;
   /** How many reads of the texture each of those samples takes along the way the layer is squeezed; 0 for a plain one. */
   reads: number;
+  /** How far apart the reads are that the storyboard makes a picture calm with, in output pixels; 0 for every other layer. */
+  calm: number;
   /** Output pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
   inverses: Float32Array;
 }
@@ -257,6 +268,8 @@ export class Renderer {
   private readonly gpu: GpuInfo;
   private readonly maxSize: number;
   private readonly programs: Record<PassName, Program>;
+  /** Draws the pictures of a storyboard. Made when the first of them is: an export never needs it. */
+  private calmLayers: Program | null = null;
   private readonly corners: { vertexArray: WebGLVertexArrayObject; buffer: WebGLBuffer };
   /** Where layers are composited before the finish pass. Stored bottom row first, as WebGL draws. */
   private readonly scene: Target;
@@ -398,6 +411,7 @@ export class Renderer {
     this.disposed = true;
     const gl = this.gl;
     for (const program of Object.values(this.programs)) deleteProgram(gl, program);
+    if (this.calmLayers) deleteProgram(gl, this.calmLayers);
     gl.deleteVertexArray(this.corners.vertexArray);
     gl.deleteBuffer(this.corners.buffer);
     deleteTarget(gl, this.scene);
@@ -426,7 +440,10 @@ export class Renderer {
       if (!texture) continue;
       // The anchor of a text is a shift within its own plane: the same shift at every tap.
       const cover = this.cover(layer.kind === "text" ? homographies.map((h) => anchored(h, layer, texture)) : homographies, texture, size);
-      if (cover) placed.push({ texture, opacity, blend: layer.blend, ...cover });
+      if (!cover) continue;
+      const calm = quality.look === "sketch" && texture.picture === true ? CALM * sketchReach(size.width) : 0;
+      if (calm > 0) this.level(texture);
+      placed.push({ texture, opacity, blend: layer.blend, calm, ...cover });
     }
     return placed;
   }
@@ -456,10 +473,7 @@ export class Renderer {
       writeNormalized(inverses, i * 9, inverse);
     }
     const { reads, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
-    if (levels && !texture.levels) {
-      makeLevels(this.gl, texture.tex);
-      texture.levels = true;
-    }
+    if (levels) this.level(texture);
     // A pixel whose middle lies just outside a squeezed layer still covers a part of it.
     const spare = reads > 0 ? 1 : 0;
     return {
@@ -472,19 +486,30 @@ export class Renderer {
     };
   }
 
+  /** Makes the coarser levels of a texture that has none yet. */
+  private level(texture: LayerTexture): void {
+    if (texture.levels) return;
+    makeLevels(this.gl, texture.tex);
+    texture.levels = true;
+  }
+
   /** Pass 1: every placed layer, in order, into the scene target. */
   private drawLayers(placed: PlacedLayer[], size: Size): void {
     const gl = this.gl;
-    const program = this.programs.layers;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.framebuffer);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
-    gl.useProgram(program.handle);
-    gl.uniform1i(uniform(program, "uTexture"), 0);
-    gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
-    for (const { texture, opacity, blend, rect, taps, reads, inverses } of placed) {
+    let program: Program | null = null;
+    for (const { texture, opacity, blend, rect, taps, reads, calm, inverses } of placed) {
+      const its = calm > 0 ? (this.calmLayers ??= createProgram(gl, "calm layers", QUAD_VERT, CALM_LAYER_FRAG, QUAD_ATTRIBUTES)) : this.programs.layers;
+      if (its !== program) {
+        program = its;
+        gl.useProgram(program.handle);
+        gl.uniform1i(uniform(program, "uTexture"), 0);
+        gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
+      }
       const [source, destination] = BLEND_FACTORS[blend] ?? BLEND_FACTORS.normal;
       gl.blendFuncSeparate(gl[source], gl[destination], gl.ZERO, gl.ONE);
       gl.bindTexture(gl.TEXTURE_2D, texture.tex);
@@ -492,6 +517,7 @@ export class Renderer {
       gl.uniformMatrix3fv(uniform(program, "uInverse"), false, inverses);
       gl.uniform1i(uniform(program, "uTaps"), taps);
       gl.uniform1i(uniform(program, "uReads"), reads);
+      gl.uniform1f(uniform(program, "uCalm"), calm);
       gl.uniform4f(
         uniform(program, "uTexel"),
         texture.scale / texture.width, texture.scale / texture.height, texture.pad / texture.width, texture.pad / texture.height,

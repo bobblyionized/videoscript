@@ -31,5 +31,5 @@ export {
 } from "./text.js";
 export { AssetPool, MISSING_PREFIX } from "./assets.js";
 export { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
-export { PANELS_PER_SHEET, composeSheets, type Sheet } from "./board-sheet.js";
+export { PANELS_PER_SHEET, composeSheet, composeSheets, panelsOf, planSheets, type PieceFacts, type Sheet, type SheetPlan } from "./board-sheet.js";
 export { Player, type PlayerEvent, type PlayerInfo } from "./player.js";

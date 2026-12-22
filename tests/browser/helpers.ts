@@ -156,6 +156,15 @@ export function image(id: string, source: string, tracks: Record<string, number 
   return { ...rect(id, 0, 0, [1, 1, 1, 1], tracks), kind: "image", shape: null, fill: null, source, ...over };
 }
 
+/** A PNG file made of a function of its pixels. */
+export function pngOf(width: number, height: number, color: (x: number, y: number) => readonly [number, number, number, number]): Buffer {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) png.data.set(color(x, y), (y * width + x) * 4);
+  }
+  return PNG.sync.write(png);
+}
+
 /** An image source of a size, as the compiler lists it. */
 export const source = (id: string, width: number, height: number): Source => ({ id, kind: "image", path: `${id}.png`, duration: 0, width, height });
 
