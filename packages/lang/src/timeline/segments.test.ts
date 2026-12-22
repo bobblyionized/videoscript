@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { compile } from "../compile/compile.js";
 import { sha256 } from "../node/hash.js";
 import { EASINGS } from "./easing.js";
 import type { Layer, Timeline } from "./ir.js";
@@ -43,6 +44,40 @@ describe("segments", () => {
     const after = tl({}, [moving(80, 900)]);
     expect(segmentKey(after, 0, 60, settings)).toBe(segmentKey(before, 0, 60, settings));
     expect(segmentKey(after, 60, 90, settings)).not.toBe(segmentKey(before, 60, 90, settings));
+  });
+
+  describe("what a layer is called is no part of the picture", () => {
+    const keysOf = (...lines: string[]): string[] => {
+      const { timeline } = compile({ file: "t.vs", text: ['project "t" 200x200 @30', ...lines, ""].join("\n"), sources: {}, fonts: ["Inter"] });
+      return segmentRanges(timeline!).map((s) => segmentKey(timeline!, s.start, s.end, settings));
+    };
+    const piece = (name: string, id: string, ...more: string[]): string[] =>
+      keysOf("rect 9 9", `scene ${name} for 6s:`, "  bg black", ...more, `  rect 40 40${id}`, "  ellipse 20 20 at 5s", "scene last for 2s:", "  ellipse 10 10");
+    const before = piece("one", "");
+
+    test("naming an element leaves every key alone", () => {
+      expect(before).toHaveLength(4);
+      expect(piece("one", "  #card")).toEqual(before);
+    });
+    test("renaming a scene does too", () => {
+      expect(piece("opening", "")).toEqual(before);
+    });
+    test("an element that comes late changes the keys from there on, wherever in the file it is written", () => {
+      // It takes the number of the one after it, so every element of the scene has another ID than before.
+      const after = piece("one", "", "  poly 3 5 at 4.5s for 1s");
+      expect(after.map((key, i) => key === before[i])).toEqual([true, true, false, true]);
+    });
+    test("the colour of a flash changes the keys of the frames it is on, and no other", () => {
+      const flash = (color: string): string[] => keysOf("scene one for 6s:", "  rect 40 40", `  flash ${color} 4f at 3s`);
+      const white = flash("white");
+      expect(flash("red").map((key, i) => key === white[i])).toEqual([true, false, true]);
+      const none = keysOf("scene one for 6s:", "  rect 40 40");
+      expect(flash("red").map((key, i) => key === none[i])).toEqual([true, false, true]);
+    });
+    test("what is drawn still counts", () => {
+      const other = keysOf("rect 9 9", "scene one for 6s:", "  bg black", "  rect 41 40", "  ellipse 20 20 at 5s", "scene last for 2s:", "  ellipse 10 10");
+      expect(other.map((key, i) => key === before[i])).toEqual([false, false, false, true]);
+    });
   });
 
   test("dirtySegments lists new and changed segments", () => {

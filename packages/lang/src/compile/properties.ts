@@ -51,6 +51,8 @@ export const ALIGNMENTS = ["left", "center", "right"] as const;
 
 const NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" } as const;
 const WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" } as const;
+/** Scales multiply all the way down a nest of groups. With no more than this at each step, what comes out at the bottom is still a number. */
+const SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" } as const;
 
 function element(name: string, elements: readonly ElementKind[], usage: string, slots: readonly SlotKind[], extra: Partial<PropertySpec> = {}): PropertySpec {
   return { name, scope: "element", elements, usage, slots, min: slots.length, tracks: null, ...extra };
@@ -66,7 +68,7 @@ function piece(scope: "camera" | "finish", name: string, usage: string, slots: r
  */
 export const PROPERTIES: readonly PropertySpec[] = [
   element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"] }),
-  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1] }),
+  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
   element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
   element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
-import type { Layer, Timeline, Tracks } from "./ir.js";
+import type { Key, Layer, Timeline, Tracks } from "./ir.js";
 import { identity, project, transformPoint } from "./mat.js";
-import { SHUTTER, cameraAt, frameRecipe, shapeBox } from "./recipe.js";
+import { SHUTTER, cameraAt, frameRecipe, shapeBox, type DrawLayer } from "./recipe.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
 const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });
@@ -246,15 +246,22 @@ describe("finish", () => {
 
   test("finish and camera tracks are evaluated at the frame, with shutter matrices for the camera", () => {
     const t = timeline([], {
-      finish: { saturation: ramp(1, 0, 0, 10), flashR: key(1), flashG: key(0), flashB: key(0) },
+      finish: { saturation: ramp(1, 0, 0, 10), flash: ramp(1, 0, 0, 10), flashR: key(1), flashG: key(0), flashB: key(0) },
       camera: { lens: 50, tracks: { zoom: ramp(1, 2, 0, 30) } },
     });
     const r = frameRecipe(t, 5);
     expect(r.finish.saturation).toBeCloseTo(0.5, 6);
-    expect(r.finish.flashColor).toEqual([1, 0, 0]);
+    expect(r.finish).toMatchObject({ flash: expect.closeTo(0.5, 6), flashColor: [1, 0, 0] });
     expect(r.camera.open).not.toEqual(r.camera.viewProj);
     expect(r.camera.close).not.toEqual(r.camera.viewProj);
   });
+});
+
+test("a flash has a colour only while there is one to see", () => {
+  // The colour of a flash is held from its start on, and before the first one its track already has that value.
+  const finish = { flash: { keys: [{ f: 0, v: 0, ease: { kind: "hold" as const } }, { f: 30, v: 1, ease: { kind: "hold" as const } }, { f: 34, v: 0, ease: EASINGS.linear! }] }, flashR: key(1), flashG: key(0.5), flashB: key(0) };
+  const colours = [0, 29, 30, 33, 34, 60].map((f) => frameRecipe(timeline([], { finish }), f).finish.flashColor);
+  expect(colours).toEqual([[1, 1, 1], [1, 1, 1], [1, 0.5, 0], [1, 0.5, 0], [1, 1, 1], [1, 1, 1]]);
 });
 
 describe("draw order", () => {
@@ -437,11 +444,18 @@ describe("the shutter does not cross a cut", () => {
     expect(r.camera.open).not.toEqual(r.camera.viewProj);
   });
 
-  test("a hold key that changes nothing is not a cut", () => {
-    const t = timeline([layer("a", { tracks: { posX: { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, { f: 30, v: 300, ease: HOLD }, { f: 60, v: 600, ease: EASINGS.linear! }] } } })]);
-    const r = frameRecipe(t, 30).layers[0]!;
-    expect(transformPoint(r.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
-    expect(transformPoint(r.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
+  test("one key where two moves meet is no cut; a second key on its frame makes it one, though the value is the same", () => {
+    const meet = (...extra: Key[]): DrawLayer => {
+      const posX = { keys: [{ f: 0, v: 0 }, { f: 30, v: 300, ease: EASINGS.linear! }, ...extra, { f: 60, v: 600, ease: EASINGS.linear! }] };
+      return frameRecipe(timeline([layer("a", { tracks: { posX } })]), 30).layers[0]!;
+    };
+    const through = meet();
+    expect(transformPoint(through.open, [100, 50, 0])[0]).toBeCloseTo(300 - 10 * SHUTTER, 6);
+    expect(transformPoint(through.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
+    // What the compiler writes at the edge of a scene whose last value is the next scene's first.
+    const cut = meet({ f: 30, v: 300, ease: HOLD });
+    expect(transformPoint(cut.open, [100, 50, 0])[0]).toBeCloseTo(300, 6);
+    expect(transformPoint(cut.close, [100, 50, 0])[0]).toBeCloseTo(300 + 10 * SHUTTER, 6);
   });
 });
 

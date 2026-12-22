@@ -768,6 +768,48 @@ describe("each stage runs only when what it reads has changed", () => {
 // Failure and repeatability
 // ---------------------------------------------------------------------------
 
+describe("whatever the text says, an update is a state and not an exception", () => {
+  test("groups three thousand deep", () => {
+    const depth = 3000;
+    let src = `${P}scene s for 1s:\n`;
+    for (let i = 1; i <= depth; i++) src += `${" ".repeat(i)}group:\n`;
+    src += `${" ".repeat(depth + 1)}rect 1 1\n`;
+    const state = project.update(input(src));
+    expect(state.diagnostics.map((d) => [d.code, d.line])).toEqual([["E209", 35]]);
+    expectConsistent(state);
+  });
+
+  test("numbers of two hundred digits, one inside the other", () => {
+    const huge = "9".repeat(200);
+    const state = project.update(input(`${P}scene s for 1s:\n  group:\n    scale ${huge}\n    rect 10 10:\n      scale ${huge}\n`));
+    expect(state.diagnostics.map((d) => [d.code, d.line, d.col])).toEqual([["E209", 4, 11], ["E209", 6, 13]]);
+    expectConsistent(state);
+  });
+
+  test("the largest numbers there are, in every place at once and as deep as groups go", () => {
+    const max = 1e9;
+    const all = (pad: string): string => ["pos M M M", "scale 1000000", "rotate M", "tilt M -M"].map((p) => `${pad}${p.replace(/M/g, String(max))}\n`).join("");
+    let src = `${P}lens ${max}\nscene s for 5f origin ${max} ${max} -${max}:\n  look -${max} ${max} ${max} -> ${max} 0 0\n  zoom ${max}\n  orbit ${max} ${max}\n  roll ${max}\n  exposure ${max}\n`;
+    for (let i = 1; i <= 32; i++) src += `${" ".repeat(i + 1)}group:\n${all(" ".repeat(i + 2))}`;
+    const pad = " ".repeat(34);
+    for (const shape of [`rect ${max} ${max} radius ${max}`, `star 5 ${max} ${max}`, `line -${max} 0 ${max} ${max}`, `path "M ${max} 0 l -${max} ${max} a 1 ${max} 0 1 1 -${max} ${max}"`, 'text "x"', "image nope"]) {
+      src += `${pad}${shape}:\n${all(`${pad} `)}${pad} opacity 0% -> 100%\n${shape.startsWith("text") ? "" : `${pad} anchor ${max} ${max}\n`}`;
+    }
+    src = src.replace("scene s", 'image nope = "nope.png"\nscene s');
+    const state = project.update(input(src));
+    expect(state.diagnostics.filter((d) => d.severity === "error").map((d) => [d.code, d.line, d.message])).toEqual([]);
+    expect(state.timeline!.layers).toHaveLength(38);
+    expect(state.segments).toHaveLength(1);
+  });
+
+  test("a size that goes from next to nothing to the largest there is", () => {
+    const tiny = `0.${"0".repeat(300)}1`;
+    const state = project.update(input(`${P}lens ${tiny}\nscene s for 5f:\n  rect 10 10:\n    size ${tiny} ${tiny} -> 1000000000 1000000000 ease linear\n    scale ${tiny} -> 1000000\n  zoom ${tiny} -> 1000000000\n`));
+    expect(state.diagnostics).toEqual([]);
+    expect(state.segments).toHaveLength(1);
+  });
+});
+
 describe("failure and repeatability", () => {
   test("an update that throws leaves the project exactly as it was", () => {
     const edited = edit(SRC, "#0000ff", "#ffff00");

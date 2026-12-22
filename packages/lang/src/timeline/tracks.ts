@@ -46,6 +46,10 @@ export function evalTrack(track: Track | undefined, f: number, fallback: number)
  * shots. So when a step lies between `t` and `frame`, the value is taken on
  * the frame's side of it: just after the last step for a time before the
  * frame, just before the first step for a time after it.
+ *
+ * Two keys on one frame are a cut even when their values are the same: a scene
+ * can end on the very zoom the next one starts from, and its move must still
+ * not be seen in the next one's first frame.
  */
 export function evalTrackFrom(track: Track | undefined, t: number, frame: number, fallback: number): number {
   const keys = track?.keys;
@@ -53,7 +57,7 @@ export function evalTrackFrom(track: Track | undefined, t: number, frame: number
   const isStep = (i: number): boolean => {
     const k = keys[i]!;
     const before = keys[i - 1]!;
-    return k.v !== before.v && (k.ease?.kind === "hold" || k.f === before.f);
+    return k.f === before.f || (k.ease?.kind === "hold" && k.v !== before.v);
   };
   if (t < frame) {
     // The last step in (t, frame]: the track is read from there.

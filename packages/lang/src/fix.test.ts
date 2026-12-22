@@ -199,13 +199,14 @@ describe("the fixes the parser and the compiler offer", () => {
       'project "t" 1080x1920 @30',
       "palette ink #0d0d0e",
       'image badge = "a.png"',
+      "let half = 15f",
       "mark hit at 10f",
       "scene one for 1s:",
-      "  rect 10 10:",
+      "  rect 10 10 at hitt:",
       "    scael 1 -> 2 ease snapp",
       "    fill inck",
       "    blend screan",
-      "  image bagde at hitt",
+      "  image bagde for halff",
       '  text "x":',
       '    font "inter"',
       "  flash white 2f at one.strat",
@@ -213,31 +214,33 @@ describe("the fixes the parser and the compiler offer", () => {
     ].join("\n");
     const before = compile(input(text)).diagnostics.filter((d) => d.severity === "error");
     // The image line has two mistakes, the name and the time, and so two fixes on one line.
-    expect(before.map((d) => [d.code, d.line])).toEqual([["E202", 7], ["E201", 8], ["E209", 9], ["E201", 10], ["E205", 10], ["E208", 12], ["E205", 13]]);
-    expect(before.every((d) => d.fix !== undefined)).toBe(true);
+    expect(before.map((d) => [d.code, d.line])).toEqual([["E205", 7], ["E202", 8], ["E201", 9], ["E209", 10], ["E201", 11], ["E201", 11], ["E208", 13], ["E205", 14]]);
+    // The mark and the colour have a suggestion only: which of their own names was meant is the author's to say.
+    expect(before.filter((d) => d.fix === undefined).map((d) => [d.line, d.suggestion])).toEqual([[7, "hit"], [9, "ink"]]);
     const once = applyFixes(text, before);
     expect(once).toBe([
       'project "t" 1080x1920 @30',
       "palette ink #0d0d0e",
       'image badge = "a.png"',
+      "let half = 15f",
       "mark hit at 10f",
       "scene one for 1s:",
-      "  rect 10 10:",
+      "  rect 10 10 at hitt:",
       "    scale 1 -> 2 ease snapp",
-      "    fill ink",
+      "    fill inck",
       "    blend screen",
-      "  image badge at hit",
+      "  image badge for half",
       '  text "x":',
       '    font "Inter"',
       "  flash white 2f at one.start",
       "",
     ].join("\n"));
     // A property reports one problem at a time, so the easing that was hidden behind the misspelt name comes out in the second round.
-    expect(errors(once)).toEqual(["E203"]);
+    expect(errors(once)).toEqual(["E205", "E203", "E201"]);
     const twice = applyFixes(once, compile(input(once)).diagnostics);
     expect(twice).toBe(once.replace("ease snapp", "ease snap"));
-    expect(errors(twice)).toEqual([]);
-    // And then there is nothing left to do.
+    // And then there is nothing left that is not the author's to do.
+    expect(errors(twice)).toEqual(["E205", "E201"]);
     expect(applyFixes(twice, compile(input(twice)).diagnostics)).toBe(twice);
   });
 

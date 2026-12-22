@@ -45,7 +45,7 @@ scene pour for 3s intent "the cup arrives":
 | `mark NAME at TIME` | A moment to use by name. |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
-| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them. |
+| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
 
 Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
@@ -71,6 +71,9 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 - A bare time counts from the start of the block it is written in. For an element's `at`, that is its scene or its group; for a property, it is the element itself.
 - Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
 - An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
+- What starts when its block is over is an error (`E302`): a property after its element, a camera move or a flash after its scene, music from past the end of its file.
+- A beat may fall between two frames. What appears, goes or jumps then (an element, a scene, a flash, a still value with `at`) does so on the nearest frame, the same one for all of them; what moves keeps the exact time.
+- An animation that starts late holds its first value from the start of its block. A still value written with `at` does not: before it, the property has the value of the statement before, or the value it has without any.
 
 ## Elements
 
@@ -81,7 +84,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 | `poly SIDES R` | a square of twice R, first corner at the top |
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside |
-| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is |
+| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
 | `text "…"` | the longest line by 1.2 times the size a line |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |
@@ -115,6 +118,8 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 
 A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
 
+A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
+
 An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
 
 ## Camera
@@ -127,6 +132,8 @@ In a scene or at the top level. A value a scene sets goes back at the scene's en
 | `zoom` | percent: moves the camera nearer | `100%` |
 | `orbit` | `YAW PITCH` degrees about that point | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
+
+A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there.
 
 With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. So to put a layer 900 px back and keep its size, give it `scale 160%`.
 
@@ -154,7 +161,7 @@ In a scene or at the top level. All of them move.
 | `smooth` | the same, gentler | the same, over longer times |
 | `soft` | the gentlest | fades, camera drifts, colour |
 | `snap` | the same, sharper | a hard switch |
-| `slam` | sharper still in the middle | a wipe, a hit |
+| `slam` | nearly `snap`, a touch gentler | a wipe, a hit |
 | `velRamp` | nearly a step in the middle | speed ramps |
 | `arrive` | starts at full speed, long landing | entrances that should feel quick |
 | `arriveSoft` | a little less so | most entrances |
@@ -177,4 +184,4 @@ A spring needs time to settle: its `over` is the whole swing, and most of the wa
 
 ## Limits
 
-Groups nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A number goes up to 1000000000, a scale to 100000000%. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.

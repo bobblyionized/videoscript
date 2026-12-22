@@ -4,7 +4,9 @@ import { parse } from "../syntax/parser.js";
 import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
+import { project, transformPoint } from "../timeline/mat.js";
 import { frameRecipe } from "../timeline/recipe.js";
+import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
 
 /** The files a project in these tests can point at. `missing.png` was looked for and not found. */
@@ -221,7 +223,8 @@ scene two for 2b:
   test("an unknown palette colour suggests the nearest one", () => {
     const d = diag(`${P30}\npalette ink #0d0d0e\nscene s for 1s:\n  rect 10 10:\n    fill inky\n`, "E201");
     expect(d.suggestion).toBe("ink");
-    expect(d.fix).toEqual({ line: 5, col: 10, endLine: 5, endCol: 14, text: "ink" });
+    // The nearest colour may be the wrong one, and a wrong colour is never noticed: the author decides.
+    expect(d.fix).toBeUndefined();
   });
 
   test("auto ids count elements in source order within their scene", () => {
@@ -384,13 +387,13 @@ describe("scenes", () => {
   });
 
   test("what is written as long as its scene fits it, whatever the rounding", () => {
-    // At 140 BPM and 30 fps the fourth beat runs from 38.57 to 51.43, which is frames 39 to 51, and "1b" is 12.86 frames:
-    // measured from frame 39 it ends at 51.86. That is rounding, not something that runs past its scene.
+    // At 140 BPM and 30 fps the fourth beat runs from 38.57 to 51.43, which is frames 39 to 51. What moves keeps the exact
+    // times; what appears, goes or jumps is on the frames.
     const tl = clean(`${P30}\ntempo 140\nscene a for 1b\nscene b for 1b\nscene c for 1b\nscene d for 1b:\n  rect 1 1 for 1b\n  rect 1 1 at @1:4:\n    opacity 0% -> 100% over 6f at @1:4\n  zoom 100% -> 120% over 1b\n  flash white 2f at @1:4\n`);
     expect(tl.scenes[3]).toMatchObject({ start: 39, end: 51 });
     expect(tl.layers.map((l) => [l.start, l.end])).toEqual([[39, 51], [39, 51]]);
-    expect(keys(tl.layers[1]!, "opacity")).toEqual([{ f: 39, v: 0 }, { f: 45, v: 1, ease: EASINGS.pro }]);
-    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 39, v: 1, ease: HOLD }, { f: 51, v: 1.2, ease: EASINGS.pro }, { f: 51, v: 1, ease: HOLD }]);
+    expect(keys(tl.layers[1]!, "opacity")).toEqual([{ f: 38.571429, v: 0 }, { f: 44.571429, v: 1, ease: EASINGS.pro }]);
+    expect(tl.camera.tracks.zoom!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 38.571429, v: 1, ease: HOLD }, { f: 51, v: 1.2, ease: EASINGS.pro }, { f: 51, v: 1, ease: HOLD }]);
     expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 39, 41]);
     for (const track of [tl.camera.tracks.zoom!, tl.finish.flash!]) {
       for (let i = 1; i < track.keys.length; i++) expect(track.keys[i]!.f).toBeGreaterThanOrEqual(track.keys[i - 1]!.f);
@@ -520,6 +523,25 @@ describe("element properties", () => {
     const r = frameRecipe(tl, 0);
     expect(r.layers.find((l) => l.id === "s/3")!.model[12]).toBe(100 - 5);
     expect(r.layers.find((l) => l.id === "s/2")!.model[12]).toBe(100 + 540 - 5);
+  });
+
+  test("pos: a Z that is left out is 0 until a statement says otherwise, and then stays as it was", () => {
+    const later = clean(`${P30}\nscene s for 3s:\n  rect 400 400:\n    pos 540px 960px\n    pos 540px 960px 1500px -> 540px 960px 0px over 10f at 2s\n`);
+    expect(keys(later.layers[0]!, "posZ")).toEqual([{ f: 0, v: 0 }, { f: 60, v: 1500, ease: HOLD }, { f: 70, v: 0, ease: EASINGS.pro }]);
+    // At depth 0 it is drawn exactly as written: 400 px wide, until the statement with the Z starts.
+    const width = (f: number): number => {
+      const { camera, layers } = frameRecipe(later, f);
+      const x = (corner: number): number => project(camera.viewProj, transformPoint(layers[0]!.model, [corner, 0, 0])).x * 540;
+      return x(400) - x(0);
+    };
+    expect(width(0)).toBeCloseTo(400, 6);
+    expect(width(59)).toBeCloseTo(400, 6);
+    expect(width(60)).toBeCloseTo(200, 6);
+    const kept = element("rect 1 1", "pos 0 0 600", "pos 9 9 at 10f");
+    expect(keys(kept, "posZ")).toEqual([{ f: 0, v: 600 }]);
+    // Not the group's: a child is at the group's own depth until it says otherwise.
+    const child = clean(scene("group:", "  pos 0 0 300", "  rect 1 1 at 5f:", "    pos 1 1", "    pos 1 1 50 at 10f"));
+    expect(keys(child.layers[1]!, "posZ")).toEqual([{ f: 5, v: 0 }, { f: 15, v: 50, ease: HOLD }]);
   });
 
   test("scale: one value for both axes, or two", () => {
@@ -696,6 +718,45 @@ describe("camera and finish", () => {
   test("a scene-level value written with `at` steps in then, from the default", () => {
     const tl = clean(`${P30}\nscene one for 2s:\n  contrast 150% at 1s\n`);
     expect(tl.finish.contrast!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 30, v: 1.5, ease: HOLD }, { f: 60, v: 1, ease: HOLD }]);
+  });
+
+  test("an animation that comes first in a scene holds its first value from the scene's start", () => {
+    const tl = clean(`${P30}\nscene s for 3s:\n  saturation 0% -> 100% over 1s at 1s\n`);
+    expect([0, 29, 30].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0, 0, 0]);
+    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 0, ease: HOLD }, { f: 60, v: 1, ease: EASINGS.pro }, { f: 90, v: 1, ease: HOLD }]);
+    // In a later scene too, and only from there on.
+    const late = clean(`${P30}\nscene one for 1s\nscene two for 1s:\n  zoom 150% -> 120% over 10f at 10f\nscene three for 1s\n`);
+    expect([0, 29, 30, 40, 59, 60].map((f) => evalTrack(late.camera.tracks.zoom, f, Number.NaN))).toEqual([1, 1, 1.5, 1.5, 1.2, 1]);
+    // The value of a scene's `look` counts from its origin, before it moves as well.
+    const look = clean(`${P30}\nscene one for 1s\nscene two for 1s origin 2000 0 0:\n  look 0 960 -> 540 960 over 10f at 10f\n`);
+    expect([29, 30, 40, 50].map((f) => evalTrack(look.camera.tracks.lookX, f, Number.NaN))).toEqual([540, 2000, 2000, 2540]);
+  });
+
+  test("a look at the top level that moves is in the world's coordinates; a still one counts from each scene's origin", () => {
+    const x = (look: string): number[] => {
+      const tl = clean(`${P30}\n${look}\nscene one for 1s\nscene two for 1s origin 5000 0 0\n`);
+      return [0, 29, 30, 59].map((f) => evalTrack(tl.camera.tracks.lookX, f, Number.NaN));
+    };
+    expect(x("look 100 960")).toEqual([100, 100, 5100, 5100]);
+    // The camera stays in the first scene's part of the world, and the second scene is not in view.
+    expect(x("look 100 960 -> 600 960 over 10f")).toEqual([100, 600, 600, 600]);
+    expect(x("look 5540 960 at two.start")).toEqual([540, 540, 5540, 5540]);
+  });
+
+  test("look: a Z that is left out is 0 until a statement says otherwise, in a scene and at the top level", () => {
+    const lines = ["look 540 960", "look 540 960 -1000 -> 540 960 0 over 10f at 20f"];
+    const z = (tl: Timeline): number[] => [0, 19, 20, 30].map((f) => evalTrack(tl.camera.tracks.lookZ, f, Number.NaN));
+    expect(z(clean(`${P30}\n${lines.join("\n")}\nscene s for 1s\n`))).toEqual([0, 0, -1000, 0]);
+    expect(z(clean(scene(...lines)))).toEqual([0, 0, -1000, 0]);
+    // The rest of a scene is its origin's depth.
+    const far = clean(`${P30}\nscene s for 1s origin 0 0 500:\n  ${lines.join("\n  ")}\n`);
+    expect(z(far)).toEqual([500, 500, -500, 500]);
+    expect(z(clean(`${P30}\nlook 540 960 -300\nlook 0 960 at 20f\nscene s for 1s\n`))).toEqual([-300, -300, -300, -300]);
+  });
+
+  test("a scene that starts with a step still starts from the value at rest", () => {
+    const tl = clean(`${P30}\nscene one for 1s:\n  contrast 50%\nscene two for 2s:\n  contrast 150% at 10f\n  contrast 80% -> 120% over 10f at 20f\n`);
+    expect([29, 30, 39, 40, 49, 50, 60].map((f) => frameRecipe(tl, f).finish.contrast)).toEqual([0.5, 1, 1, 1.5, 1.5, 0.8, 1.2]);
   });
 
   test("look inside a scene is relative to the scene's origin", () => {
@@ -878,13 +939,13 @@ describe("time expressions", () => {
   });
 
   test("inside an element, times are local to the element and `end` is its end", () => {
-    const tl = beats("rect 1 1 at 1b for 2b:", "  opacity 0% -> 100% over 6f at 6f", "  rotate 0 -> 90 over 6f at end-6f", "  scale 1 -> 2 over 6f at hit+6f", "  trim 0% 0% -> 0% 100% over 6f at scene.end-1b");
+    const tl = beats("rect 1 1 at 1b for 2b:", "  opacity 0% -> 100% over 6f at 6f", "  rotate 0 -> 90 over 6f at end-6f", "  scale 1 -> 2 over 6f at hit+6f", "  trim 0% 0% -> 0% 100% over 6f at scene.end-36f");
     const layer = tl.layers[0]!;
     expect([layer.start, layer.end]).toEqual([150, 210]);
     expect(keys(layer, "opacity")!.map((k) => k.f)).toEqual([156, 162]);
     expect(keys(layer, "rotate")!.map((k) => k.f)).toEqual([204, 210]);
     expect(keys(layer, "scaleX")!.map((k) => k.f)).toEqual([156, 162]);
-    expect(keys(layer, "trimEnd")!.map((k) => k.f)).toEqual([210, 216]);
+    expect(keys(layer, "trimEnd")!.map((k) => k.f)).toEqual([204, 210]);
   });
 
   test("at the scene level, times are local to the scene", () => {
@@ -902,6 +963,150 @@ describe("time expressions", () => {
     const tl = clean(`${P30}\nrect 1 1 at 1s for 1s:\n  opacity 0% -> 100% over 10f at two.start\nscene one for 1s\nscene two for 1s\n`);
     expect([tl.layers[0]!.start, tl.layers[0]!.end]).toEqual([30, 60]);
     expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([30, 40]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Beats that fall between frames
+// ---------------------------------------------------------------------------
+
+describe("beats that fall between frames", () => {
+  /** At 128 BPM and 30 fps a beat is 14.0625 frames, so no beat of the first four bars but the first falls on a frame. */
+  const at128 = (...lines: string[]): string => `${P30}\ntempo 128\nmark hit at @1:2\nscene s for 4bar:\n${lines.map((l) => `  ${l}\n`).join("")}`;
+  const value = (tl: Timeline, track: string, f: number): number => evalTrack(tl.layers.at(-1)!.tracks[track], f, Number.NaN);
+  const TEMPOS = Array.from({ length: 121 }, (_, i) => 60 + i);
+  const RATES = [24, 30, 60];
+
+  test("a flash covers the whole frame an element at the same time starts on", () => {
+    for (const fps of RATES) {
+      for (const bpm of [90, 110, 128, 140, 174]) {
+        for (const pos of ["1:1", "1:2", "1:3", "1:4", "2:1", "2:2", "2:3", "2:4"]) {
+          const tl = clean(`project "t" 1080x1920 @${fps}\ntempo ${bpm}\nscene s for 4bar:\n  rect 1 1 at @${pos}\n  flash white 4f at @${pos}\n`);
+          const start = tl.layers[0]!.start;
+          const name = `${bpm} BPM, ${fps} fps, @${pos}`;
+          expect(frameRecipe(tl, start).finish.flash, name).toBe(1);
+          if (start > 0) expect(frameRecipe(tl, start - 1).finish.flash, name).toBe(0);
+          expect(frameRecipe(tl, start + 4).finish.flash, name).toBe(0);
+        }
+      }
+    }
+  });
+
+  test("a flash keeps its length, and its colour is there from its first frame", () => {
+    const tl = clean(at128("flash #ff0000 2f at hit", "flash #0000ff 2f at @1:3"));
+    expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 14, 16, 28, 30]); // the beats are at 14.0625 and 28.125
+    expect(frameRecipe(tl, 14).finish.flashColor).toEqual([1, 0, 0]);
+    expect(frameRecipe(tl, 28).finish.flashColor).toEqual([0, 0, 1]);
+  });
+
+  test("flashes that meet on a beat do not overlap", () => {
+    const tl = clean(at128("flash white 1b at @1:4", "flash red 1b at @2:1")); // 42.1875 and 56.25
+    expect(tl.finish.flash!.keys.map((k) => k.f)).toEqual([0, 42, 56, 56, 70.0625]);
+    expect(frameRecipe(tl, 55).finish.flash).toBeLessThan(0.01);
+    expect(frameRecipe(tl, 56).finish.flash).toBe(1);
+  });
+
+  test("a still value written with `at` takes effect on the frame an element at the same time starts on", () => {
+    const tl = clean(at128("saturation 0% at hit", "rect 1 1 at hit", "rect 1 1:", "  opacity 0% at hit"));
+    expect(tl.layers[0]!.start).toBe(14);
+    expect([value(tl, "opacity", 13), value(tl, "opacity", 14)]).toEqual([1, 0]);
+    expect([frameRecipe(tl, 13).finish.saturation, frameRecipe(tl, 14).finish.saturation]).toEqual([1, 0]);
+    // The tenth beat is at 126.5625: that rounds up, for both.
+    const late = clean(at128("rect 1 1 at @3:2", "rect 1 1:", "  opacity 0% at @3:2"));
+    expect(late.layers[0]!.start).toBe(127);
+    expect([value(late, "opacity", 126), value(late, "opacity", 127)]).toEqual([1, 0]);
+    // One that rounds to the start of its block is there from the first frame.
+    const early = clean(scene("rect 1 1:", "  opacity 0% at 0.3f", "saturation 0% at 0.3f"));
+    expect(frameRecipe(early, 0).layers[0]!.opacity).toBe(0);
+    expect(frameRecipe(early, 0).finish.saturation).toBe(0);
+  });
+
+  test("a move that starts with a jump jumps on that frame too, and keeps its own time", () => {
+    const down = clean(at128("rect 1 1:", "  opacity 100%", "  opacity 0% -> 100% over 10f at hit"));
+    expect(keys(down.layers[0]!, "opacity")).toEqual([
+      { f: 0, v: 1 }, { f: 14, v: 0, ease: HOLD }, { f: 14.0625, v: 0, ease: HOLD }, { f: 24.0625, v: 1, ease: EASINGS.pro },
+    ]);
+    // Up to the next frame: nothing is drawn between 126.5625 and 127, so the move's own start is the jump.
+    const up = clean(at128("rect 1 1:", "  opacity 100%", "  opacity 0% -> 100% over 10f at @3:2"));
+    expect(keys(up.layers[0]!, "opacity")).toEqual([{ f: 0, v: 1 }, { f: 126.5625, v: 0, ease: HOLD }, { f: 136.5625, v: 1, ease: EASINGS.pro }]);
+    expect(value(up, "opacity", 126)).toBe(1);
+    expect(value(up, "opacity", 127)).toBeLessThan(0.05);
+    // Without a jump there is nothing to round.
+    const none = clean(at128("rect 1 1:", "  opacity 0%", "  opacity 0% -> 100% over 10f at hit"));
+    expect(keys(none.layers[0]!, "opacity")).toEqual([{ f: 0, v: 0 }, { f: 14.0625, v: 0, ease: HOLD }, { f: 24.0625, v: 1, ease: EASINGS.pro }]);
+  });
+
+  test("a move that runs into a jump ends on the jump's frame", () => {
+    const tl = clean(at128("rect 1 1:", "  opacity 0% -> 100% over 1b", "  opacity 50% at hit"));
+    expect(keys(tl.layers[0]!, "opacity")).toEqual([{ f: 0, v: 0 }, { f: 14, v: 1, ease: EASINGS.pro }, { f: 14, v: 0.5, ease: HOLD }]);
+    expect(value(tl, "opacity", 13)).toBeGreaterThan(0.9);
+    expect(value(tl, "opacity", 14)).toBe(0.5);
+  });
+
+  test("moves that meet on a beat are one move: no overlap, no gap, no jump", () => {
+    // The second starts 5 beats into the piece, and the first ends 2 beats after a scene that starts on the fourth.
+    const tl = clean(`${P30}\ntempo 140\nscene a for 3b\nscene b for 4b:\n  rect 1 1:\n    opacity 0% -> 100% over 2b\n    opacity 100% -> 0% over 1b at @2:2\n`);
+    expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([38.571429, 64.285714, 77.142857]);
+  });
+
+  test("what lasts as long as its scene is there on every frame of it, and on no other", () => {
+    for (const fps of RATES) {
+      for (const bpm of TEMPOS) {
+        for (const length of ["2b", "1bar", "1.5b"]) {
+          const body = Array.from({ length: 8 }, (_, i) => `scene s${i} for ${length}:\n  rect 1 1 for ${length}\n  group for ${length}:\n    rect 1 1 for ${length}\n`).join("");
+          const tl = clean(`project "t" 1080x1920 @${fps}\ntempo ${bpm}\n${body}`);
+          for (const layer of tl.layers) {
+            const scene = tl.scenes.find((s) => s.name === layer.scene)!;
+            expect([layer.start, layer.end], `${bpm} BPM, ${fps} fps, ${length}, ${layer.id}`).toEqual([scene.start, scene.end]);
+          }
+        }
+      }
+    }
+  });
+
+  test("a beat is one frame, however it is reached", () => {
+    for (const fps of RATES) {
+      for (const bpm of TEMPOS) {
+        const tl = clean(`project "t" 1080x1920 @${fps}
+tempo ${bpm}
+mark five at @2:2
+scene a for 3b
+scene b for 1b
+scene c for 3bar:
+  rect 1 1 at 1b
+  rect 1 1 at @2:2
+  rect 1 1 at five
+  rect 1 1 at a.end+2b
+  rect 1 1 at end-11b
+  rect 1 1 for 1b
+  group at 1b:
+    group at 1b:
+      rect 1 1 at 1b
+      rect 1 1 at five+2b
+      rect 1 1 at @2:4
+      rect 1 1 at end-9b
+`);
+        const name = `${bpm} BPM, ${fps} fps`;
+        const starts = tl.layers.filter((l) => l.kind === "shape").map((l) => l.start);
+        expect(new Set([...starts.slice(0, 5), tl.layers[5]!.end]).size, name).toBe(1);
+        expect(new Set(starts.slice(6)).size, name).toBe(1);
+      }
+    }
+    // Three marks a third of a beat apart end a millionth of a frame short of 10, so that 2.5 more is just under a half.
+    const thirds = clean(`${P30}\ntempo 180\nlet third = 0.333333333b\nmark a at third\nmark b at a+third\nmark c at b+third\nscene s for 2b:\n  rect 1 1 at c+2.5f\n  rect 1 1 at 12.5f\n`);
+    expect(thirds.marks.c).toBe(9.999999);
+    expect(thirds.layers.map((l) => l.start)).toEqual([13, 13]);
+  });
+
+  test("`end` and a scene's edges are the beats they are on, not the frames these are rounded to", () => {
+    // Scene two runs from 56.25 to 112.5.
+    const tl = clean(`${P30}\ntempo 128\nmark cut at two.start\nmark out at two.end\nscene one for 1bar\nscene two for 1bar:\n  rect 1 1:\n    opacity 0% -> 100% over 1b\n    rotate 0 -> 90 over 1b at end-1b\n    scale 1 -> 2 over 1b at scene.end-1b\n    tilt 0 0 -> 9 9\n`);
+    expect(tl.marks).toEqual({ cut: 56.25, out: 112.5 });
+    expect(tl.scenes[1]).toMatchObject({ start: 56, end: 113 });
+    expect(keys(tl.layers[0]!, "opacity")!.map((k) => k.f)).toEqual([56.25, 70.3125]);
+    expect(keys(tl.layers[0]!, "rotate")!.map((k) => k.f)).toEqual([98.4375, 112.5]);
+    expect(keys(tl.layers[0]!, "scaleX")!.map((k) => k.f)).toEqual([98.4375, 112.5]);
+    expect(keys(tl.layers[0]!, "tiltX")!.map((k) => k.f)).toEqual([56.25, 112.5]);
   });
 });
 
@@ -1078,13 +1283,59 @@ describe("diagnostics", () => {
     });
     test("a scene", () => {
       const d = diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intor.end\n`, "E205");
-      expect(d).toMatchObject({ suggestion: "intro.end", fix: { line: 4, col: 15, endLine: 4, endCol: 24, text: "intro.end" } });
+      expect(d.suggestion).toBe("intro.end");
+      expect(d.fix).toBeUndefined();
       expect(codes(scene("rect 1 1 at s.middle"))).toEqual(["E205"]);
       expect(diag(scene("rect 1 1 at s.strat+2f"), "E205")).toMatchObject({ suggestion: "s.start", fix: { line: 3, col: 15, endLine: 3, endCol: 22, text: "s.start" } });
       expect(codes(`${P30}\nrect 1 1 at scene.start\nscene s for 1s\n`)).toEqual(["E205"]); // no scene encloses a top-level element
     });
     test("a mark defined in terms of itself", () => {
       expect(codes(`${P30}\nmark a at b\nmark b at a+1s\nscene s for 1s\n`)).toContain("E205");
+    });
+  });
+
+  describe("a fix is applied unasked, so it is offered only where it is hardly a guess", () => {
+    const offered = (d: Diagnostic): (string | undefined)[] => [d.suggestion, d.fix?.text];
+    test("never for the author's own colours, marks and scenes", () => {
+      expect(offered(diag(`${P30}\npalette ink2 #0d0d0e\nscene s for 1s:\n  rect 1 1:\n    fill ink3\n`, "E201"))).toEqual(["ink2", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  fill whit"), "E201"))).toEqual(["white", undefined]);
+      expect(offered(diag(scene("bg linear(whit, black)"), "E201"))).toEqual(["white", undefined]);
+      expect(offered(diag(`${P30}\nmark drop at 1s\nscene s for 2s:\n  rect 1 1 at dropp\n`, "E205"))).toEqual(["drop", undefined]);
+      expect(offered(diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intro1.start\n`, "E205"))).toEqual(["intro.start", undefined]);
+    });
+    test("not between two words that are as likely", () => {
+      expect(offered(diag(scene("rect 1 1:", "  blur of"), "E209"))).toEqual(["off", undefined]);
+    });
+    test("not for a number whose name differs in a digit", () => {
+      expect(offered(diag(`${P30}\nlet gap1 = 200\nscene s for 1s:\n  rect gap2 10\n`, "E201"))).toEqual(["gap1", undefined]);
+      expect(offered(diag(`${P30}\nlet wide = 200\nscene s for 1s:\n  rect widde 10\n`, "E201"))).toEqual(["wide", "wide"]);
+    });
+    test("not for a property of one axis, which the language does not have", () => {
+      expect(offered(diag(scene("rect 1 1:", "  scaleX 50%"), "E202"))).toEqual(["scale", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  posY 50%"), "E202"))).toEqual(["pos", undefined]);
+    });
+    test("the turns about an axis are named for what they are", () => {
+      for (const [name, near, message] of [
+        ["rotateX", "tilt", 'a turn about the X axis is the first angle of "tilt X Y"'],
+        ["rotateY", "tilt", 'a turn about the Y axis is the second angle of "tilt X Y"'],
+        ["rotatey", "tilt", 'a turn about the Y axis is the second angle of "tilt X Y"'],
+        ["rotateZ", "rotate", 'a turn about the Z axis is "rotate"'],
+      ] as const) {
+        const d = diag(scene("rect 1 1:", `  ${name} 0deg -> 40deg`), "E202");
+        expect(offered(d), name).toEqual([near, undefined]);
+        expect(d.message).toBe(`unknown property "${name}": ${message}`);
+      }
+    });
+    test("`spring` is the spring with no more to its name", () => {
+      const d = diag(scene("rect 1 1:", "  scale 0 -> 1 ease spring"), "E203");
+      expect(d).toMatchObject({ suggestion: "spring.default", fix: { line: 4, col: 23, endLine: 4, endCol: 29, text: "spring.default" } });
+    });
+    test("a difference in case is put right", () => {
+      expect(offered(diag(scene("rect 1 1:", "  Opacity 50%"), "E202"))).toEqual(["opacity", "opacity"]);
+      expect(offered(diag(scene("rect 1 1:", "  scale 0 -> 1 ease M3EMPH"), "E203"))).toEqual(["m3Emph", "m3Emph"]);
+      expect(offered(diag(scene('text "x":', '  font "INSTRUMENT SERIF"'), "E208"))).toEqual(["Instrument Serif", '"Instrument Serif"']);
+      // Two slips in a font: only a suggestion.
+      expect(offered(diag(scene('text "x":', '  font "Antonio"'), "E208"))).toEqual(["Anton", undefined]);
     });
   });
 
@@ -1151,12 +1402,29 @@ describe("diagnostics", () => {
       expect(codes(scene("star 5 -10 5"))).toEqual(["E209"]);
     });
     test("properties", () => {
-      for (const prop of ["opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
+      expect(diag(scene("group:", "  scale 1000001"), "E209").message).toBe('"scale" is between -100000000% and 100000000%');
+      expect(codes(scene("rect 1 1:", "  scale -1000000"))).toEqual([]);
+      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
         "opacity 0% -> 150% over 5f"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E209"]);
       }
       for (const prop of ["weight 0", "weight 1200", "weight 450.5", "size 0", "size -10%", "align middle"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E209"]);
       for (const prop of ["zoom -10%", "temperature 2", "temperature -1.5", "vignette 150%", "grain -1%", "contrast -10%", "saturation -1"]) expect(codes(scene(prop)), prop).toEqual(["E209"]);
+    });
+    test("path data that cannot be read, at the place where it stops", () => {
+      const d = diag(scene('path "M 0 0 L 10 abc"'), "E209");
+      // The string starts in column 8, its text in column 9.
+      expect(d).toMatchObject({ line: 3, col: 20, endLine: 3, endCol: 21 });
+      expect(d.message).toBe('this path data cannot be read from here on: "L" takes 2 numbers at a time, and one is missing here');
+      // Cut short: the place is the closing quote.
+      expect(diag(scene('path "M 0 0 L 10"'), "E209")).toMatchObject({ col: 19, endCol: 20 });
+      // Through a let, at the let.
+      expect(diag(`${P30}\nlet d = "M 0 0 X"\nscene s for 1s:\n  path d\n`, "E209")).toMatchObject({ line: 2, col: 16, endCol: 17 });
+      // With an escape in the string a place in the text is not a column, and the whole string is meant.
+      expect(diag(scene('path "M 0 0\\nX 1"'), "E209")).toMatchObject({ line: 3, col: 8, endCol: 20 });
+      for (const empty of ['path ""', 'path "  "']) expect(diag(scene(empty), "E209"), empty).toMatchObject({ line: 3, col: 8, endCol: 3 + empty.length });
+      expect(codes(scene('path "L 10 10"'))).toEqual(["E209"]);
+      expect(codes(scene('path "M 0 0\\nL 10 10"'))).toEqual([]);
     });
     test("a word that is not one of the choices gets the nearest as a fix", () => {
       expect(diag(scene("rect 1 1:", "  blend screan"), "E209")).toMatchObject({ suggestion: "screen", fix: { line: 4, col: 11, endLine: 4, endCol: 17, text: "screen" } });
@@ -1263,6 +1531,54 @@ describe("diagnostics", () => {
     });
   });
 
+  describe("E302 a statement that starts when its block is over", () => {
+    test("on an element: the message says how long that is, and what a bare time counts from", () => {
+      // Meant for one second into the scene, and written as one second into an element that lasts half of one.
+      const d = diag(scene("text \"hi\" at 0.5s:", "  opacity 100% -> 0% over 5f at 1s"), "E302");
+      expect(d).toMatchObject({ line: 4, col: 35, severity: "error" });
+      expect(d.message).toBe('"opacity" starts 30 frames into its element, which is 15 frames long: a bare time counts from the start of the element, not of the scene');
+      expect(codes(scene("rect 1 1 for 10f:", "  opacity 0% at 10f"))).toEqual(["E302"]);
+      expect(codes(scene("rect 1 1 for 10f:", "  opacity 0% at 9f"))).toEqual([]);
+      expect(codes(scene("rect 1 1 for 10f:", "  fill red -> blue over 5f at 1s"))).toEqual(["E302"]);
+      expect(codes(scene("group for 10f:", "  rect 1 1:", "    pos 1 1 at 12f"))).toEqual(["E302"]);
+      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 at end"))).toEqual(["E302"]);
+      expect(codes(`${P30}\nmark late at 2s\nrect 1 1 for 1s:\n  rotate 0 -> 90 over 5f at late\nscene s for 3s\n`)).toEqual(["E302"]);
+    });
+    test("on the camera and the finish, in a scene and at the top level", () => {
+      const d = diag(scene("zoom 100% -> 120% over 5f at 2s"), "E302");
+      expect(d).toMatchObject({ line: 3, col: 32 });
+      expect(d.message).toBe('"zoom" starts when the scene "s" is over (on frame 60, and it ends on frame 30)');
+      expect(codes(scene("saturation 0% at 1s"))).toEqual(["E302"]);
+      expect(codes(scene("saturation 0% at 29f"))).toEqual([]);
+      expect(diag(`${P30}\nzoom 120% at 2s\nscene s for 1s\n`, "E302").message).toMatch(/^"zoom" starts when the piece is over /);
+      expect(codes(`${P30}\ngrain 0% -> 5% over 2s at 1s\nscene s for 1s\n`)).toEqual(["E302"]);
+      // An animation of the whole piece may still run past its end: what is there of it is seen.
+      expect(codes(`${P30}\ngrain 0% -> 5% over 2s\nscene s for 1s\n`)).toEqual([]);
+    });
+    test("on a flash", () => {
+      const d = diag(scene("flash white 4f at 1s"), "E302");
+      expect(d).toMatchObject({ line: 3, col: 21 });
+      expect(d.message).toBe('a flash starts when the scene "s" is over (on frame 30, and it ends on frame 30)');
+      expect(codes(`${P30}\nflash white 4f at 40f\nscene s for 1s\n`)).toEqual(["E302"]);
+      expect(codes(scene("flash white 4f at 29f"))).toEqual([]);
+    });
+    test("on the music: where its file is over", () => {
+      // The file is eight seconds long.
+      const d = diag(`${P30}\nmusic "bed.wav" from 9s\nscene s for 1s\n`, "E302");
+      expect(d).toMatchObject({ line: 2, col: 22 });
+      expect(d.message).toBe('the music starts 9s into "bed.wav", which is 8s long: there is nothing left of it to hear');
+      expect(codes(`${P30}\nmusic "bed.wav" from 8s\nscene s for 1s\n`)).toEqual(["E302"]);
+      expect(codes(`${P30}\nmusic "bed.wav" from 7.9s\nscene s for 1s\n`)).toEqual([]);
+      // A file that says nothing of its length is taken at its word.
+      const unknown = compile({ ...input(`${P30}\nmusic "bed.wav" from 9s\nscene s for 1s\n`), sources: { "bed.wav": { ...SOURCES["bed.wav"]!, duration: 0 } } });
+      expect(unknown.diagnostics).toEqual([]);
+    });
+    test("one mistake is one diagnostic: nothing is said of a block whose own times are wrong", () => {
+      expect(codes(scene("rect 1 1 for 2s:", "  opacity 0% at 3s"))).toEqual(["E302"]);
+      expect(codes(`${P30}\nscene s:\n  zoom 120% at 9s\n`)).toEqual(["E301"]);
+    });
+  });
+
   describe("E303 zero or negative duration", () => {
     test("scenes, elements, steps and flashes", () => {
       expect(codes(`${P30}\nscene s for 0s\n`)).toEqual(["E303"]);
@@ -1276,7 +1592,7 @@ describe("diagnostics", () => {
       expect(codes(scene("flash white 0f"))).toEqual(["E303"]);
     });
     test("a step with no time left, and a step that leaves none for the next", () => {
-      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 at end"))).toEqual(["E303"]);
+      expect(codes(scene("rect 1 1:", "  scale 0 -> 1 over 1s -> 2"))).toEqual(["E303"]);
       const d = diag(scene("rect 1 1:", "  scale 0 -> 1 -> 2 over 5f"), "E303");
       expect(d).toMatchObject({ line: 4, col: 13 });
       expect(d.message).toMatch(/over/);
@@ -1461,14 +1777,11 @@ describe("names and nesting at the edges", () => {
 });
 
 describe("a timeline holds only finite numbers", () => {
-  const huge = `1${"0".repeat(308)}`; // 1e308: the lexer reads it, and twice it is Infinity
+  const huge = "1000000000"; // the largest number there is
 
   test("a number too large for its place is out of range", () => {
-    expect(Number(huge) * 2).toBe(Infinity);
-    expect(codes(scene("rect 1 1:", `  pos ${huge}% 0`))).toEqual(["E209"]);
-    expect(codes(`${P30}\nscene s for 1s origin ${huge} 0 0:\n  look ${huge} 0\n`)).toEqual(["E209"]);
     expect(codes(`${P30}\nscene s for ${huge}s\n`)).toEqual(["E209"]);
-    expect(codes(scene(`rect 1 1 at ${huge}f`))).toEqual(["E209"]);
+    expect(codes(scene(`rect 1 1 at ${huge}s`))).toEqual(["E209"]);
     expect(codes(`${P30}\ntempo 120\nscene s for 1s:\n  rect 1 1 at @${huge}:1\n`)).toEqual(["E209"]);
   });
 
@@ -1478,9 +1791,11 @@ describe("a timeline holds only finite numbers", () => {
   });
 
   test("a number that is merely large is kept as it is", () => {
-    const tl = clean(scene("rect 1 1:", `  pos ${huge} 0`, "  scale 100000000000000000000%"));
-    expect(keys(tl.layers[0]!, "posX")).toEqual([{ f: 0, v: 1e308 }]);
-    expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 1e18 }]);
+    const tl = clean(`${P30}\nscene s for 1s origin ${huge} 0 0:\n  rect 1 1:\n    pos ${huge} ${huge}%\n    scale 1000000\n  look ${huge} 0\n`);
+    expect(keys(tl.layers[0]!, "posX")).toEqual([{ f: 0, v: 1e9 }]);
+    expect(keys(tl.layers[0]!, "posY")).toEqual([{ f: 0, v: 1.92e10 }]);
+    expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 1e6 }]);
+    expect(tl.camera.tracks.lookX!.keys[0]!.v).toBe(2e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
 });
@@ -1494,7 +1809,7 @@ describe("degenerate geometry is left for the engine to refuse", () => {
   });
 
   test("a zoom of a billion compiles", () => {
-    const tl = clean(scene("rect 10 10", "zoom 100000000000%"));
+    const tl = clean(scene("rect 10 10", "zoom 1000000000"));
     expect(tl.camera.tracks.zoom!.keys[0]!.v).toBe(1e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
@@ -1746,5 +2061,35 @@ scene two for 1s origin 3000px 0px 0px:
     expect(anchor(b.close)[0]).toBeCloseTo(3000 + 756, 9);
     const moving = frameRecipe(tl, 35).layers.find((l) => l.id === "b")!;
     expect(moving.open).not.toEqual(moving.model);
+  });
+
+  test("a scene's edge is a cut also when both scenes have the same value there", () => {
+    const cut = (one: string, two: string): Timeline => clean(`${P60}\nscene one for 1s:\n  ${one}\nscene two for 1s:\n  ${two}\n`);
+    const hits = [
+      cut("zoom 100% -> 200% ease depart over 20f at 40f", "zoom 200% -> 100% ease arrive over 20f"),
+      // Also when the move ends a fraction of a frame before the edge.
+      cut("zoom 100% -> 200% ease depart over 19.9f at 40f", "zoom 200% -> 100% ease arrive over 20f"),
+      // Also when the second scene is where the property rests, and says nothing.
+      cut("zoom 200% -> 100% ease depart over 20f at 40f", "rect 1 1"),
+      cut("look 0 960 -> 540 960 ease depart over 20f at 40f", "rect 1 1"),
+    ];
+    for (const [i, tl] of hits.entries()) {
+      const first = frameRecipe(tl, 60);
+      expect(first.camera.open, String(i)).toEqual(first.camera.viewProj);
+      const last = frameRecipe(tl, 59);
+      expect(last.camera.open, String(i)).not.toEqual(last.camera.viewProj);
+    }
+    // The second scene's own move still blurs its first frame on the other side.
+    const first = frameRecipe(hits[0]!, 60);
+    expect(first.camera.close).not.toEqual(first.camera.viewProj);
+  });
+
+  test("two statements that meet at the same value are one move, and blur through", () => {
+    const tl = clean(`${P60}\nscene s for 1s:\n  rect 10 10:\n    pos 0 0 -> 200 0 ease depart over 20f\n    pos 200 0 -> 400 0 ease arrive over 20f at 20f\n  zoom 100% -> 200% ease depart over 20f\n  zoom 200% -> 300% ease arrive over 20f at 20f\n`);
+    const r = frameRecipe(tl, 20);
+    expect(r.layers[0]!.open).not.toEqual(r.layers[0]!.model);
+    expect(r.layers[0]!.close).not.toEqual(r.layers[0]!.model);
+    expect(r.camera.open).not.toEqual(r.camera.viewProj);
+    expect(r.camera.close).not.toEqual(r.camera.viewProj);
   });
 });

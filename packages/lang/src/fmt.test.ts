@@ -433,8 +433,8 @@ describe("numbers", () => {
     ["rotate -0.0deg", "rotate 0deg"],
     ["exposure 0.0000001", "exposure 0.0000001"],
     ["exposure -0.00000000125", "exposure -0.00000000125"],
-    ["rgbsplit 100000000000000000000000", "rgbsplit 100000000000000000000000px"],
-    ["rgbsplit 123456789012345678901234567890", "rgbsplit 123456789012345680000000000000px"],
+    ["rgbsplit 1000000000", "rgbsplit 1000000000px"],
+    ["rgbsplit 123456789.01234567890123456789", "rgbsplit 123456789.01234567px"],
     ["scale .5", "scale 50%"],
     ["scale 2", "scale 200%"],
     ["scale -1", "scale -100%"],
@@ -446,16 +446,18 @@ describe("numbers", () => {
     ["scale 0.125", "scale 12.5%"],
     ["opacity 0.005", "opacity 0.5%"],
     ["scale 0.00000001", "scale 0.000001%"],
-    ["scale 12345678901234567890", "scale 1234567890123456800000%"],
+    ["scale 1234567.8", "scale 123456780%"],
+    // As a percent it would be past the largest number there is.
+    ["scale 1000000000", "scale 1000000000"],
   ])("%s", (src, expected) => {
     expect(under("rect 10 10", src)).toEqual([expected]);
   });
 
   test("a number is never printed with an exponent, which the language cannot read", () => {
-    const out = fmt("let tiny = 0.000000000001\nlet huge = 1000000000000000000000000000000\nscene s for 2s:\n  rect 1 1:\n    scale 0.000000000001\n");
+    const out = fmt("let tiny = 0.000000000001\nlet huge = 1000000000\nscene s for 2s:\n  rect 1 1:\n    scale 0.000000000001\n");
     expect(out).not.toMatch(/\de[+-]?\d/);
     expect(syntaxErrors(out)).toEqual([]);
-    expect(out).toBe("let tiny = 0.000000000001\nlet huge = 1000000000000000000000000000000\nscene s for 2s:\n  rect 1 1:\n    scale 0.0000000001%\n");
+    expect(out).toBe("let tiny = 0.000000000001\nlet huge = 1000000000\nscene s for 2s:\n  rect 1 1:\n    scale 0.0000000001%\n");
   });
 
   test("a ratio becomes a percent only when the compiler reads both as the same number", () => {
@@ -821,16 +823,21 @@ describe("format is idempotent and loses nothing", () => {
     expect(format(MESSY, "a.vs")).toBe(format(MESSY, "a.vs"));
   });
 
-  test("blocks nested very deep are formatted like any others", () => {
-    const depth = 1500;
-    let src = "scene s for 1s:\n";
-    for (let i = 1; i <= depth; i++) src += `${" ".repeat(i)}group:\n`;
-    src += `${" ".repeat(depth + 1)}rect 1   1\n`;
-    const out = fmt(src);
+  test("blocks nested as deep as they go are formatted like any others", () => {
+    const nest = (depth: number): string => {
+      let src = "scene s for 1s:\n";
+      for (let i = 1; i <= depth; i++) src += `${" ".repeat(i)}group:\n`;
+      return `${src}${" ".repeat(depth + 1)}rect 1   1\n`;
+    };
+    const depth = 32;
+    const out = fmt(nest(depth));
     const lines = out.split("\n");
     expect(lines).toHaveLength(depth + 3);
     expect(lines[depth + 1]).toBe(`${"  ".repeat(depth + 1)}rect 1 1`);
     expect(fmt(out)).toBe(out);
+    // Deeper than that is an error, and a file with one comes back untouched, with all that is in it.
+    expect(format(nest(33), "t.vs")).toBe(nest(33));
+    expect(format(nest(1500), "t.vs")).toBe(nest(1500));
   });
 });
 

@@ -19,9 +19,12 @@ const FAR = 1e6;
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
 const MAX_PARENT_DEPTH = 64;
+/** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
+const THIN = 1e-6;
 
 /** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
+  /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
   id: string;
   kind: "shape" | "text" | "image" | "backdrop";
   opacity: number;
@@ -57,6 +60,7 @@ export interface FinishDraw {
   grain: number;
   rgbsplit: number;
   flash: number;
+  /** White when there is no flash, whatever the tracks say, so that a frame without one is the same for every colour. */
   flashColor: [number, number, number];
   seed: number;
 }
@@ -287,8 +291,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
       const dy = -layer.anchorY * b.height;
       const w = world(layer, t);
       let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
-      const sx = box.width > 0 && b.width !== box.width ? b.width / box.width : 1;
-      const sy = box.height > 0 && b.height !== box.height ? b.height / box.height : 1;
+      const sx = box.width > THIN && b.width !== box.width ? b.width / box.width : 1;
+      const sy = box.height > THIN && b.height !== box.height ? b.height / box.height : 1;
       if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
       return m;
     };
@@ -333,6 +337,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
   const ordered = drawOrder(items, view).map((i) => placed[i]!.draw);
 
   const f = tl.finish;
+  const flash = evalTrack(f.flash, frame, 0);
   return {
     frame,
     width: tl.width,
@@ -351,8 +356,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
       vignette: evalTrack(f.vignette, frame, 0),
       grain: evalTrack(f.grain, frame, 0),
       rgbsplit: evalTrack(f.rgbsplit, frame, 0),
-      flash: evalTrack(f.flash, frame, 0),
-      flashColor: [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
+      flash,
+      flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
       seed: frame,
     },
   };

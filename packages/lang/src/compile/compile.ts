@@ -8,16 +8,20 @@
  * evaluate at any frame with no further reference to the source.
  *
  * How time is handled, since everything else leans on it:
- *   - All arithmetic is in frames, which may be fractional. Scenes are laid end
- *     to end on an exact running total, and each bound is that total rounded to
- *     a whole frame, so a grid of beats that does not divide into frames never
- *     drifts.
- *   - A block (the piece, a scene, an element) starts and ends on whole frames.
- *     A bare time inside a block is measured from the block's start; marks,
- *     scene edges and `@bar:beat` positions are absolute.
+ *   - All arithmetic is in frames, which may be fractional, and is exact until
+ *     the end. Scenes are laid end to end on a running total. A block (the
+ *     piece, a scene, an element) knows its exact bounds, and every time written
+ *     in it is measured from those: a bare time from its start, `end` from its
+ *     end. Marks, scene edges and `@bar:beat` positions are absolute. So a beat
+ *     is the same moment however it is reached.
+ *   - What appears, goes or jumps does so on a whole frame, the exact time
+ *     rounded with `round`, and in no other way: the bounds of scenes and of
+ *     elements, the start of a flash, a still value written with `at`, the jump
+ *     at the start of a move. What happens on one beat is seen on one frame.
+ *   - What moves keeps its exact time. Its keys are absolute timeline frames and
+ *     may be fractional.
  *   - A time that misses its block by less than a frame is on the block's
  *     edge: that much is rounding, and is never an error.
- *   - Key frames are absolute timeline frames and may be fractional.
  *
  * `compile` never throws. A problem is a diagnostic; after one, the compiler
  * carries on with a stand-in value so that the rest of the file is still
@@ -27,7 +31,7 @@
  * Everything here is pure: no clock, no randomness, no file access. The files a
  * script names are described by the caller in `CompileInput.sources`.
  */
-import { diagnostic, type Diagnostic } from "../diagnostics.js";
+import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
 import type {
   BgStmt, ChainStep, ElementStmt, File, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MposValue, MusicStmt, NumValue,
   PaletteEntry, ProjectStmt, PropStmt, Scalar, SceneStmt, Span, Stmt, StrValue, TempoStmt, TimeExpr, TopStmt, Value,
@@ -38,7 +42,8 @@ import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type {
   AudioClip, EaseSpec, GradientStop, Key, Layer, Paint, RGBA, SceneInfo, Source, StatementInfo, Timeline, Tracks,
 } from "../timeline/ir.js";
-import { nearest } from "./names.js";
+import { readPath } from "../timeline/path.js";
+import { suggest } from "./names.js";
 import {
   ALIGNMENTS, BLEND_MODES, CAMERA_TRACKS, FINISH_TRACKS, LAYER_TRACKS, PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf,
   type PropertyPlace, type PropertySpec,
@@ -81,24 +86,34 @@ export interface CompileResult {
   diagnostics: Diagnostic[];
 }
 
-/** Two times closer than this are the same time: it is the grain `tidy` rounds to. */
-const EPS = 1e-6;
+/**
+ * Two times closer than this, in frames, are the same time. It is well above
+ * the noise a sum of times can pick up, a millionth or so for each time that
+ * went through `tidy`, and far below any difference that could be meant.
+ */
+const EPS = 1e-4;
 /**
  * How far a time may fall outside its block and still be taken as the block's
- * edge: anything under one frame. A block's bounds are whole frames and the
- * times written in it are exact, so on a grid of beats an element "as long as
- * its scene" can overshoot the scene by a fraction of a frame. That is
- * rounding, not a mistake, and it must not be reported as one.
+ * edge: anything under one frame. A scene in beats and an element in seconds
+ * that is meant to be as long rarely agree to the last fraction of a frame.
+ * That is rounding, not a mistake, and it must not be reported as one.
  */
 const SLACK = 1 - EPS;
 /** The longest time anything may be, in frames: half a year at 60 fps. Beyond it whole frames stop being exact. */
 const MAX_FRAMES = 1e9;
 const MAX_SIDE = 16384;
 const MAX_FPS = 240;
-/** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
-const MAX_DEPTH = 32;
 /** The box a missing image is drawn in, when the script gives it no size. */
 const PLACEHOLDER_SIDE = 400;
+/**
+ * What other tools call a turn about one axis, in small letters. `rotate` is
+ * the nearest property in letters, and for two of the three the wrong one.
+ */
+const TURNS: ReadonlyMap<string, { suggestion: string; message: string }> = new Map([
+  ["rotatex", { suggestion: "tilt", message: 'a turn about the X axis is the first angle of "tilt X Y"' }],
+  ["rotatey", { suggestion: "tilt", message: 'a turn about the Y axis is the second angle of "tilt X Y"' }],
+  ["rotatez", { suggestion: "rotate", message: 'a turn about the Z axis is "rotate"' }],
+]);
 const DEFAULT_LENS = 50;
 const DEFAULT_FONT = "Inter";
 /** A text's default size, as a percent of the frame's height. */
@@ -119,8 +134,12 @@ const TAKEN: ReadonlyMap<string, string> = new Map<string, string>([
   ["end", "the end of a block"],
 ]);
 
-/** A block of time that statements are written in: the piece, a scene, or an element. Whole frames, [start, end). */
+/** A block of time that statements are written in: the piece, a scene, or an element. */
 interface Block {
+  /** The exact bounds: what the times written in the block are measured from. */
+  t0: number;
+  t1: number;
+  /** The frames the block is there for, [start, end): its bounds, rounded. */
   start: number;
   end: number;
   /** The scene the block is, or is inside. */
@@ -138,6 +157,7 @@ interface Motion {
   tracks: readonly string[];
   /** The first key has no ease. */
   keys: { f: number; v: number[]; ease?: EaseSpec }[];
+  /** When the first key and the last one are. Exact, as the keys are: only `write` rounds what has to be. */
   t0: number;
   t1: number;
   /** A still value written with `at`: a step at that time, not a value for the whole block. */
@@ -146,8 +166,9 @@ interface Motion {
 
 interface Flash {
   stmt: FlashStmt;
-  start: number;
-  end: number;
+  /** The exact times, which say whether two flashes overlap. */
+  t0: number;
+  t1: number;
   color: RGBA;
 }
 
@@ -178,13 +199,23 @@ interface MarkRec {
 interface SceneRec {
   stmt: SceneStmt;
   info: SceneInfo;
+  /** The exact bounds. Those in `info` are rounded. */
+  t0: number;
+  t1: number;
   sound: boolean;
   counter: Counter;
   /** The camera and finish statements written in the scene. */
   motions: Motion[];
 }
 
-const round = (frames: number): number => Math.round(tidy(frames));
+/**
+ * The whole frame a time is on. Everything that is there on one frame and not
+ * on the one before it goes through here, so that two things at the same time
+ * are never a frame apart. A half goes up, and so does what is within `EPS` of
+ * a half: 84.375 + 28.125 and 4 x 28.125 are one beat, and must be one frame
+ * whichever side of 112.5 the noise has left them on.
+ */
+const round = (frames: number): number => Math.floor(frames + 0.5 + EPS);
 const isNone = (v: Value | undefined): boolean => v !== undefined && v.kind === "ident" && v.name === "none";
 const copyColor = (c: RGBA): RGBA => [c[0], c[1], c[2], c[3]];
 
@@ -202,6 +233,61 @@ function copyEase(e: EaseSpec): EaseSpec {
   }
 }
 const hold = (): EaseSpec => ({ kind: "hold" });
+
+/**
+ * Has a track take the value `v` on frame `f`, at once. A move that would end
+ * a fraction of a frame later ends on that frame instead: a frame shows what
+ * was there before the jump or what is there after it, never a bit of both.
+ */
+function jump(keys: Key[], f: number, v: number): void {
+  for (let i = keys.length - 1; i >= 0 && keys[i]!.f > f; i--) keys[i]!.f = f;
+  // A value this leaves no time at all goes. At the start of a track it would even win: `evalTrack` takes the first key there.
+  for (let last = keys[keys.length - 1]; last !== undefined && last.f === f; last = keys[keys.length - 1]) {
+    const before = keys[keys.length - 2];
+    const endsMove = before !== undefined && before.f < f && last.ease?.kind !== "hold";
+    if (endsMove) break;
+    keys.pop();
+  }
+  keys.push({ f, v, ease: hold() });
+}
+
+/**
+ * The edge of a scene, on the track of a camera or finish property: a jump to
+ * `v` that is a cut even when the track is at `v` already. `evalTrackFrom`
+ * takes two keys on one frame for a cut, so when a move has ended a fraction of
+ * a frame before the edge, on this very value, the edge gets a key to end it.
+ */
+function cut(keys: Key[], f: number, v: number): void {
+  jump(keys, f, v);
+  const before = keys[keys.length - 2];
+  if (before !== undefined && before.v === v && before.f < f && before.f > f - 1 && before.ease?.kind !== "hold") {
+    keys.splice(keys.length - 1, 0, { f, v, ease: hold() });
+  }
+}
+
+/**
+ * Writes one statement on one track, after everything that is before it in
+ * time. `i` is the track's place among the statement's values.
+ *
+ * Where the value is another than the track had, it jumps, and a jump falls on
+ * a whole frame. The move that may follow keeps its exact time: when the frame
+ * is ahead of it, a second key marks where it starts; when the frame is behind
+ * it, no frame lies in between, and the move's own start is the jump.
+ */
+function write(keys: Key[], m: Motion, i: number): void {
+  const t0 = m.keys[0]!.f;
+  const v = m.keys[0]!.v[i]!;
+  const steps = m.keys.slice(1);
+  const last = keys[keys.length - 1];
+  const start = steps.length === 0 ? round(t0) : t0;
+  if (last !== undefined && last.v !== v) {
+    const f = Math.min(round(t0), start);
+    jump(keys, f, v);
+    if (f < start) keys.push({ f: start, v, ease: hold() });
+  } else if (last === undefined || start > last.f + EPS) keys.push({ f: start, v, ease: hold() });
+  // Never back in time, not even by the fraction of a frame that a jump just before it was rounded up.
+  for (const k of steps) keys.push({ f: Math.max(k.f, keys[keys.length - 1]!.f), v: k.v[i]!, ease: copyEase(k.ease!) });
+}
 
 /** Sets `key` on a record as a property of its own, whatever the key is: `__proto__` is a legal name in a script. */
 function put<T>(record: Record<string, T>, key: string, value: T): void {
@@ -278,7 +364,8 @@ class Compiler {
   private fps = STAND_IN.fps;
   private tempo: Tempo | null = null;
   private lens = DEFAULT_LENS;
-  /** The frame the last scene ends on: the length of the piece. */
+  /** When the last scene ends, exactly, and the frame that is on: the length of the piece. */
+  private t1 = 0;
   private end = 0;
 
   private project: ProjectStmt | undefined;
@@ -367,10 +454,19 @@ class Compiler {
     this.diagnostics.push(diagnostic(code, this.input.file, span, message, extra));
   }
 
-  /** Reports a word that names nothing, with the nearest candidate as a suggestion and as a fix that replaces the word. */
+  /** Reports a word that names nothing, with the nearest candidate, and with a fix that puts it in when that is safe. */
   private misspelt(code: string, span: Span, message: string, word: string, candidates: readonly string[]): void {
-    const suggestion = nearest(word, candidates);
-    this.report(code, span, message, suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+    this.report(code, span, message, correction(span, suggest(word, candidates)));
+  }
+
+  /**
+   * The same for a colour or a mark, and never with a fix. These are the
+   * author's own names, often close to each other on purpose, and a wrong one
+   * that a tool put in would show as a wrong picture and nothing else.
+   */
+  private unknownName(code: string, span: Span, message: string, word: string, candidates: readonly string[]): void {
+    const found = suggest(word, candidates);
+    this.report(code, span, message, found && { suggestion: found.suggestion });
   }
 
   /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. */
@@ -510,7 +606,7 @@ class Compiler {
     if (s.offset === undefined) return;
     // The offset is read with an offset of zero, and before marks and scenes, which may be written in beats themselves.
     this.plain = true;
-    const frames = this.time(s.offset, { start: 0, end: 0, scene: null, kind: "piece", sound: false }, "the tempo's offset");
+    const frames = this.time(s.offset, { t0: 0, t1: 0, start: 0, end: 0, scene: null, kind: "piece", sound: false }, "the tempo's offset");
     this.plain = false;
     if (frames !== undefined) this.tempo.offset = tidy(frames / this.fps);
   }
@@ -552,11 +648,16 @@ class Compiler {
       return;
     }
     if (failed) return;
+    // A length of zero is one that is not known.
+    if (s.from !== undefined && meta.duration > 0 && sourceIn >= meta.duration - EPS / this.fps) {
+      this.report("E302", s.from.span, `the music starts ${sourceIn}s into ${quoteString(path)}, which is ${tidy(meta.duration)}s long: there is nothing left of it to hear`);
+      return;
+    }
     put(this.sources, meta.id, { id: meta.id, kind: "audio", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height });
     this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
 
-  /** Lays the scenes end to end. Each bound is the exact running total rounded to a frame, so rounding never adds up. */
+  /** Lays the scenes end to end, on an exact running total, so that rounding never adds up. */
   private readScenes(body: readonly TopStmt[]): void {
     let cursor = 0;
     for (const s of body) {
@@ -572,7 +673,8 @@ class Compiler {
         if (d !== undefined && d <= 0) this.report("E303", s.duration.span, "a scene lasts longer than zero");
         else frames = d;
       }
-      const start = round(cursor);
+      const t0 = cursor;
+      const start = round(t0);
       if (frames !== undefined && cursor + frames > MAX_FRAMES) {
         this.report("E209", s.duration?.span ?? s.span, "the piece is too long: a scene cannot end this late");
         frames = undefined;
@@ -584,11 +686,12 @@ class Compiler {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s) };
-      const rec: SceneRec = { stmt: s, info, sound: frames !== undefined, counter: { elements: 0, backdrops: 0 }, motions: [] };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { elements: 0, backdrops: 0 }, motions: [] };
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
       if (first === undefined) this.sceneByName.set(s.name, rec);
     }
+    this.t1 = cursor;
     this.end = round(cursor);
   }
 
@@ -661,10 +764,6 @@ class Compiler {
       this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${v.unit}"`);
       return undefined;
     }
-    if (!Number.isFinite(n)) {
-      this.report("E209", value.span, "this number is too large");
-      return undefined;
-    }
     return n;
   }
 
@@ -674,6 +773,21 @@ class Compiler {
     if (v.kind === "str") return v.value;
     if (v.kind === "ident") this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("str"));
     else this.report("E204", value.span, `${what} is a string in quotes, not ${describeValue(v)}`);
+    return undefined;
+  }
+
+  /** The data of a path, read here to its end: what cannot be read would not be drawn, and nothing would say so. */
+  private pathData(value: Value): string | undefined {
+    const d = this.string(value, "the data of a path");
+    if (d === undefined) return undefined;
+    const { problem } = readPath(d);
+    if (problem === null) return d;
+    // The string is reported where it is written, which is the let when it came through one.
+    const { span } = this.deref(value)!;
+    // Without an escape in it, a place in the string is a column. With one, or with nothing in the string to point at, the whole string is meant.
+    const exact = d.trim() !== "" && span.endCol - span.col - 2 === d.length;
+    const col = span.col + 1 + problem.at;
+    this.report("E209", exact ? { ...span, col, endCol: col + 1 } : span, `this path data cannot be read from here on: ${problem.why}`);
     return undefined;
   }
 
@@ -697,7 +811,7 @@ class Compiler {
       const named = namedColor(v.name);
       if (named !== undefined) return named;
       if (v.name === "none") this.report("E204", at, `${what} takes a colour, and "none" is not one`);
-      else this.misspelt("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
+      else this.unknownName("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
       return undefined;
     }
     this.report("E204", at, `${what} takes a colour, not ${describeValue(v)}`);
@@ -756,13 +870,28 @@ class Compiler {
   // ---- time ----
 
   private piece(): Block {
-    return { start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0 };
+    return { t0: 0, t1: this.t1, start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0 };
   }
 
   /** How a block is named in a message about a statement written in it. */
   private where(block: Block): string {
     if (block.kind === "element") return "its element";
     return block.scene !== null ? `the scene "${block.scene.info.name}"` : "the piece";
+  }
+
+  /**
+   * Reports a statement that starts when its block is over: it could never be
+   * seen, and is nearly always a time counted from the wrong start. It is
+   * measured in frames, like what is drawn. Says whether it did.
+   */
+  private startsTooLate(what: string, t: number, block: Block, at: Span): boolean {
+    const f = round(t);
+    if (!block.sound || f < block.end) return false;
+    const frames = (n: number): string => `${n} frame${n === 1 ? "" : "s"}`;
+    this.report("E302", at, block.kind === "element"
+      ? `${what} starts ${frames(f - block.start)} into its element, which is ${frames(block.end - block.start)} long: a bare time counts from the start of the element, not of the scene`
+      : `${what} starts when ${this.where(block)} is over (on frame ${f}, and it ends on frame ${block.end})`);
+    return true;
   }
 
   /** Beats were written and there is no tempo. Said once, with a stand-in tempo from then on: one missing line is one diagnostic. */
@@ -836,10 +965,10 @@ class Compiler {
     if (base.kind === "mpos") return this.position(base, at);
     if (base.kind === "num") {
       const d = this.frames(base, what, at);
-      return d === undefined ? undefined : block.start + d;
+      return d === undefined ? undefined : block.t0 + d;
     }
     const name = base.name;
-    if (name === "end") return block.end;
+    if (name === "end") return block.t1;
     if (name.includes(".")) return this.sceneEdge(base.name, base.span, block);
     if (this.lets.has(name)) {
       const v = this.deref(base);
@@ -852,7 +981,7 @@ class Compiler {
     const mark = this.marks.get(name);
     if (mark !== undefined && !this.plain) return this.markFrame(mark, at);
     if (this.plain) this.report("E205", base.span, `${what} is a plain time: marks and scenes are placed after it, and may depend on it`);
-    else this.misspelt("E205", base.span, `unknown mark "${name}"`, name, [...this.marks.keys(), ...this.letsOf("num")]);
+    else this.unknownName("E205", base.span, `unknown mark "${name}"`, name, [...this.marks.keys(), ...this.letsOf("num")]);
     return undefined;
   }
 
@@ -862,22 +991,21 @@ class Compiler {
     const sceneName = parts[0]!;
     const edge = parts[1];
     if (parts.length !== 2 || (edge !== "start" && edge !== "end")) {
-      const near = parts.length === 2 ? nearest(edge ?? "", ["start", "end"]) : undefined;
-      const suggestion = near === undefined ? undefined : `${sceneName}.${near}`;
+      const near = parts.length === 2 ? suggest(edge ?? "", ["start", "end"]) : undefined;
       this.report("E205", span, `"${name}" is not a time: an edge of a scene is written SCENE.start or SCENE.end`,
-        suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+        correction(span, near && { suggestion: `${sceneName}.${near.suggestion}`, safe: near.safe }));
       return undefined;
     }
     const rec = sceneName === "scene" && block.scene !== null ? block.scene : this.sceneByName.get(sceneName);
-    if (rec !== undefined && !this.plain) return edge === "start" ? rec.info.start : rec.info.end;
+    if (rec !== undefined && !this.plain) return edge === "start" ? rec.t0 : rec.t1;
     if (this.plain) {
       this.report("E205", span, "the tempo's offset is a plain time: scenes are placed after it, and may depend on it");
       return undefined;
     }
-    const near = nearest(sceneName, [...this.sceneByName.keys()]);
-    const suggestion = near === undefined ? undefined : `${near}.${edge}`;
     const message = sceneName === "scene" ? '"scene" means the enclosing scene, and there is none here' : `unknown scene "${sceneName}"`;
-    this.report("E205", span, message, suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+    // Never a fix, for the reason `unknownName` gives.
+    const found = suggest(sceneName, [...this.sceneByName.keys()]);
+    this.report("E205", span, message, found && { suggestion: `${found.suggestion}.${edge}` });
     return undefined;
   }
 
@@ -909,7 +1037,7 @@ class Compiler {
           this.scene(this.sceneOf.get(s)!);
           break;
         case "element":
-          this.element(s, piece, null, 0);
+          this.element(s, piece, null);
           break;
         case "bg":
           this.backdrop(s, piece);
@@ -932,7 +1060,7 @@ class Compiler {
 
   private scene(rec: SceneRec): void {
     const { stmt, info } = rec;
-    const block: Block = { start: info.start, end: info.end, scene: rec, kind: "scene", sound: rec.sound };
+    const block: Block = { t0: rec.t0, t1: rec.t1, start: info.start, end: info.end, scene: rec, kind: "scene", sound: rec.sound };
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
     for (const s of stmt.body) {
       switch (s.kind) {
@@ -944,7 +1072,7 @@ class Compiler {
           this.backdrop(s, block);
           break;
         case "element":
-          this.element(s, block, null, 0);
+          this.element(s, block, null);
           break;
         case "prop":
           this.pieceProperty(s, block);
@@ -982,7 +1110,7 @@ class Compiler {
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
   }
 
-  private element(stmt: ElementStmt, parent: Block, parentId: string | null, depth: number): void {
+  private element(stmt: ElementStmt, parent: Block, parentId: string | null): void {
     const counter = parent.scene?.counter ?? this.counter;
     // Every element is counted, named or not, so that naming one does not renumber the rest.
     const number = ++counter.elements;
@@ -995,33 +1123,22 @@ class Compiler {
     this.properties(stmt, layer, block);
     if (stmt.element !== "group") return;
     for (const child of stmt.body) {
-      if (child.kind !== "element") continue;
-      if (depth + 1 > MAX_DEPTH) {
-        this.report("E209", child.span, `groups can be nested ${MAX_DEPTH} deep at most`);
-        return;
-      }
-      this.element(child, block, id, depth + 1);
+      if (child.kind === "element") this.element(child, block, id);
     }
   }
 
   /** When an element starts and ends: its parent's bounds, unless `at` and `for` say otherwise. */
   private bounds(stmt: ElementStmt, parent: Block): Block {
-    let start = parent.start;
-    let end = parent.end;
-    let exact = parent.start;
-    let sound = parent.sound;
+    let { t0, t1, sound } = parent;
     // Only a group has elements in it.
     const home = parent.kind === "element" ? "the group it is in" : this.where(parent);
     if (stmt.at !== undefined) {
       const t = this.time(stmt.at, parent, '"at"');
       if (t === undefined) sound = false;
-      else if (t <= parent.start - SLACK) {
+      else if (t <= parent.t0 - SLACK) {
         if (parent.sound) this.report("E304", stmt.at.span, `this element starts before ${home} does`);
         sound = false;
-      } else {
-        exact = Math.max(t, parent.start);
-        start = round(exact);
-      }
+      } else t0 = Math.max(t, parent.t0);
     }
     if (stmt.duration !== undefined) {
       const d = this.duration(stmt.duration, '"for"');
@@ -1030,10 +1147,12 @@ class Compiler {
         this.report("E303", stmt.duration.span, "an element lasts longer than zero");
         sound = false;
       } else {
-        const until = exact + d;
-        end = until > parent.end && until < parent.end + SLACK ? parent.end : round(until);
+        t1 = t0 + d;
+        if (t1 > parent.t1 && t1 < parent.t1 + SLACK) t1 = parent.t1;
       }
     }
+    const start = round(t0);
+    const end = round(t1);
     if (sound && (start > parent.end || end > parent.end)) {
       const over = start > parent.end ? "starts" : "ends";
       this.report("E302", stmt.span, `this element ${over} after ${home} ends (frame ${over === "starts" ? start : end}, and the end is frame ${parent.end})`);
@@ -1042,7 +1161,7 @@ class Compiler {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
   }
 
   /** What the header of an element says it is: a shape with its numbers, a text, or an image. */
@@ -1104,7 +1223,7 @@ class Compiler {
         break;
       }
       case "path":
-        layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.string(args[0], "the data of a path")) ?? "" };
+        layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.pathData(args[0])) ?? "" };
         break;
       case "text":
         layer.kind = "text";
@@ -1142,8 +1261,10 @@ class Compiler {
     const found = findProperty(p.name, place);
     if (typeof found !== "string") return found;
     if (found === "unknown") {
+      const turn = TURNS.get(p.name.toLowerCase());
+      if (turn !== undefined) this.report("E202", p.nameSpan, `unknown property "${p.name}": ${turn.message}`, { suggestion: turn.suggestion });
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
-      this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
+      else this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
       return undefined;
     }
     const spec = PROPERTIES.find((s) => s.name === p.name)!;
@@ -1203,7 +1324,7 @@ class Compiler {
       if (spec !== undefined && spec.tracks !== null && (spec.name !== "fill" || movingFill)) {
         const m = this.motion(p, spec, block);
         if (m !== undefined) motions.push(m);
-        if (p.id !== undefined) this.statement(p.id, p, m?.t0 ?? block.start, block.end);
+        if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
         continue;
       }
       if (p.id !== undefined) this.statement(p.id, p, block.start, block.end);
@@ -1325,11 +1446,9 @@ class Compiler {
     }
     const fonts = this.input.fonts ?? [];
     if (fonts.includes(v.value)) return v.value;
-    const lower = v.value.toLowerCase();
-    const suggestion = fonts.find((f) => f.toLowerCase() === lower) ?? nearest(v.value, fonts);
+    const found = suggest(v.value, fonts);
     // The fix replaces the string where it is written, which is the let when the font came through one.
-    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`,
-      suggestion === undefined ? undefined : { suggestion, fix: { ...v.span, text: quoteString(suggestion) } });
+    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`, correction(v.span, found, found && quoteString(found.suggestion)));
     return undefined;
   }
 
@@ -1370,7 +1489,11 @@ class Compiler {
     const name = step.ease ?? DEFAULT_EASE;
     const spec = Object.hasOwn(EASINGS, name) ? EASINGS[name] : undefined;
     if (spec !== undefined) return spec;
-    this.misspelt("E203", step.easeSpan ?? step.span, `unknown easing "${name}"`, name, Object.keys(EASINGS));
+    const span = step.easeSpan ?? step.span;
+    const message = `unknown easing "${name}"`;
+    // `spring` is the name of the whole family. The one that is meant by it is its default.
+    if (name === "spring") this.report("E203", span, message, correction(span, { suggestion: "spring.default", safe: true }));
+    else this.misspelt("E203", span, message, name, Object.keys(EASINGS));
     return undefined;
   }
 
@@ -1391,13 +1514,7 @@ class Compiler {
     // One scale is the scale of both axes.
     if (spec.name === "scale" && out.length === 1) out.push(out[0]!);
     if (origin !== undefined) {
-      for (let i = 0; i < out.length; i++) {
-        out[i] = tidy(out[i]! + origin[i]!);
-        if (!Number.isFinite(out[i])) {
-          this.report("E209", values[i]!.span, "this number is too large");
-          return undefined;
-        }
-      }
+      for (let i = 0; i < out.length; i++) out[i] = tidy(out[i]! + origin[i]!);
     }
     return out;
   }
@@ -1424,15 +1541,16 @@ class Compiler {
       eases.push(ease);
     }
 
-    let t = block.start;
+    let t = block.t0;
     if (chain.at !== undefined) {
       const at = this.time(chain.at, block, '"at"');
       if (at === undefined) return undefined;
-      if (block.sound && at <= block.start - SLACK) {
+      if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", chain.at.span, `"${p.name}" cannot start before ${this.where(block)} does`);
         return undefined;
       }
-      t = block.sound ? Math.max(at, block.start) : at;
+      if (this.startsTooLate(`"${p.name}"`, at, block, chain.at.span)) return undefined;
+      t = block.sound ? Math.max(at, block.t0) : at;
     }
     const keys: Motion["keys"] = [{ f: tidy(t), v: tuples[0]! }];
     for (let i = 0; i < chain.steps.length; i++) {
@@ -1451,7 +1569,7 @@ class Compiler {
         return undefined;
       } else {
         // The time left in the block. In a block that is not sound that is not known, and one frame stands in.
-        length = block.sound ? block.end - t : 1;
+        length = block.sound ? block.t1 - t : 1;
         if (length <= EPS) {
           this.report("E303", step.span, `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`);
           return undefined;
@@ -1490,26 +1608,25 @@ class Compiler {
   /**
    * The tracks of a layer. On each track the first statement's start value
    * holds from before its first key, as `evalTrack` has it; every later
-   * statement holds the value before it until its own start. A step (a still
-   * value with `at`) that opens a track starts from the value at rest.
+   * statement holds the value before it until its own start (see `write`). A
+   * step (a still value with `at`) that opens a track starts from the value at
+   * rest, and so does a track that the first statement leaves out: the Z that
+   * only a later `pos` has must not show before that one starts.
    */
   private layerTracks(motions: readonly Motion[], block: Block, atRest: (track: string) => number): Tracks {
     const built = new Map<string, Key[]>();
     for (const name of new Set(motions.map((m) => m.name))) {
-      for (const m of this.inOrder(motions.filter((other) => other.name === name))) {
+      this.inOrder(motions.filter((other) => other.name === name)).forEach((m, nth) => {
         m.tracks.forEach((track, i) => {
           let keys = built.get(track);
           if (keys === undefined) built.set(track, (keys = []));
-          const start = m.keys[0]!;
-          const last = keys[keys.length - 1];
-          if (last === undefined) {
-            if (m.step && start.f > block.start + EPS) keys.push({ f: block.start, v: atRest(track) }, { f: start.f, v: start.v[i]!, ease: hold() });
-            else keys.push({ f: start.f, v: start.v[i]! });
-          } else if (last.f !== start.f || last.v !== start.v[i]) keys.push({ f: start.f, v: start.v[i]!, ease: hold() });
-          for (const k of m.keys.slice(1)) keys.push({ f: k.f, v: k.v[i]!, ease: copyEase(k.ease!) });
+          if (keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start) keys.push({ f: block.start, v: atRest(track) });
+          write(keys, m, i);
         });
-      }
+      });
     }
+    // Nothing comes before a track's first key, so there is nothing for it to hold.
+    for (const keys of built.values()) delete keys[0]!.ease;
     const tracks: Tracks = {};
     for (const name of LAYER_TRACKS) {
       const keys = built.get(name);
@@ -1527,25 +1644,18 @@ class Compiler {
     if (spec !== undefined) {
       // A scene's `look` is measured from the scene's origin, like everything else in the scene.
       m = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
-      if (m !== undefined && block.scene !== null && block.sound && m.t1 > block.end) {
-        if (m.t1 >= block.end + SLACK) {
-          this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts: shorten it, or write it at the top level`);
-          m = undefined;
-        } else {
-          // Past the end by rounding only: its keys go on the scene's last edge, ahead of the key that reverts.
-          for (const key of m.keys) key.f = Math.min(key.f, block.end);
-          m.t0 = m.keys[0]!.f;
-          m.t1 = block.end;
-        }
+      if (m !== undefined && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
+        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts: shorten it, or write it at the top level`);
+        m = undefined;
       }
       if (m !== undefined) (block.scene?.motions ?? this.pieceMotions).push(m);
     }
-    if (p.id !== undefined) this.statement(p.id, p, m?.t0 ?? block.start, block.end);
+    if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
   }
 
   private flash(stmt: FlashStmt, block: Block): void {
     const color = this.color(stmt.color, '"flash"');
-    let start = block.start;
+    let t0 = block.t0;
     let length: number | undefined;
     let failed = color === undefined;
     if (!failed) {
@@ -1559,21 +1669,25 @@ class Compiler {
     if (!failed && stmt.at !== undefined) {
       const at = this.time(stmt.at, block, '"at"');
       if (at === undefined) failed = true;
-      else if (block.sound && at <= block.start - SLACK) {
+      else if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", stmt.at.span, `a flash cannot start before ${this.where(block)} does`);
         failed = true;
-      } else start = block.sound ? Math.max(at, block.start) : at;
+      } else if (this.startsTooLate("a flash", at, block, stmt.at.span)) failed = true;
+      else t0 = block.sound ? Math.max(at, block.t0) : at;
     }
-    if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, start: tidy(start), end: tidy(start + length), color });
-    if (stmt.id !== undefined) this.statement(stmt.id, stmt, start, start + (length ?? 0));
+    if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, t0, t1: t0 + length, color });
+    if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
   }
 
   /**
    * The keys of one camera or finish property.
    *
    * A statement in a scene holds for that scene: the value steps in where the
-   * statement starts and steps back when the scene ends. What it steps back to
-   * is the property's default, or the still value written at the top level.
+   * scene starts and steps back when it ends. What it steps back to is the
+   * property's default, or the still value written at the top level. An
+   * animation that starts later holds its first value until then, as on a
+   * layer; only a step (a still value with `at`) starts from the value at rest.
+   * Both edges of the scene are cuts: no frame is blurred across them.
    *
    * `look` has one more rule, because its default depends on the scene: once
    * any scene has an origin or a look of its own, every scene start gets a key
@@ -1590,16 +1704,6 @@ class Compiler {
     const look = spec.name === "look";
     const rest: readonly number[] = look ? [this.width / 2, this.height / 2, 0] : (spec.defaults ?? tracks.map(() => 0));
 
-    /** A step to `v` at `f`; nothing when the track is already there. */
-    const step = (keys: Key[], f: number, v: number): void => {
-      const last = keys[keys.length - 1];
-      if (last === undefined || last.f !== f || last.v !== v) keys.push({ f, v, ease: hold() });
-    };
-    const write = (keys: Key[], m: Motion, i: number): void => {
-      step(keys, m.keys[0]!.f, m.keys[0]!.v[i]!);
-      for (const k of m.keys.slice(1)) keys.push({ f: k.f, v: k.v[i]!, ease: copyEase(k.ease!) });
-    };
-
     const still = top.length === 1 && !top[0]!.step && top[0]!.keys.length === 1 ? top[0]! : undefined;
     if (top.length > 0 && still === undefined) {
       for (const m of perScene.flat()) {
@@ -1609,8 +1713,9 @@ class Compiler {
         const keys: Key[] = [];
         for (const m of top) {
           if (i >= m.tracks.length) continue;
-          // A step that opens the track starts from the default; an animation's first value holds from the start, as on a layer.
-          if (keys.length === 0 && m.step && m.t0 > EPS) step(keys, 0, rest[i]!);
+          // A step that opens the track starts from the default, and so does a Z that the first statement leaves out; an
+          // animation's first value holds from the start, as on a layer.
+          if (keys.length === 0 && (m.step || m !== top[0]) && round(m.t0) > 0) jump(keys, 0, rest[i]!);
           write(keys, m, i);
         }
         if (keys.length > 0) out.set(track, keys);
@@ -1634,14 +1739,17 @@ class Compiler {
       this.scenes.forEach((scene, n) => {
         const ms = perScene[n]!.filter((m) => i < m.tracks.length);
         const home = look ? tidy(scene.info.origin[i]! + base[i]!) : base[i]!;
-        const first = ms[0];
-        // Back to where this scene rests, unless its own statement is there at once.
-        if ((first === undefined || first.t0 > scene.info.start + EPS) && (everyScene || wrote)) step(keys, scene.info.start, home);
+        const first = perScene[n]![0];
+        const opening = first !== undefined && !first.step && i < first.tracks.length ? first : undefined;
+        const value = opening === undefined ? home : opening.keys[0]!.v[i]!;
+        // An opening move that starts just before the frame the scene does is on its way by then: the cut is where it starts.
+        const start = Math.min(scene.info.start, opening?.t0 ?? Infinity);
+        if (everyScene || wrote || value !== base[i]) cut(keys, start, value);
         for (const m of ms) write(keys, m, i);
         wrote = ms.length > 0;
       });
       const last = this.scenes[this.scenes.length - 1];
-      if (wrote && !look && last !== undefined) step(keys, last.info.end, base[i]!);
+      if (wrote && !look && last !== undefined) cut(keys, last.info.end, base[i]!);
       // A track holds its first value before its first key, so one that starts late needs its resting value first.
       if (keys.length > 0 && keys[0]!.f > EPS) keys.unshift({ f: 0, v: base[i]!, ease: hold() });
       if (keys.length > 0) out.set(track, keys);
@@ -1649,14 +1757,20 @@ class Compiler {
     return out;
   }
 
-  /** A flash is a one-shot: full at its start, gone at its end, eased with `arrive`. Its colour is held from its start. */
+  /**
+   * A flash is a one-shot: full on the frame it starts on, gone its length
+   * later, eased with `arrive`. The curve falls so steeply that a start
+   * between two frames would have the first of them drawn at a tenth of the
+   * flash or less, so the whole of it moves to the frame. Its colour is held
+   * from its start.
+   */
   private flashTracks(): Map<string, Key[]> {
     const out = new Map<string, Key[]>();
-    const sorted = [...this.flashes].sort((a, b) => a.start - b.start || a.stmt.span.line - b.stmt.span.line);
+    const sorted = [...this.flashes].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
     const kept: Flash[] = [];
     for (const fl of sorted) {
       const prev = kept[kept.length - 1];
-      if (prev !== undefined && (fl.start < prev.end - EPS || fl.start <= prev.start + EPS)) {
+      if (prev !== undefined && (fl.t0 < prev.t1 - EPS || fl.t0 <= prev.t0 + EPS)) {
         const [first, second] = prev.stmt.span.line <= fl.stmt.span.line ? [prev, fl] : [fl, prev];
         this.report("E305", second.stmt.span, `this flash overlaps the one on line ${first.stmt.span.line}`);
         continue;
@@ -1667,11 +1781,13 @@ class Compiler {
     const flash: Key[] = [];
     const channels: [Key[], Key[], Key[]] = [[], [], []];
     // Before the first flash there is none: without this key the track would hold the flash's full value from frame 0.
-    if (kept[0]!.start > EPS) flash.push({ f: 0, v: 0, ease: hold() });
+    if (round(kept[0]!.t0) > 0) flash.push({ f: 0, v: 0, ease: hold() });
     for (const fl of kept) {
+      const start = round(fl.t0);
       // The colour's alpha is how strong the flash is at its start.
-      flash.push({ f: fl.start, v: fl.color[3], ease: hold() }, { f: fl.end, v: 0, ease: copyEase(EASINGS.arrive!) });
-      channels.forEach((keys, i) => keys.push({ f: fl.start, v: fl.color[i]!, ease: hold() }));
+      jump(flash, start, fl.color[3]);
+      flash.push({ f: tidy(start + fl.t1 - fl.t0), v: 0, ease: copyEase(EASINGS.arrive!) });
+      channels.forEach((keys, i) => jump(keys, start, fl.color[i]!));
     }
     out.set("flash", flash);
     out.set("flashR", channels[0]);

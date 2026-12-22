@@ -2,6 +2,7 @@
  * Diagnostics: the one shape every stage (lexer, parser, compiler, loader)
  * reports problems in, and the one way they are printed.
  */
+import type { Suggestion } from "./compile/names.js";
 import type { Span } from "./syntax/ast.js";
 
 /**
@@ -71,6 +72,17 @@ export function diagnostic(
   if (extra.suggestion !== undefined) d.suggestion = extra.suggestion;
   if (extra.fix !== undefined) d.fix = extra.fix;
   return d;
+}
+
+/**
+ * What a diagnostic on a misspelt word at `span` carries besides its message:
+ * the word that was probably meant, and a fix that puts it in when `suggest`
+ * calls that safe. `text` is how the word is written there.
+ */
+export function correction(span: Span, found: Suggestion | undefined, text = found?.suggestion ?? ""): Parameters<typeof diagnostic>[4] {
+  if (found === undefined) return undefined;
+  const { line, col, endLine, endCol } = span;
+  return found.safe ? { suggestion: found.suggestion, fix: { line, col, endLine, endCol, text } } : { suggestion: found.suggestion };
 }
 
 /**
