@@ -1555,19 +1555,20 @@ class Compiler {
    * holds from before its first key, as `evalTrack` has it; every later
    * statement holds the value before it until its own start (see `write`). A
    * step (a still value with `at`) that opens a track starts from the value at
-   * rest.
+   * rest, and so does a track that the first statement leaves out: the Z that
+   * only a later `pos` has must not show before that one starts.
    */
   private layerTracks(motions: readonly Motion[], block: Block, atRest: (track: string) => number): Tracks {
     const built = new Map<string, Key[]>();
     for (const name of new Set(motions.map((m) => m.name))) {
-      for (const m of this.inOrder(motions.filter((other) => other.name === name))) {
+      this.inOrder(motions.filter((other) => other.name === name)).forEach((m, nth) => {
         m.tracks.forEach((track, i) => {
           let keys = built.get(track);
           if (keys === undefined) built.set(track, (keys = []));
-          if (keys.length === 0 && m.step && round(m.t0) > block.start) keys.push({ f: block.start, v: atRest(track) });
+          if (keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start) keys.push({ f: block.start, v: atRest(track) });
           write(keys, m, i);
         });
-      }
+      });
     }
     // Nothing comes before a track's first key, so there is nothing for it to hold.
     for (const keys of built.values()) delete keys[0]!.ease;
@@ -1655,8 +1656,9 @@ class Compiler {
         const keys: Key[] = [];
         for (const m of top) {
           if (i >= m.tracks.length) continue;
-          // A step that opens the track starts from the default; an animation's first value holds from the start, as on a layer.
-          if (keys.length === 0 && m.step && round(m.t0) > 0) jump(keys, 0, rest[i]!);
+          // A step that opens the track starts from the default, and so does a Z that the first statement leaves out; an
+          // animation's first value holds from the start, as on a layer.
+          if (keys.length === 0 && (m.step || m !== top[0]) && round(m.t0) > 0) jump(keys, 0, rest[i]!);
           write(keys, m, i);
         }
         if (keys.length > 0) out.set(track, keys);
@@ -1680,8 +1682,8 @@ class Compiler {
       this.scenes.forEach((scene, n) => {
         const ms = perScene[n]!.filter((m) => i < m.tracks.length);
         const home = look ? tidy(scene.info.origin[i]! + base[i]!) : base[i]!;
-        const first = ms[0];
-        const opening = first !== undefined && !first.step ? first : undefined;
+        const first = perScene[n]![0];
+        const opening = first !== undefined && !first.step && i < first.tracks.length ? first : undefined;
         const value = opening === undefined ? home : opening.keys[0]!.v[i]!;
         // An opening move that starts just before the frame the scene does is on its way by then: the cut is where it starts.
         const start = Math.min(scene.info.start, opening?.t0 ?? Infinity);

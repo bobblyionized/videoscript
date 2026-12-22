@@ -117,6 +117,8 @@ Sizes in a header are plain numbers, in pixels. A group's children move, scale, 
 
 A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
 
+A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
+
 An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
 
 ## Camera

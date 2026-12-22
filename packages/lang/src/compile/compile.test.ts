@@ -4,6 +4,7 @@ import { parse } from "../syntax/parser.js";
 import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import type { Layer, Timeline } from "../timeline/ir.js";
+import { project, transformPoint } from "../timeline/mat.js";
 import { frameRecipe } from "../timeline/recipe.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { collectRefs, compile, type CompileInput, type SourceMeta } from "./compile.js";
@@ -523,6 +524,25 @@ describe("element properties", () => {
     expect(r.layers.find((l) => l.id === "s/2")!.model[12]).toBe(100 + 540 - 5);
   });
 
+  test("pos: a Z that is left out is 0 until a statement says otherwise, and then stays as it was", () => {
+    const later = clean(`${P30}\nscene s for 3s:\n  rect 400 400:\n    pos 540px 960px\n    pos 540px 960px 1500px -> 540px 960px 0px over 10f at 2s\n`);
+    expect(keys(later.layers[0]!, "posZ")).toEqual([{ f: 0, v: 0 }, { f: 60, v: 1500, ease: HOLD }, { f: 70, v: 0, ease: EASINGS.pro }]);
+    // At depth 0 it is drawn exactly as written: 400 px wide, until the statement with the Z starts.
+    const width = (f: number): number => {
+      const { camera, layers } = frameRecipe(later, f);
+      const x = (corner: number): number => project(camera.viewProj, transformPoint(layers[0]!.model, [corner, 0, 0])).x * 540;
+      return x(400) - x(0);
+    };
+    expect(width(0)).toBeCloseTo(400, 6);
+    expect(width(59)).toBeCloseTo(400, 6);
+    expect(width(60)).toBeCloseTo(200, 6);
+    const kept = element("rect 1 1", "pos 0 0 600", "pos 9 9 at 10f");
+    expect(keys(kept, "posZ")).toEqual([{ f: 0, v: 600 }]);
+    // Not the group's: a child is at the group's own depth until it says otherwise.
+    const child = clean(scene("group:", "  pos 0 0 300", "  rect 1 1 at 5f:", "    pos 1 1", "    pos 1 1 50 at 10f"));
+    expect(keys(child.layers[1]!, "posZ")).toEqual([{ f: 5, v: 0 }, { f: 15, v: 50, ease: HOLD }]);
+  });
+
   test("scale: one value for both axes, or two", () => {
     expect(element("rect 1 1", "scale 150%").tracks).toEqual({ scaleX: { keys: [{ f: 0, v: 1.5 }] }, scaleY: { keys: [{ f: 0, v: 1.5 }] } });
     expect(element("rect 1 1", "scale 50% 200%").tracks).toEqual({ scaleX: { keys: [{ f: 0, v: 0.5 }] }, scaleY: { keys: [{ f: 0, v: 2 }] } });
@@ -709,6 +729,17 @@ describe("camera and finish", () => {
     // The value of a scene's `look` counts from its origin, before it moves as well.
     const look = clean(`${P30}\nscene one for 1s\nscene two for 1s origin 2000 0 0:\n  look 0 960 -> 540 960 over 10f at 10f\n`);
     expect([29, 30, 40, 50].map((f) => evalTrack(look.camera.tracks.lookX, f, Number.NaN))).toEqual([540, 2000, 2000, 2540]);
+  });
+
+  test("look: a Z that is left out is 0 until a statement says otherwise, in a scene and at the top level", () => {
+    const lines = ["look 540 960", "look 540 960 -1000 -> 540 960 0 over 10f at 20f"];
+    const z = (tl: Timeline): number[] => [0, 19, 20, 30].map((f) => evalTrack(tl.camera.tracks.lookZ, f, Number.NaN));
+    expect(z(clean(`${P30}\n${lines.join("\n")}\nscene s for 1s\n`))).toEqual([0, 0, -1000, 0]);
+    expect(z(clean(scene(...lines)))).toEqual([0, 0, -1000, 0]);
+    // The rest of a scene is its origin's depth.
+    const far = clean(`${P30}\nscene s for 1s origin 0 0 500:\n  ${lines.join("\n  ")}\n`);
+    expect(z(far)).toEqual([500, 500, -500, 500]);
+    expect(z(clean(`${P30}\nlook 540 960 -300\nlook 0 960 at 20f\nscene s for 1s\n`))).toEqual([-300, -300, -300, -300]);
   });
 
   test("a scene that starts with a step still starts from the value at rest", () => {
