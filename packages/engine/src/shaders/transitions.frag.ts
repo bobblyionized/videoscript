@@ -119,13 +119,15 @@ float rowAt(float y, float rows, uint use) {
 void main() {
   vec2 p = here() / uSize;
   float row = rowAt(p.y, uRows, 0u);
-  float x = p.x;
-  if (row >= uSettled) x -= round(uShift * uSize.x * away(2.0 * lot(row, 1u, 0.2) - 1.0)) / uSize.x;
+  float slid = row >= uSettled ? round(uShift * uSize.x * away(2.0 * lot(row, 1u, 0.2) - 1.0)) / uSize.x : 0.0;
+  float x = p.x - slid;
   if (uTorn > 0.0) x -= round(uTorn * uSize.x * (2.0 * chance(4096u + uint(p.y * 48.0)) - 1.0)) / uSize.x;
   if (uCount > 0) {
     float band = rowAt(p.y, uBands, 2u);
     float left = mix(uFrom.x, uFrom.y, lot(band, 3u, 0.3)), right = mix(uTo.x, uTo.y, lot(band, 4u, 0.3));
-    if (lot(band, 5u, 0.0) < uPlenty && x >= left && x < right) {
+    // One of which next to nothing is in the frame looks like a mistake.
+    bool shows = min(right + slid, 1.0) - max(left + slid, 0.0) > 0.03;
+    if (shows && lot(band, 5u, 0.0) < uPlenty && x >= left && x < right) {
       outColor = vec4(uColors[(int(band) + int(chance(6u) * float(uCount))) % uCount], 1.0);
       return;
     }

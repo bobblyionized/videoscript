@@ -89,8 +89,8 @@ test("scrambles in steps of its own, by as many rows as it is told", async ({ pa
   // 32 frames at 60 a second have eight steps, of four frames each.
   const frames = await through(page, "scramble", 32, { values: [8], colors: BARS, steps: 8 });
   for (let step = 0; step < 8; step++) {
-    // One of them is torn up half way.
-    expect([1, 2, 3].map((d) => same(frames[4 * step]!, frames[4 * step + d]!)), `step ${step}`).toEqual(step === 5 ? [true, false, false] : [true, true, true]);
+    // One of them is torn up half way, and the last one comes to rest.
+    if (step < 7) expect([1, 2, 3].map((d) => same(frames[4 * step]!, frames[4 * step + d]!)), `step ${step}`).toEqual(step === 5 ? [true, false, false] : [true, true, true]);
     if (step > 0) expect(same(frames[4 * step - 1]!, frames[4 * step]!)).toBe(false);
   }
   for (const rows of [3, 8, 13]) {
@@ -104,9 +104,41 @@ test("scrambles in steps of its own, by as many rows as it is told", async ({ pa
     expect(runs, `${rows} rows`).toEqual(runs.map(() => rows));
   }
   // The new picture is all there from the seventh step on, and the last row to come home is the lowest.
-  for (const p of await through(page, "scramble", 32, { values: [8], steps: 8, only: [24, 28, 31] }, [FLATS[0]!, RULER])) {
+  for (const p of await through(page, "scramble", 32, { values: [8], steps: 8, only: [24, 28] }, [FLATS[0]!, RULER])) {
     expect(at(p, 100, 0)).toEqual([100, 0, 0, 255]);
     expect(at(p, 100, H - 1)).not.toEqual([100, 0, 0, 255]);
+  }
+});
+
+test("comes to rest at the end of a scramble, and does not just stop", async ({ page }) => {
+  // The last row to come home slides there: fast, slower, and at the end as good as not at all. The bars leave with it.
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const frames = await through(page, "scramble", 32, { values: [8], colors: BARS, steps: 8, seed, only: [27, 28, 29, 30, 31] }, [FLATS[0]!, RULER]);
+    const off = frames.map((p) => { const d = Math.abs(at(p, 200, H - 1)[0]! - 200); return Math.min(d, W - d); });
+    const steps = off.slice(1).map((d, i) => off[i]! - d);
+    expect(off[1]!, `${off}`).toBeGreaterThan(4);
+    expect(off[4]!, `${off}`).toBeLessThanOrEqual(1);
+    expect(steps.slice(1), `${off}`).toEqual([...steps.slice(1)].sort((a, b) => b - a));
+    expect(Math.min(...steps.slice(1)), `${off}`).toBeGreaterThanOrEqual(0);
+    const bars = frames.map((p) => W * H - count(p, (_r, g, b) => b === 0 && g <= 1));
+    expect(bars, `${bars}`).toEqual([...bars].sort((a, b) => b - a));
+    expect(bars[4]!).toBeLessThan(H);
+  }
+});
+
+test("puts no sliver of a bar among the rows of a scramble", async ({ page }) => {
+  const green = "#00ff00";
+  for (let seed = 1; seed <= 12; seed++) {
+    // The torn frames are left out: there all edges are ragged.
+    const frames = await through(page, "scramble", 32, { values: [8], colors: [hex(green), hex(green), hex(green), hex(green)], steps: 8, seed, only: [0, 4, 8, 12, 16, 20, 24, 28, 29, 30, 31] }, FLATS);
+    for (const [i, p] of frames.entries()) {
+      let thinnest = W;
+      for (let y = 0; y < H; y += 3) for (let x = 0, run = 0; x <= W; x++) {
+        if (x < W && at(p, x, y)[1] === 255) run++;
+        else { if (run > 0) thinnest = Math.min(thinnest, run); run = 0; }
+      }
+      expect(thinnest, `seed ${seed}, picture ${i}`).toBeGreaterThanOrEqual(8);
+    }
   }
 });
 

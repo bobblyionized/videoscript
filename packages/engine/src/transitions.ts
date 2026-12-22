@@ -66,16 +66,16 @@ function rushing(passes: Passes, frame: Stage, onto: Lent, times: number, pace: 
   return out;
 }
 
-/** What a scramble does at a share `q` of its steps. The numbers are read off the reference: see R1 in docs/research/references/timings.md. */
-function scrambled(q: number, rows: number, torn: boolean): Record<string, number | number[]> {
+/** What a scramble does at a share `q` of its steps, and `left` to go in the last one, which comes to rest. The numbers are read off the reference: see R1 in docs/research/references/timings.md. */
+function scrambled(q: number, rows: number, torn: boolean, left: number): Record<string, number | number[]> {
   const still = { uTorn: 0, uSettled: 0, uPlenty: 1 };
   // Bars come in from the right as a stack, and the old picture begins to slip.
   if (q < 0.25) return { ...still, uRows: 3, uShift: 0.15, uChanged: 0, uBands: 0, uFrom: [1.02 - 1.6 * q, 0.86 - 1.1 * q], uTo: [9, 9] };
   // Everything at once, and more and more of the new picture in it.
   if (q < 0.7) return { ...still, uRows: rows, uShift: 0.5, uChanged: clamp((q - 0.25) / 0.45), uBands: rows, uFrom: [-0.15, 0.85], uTo: [0.15, 1.15], uPlenty: 0.7, uTorn: torn ? 0.05 : 0 };
   // The new one is there, but for the last row, and the bars leave to the left.
-  if (q < 0.85) return { ...still, uRows: 3, uShift: 0.2, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [0.02, 0.22], uSettled: 1 };
-  return { ...still, uRows: 2, uShift: 0.08, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [-0.02, 0.07], uSettled: 1, uPlenty: 0.6 };
+  if (q < 0.85) return { ...still, uRows: 3, uShift: 0.2 * left, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [0.02, 0.22].map((to) => to - 0.25 * (1 - left)), uSettled: 1 };
+  return { ...still, uRows: 2, uShift: 0.08 * left, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [-0.02, 0.07].map((to) => to - 0.1 * (1 - left)), uSettled: 1, uPlenty: 0.6 };
 }
 
 /** Which of its steps a transition is in, counted from 0. */
@@ -130,7 +130,8 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
     const q = (step + 0.5) / steps;
     // The second half of the last step before the new picture has come: for that long the edges are torn.
     const torn = q < 0.7 && (step + 1.5) / steps >= 0.7 && eased * steps - step >= 0.5;
-    const how = scrambled(q, rows, torn);
+    const left = step < steps - 1 ? 1 : (1 - clamp(eased * steps - step)) ** 3;
+    const how = scrambled(q, rows, torn, left);
     passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
       ...how, uSeed: (seed + Math.imul(step + 1, 0x9e3779b1)) >>> 0, uCount: Math.min(colors.length, MOST_BARS), ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
       // A stack has one bar of each colour, or of each colour twice when there are few.
