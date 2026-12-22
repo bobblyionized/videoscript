@@ -1,4 +1,5 @@
 {
+  "madeBy": "scripts/bundle-plugin.mjs of Videoscript",
   "version": "0.0.2",
-  "sources": "79cd012de5b6b3c20d688596a2b91767f90bc1cd5b652ddbbd30e0994dc64ac5"
+  "sources": "606fbfe4c969e7cc1126cb5134d41607aa2df4244e1996d574c99a45cdf149ac"
 }

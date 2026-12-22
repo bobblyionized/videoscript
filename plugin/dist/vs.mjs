@@ -74,14 +74,14 @@ var require_buffer_util = __commonJS({
       if (list2.length === 0) return EMPTY_BUFFER;
       if (list2.length === 1) return list2[0];
       const target = Buffer.allocUnsafe(totalLength);
-      let offset = 0;
+      let offset2 = 0;
       for (let i = 0; i < list2.length; i++) {
         const buf = list2[i];
-        target.set(buf, offset);
-        offset += buf.length;
+        target.set(buf, offset2);
+        offset2 += buf.length;
       }
-      if (offset < totalLength) {
-        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      if (offset2 < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset2);
       }
       return target;
     }
@@ -95,20 +95,20 @@ var require_buffer_util = __commonJS({
         return target2;
       }
       const target = Buffer.allocUnsafeSlow(totalLength);
-      let offset = 0;
+      let offset2 = 0;
       for (let i = 0; i < list2.length; i++) {
         const buf = list2[i];
-        target.set(buf, offset);
-        offset += buf.length;
+        target.set(buf, offset2);
+        offset2 += buf.length;
       }
-      if (offset < totalLength) {
-        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      if (offset2 < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset2);
       }
       return target;
     }
-    function _mask(source, mask, output, offset, length) {
+    function _mask(source, mask, output, offset2, length) {
       for (let i = 0; i < length; i++) {
-        output[offset + i] = source[i] ^ mask[i & 3];
+        output[offset2 + i] = source[i] ^ mask[i & 3];
       }
     }
     function _unmask(buffer, mask) {
@@ -145,9 +145,9 @@ var require_buffer_util = __commonJS({
       unmask: _unmask
     };
     if (websocketMask) {
-      module.exports.mask = function(source, mask, output, offset, length) {
-        if (length < 24) _mask(source, mask, output, offset, length);
-        else websocketMask(source, mask, output, offset, length);
+      module.exports.mask = function(source, mask, output, offset2, length) {
+        if (length < 24) _mask(source, mask, output, offset2, length);
+        else websocketMask(source, mask, output, offset2, length);
       };
       module.exports.unmask = function(buffer, mask) {
         if (buffer.length < 24) _unmask(buffer, mask);
@@ -156,9 +156,9 @@ var require_buffer_util = __commonJS({
     } else if (false) {
       try {
         const bufferUtil = null;
-        module.exports.mask = function(source, mask, output, offset, length) {
-          if (length < 48) _mask(source, mask, output, offset, length);
-          else bufferUtil.mask(source, mask, output, offset, length);
+        module.exports.mask = function(source, mask, output, offset2, length) {
+          if (length < 48) _mask(source, mask, output, offset2, length);
+          else bufferUtil.mask(source, mask, output, offset2, length);
         };
         module.exports.unmask = function(buffer, mask) {
           if (buffer.length < 32) _unmask(buffer, mask);
@@ -950,12 +950,12 @@ var require_receiver = __commonJS({
         }
         do {
           const buf = this._buffers[this._headIndex];
-          const offset = dst.length - n;
+          const offset2 = dst.length - n;
           if (n >= buf.length) {
-            dst.set(buf, offset);
+            dst.set(buf, offset2);
             this._headIndex++;
           } else {
-            dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset);
+            dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset2);
             this._buffers[this._headIndex] = new FastBuffer(
               buf.buffer,
               buf.byteOffset + n,
@@ -1547,7 +1547,7 @@ var require_sender = __commonJS({
       static frame(data, options) {
         let mask;
         let merge = false;
-        let offset = 2;
+        let offset2 = 2;
         let skipMasking = false;
         if (options.mask) {
           mask = options.maskBuffer || maskBuffer;
@@ -1567,7 +1567,7 @@ var require_sender = __commonJS({
             mask[3] = randomPool[randomPoolPointer++];
           }
           skipMasking = (mask[0] | mask[1] | mask[2] | mask[3]) === 0;
-          offset = 6;
+          offset2 = 6;
         }
         let dataLength;
         if (typeof data === "string") {
@@ -1583,13 +1583,13 @@ var require_sender = __commonJS({
         }
         let payloadLength = dataLength;
         if (dataLength >= 65536) {
-          offset += 8;
+          offset2 += 8;
           payloadLength = 127;
         } else if (dataLength > 125) {
-          offset += 2;
+          offset2 += 2;
           payloadLength = 126;
         }
-        const target = Buffer.allocUnsafe(merge ? dataLength + offset : offset);
+        const target = Buffer.allocUnsafe(merge ? dataLength + offset2 : offset2);
         target[0] = options.fin ? options.opcode | 128 : options.opcode;
         if (options.rsv1) target[0] |= 64;
         target[1] = payloadLength;
@@ -1603,14 +1603,14 @@ var require_sender = __commonJS({
           return dataLength ? [target, data] : [target];
         }
         target[1] |= 128;
-        target[offset - 4] = mask[0];
-        target[offset - 3] = mask[1];
-        target[offset - 2] = mask[2];
-        target[offset - 1] = mask[3];
+        target[offset2 - 4] = mask[0];
+        target[offset2 - 3] = mask[1];
+        target[offset2 - 2] = mask[2];
+        target[offset2 - 1] = mask[3];
         if (!dataLength) return [target];
         if (skipMasking) return [target, data];
         if (merge) {
-          applyMask(data, mask, target, offset, dataLength);
+          applyMask(data, mask, target, offset2, dataLength);
           return [target];
         }
         applyMask(data, mask, data, 0, dataLength);
@@ -3370,7 +3370,7 @@ var require_stream = __commonJS({
       };
       duplex._final = function(callback) {
         if (ws.readyState === ws.CONNECTING) {
-          ws.once("open", function open4() {
+          ws.once("open", function open5() {
             duplex._final(callback);
           });
           return;
@@ -3391,7 +3391,7 @@ var require_stream = __commonJS({
       };
       duplex._write = function(chunk, encoding2, callback) {
         if (ws.readyState === ws.CONNECTING) {
-          ws.once("open", function open4() {
+          ws.once("open", function open5() {
             duplex._write(chunk, encoding2, callback);
           });
           return;
@@ -3860,14 +3860,14 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/media/dist/cli.js
-import { existsSync as existsSync5, realpathSync } from "node:fs";
-import { mkdir as mkdir4, readFile as readFile4, writeFile as writeFile3 } from "node:fs/promises";
-import { basename as basename5, dirname as dirname8, join as join12, resolve as resolve7 } from "node:path";
+import { constants, existsSync as existsSync5, realpathSync } from "node:fs";
+import { access, chmod, mkdir as mkdir5, readFile as readFile5, realpath as realpath2, rename as rename5, stat as stat8 } from "node:fs/promises";
+import { basename as basename6, dirname as dirname9, extname as extname4, join as join13, resolve as resolve9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs } from "node:util";
 
 // packages/engine/dist/version.js
-var ENGINE_VERSION = "0.0.3";
+var ENGINE_VERSION = "0.0.4";
 
 // packages/lang/dist/timeline/easing.js
 var bezier = (x1, y1, x2, y2) => ({ kind: "bezier", p: [x1, y1, x2, y2] });
@@ -3977,11 +3977,78 @@ function evalEase(spec, u) {
   }
 }
 
+// packages/lang/dist/timeline/noise.js
+function chance(seed, place) {
+  let h = Math.imul(seed ^ 1540483477, 2654435761) ^ Math.imul(place ^ 625341585, 2246822519);
+  h = Math.imul(h ^ h >>> 16, 569420461);
+  h = Math.imul(h ^ h >>> 15, 1935289751);
+  return ((h ^ h >>> 15) >>> 0) / 4294967296;
+}
+var beat = (seed, i) => i === 0 ? 0 : 2 * chance(seed, Math.abs(i)) - 1;
+function wander(seed, t) {
+  const i = Math.floor(t);
+  const u = t - i;
+  const [a, b, c, d] = [beat(seed, i - 1), beat(seed, i), beat(seed, i + 1), beat(seed, i + 2)];
+  const line = b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
+  return 0.8 * line;
+}
+
 // packages/lang/dist/timeline/tracks.js
 function evalTrack(track, f, fallback) {
-  const keys = track?.keys;
-  if (!keys || keys.length === 0)
+  if (track === void 0)
     return fallback;
+  return finished(track, track.keys.length === 0 ? fallback : valueOf(track.keys, f), f);
+}
+function finished(track, value2, f) {
+  const { keys, curve, moves } = track;
+  if (curve === void 0 && moves === void 0)
+    return value2;
+  let v = curve === void 0 || keys.length === 0 ? value2 : along(curve.at, curve.v, value2);
+  if (moves !== void 0)
+    for (const move of moves)
+      v += offset(move, f);
+  return v;
+}
+function offset({ kind, amount, period, from, seed }, f) {
+  const turns = Math.max(0, f - from) / period;
+  return amount * (kind === "sway" ? Math.sin(2 * Math.PI * turns) : wander(seed, turns));
+}
+function along(at, v, p) {
+  const last = at.length - 1;
+  if (last < 1)
+    return v[0] ?? p;
+  const width = (i2) => at[i2 + 1] - at[i2];
+  const steep = (i2) => width(i2) > 0 ? (v[i2 + 1] - v[i2]) / width(i2) : 0;
+  const slope = (i2) => {
+    if (last === 1)
+      return steep(0);
+    const left = Math.min(Math.max(i2 - 1, 0), last - 2);
+    const [w0, w1] = [width(left), width(left + 1)];
+    if (!(w0 + w1 > 0))
+      return 0;
+    const bend = (steep(left + 1) - steep(left)) / (w0 + w1);
+    return steep(left) + bend * (2 * at[i2] - at[left] - at[left + 1]);
+  };
+  if (p <= at[0])
+    return v[0] + slope(0) * (p - at[0]);
+  if (p >= at[last])
+    return v[last] + slope(last) * (p - at[last]);
+  let i = 0;
+  let end = last;
+  while (end - i > 1) {
+    const mid = i + end >> 1;
+    if (at[mid] <= p)
+      i = mid;
+    else
+      end = mid;
+  }
+  const w = width(i);
+  const u = (p - at[i]) / w;
+  const [a, b] = [slope(i) * w, slope(i + 1) * w];
+  const rise = v[i + 1] - v[i];
+  return v[i] + u * (a + u * (3 * rise - 2 * a - b + u * (a + b - 2 * rise)));
+}
+function valueOf(keys, f) {
   const first2 = keys[0];
   const last = keys[keys.length - 1];
   if (f <= first2.f)
@@ -4015,7 +4082,7 @@ function evalTrackFrom(track, t, frame, fallback) {
   const isStep = (i) => {
     const k = keys[i];
     const before = keys[i - 1];
-    return k.v !== before.v && (k.ease?.kind === "hold" || k.f === before.f);
+    return k.f === before.f || k.ease?.kind === "hold" && k.v !== before.v;
   };
   if (t < frame) {
     for (let i = keys.length - 1; i >= 1; i--) {
@@ -4032,7 +4099,7 @@ function evalTrackFrom(track, t, frame, fallback) {
     if (f > t)
       break;
     if (f > frame && isStep(i))
-      return keys[i - 1].v;
+      return finished(track, keys[i - 1].v, f);
   }
   return evalTrack(track, t, fallback);
 }
@@ -4086,14 +4153,6 @@ function transformPoint(m, p) {
     m[2] * x + m[6] * y + m[10] * z + m[14]
   ];
 }
-function project(m, p) {
-  const [x, y, z] = p;
-  const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
-  const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
-  const w = m[3] * x + m[7] * y + m[11] * z + m[15];
-  const d = Math.abs(w) < 1e-9 ? 1e-9 : w;
-  return { x: cx / d, y: cy / d, w };
-}
 var sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 var dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 var cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -4131,8 +4190,10 @@ function perspective(f, width, height, near, far) {
 }
 
 // packages/lang/dist/timeline/path.js
-var TOKEN = /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
-var ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+var NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+var SEPARATOR = /\s*,?\s*/y;
+var ARGS = /* @__PURE__ */ new Map([["M", 2], ["L", 2], ["H", 1], ["V", 1], ["C", 6], ["S", 4], ["Q", 4], ["T", 2], ["A", 7], ["Z", 0]]);
+var MAX_NUMBER = 1e9;
 function arcToCubics(x0, y0, rxIn, ryIn, rotDeg, large, sweep, x, y) {
   let rx = Math.abs(rxIn);
   let ry = Math.abs(ryIn);
@@ -4145,10 +4206,10 @@ function arcToCubics(x0, y0, rxIn, ryIn, rotDeg, large, sweep, x, y) {
   const dy = (y0 - y) / 2;
   const x1p = cos * dx + sin * dy;
   const y1p = -sin * dx + cos * dy;
-  const lambda = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+  const lambda = Math.hypot(x1p / rx, y1p / ry);
   if (lambda > 1) {
-    rx *= Math.sqrt(lambda);
-    ry *= Math.sqrt(lambda);
+    rx *= lambda;
+    ry *= lambda;
   }
   const num3 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
   const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
@@ -4181,15 +4242,25 @@ function arcToCubics(x0, y0, rxIn, ryIn, rotDeg, large, sweep, x, y) {
     const b = a + step;
     const [ax, ay, adx, ady] = point(a);
     const [bx, by, bdx, bdy] = point(b);
-    out.push({ kind: "C", x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by });
+    const seg = { x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by };
+    if (!Object.values(seg).every(Number.isFinite))
+      return [{ kind: "L", x, y }];
+    out.push({ kind: "C", ...seg });
   }
   return out;
 }
-function parsePath(d) {
-  const tokens = d.match(TOKEN) ?? [];
+function readPath(d) {
   const out = [];
-  let i = 0;
+  let pos = 0;
+  const stop = (at, why) => ({ segs: out, problem: { at, why } });
+  const take2 = (pattern) => {
+    pattern.lastIndex = pos;
+    const text2 = pattern.exec(d)?.[0] ?? "";
+    pos += text2.length;
+    return text2;
+  };
   let cmd = "";
+  let written = "";
   let cx = 0;
   let cy = 0;
   let startX = 0;
@@ -4197,19 +4268,25 @@ function parsePath(d) {
   let lastCtrlX = 0;
   let lastCtrlY = 0;
   let lastKind = "";
-  const isCommand = (t) => /^[A-Za-z]$/.test(t);
-  while (i < tokens.length) {
-    const t = tokens[i];
-    if (isCommand(t)) {
-      cmd = t;
-      i++;
-    } else if (!cmd) {
-      break;
-    }
+  if (d.trim() === "")
+    return stop(0, "there is no path data");
+  take2(/\s*/y);
+  if (d[pos] !== "M" && d[pos] !== "m")
+    return stop(pos, 'path data starts with "M"');
+  for (; ; ) {
+    take2(SEPARATOR);
+    if (pos === d.length)
+      return { segs: out, problem: null };
+    const next = String.fromCodePoint(d.codePointAt(pos));
+    if (ARGS.has(next.toUpperCase())) {
+      cmd = written = next;
+      pos++;
+    } else if (!/[-+.\d]/.test(next))
+      return stop(pos, `"${next}" is not a command`);
+    else if (cmd === "")
+      return stop(pos, "a command is missing before this number");
     const upper = cmd.toUpperCase();
-    const count2 = ARGS[upper];
-    if (count2 === void 0)
-      break;
+    const count2 = ARGS.get(upper);
     const rel = cmd !== upper;
     if (count2 === 0) {
       out.push({ kind: "Z" });
@@ -4220,10 +4297,21 @@ function parsePath(d) {
       continue;
     }
     const a = [];
-    while (a.length < count2 && i < tokens.length && !isCommand(tokens[i]))
-      a.push(Number(tokens[i++]));
-    if (a.length < count2 || a.some((n) => !Number.isFinite(n)))
-      break;
+    while (a.length < count2) {
+      take2(SEPARATOR);
+      const at = pos;
+      const flag = upper === "A" && (a.length === 3 || a.length === 4);
+      const text2 = take2(flag ? /[01]/y : NUMBER);
+      if (text2 === "") {
+        if (flag && at < d.length)
+          return stop(at, `an arc's fourth and fifth values are flags, "0" or "1"`);
+        return stop(at, count2 === 1 ? `"${written}" takes a number, and it is missing here` : `"${written}" takes ${count2} numbers at a time, and one is missing here`);
+      }
+      const n = Number(text2);
+      if (Math.abs(n) > MAX_NUMBER)
+        return stop(at, "this number is too large");
+      a.push(n);
+    }
     const ox = rel ? cx : 0;
     const oy = rel ? cy : 0;
     switch (upper) {
@@ -4308,8 +4396,8 @@ function parsePath(d) {
     }
     lastKind = upper === "S" ? "C" : upper === "T" ? "Q" : upper;
   }
-  return out;
 }
+var parsePath = (d) => readPath(d).segs;
 function cubicExtent(p0, p1, p2, p3) {
   let lo = Math.min(p0, p3);
   let hi = Math.max(p0, p3);
@@ -4320,18 +4408,9 @@ function cubicExtent(p0, p1, p2, p3) {
     const m = 1 - t;
     return m * m * m * p0 + 3 * m * m * t * p1 + 3 * m * t * t * p2 + t * t * t * p3;
   };
-  const roots = [];
-  if (Math.abs(a) < 1e-12) {
-    if (Math.abs(b) > 1e-12)
-      roots.push(-c / b);
-  } else {
-    const disc = b * b - 4 * a * c;
-    if (disc >= 0) {
-      const s = Math.sqrt(disc);
-      roots.push((-b + s) / (2 * a), (-b - s) / (2 * a));
-    }
-  }
-  for (const t of roots) {
+  const s = Math.sqrt(b * b - 4 * a * c);
+  const q = -(b + (b < 0 ? -s : s)) / 2;
+  for (const t of [q / a, c / q]) {
     if (t > 0 && t < 1) {
       const v = at(t);
       lo = Math.min(lo, v);
@@ -4376,23 +4455,264 @@ function pathBounds(d) {
       cy = sy;
     }
   }
-  if (!Number.isFinite(minX))
+  if (![minX, minY, maxX, maxY].every(Number.isFinite))
     return { x: 0, y: 0, w: 0, h: 0 };
   const r = (n) => Math.round(n * 1e6) / 1e6;
   return { x: r(minX), y: r(minY), w: r(maxX - minX), h: r(maxY - minY) };
 }
 
+// packages/lang/dist/timeline/camera.js
+var RAD2 = Math.PI / 180;
+var MIN_ZOOM = 1e-3;
+var MAX_ZOOM = 1e3;
+var MAX_PITCH = 89;
+var NEAR = 1;
+var FAR = 1e6;
+var sceneAt = (tl, frame) => tl.scenes.find((s) => frame >= s.start && frame < s.end) ?? null;
+var cameraTracks = (tl, scene) => scene === null ? tl.camera.tracks : { ...tl.camera.tracks, ...scene.camera };
+var finishTracks = (tl, scene) => scene === null ? tl.finish : { ...tl.finish, ...scene.finish };
+var clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function poseOf(tl, t, at, from) {
+  const value2 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
+  const look2 = [value2(t.lookX, tl.width / 2), value2(t.lookY, tl.height / 2), value2(t.lookZ, 0)];
+  const zoom = clamp(value2(t.zoom, 1), MIN_ZOOM, MAX_ZOOM);
+  const yaw = value2(t.yaw, 0) * RAD2;
+  const pitch = clamp(value2(t.pitch, 0), -MAX_PITCH, MAX_PITCH) * RAD2;
+  const roll = value2(t.roll, 0) * RAD2;
+  const f = tl.camera.lens * tl.width / 36;
+  const d = f / zoom;
+  const eye = [
+    look2[0] + d * Math.sin(yaw) * Math.cos(pitch),
+    look2[1] - d * Math.sin(pitch),
+    look2[2] - d * Math.cos(yaw) * Math.cos(pitch)
+  ];
+  const base = lookAt(eye, look2, [0, -1, 0]);
+  const right0 = [base[0], base[4], base[8]];
+  const down0 = [base[1], base[5], base[9]];
+  const s = Math.sin(roll);
+  const c = Math.cos(roll);
+  const up = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
+  const view = lookAt(eye, look2, up);
+  return { eye, look: look2, distance: d, yaw: yaw / RAD2, pitch: pitch / RAD2, roll: roll / RAD2, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
+}
+function cameraPose(tl, at, from = at, scene = sceneAt(tl, from)) {
+  return poseOf(tl, cameraTracks(tl, scene), at, from);
+}
+var cameraAtRest = (tl) => poseOf(tl, {}, 0, 0);
+
+// packages/lang/dist/timeline/placement.js
+var RAD3 = Math.PI / 180;
+var MAX_PARENT_DEPTH = 64;
+var clamp2 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function shapeBox(shape) {
+  switch (shape.kind) {
+    case "rect":
+    case "ellipse":
+      return { w: shape.w, h: shape.h };
+    case "poly":
+    case "star":
+      return { w: 2 * shape.r, h: 2 * shape.r };
+    case "line":
+      return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
+    case "path": {
+      const b = pathBounds(shape.d);
+      return { w: b.w, h: b.h };
+    }
+  }
+}
+function textExtent(text2) {
+  const lines = text2.text.split("\n");
+  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
+  const width = longest * (0.55 * text2.size + text2.tracking);
+  const height = lines.length * 1.2 * text2.size;
+  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : { width: 0, height: 0 };
+}
+function resolveBox(tl, layer, at, from) {
+  const value2 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
+  if (layer.kind === "shape" && layer.shape) {
+    let shape = layer.shape;
+    if (shape.kind === "rect") {
+      shape = {
+        kind: "rect",
+        w: value2(layer.tracks.w, shape.w),
+        h: value2(layer.tracks.h, shape.h),
+        radius: value2(layer.tracks.radius, shape.radius)
+      };
+    } else if (shape.kind === "ellipse") {
+      shape = { kind: "ellipse", w: value2(layer.tracks.w, shape.w), h: value2(layer.tracks.h, shape.h) };
+    }
+    const box = shapeBox(shape);
+    return { shape, width: box.w, height: box.h };
+  }
+  if (layer.kind === "image") {
+    const src = layer.source ? tl.sources[layer.source] : void 0;
+    return {
+      shape: null,
+      width: value2(layer.tracks.w, src?.width ?? 0),
+      height: value2(layer.tracks.h, src?.height ?? 0)
+    };
+  }
+  return { shape: null, width: 0, height: 0 };
+}
+function restPosition(layer, width, height) {
+  if (layer.slot !== null)
+    return [0, 0];
+  const { shape } = layer;
+  if (shape?.kind === "line") {
+    const between2 = (a, b, anchor) => Math.min(a, b) + anchor * Math.abs(b - a);
+    return [between2(shape.x1, shape.x2, layer.anchorX), between2(shape.y1, shape.y2, layer.anchorY)];
+  }
+  return layer.parent === null ? [width / 2, height / 2] : [0, 0];
+}
+function placement(tl, layer, at, from) {
+  const t = layer.tracks;
+  const rest = restPosition(layer, tl.width, tl.height);
+  const value2 = (track, fallback) => track === void 0 ? fallback : evalTrackFrom(track, at, from, fallback);
+  let m = translation(value2(t.posX, rest[0]) + value2(t.dx, 0), value2(t.posY, rest[1]) + value2(t.dy, 0), value2(t.posZ, 0) + value2(t.dz, 0));
+  const rotate = value2(t.rotate, 0) + value2(t.dRotate, 0);
+  const tiltY = value2(t.tiltY, 0) + value2(t.dTiltY, 0);
+  const tiltX = value2(t.tiltX, 0) + value2(t.dTiltX, 0);
+  if (rotate !== 0)
+    m = multiply(m, rotationZ(rotate));
+  if (tiltY !== 0)
+    m = multiply(m, rotationY(tiltY));
+  if (tiltX !== 0)
+    m = multiply(m, rotationX(tiltX));
+  const scale = value2(t.dScale, 1);
+  const sx = value2(t.scaleX, 1) * scale;
+  const sy = value2(t.scaleY, 1) * scale;
+  return sx !== 1 || sy !== 1 ? multiply(m, scaling(sx, sy, 1)) : m;
+}
+var layerIndex = (tl) => ({
+  byId: new Map(tl.layers.map((l) => [l.id, l])),
+  origins: new Map(tl.scenes.map((s) => [s.name, s.origin])),
+  steps: tl.layers.some((l) => l.step !== null)
+});
+function layersAt(tl, frame, { byId, origins, steps } = layerIndex(tl), scene = sceneAt(tl, frame)) {
+  const parentOf = (layer) => layer.parent === null ? void 0 : byId.get(layer.parent);
+  const alive = (layer) => {
+    let cur = layer;
+    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+      if (!(frame >= cur.start && frame < cur.end))
+        return false;
+      cur = parentOf(cur);
+    }
+    return true;
+  };
+  const beatOf = (layer) => {
+    let cur = steps ? layer : void 0;
+    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+      if (cur.step !== null && cur.step > 0)
+        return cur;
+      cur = parentOf(cur);
+    }
+    return void 0;
+  };
+  const clock = (layer, t) => {
+    const beat2 = beatOf(layer);
+    return beat2 === void 0 ? t : beat2.start + Math.floor((frame - beat2.start) / beat2.step + 1e-9) * beat2.step;
+  };
+  const own = (layer, t) => placement(tl, layer, clock(layer, t), clock(layer, frame));
+  const spotOf = (slot, parent, t) => {
+    if (!("ring" in slot))
+      return { point: [slot.x, slot.y, slot.z], turned: slot.rotate };
+    const ring = (name2) => parent === void 0 ? 0 : evalTrackFrom(parent.tracks[name2], clock(parent, t), clock(parent, frame), 0);
+    const angle = slot.ring + ring("turn");
+    const radius = ring("radius");
+    return { point: [radius * Math.cos(angle * RAD3), radius * Math.sin(angle * RAD3), 0], turned: slot.face === "out" ? angle + 90 : 0 };
+  };
+  const local = (layer, t) => {
+    if (layer.slot === null)
+      return own(layer, t);
+    const { point, turned } = spotOf(layer.slot, parentOf(layer), t);
+    const slot = translation(...point);
+    return multiply(turned === 0 ? slot : multiply(slot, rotationZ(turned)), own(layer, t));
+  };
+  const cameras = /* @__PURE__ */ new Map();
+  const facing = (layer, slot, parent, around2, t) => {
+    let camera = cameras.get(layer.fixed ? Number.NaN : t);
+    if (camera === void 0)
+      cameras.set(layer.fixed ? Number.NaN : t, camera = layer.fixed ? cameraAtRest(tl) : cameraPose(tl, t, frame, scene));
+    const v = camera.view;
+    const size2 = Math.hypot(around2[0], around2[1], around2[2]);
+    const [x, y, z] = transformPoint(around2, spotOf(slot, parent, t).point);
+    return [
+      v[0] * size2,
+      v[4] * size2,
+      v[8] * size2,
+      0,
+      v[1] * size2,
+      v[5] * size2,
+      v[9] * size2,
+      0,
+      v[2] * size2,
+      v[6] * size2,
+      v[10] * size2,
+      0,
+      x,
+      y,
+      z,
+      1
+    ];
+  };
+  const placed = /* @__PURE__ */ new Map();
+  const inScene = (layer, t, depth = 0) => {
+    let known = placed.get(t);
+    if (known === void 0)
+      placed.set(t, known = /* @__PURE__ */ new Map());
+    let m = known.get(layer);
+    if (m !== void 0)
+      return m;
+    const parent = depth < MAX_PARENT_DEPTH ? parentOf(layer) : void 0;
+    if (parent === void 0)
+      m = local(layer, t);
+    else {
+      const around2 = inScene(parent, t, depth + 1);
+      const { slot } = layer;
+      m = slot !== null && "ring" in slot && slot.face === "camera" ? multiply(facing(layer, slot, parent, around2, t), own(layer, t)) : multiply(around2, local(layer, t));
+    }
+    known.set(layer, m);
+    return m;
+  };
+  const world = (layer, t) => {
+    const m = inScene(layer, t);
+    const o = layer.scene === null || layer.fixed ? void 0 : origins.get(layer.scene);
+    return o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? multiply(translation(o[0], o[1], o[2]), m) : m;
+  };
+  const opacity = (layer) => {
+    let o = 1;
+    let cur = layer;
+    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+      const now = clock(cur, frame);
+      o *= clamp2(evalTrack(cur.tracks.opacity, now, 1), 0, 1);
+      if (cur.tracks.dOpacity !== void 0)
+        o *= clamp2(evalTrack(cur.tracks.dOpacity, now, 1), 0, 1);
+      cur = parentOf(cur);
+    }
+    return o;
+  };
+  return {
+    alive,
+    opacity,
+    clock,
+    local,
+    world,
+    stepped: (layer) => beatOf(layer) !== void 0,
+    box: (layer, t = frame) => resolveBox(tl, layer, clock(layer, t), clock(layer, frame))
+  };
+}
+
 // packages/lang/dist/timeline/order.js
 var ON = 1e-4;
 var SAME_DEPTH = 1e-6;
-var NEAR = 1;
+var NEAR2 = 1;
 var FRONT = 1;
 var BEHIND = 2;
 var ON_PLANE = 3;
 var ACROSS = 4;
 function describe(item, view) {
   const vm = multiply(view, item.model);
-  const { width: w, height: h } = item;
+  const { width: w, height: h, depth, order } = item;
   const corners = [transformPoint(vm, [0, 0, 0]), transformPoint(vm, [w, 0, 0]), transformPoint(vm, [w, h, 0]), transformPoint(vm, [0, h, 0])];
   const pos = transformPoint(vm, [item.ax * w, item.ay * h, 0]);
   const x = [vm[0], vm[1], vm[2]];
@@ -4418,7 +4738,7 @@ function describe(item, view) {
     let bottom = -Infinity;
     let seen = true;
     for (const c of reach) {
-      if (!(c[2] >= NEAR)) {
+      if (!(c[2] >= NEAR2)) {
         seen = false;
         break;
       }
@@ -4436,7 +4756,7 @@ function describe(item, view) {
     if (seen && Number.isFinite(left + top + right + bottom))
       bounds = [left, top, right, bottom];
   }
-  return { item, corners, pos, normal, bounds };
+  return { corners, pos, normal, bounds, depth, order };
 }
 function side(plane, normal, q) {
   const p = plane.corners[0];
@@ -4493,16 +4813,31 @@ function farToNear(a, b) {
   const db = Number.isFinite(b.depth) ? b.depth : 0;
   return Math.abs(da - db) <= SAME_DEPTH ? a.order - b.order : db - da;
 }
-function drawOrder(items, view) {
-  const n = items.length;
-  const bySource = items.map((_, i) => i).sort((i, j) => items[i].order - items[j].order);
+function asOne(flats) {
+  const mean = (of) => flats.reduce((sum, f) => sum + of(f), 0) / flats.length;
+  const first2 = flats[0];
+  let bounds = first2.bounds;
+  for (const { bounds: b } of flats) {
+    bounds = bounds && b && [Math.min(bounds[0], b[0]), Math.min(bounds[1], b[1]), Math.max(bounds[2], b[2]), Math.max(bounds[3], b[3])];
+  }
+  return {
+    corners: flats.flatMap((f) => f.corners),
+    pos: [mean((f) => f.pos[0]), mean((f) => f.pos[1]), mean((f) => f.pos[2])],
+    normal: first2.normal,
+    bounds,
+    depth: mean((f) => f.depth),
+    order: first2.order
+  };
+}
+function byPlanes(flats) {
+  const n = flats.length;
+  const bySource = flats.map((_, i) => i).sort((i, j) => flats[i].order - flats[j].order);
   if (n < 2)
     return bySource;
-  const flats = items.map((item) => describe(item, view));
   const first2 = flats[bySource[0]];
   if (first2.normal && bySource.every((i) => classify(first2, flats[i]) === ON_PLANE))
     return bySource;
-  const base = items.map((_, i) => i).sort((i, j) => farToNear(items[i], items[j]));
+  const base = flats.map((_, i) => i).sort((i, j) => farToNear(flats[i], flats[j]));
   const after = Array.from({ length: n }, () => []);
   const waiting = new Int32Array(n);
   for (let x = 0; x < n; x++) {
@@ -4544,41 +4879,46 @@ function drawOrder(items, view) {
   }
   return out;
 }
+function onOneLevel(items, indices, view) {
+  const flats = new Map(indices.map((i) => [i, describe(items[i], view)]));
+  const things = /* @__PURE__ */ new Map();
+  for (const i of indices) {
+    const { of } = items[i];
+    if (of !== null)
+      things.set(of, [...things.get(of) ?? [], i]);
+  }
+  const units = [];
+  for (const i of indices) {
+    const { of } = items[i];
+    const pieces = of === null ? void 0 : things.get(of);
+    const first2 = pieces && flats.get(pieces[0]);
+    if (!pieces || !first2?.normal || pieces.length === 1 || !pieces.every((k) => classify(first2, flats.get(k)) === ON_PLANE))
+      units.push([i]);
+    else if (i === pieces[0])
+      units.push(pieces);
+  }
+  return byPlanes(units.map((unit) => unit.length === 1 ? flats.get(unit[0]) : asOne(unit.map((i) => flats.get(i))))).flatMap((u) => units[u]);
+}
+function drawOrder(items, view, rest = view) {
+  const bySource = items.map((_, i) => i).sort((i, j) => items[i].order - items[j].order);
+  const level = (i, j) => items[i].z - items[j].z || Number(items[i].fixed) - Number(items[j].fixed);
+  const out = [];
+  const all = [...bySource].sort(level);
+  for (let from = 0; from < all.length; ) {
+    let to = from + 1;
+    while (to < all.length && level(all[from], all[to]) === 0)
+      to++;
+    out.push(...onOneLevel(items, all.slice(from, to), items[all[from]].fixed ? rest : view));
+    from = to;
+  }
+  return out;
+}
 
 // packages/lang/dist/timeline/recipe.js
 var SHUTTER = 0.25;
-var RAD2 = Math.PI / 180;
-var MIN_ZOOM = 1e-3;
-var MAX_ZOOM = 1e3;
-var MAX_PITCH = 89;
-var NEAR2 = 1;
-var FAR = 1e6;
 var BACKDROP_DEPTH = 1e9;
-var MAX_PARENT_DEPTH = 64;
-function shapeBox(shape) {
-  switch (shape.kind) {
-    case "rect":
-    case "ellipse":
-      return { w: shape.w, h: shape.h };
-    case "poly":
-    case "star":
-      return { w: 2 * shape.r, h: 2 * shape.r };
-    case "line":
-      return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
-    case "path": {
-      const b = pathBounds(shape.d);
-      return { w: b.w, h: b.h };
-    }
-  }
-}
-var clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-function textExtent(text) {
-  const lines = text.text.split("\n");
-  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-  const width = longest * (0.55 * text.size + text.tracking);
-  const height = lines.length * 1.2 * text.size;
-  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : { width: 0, height: 0 };
-}
+var THIN = 1e-6;
+var clamp3 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function reachOf(layer) {
   let reach = 0;
   const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
@@ -4593,126 +4933,24 @@ function reachOf(layer) {
   }
   return reach;
 }
-function camera(tl, at, from = at) {
-  const t = tl.camera.tracks;
-  const value2 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
-  const look3 = [value2(t.lookX, tl.width / 2), value2(t.lookY, tl.height / 2), value2(t.lookZ, 0)];
-  const zoom = clamp(value2(t.zoom, 1), MIN_ZOOM, MAX_ZOOM);
-  const yaw = value2(t.yaw, 0) * RAD2;
-  const pitch = clamp(value2(t.pitch, 0), -MAX_PITCH, MAX_PITCH) * RAD2;
-  const roll = value2(t.roll, 0) * RAD2;
-  const f = tl.camera.lens * tl.width / 36;
-  const d = f / zoom;
-  const eye = [
-    look3[0] + d * Math.sin(yaw) * Math.cos(pitch),
-    look3[1] - d * Math.sin(pitch),
-    look3[2] - d * Math.cos(yaw) * Math.cos(pitch)
-  ];
-  const base = lookAt(eye, look3, [0, -1, 0]);
-  const right0 = [base[0], base[4], base[8]];
-  const down0 = [base[1], base[5], base[9]];
-  const s = Math.sin(roll);
-  const c = Math.cos(roll);
-  const up = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
-  const view = lookAt(eye, look3, up);
-  return { eye, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR2, FAR), view) };
-}
-function resolveBox(tl, layer, at, from = at) {
-  const value2 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
-  if (layer.kind === "shape" && layer.shape) {
-    let shape = layer.shape;
-    if (shape.kind === "rect") {
-      shape = {
-        kind: "rect",
-        w: value2(layer.tracks.w, shape.w),
-        h: value2(layer.tracks.h, shape.h),
-        radius: value2(layer.tracks.radius, shape.radius)
-      };
-    } else if (shape.kind === "ellipse") {
-      shape = { kind: "ellipse", w: value2(layer.tracks.w, shape.w), h: value2(layer.tracks.h, shape.h) };
-    }
-    const box = shapeBox(shape);
-    return { shape, width: box.w, height: box.h };
-  }
-  if (layer.kind === "image") {
-    const src = layer.source ? tl.sources[layer.source] : void 0;
-    return {
-      shape: null,
-      width: value2(layer.tracks.w, src?.width ?? 0),
-      height: value2(layer.tracks.h, src?.height ?? 0)
-    };
-  }
-  return { shape: null, width: 0, height: 0 };
-}
-function frameRecipe(tl, frame) {
-  const byId = new Map(tl.layers.map((l) => [l.id, l]));
-  const origins = new Map(tl.scenes.map((s) => [s.name, s.origin]));
-  const worldCache = /* @__PURE__ */ new Map();
-  const alive = (layer) => {
-    let cur = layer;
-    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
-      if (!(frame >= cur.start && frame < cur.end))
-        return false;
-      cur = cur.parent ? byId.get(cur.parent) : void 0;
-    }
-    return true;
-  };
-  const world = (layer, t, depth = 0) => {
-    const cacheKey = layer.id + "@" + t;
-    const hit = worldCache.get(cacheKey);
-    if (hit)
-      return hit;
-    const tr = layer.tracks;
-    const root = layer.parent === null;
-    const value2 = (track, fallback) => evalTrackFrom(track, t, frame, fallback);
-    let m = translation(value2(tr.posX, root ? tl.width / 2 : 0), value2(tr.posY, root ? tl.height / 2 : 0), value2(tr.posZ, 0));
-    const rotate = value2(tr.rotate, 0);
-    const tiltY = value2(tr.tiltY, 0);
-    const tiltX = value2(tr.tiltX, 0);
-    if (rotate !== 0)
-      m = multiply(m, rotationZ(rotate));
-    if (tiltY !== 0)
-      m = multiply(m, rotationY(tiltY));
-    if (tiltX !== 0)
-      m = multiply(m, rotationX(tiltX));
-    const sx = value2(tr.scaleX, 1);
-    const sy = value2(tr.scaleY, 1);
-    if (sx !== 1 || sy !== 1)
-      m = multiply(m, scaling(sx, sy, 1));
-    const parent = layer.parent ? byId.get(layer.parent) : void 0;
-    if (parent && depth < MAX_PARENT_DEPTH) {
-      m = multiply(world(parent, t, depth + 1), m);
-    } else if (layer.scene) {
-      const o = origins.get(layer.scene);
-      if (o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0))
-        m = multiply(translation(o[0], o[1], o[2]), m);
-    }
-    worldCache.set(cacheKey, m);
-    return m;
-  };
-  const opacityOf = (layer) => {
-    let o = 1;
-    let cur = layer;
-    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
-      o *= clamp(evalTrack(cur.tracks.opacity, frame, 1), 0, 1);
-      cur = cur.parent ? byId.get(cur.parent) : void 0;
-    }
-    return o;
-  };
-  const cam = camera(tl, frame);
-  const view = cam.view;
+function frameRecipe(tl, frame, index = layerIndex(tl)) {
+  const scene = sceneAt(tl, frame);
+  const { alive, opacity: opacityOf, stepped, clock, box: boxOf2, world } = layersAt(tl, frame, index, scene);
+  const cam = cameraPose(tl, frame, frame, scene);
+  const rest = cameraAtRest(tl);
   const backdrops = [];
   const placed = [];
   tl.layers.forEach((layer, order) => {
     if (layer.kind === "group" || !alive(layer))
       return;
     const tr = layer.tracks;
+    const now = clock(layer, frame);
     let fill = layer.fill;
     if (tr.fillR || tr.fillG || tr.fillB || tr.fillA) {
       const base = layer.fill?.kind === "solid" ? layer.fill.color : [0, 0, 0, 1];
       fill = {
         kind: "solid",
-        color: [evalTrack(tr.fillR, frame, base[0]), evalTrack(tr.fillG, frame, base[1]), evalTrack(tr.fillB, frame, base[2]), evalTrack(tr.fillA, frame, base[3])]
+        color: [evalTrack(tr.fillR, now, base[0]), evalTrack(tr.fillG, now, base[1]), evalTrack(tr.fillB, now, base[2]), evalTrack(tr.fillA, now, base[3])]
       };
     }
     if (layer.kind === "backdrop") {
@@ -4736,28 +4974,36 @@ function frameRecipe(tl, frame) {
         model: m,
         open: m,
         close: m,
+        fixed: false,
         depth: BACKDROP_DEPTH
       });
       return;
     }
-    const box = resolveBox(tl, layer, frame);
+    const box = boxOf2(layer);
     const withAnchor = (t) => {
-      const b = t === frame ? box : resolveBox(tl, layer, t, frame);
+      const b = t === frame ? box : boxOf2(layer, t);
       const dx = -layer.anchorX * b.width;
       const dy = -layer.anchorY * b.height;
       const w = world(layer, t);
       let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
-      const sx = box.width > 0 && b.width !== box.width ? b.width / box.width : 1;
-      const sy = box.height > 0 && b.height !== box.height ? b.height / box.height : 1;
+      const sx = box.width > THIN && b.width !== box.width ? b.width / box.width : 1;
+      const sy = box.height > THIN && b.height !== box.height ? b.height / box.height : 1;
       if (sx !== 1 || sy !== 1)
         m = multiply(m, scaling(sx, sy, 1));
       return m;
     };
     const model = withAnchor(frame);
-    const depth = transformPoint(multiply(view, world(layer, frame)), [0, 0, 0])[2];
+    const { width, height } = box;
+    const { anchorX: ax, anchorY: ay, fixed, z, of } = layer;
+    const depth = transformPoint(multiply(fixed ? rest.view : cam.view, world(layer, frame)), [0, 0, 0])[2];
+    const blurred = layer.motionBlur && !stepped(layer);
+    const item = { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of };
+    if (layer.text) {
+      const extent = textExtent(layer.text);
+      Object.assign(item, extent, { model: multiply(model, translation(-ax * extent.width, -ay * extent.height, 0)) });
+    }
     placed.push({
-      order,
-      reach: reachOf(layer),
+      item,
       draw: {
         id: layer.id,
         kind: layer.kind,
@@ -4767,29 +5013,24 @@ function frameRecipe(tl, frame) {
         fill,
         stroke: layer.stroke,
         shadow: layer.shadow,
-        trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, frame, 0), 0, 1), clamp(evalTrack(tr.trimEnd, frame, 1), 0, 1)] : null,
+        trim: tr.trimStart || tr.trimEnd ? [clamp3(evalTrack(tr.trimStart, now, 0), 0, 1), clamp3(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
         text: layer.text,
         source: layer.source,
-        width: box.width,
-        height: box.height,
-        ax: layer.anchorX,
-        ay: layer.anchorY,
+        width,
+        height,
+        ax,
+        ay,
         model,
-        open: layer.motionBlur ? withAnchor(frame - SHUTTER) : model,
-        close: layer.motionBlur ? withAnchor(frame + SHUTTER) : model,
+        open: blurred ? withAnchor(frame - SHUTTER) : model,
+        close: blurred ? withAnchor(frame + SHUTTER) : model,
+        fixed,
         depth
       }
     });
   });
-  const items = placed.map(({ draw, order, reach }) => {
-    const { ax, ay, depth } = draw;
-    if (!draw.text)
-      return { model: draw.model, width: draw.width, height: draw.height, ax, ay, reach, depth, order };
-    const { width, height } = textExtent(draw.text);
-    return { model: multiply(draw.model, translation(-ax * width, -ay * height, 0)), width, height, ax, ay, reach, depth, order };
-  });
-  const ordered = drawOrder(items, view).map((i) => placed[i].draw);
-  const f = tl.finish;
+  const ordered = drawOrder(placed.map(({ item }) => item), cam.view, rest.view).map((i) => placed[i].draw);
+  const f = finishTracks(tl, scene);
+  const flash = evalTrack(f.flash, frame, 0);
   return {
     frame,
     width: tl.width,
@@ -4797,8 +5038,9 @@ function frameRecipe(tl, frame) {
     layers: [...backdrops, ...ordered],
     camera: {
       viewProj: cam.viewProj,
-      open: camera(tl, frame - SHUTTER, frame).viewProj,
-      close: camera(tl, frame + SHUTTER, frame).viewProj
+      open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
+      close: cameraPose(tl, frame + SHUTTER, frame, scene).viewProj,
+      rest: rest.viewProj
     },
     finish: {
       exposure: evalTrack(f.exposure, frame, 0),
@@ -4808,8 +5050,8 @@ function frameRecipe(tl, frame) {
       vignette: evalTrack(f.vignette, frame, 0),
       grain: evalTrack(f.grain, frame, 0),
       rgbsplit: evalTrack(f.rgbsplit, frame, 0),
-      flash: evalTrack(f.flash, frame, 0),
-      flashColor: [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
+      flash,
+      flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
       seed: frame
     }
   };
@@ -4851,17 +5093,19 @@ function canonicalJson(value2) {
 // packages/lang/dist/timeline/segments.js
 var SEGMENT_SECONDS = 2;
 function segmentRanges(tl) {
-  const size = Math.max(1, Math.round(SEGMENT_SECONDS * tl.fps));
+  const size2 = Math.max(1, Math.round(SEGMENT_SECONDS * tl.fps));
   const out = [];
-  for (let start = 0, index = 0; start < tl.duration; start += size, index++) {
-    out.push({ index, start, end: Math.min(tl.duration, start + size) });
+  for (let start = 0, index = 0; start < tl.duration; start += size2, index++) {
+    out.push({ index, start, end: Math.min(tl.duration, start + size2) });
   }
   return out;
 }
+var picture = (recipe) => ({ ...recipe, layers: recipe.layers.map((layer) => ({ ...layer, id: void 0 })) });
 function segmentKey(tl, start, end, settings) {
   const frames2 = [];
+  const index = layerIndex(tl);
   for (let f = start; f < end; f++)
-    frames2.push(canonicalJson(frameRecipe(tl, f)));
+    frames2.push(canonicalJson(picture(frameRecipe(tl, f, index))));
   return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames2.join(",") + "]";
 }
 function dirtySegments(prev, next) {
@@ -4908,6 +5152,8 @@ var ALL_CODES = [
   // project needs a size and a frame rate
   "E212",
   // property does not apply to this element
+  "E213",
+  // path on the network
   "E301",
   // scene needs a duration
   "E302",
@@ -4949,6 +5195,12 @@ function diagnostic(code, file, span, message, extra = {}) {
     d.fix = extra.fix;
   return d;
 }
+function correction(span, found, text2 = found?.suggestion ?? "") {
+  if (found === void 0)
+    return void 0;
+  const { line, col, endLine, endCol } = span;
+  return found.safe ? { suggestion: found.suggestion, fix: { line, col, endLine, endCol, text: text2 } } : { suggestion: found.suggestion };
+}
 function formatDiagnostic(d) {
   let out = `${d.code} ${d.file}:${d.line}:${d.col} ${d.message}`;
   if (d.suggestion !== void 0)
@@ -4959,6 +5211,8 @@ function formatDiagnostic(d) {
 }
 
 // packages/lang/dist/syntax/lexer.js
+var MAX_NUMBER2 = 1e9;
+var tooLarge = (n) => Math.abs(n) > MAX_NUMBER2;
 var UNITS = /* @__PURE__ */ new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar"]);
 var PUNCT = ":,=()+-";
 var isDigit = (c) => c !== void 0 && c >= "0" && c <= "9";
@@ -5080,7 +5334,7 @@ function lexLine(line, from, lineNo, report, out) {
           k2++;
         const w = Number(line.slice(i, j));
         const h = Number(line.slice(j + 1, k2));
-        if (!Number.isFinite(w) || !Number.isFinite(h))
+        if (tooLarge(w) || tooLarge(h))
           return stop("E209", k2, "this size is too large");
         out.push({ kind: "size", w, h, text: line.slice(i, k2), span: span(k2) });
         i = k2;
@@ -5096,8 +5350,8 @@ function lexLine(line, from, lineNo, report, out) {
       if (unit !== "" && !UNITS.has(unit))
         return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar)`);
       const value2 = Number(line.slice(i, j)) || 0;
-      if (!Number.isFinite(value2))
-        return stop("E209", k, "this number is too large");
+      if (tooLarge(value2))
+        return stop("E209", k, `this number is too large: a number goes up to ${MAX_NUMBER2}`);
       out.push({ kind: "num", value: value2, unit, sign: signed ? c : "", text: line.slice(i, k), span: span(k) });
       i = k;
       continue;
@@ -5122,7 +5376,7 @@ function lexLine(line, from, lineNo, report, out) {
         }
         token.text = line.slice(i, k);
         token.span = span(k);
-        if (!Number.isFinite(token.bar) || !Number.isFinite(token.beat) || !Number.isFinite(token.sixteenth ?? 0))
+        if (tooLarge(token.bar) || tooLarge(token.beat) || tooLarge(token.sixteenth ?? 0))
           return stop("E209", k, "this position is too large");
         out.push(token);
         i = k;
@@ -5134,7 +5388,7 @@ function lexLine(line, from, lineNo, report, out) {
           j++;
       }
       const value2 = Number(line.slice(i + 1, j));
-      if (!Number.isFinite(value2))
+      if (tooLarge(value2))
         return stop("E209", j, "this frame rate is too large");
       out.push({ kind: "fps", value: value2, text: line.slice(i, j), span: span(j) });
       i = j;
@@ -5154,9 +5408,9 @@ function lexLine(line, from, lineNo, report, out) {
     return stop("E101", i + ch.length, `unexpected character ${showChar(ch)}${hint}`);
   }
 }
-function lex(text, report) {
+function lex(text2, report) {
   const out = [];
-  const lines = text.split("\n");
+  const lines = text2.split("\n");
   if (lines[lines.length - 1] === "")
     lines.pop();
   const widths = [0];
@@ -5240,75 +5494,11 @@ function lex(text, report) {
   return out;
 }
 
-// packages/lang/dist/syntax/parser.js
-var ELEMENTS = new Map([
-  ["group", []],
-  ["rect", ["a width", "a height"]],
-  ["ellipse", ["a width", "a height"]],
-  ["poly", ["a number of sides", "a radius"]],
-  ["star", ["a number of points", "an outer radius", "an inner radius"]],
-  ["line", ["x1", "y1", "x2", "y2"]],
-  ["path", ["the path data in quotes"]],
-  ["text", ["the text in quotes"]],
-  ["image", ["the name of an image"]]
-].map(([kind, args]) => [kind, { kind, args }]));
-var PROPERTIES = /* @__PURE__ */ new Set([
-  "pos",
-  "scale",
-  "rotate",
-  "tilt",
-  "opacity",
-  "anchor",
-  "blend",
-  "blur",
-  "fill",
-  "stroke",
-  "dash",
-  "trim",
-  "size",
-  "radius",
-  "shadow",
-  "font",
-  "weight",
-  "color",
-  "align",
-  "tracking",
-  "look",
-  "zoom",
-  "orbit",
-  "roll",
-  "exposure",
-  "contrast",
-  "saturation",
-  "temperature",
-  "vignette",
-  "grain",
-  "rgbsplit"
-]);
-var RESERVED = /* @__PURE__ */ new Set(["at", "for", "over", "ease"]);
-var KEYWORDS = [
-  "project",
-  "palette",
-  "tempo",
-  "music",
-  "image",
-  "let",
-  "mark",
-  "lens",
-  "bg",
-  "scene",
-  "note",
-  "flash",
-  ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
-  ...PROPERTIES
-];
+// packages/lang/dist/syntax/parse/cursor.js
 var ABANDON_LINE = /* @__PURE__ */ Symbol("abandon line");
 var isWord = (t, word) => t.kind === "ident" && t.name === word;
-var isPunct = (t, text) => t.kind === "punct" && t.text === text;
-var isHexColor = (digits) => /^[0-9a-fA-F]+$/.test(digits) && (digits.length === 3 || digits.length === 6 || digits.length === 8);
+var isPunct = (t, text2) => t.kind === "punct" && t.text === text2;
 var join = (a, b) => ({ line: a.line, col: a.col, endLine: b.endLine, endCol: b.endCol });
-var num = (t) => ({ kind: "num", value: t.value, unit: t.unit, span: t.span });
-var ident = (t) => ({ kind: "ident", name: t.name, span: t.span });
 function describe2(t) {
   switch (t.kind) {
     case "newline":
@@ -5326,32 +5516,7 @@ function describe2(t) {
       return `"${t.text}"`;
   }
 }
-function editDistance(a, b) {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row.push(Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    }
-    prev = row;
-  }
-  return prev[b.length];
-}
-function nearest(word, candidates) {
-  let best;
-  let bestDistance = Math.min(word.length <= 4 ? 1 : 2, word.length - 1) + 1;
-  for (const candidate of candidates) {
-    if (Math.abs(candidate.length - word.length) >= bestDistance)
-      continue;
-    const d = editDistance(word, candidate);
-    if (d < bestDistance) {
-      best = candidate;
-      bestDistance = d;
-    }
-  }
-  return best;
-}
-var Parser = class {
+var Cursor = class {
   diagnostics = [];
   fileName;
   tokens;
@@ -5367,9 +5532,9 @@ var Parser = class {
     this.flagged.add(span.line);
     this.diagnostics.push(diagnostic(code, this.fileName, span, message, extra));
   };
-  constructor(text, fileName) {
+  constructor(text2, fileName) {
     this.fileName = fileName;
-    this.tokens = lex(text, this.report);
+    this.tokens = lex(text2, this.report);
   }
   // ---- tokens ----
   get tok() {
@@ -5404,18 +5569,18 @@ var Parser = class {
    * when that is not what the line has.
    */
   hyphenatedId(t, blockHeader) {
-    let text = t.text;
+    let text2 = t.text;
     let end = t.span.endCol;
     let n = 1;
     for (let next = this.peek(n); next.span.line === t.span.line && next.span.col === end && "text" in next && /^[\w-]+$/.test(next.text); next = this.peek(++n)) {
-      text += next.text;
+      text2 += next.text;
       end = next.span.endCol;
     }
     const colon = blockHeader && isPunct(this.peek(n), ":") && this.endsLine(n + 1) ? this.peek(n) : null;
     if (n === 1 || colon === null && !this.endsLine(n))
       return;
-    const id = text.replace(/-+/g, "_").replace(/_$/, "");
-    this.fail({ ...t.span, endCol: end }, `an ID has letters, digits and "_" only: "${text}" has a hyphen`, "E110", {
+    const id = text2.replace(/-+/g, "_").replace(/_$/, "");
+    this.fail({ ...t.span, endCol: end }, `an ID has letters, digits and "_" only: "${text2}" has a hyphen`, "E110", {
       suggestion: id,
       fix: { line: t.span.line, col: t.span.col, endLine: t.span.line, endCol: colon === null ? end : colon.span.endCol, text: colon === null ? id : `:  ${id}` }
     });
@@ -5447,185 +5612,7 @@ var Parser = class {
     if (!allowed)
       this.fail(t.span, `"${t.name}" is only allowed ${where2}`);
   }
-  // ---- the file ----
-  file() {
-    const file = { kind: "file", body: [] };
-    const stack = [{ body: file.body, context: "top" }];
-    let prev = null;
-    let troubled = false;
-    let misdented = false;
-    let emptyBlock = null;
-    for (; ; ) {
-      const t = this.tok;
-      if (t.kind === "eof")
-        break;
-      if (t.kind === "indent") {
-        this.pos++;
-        stack.push(this.open(prev, t, troubled));
-        prev = null;
-        continue;
-      }
-      if (t.kind === "dedent") {
-        this.pos++;
-        if (stack.length > 1)
-          stack.pop();
-        prev = null;
-        continue;
-      }
-      if (t.kind === "misdent") {
-        this.pos++;
-        if (!troubled)
-          this.report("E102", t.span, "this indentation matches no enclosing block");
-        misdented = true;
-        continue;
-      }
-      const frame = stack[stack.length - 1];
-      const statement = t.kind !== "blank" && t.kind !== "comment";
-      if (statement && stack.length === 1 && !misdented)
-        troubled = false;
-      misdented = false;
-      prev = this.line(frame.context);
-      if (prev.stmt !== null)
-        frame.body.push(prev.stmt);
-      const flagged = this.flagged.has(t.span.line);
-      if (statement && emptyBlock !== null) {
-        if (!flagged) {
-          this.report("E102", emptyBlock.span, 'nothing is indented under this ":"');
-          troubled = true;
-        }
-        emptyBlock = null;
-      }
-      if (flagged)
-        troubled = true;
-      if (prev.colon !== null && this.tok.kind !== "indent")
-        emptyBlock = prev.colon;
-    }
-    if (emptyBlock !== null)
-      this.report("E102", emptyBlock.span, 'nothing is indented under this ":"');
-    this.diagnostics.sort((a, b) => a.line - b.line || a.col - b.col);
-    return file;
-  }
-  /** Decides where the lines of a block that is opening go. `quiet` holds back the complaint about an indent nothing asked for. */
-  open(prev, indent, quiet) {
-    const lost = { body: [], context: "lost" };
-    if (prev === null) {
-      if (!quiet)
-        this.report("E102", indent.span, "unexpected indent: the first line of a file is not indented");
-      return lost;
-    }
-    const stmt = prev.stmt;
-    if (stmt === null)
-      return lost;
-    if (prev.colon === null) {
-      if (quiet)
-        return lost;
-      this.report("E102", indent.span, 'unexpected indent: the line above does not end with ":"');
-    }
-    if (stmt.kind === "scene")
-      return { body: stmt.body, context: "scene" };
-    if (stmt.kind === "element")
-      return { body: stmt.body, context: stmt.element === "group" ? "group" : "leaf" };
-    return lost;
-  }
-  /** Parses one line. A line that cannot be parsed has been reported and is skipped. */
-  line(context) {
-    this.colon = null;
-    try {
-      const stmt = this.statement(context);
-      return { stmt, colon: this.colon };
-    } catch (err) {
-      if (err !== ABANDON_LINE)
-        throw err;
-      while (this.tok.kind !== "newline" && this.tok.kind !== "eof")
-        this.pos++;
-      if (this.tok.kind === "newline")
-        this.pos++;
-      return { stmt: null, colon: null };
-    }
-  }
-  // ---- statements ----
-  statement(context) {
-    const t = this.tok;
-    if (t.kind === "blank") {
-      this.pos += 2;
-      return { kind: "blank", span: t.span };
-    }
-    if (t.kind === "comment") {
-      this.pos += 2;
-      return { kind: "comment", text: t.comment, span: t.span };
-    }
-    if (t.kind !== "ident")
-      return this.fail(t.span, `unexpected ${describe2(t)}: a statement starts with a word`);
-    const lost = context === "lost";
-    const atTop = context === "top" || lost;
-    const inSceneOrTop = context !== "group" && context !== "leaf";
-    switch (t.name) {
-      case "project":
-        this.only(t, atTop, "at the top level");
-        return this.project(t);
-      case "palette":
-        this.only(t, atTop, "at the top level");
-        return this.palette(t);
-      case "tempo":
-        this.only(t, atTop, "at the top level");
-        return this.tempo(t);
-      case "music":
-        this.only(t, atTop, "at the top level");
-        return this.music(t);
-      case "let":
-        this.only(t, atTop, "at the top level");
-        return this.letDecl(t);
-      case "mark":
-        this.only(t, atTop, "at the top level");
-        return this.mark(t);
-      case "lens":
-        this.only(t, atTop, "at the top level");
-        return this.lens(t);
-      case "scene":
-        this.only(t, atTop, "at the top level: a scene cannot be inside a block");
-        return this.scene(t);
-      case "note":
-        this.only(t, context === "scene" || lost, "directly inside a scene");
-        return this.note(t);
-      case "bg":
-        this.only(t, inSceneOrTop, "at the top level or directly inside a scene");
-        return this.bg(t);
-      case "flash":
-        this.only(t, inSceneOrTop, "at the top level or directly inside a scene");
-        return this.flash(t);
-      case "image":
-        if (isPunct(this.peek(2), "=")) {
-          if (!atTop)
-            this.fail(t.span, "an image is declared at the top level, not inside a block");
-          return this.imageDecl(t);
-        }
-        break;
-    }
-    const element2 = ELEMENTS.get(t.name);
-    if (element2 !== void 0) {
-      if (context === "leaf")
-        this.fail(t.span, "only a group can contain other elements");
-      return this.element(t, element2.kind, element2.args);
-    }
-    if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
-      const suggestion = nearest(t.name, KEYWORDS);
-      return this.fail(t.span, `unknown statement "${t.name}"`, "E111", suggestion === void 0 ? void 0 : { suggestion, fix: { ...t.span, text: suggestion } });
-    }
-    return this.prop(t);
-  }
-  /** True when the rest of the line ends with a colon, before any ID and comment. */
-  opensBlock() {
-    let last;
-    for (let i = this.pos; i < this.tokens.length; i++) {
-      const t = this.tokens[i];
-      if (t.kind === "comment" || t.kind === "newline" || t.kind === "eof")
-        break;
-      if (t.kind === "hash" && this.endsLine(i + 1 - this.pos))
-        break;
-      last = t;
-    }
-    return last !== void 0 && isPunct(last, ":");
-  }
+  // ---- the end of a statement ----
   /**
    * Ends a statement: an optional `#id`, an optional comment, then the end of
    * the line. Anything else is a token the grammar had no place for.
@@ -5661,210 +5648,67 @@ var Parser = class {
       this.pos++;
     }
   }
-  project(first2) {
-    this.pos++;
-    const stmt = { kind: "project", name: this.string("the project name in quotes"), span: first2.span };
-    for (; ; ) {
-      const t = this.tok;
-      if (t.kind === "size") {
-        if (stmt.size !== void 0)
-          this.fail(t.span, "the size is given twice");
-        stmt.size = { kind: "size", w: t.w, h: t.h, span: t.span };
-      } else if (t.kind === "fps") {
-        if (stmt.fps !== void 0)
-          this.fail(t.span, "the frame rate is given twice");
-        stmt.fps = { kind: "fps", value: t.value, span: t.span };
-      } else
-        break;
-      this.pos++;
+};
+
+// packages/lang/dist/compile/names.js
+function editDistance(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row.push(Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
     }
-    return this.finish(stmt, first2);
+    prev = row;
   }
-  palette(first2) {
-    this.pos++;
-    const stmt = { kind: "palette", entries: [], span: first2.span };
-    for (; ; ) {
-      const name2 = this.name("a colour name");
-      stmt.entries.push({ name: name2.name, nameSpan: name2.span, color: this.color(`a colour for "${name2.name}"`) });
-      if (!isPunct(this.tok, ","))
-        break;
-      this.pos++;
+  return prev[b.length];
+}
+function nearest(word, candidates) {
+  let best;
+  let bestDistance = Math.min(word.length <= 4 ? 1 : 2, word.length - 1) + 1;
+  for (const candidate of candidates) {
+    if (Math.abs(candidate.length - word.length) > bestDistance)
+      continue;
+    const d = editDistance(word, candidate);
+    if (d < bestDistance || d === bestDistance && best !== void 0 && candidate.startsWith(word) && !best.startsWith(word)) {
+      best = candidate;
+      bestDistance = d;
     }
-    return this.finish(stmt, first2);
   }
-  tempo(first2) {
-    this.pos++;
-    const stmt = { kind: "tempo", bpm: this.scalar("a tempo in beats per minute"), span: first2.span };
-    if (isWord(this.tok, "offset")) {
-      this.pos++;
-      stmt.offset = this.time('a time after "offset"');
-    }
-    return this.finish(stmt, first2);
-  }
-  music(first2) {
-    this.pos++;
-    const stmt = { kind: "music", path: this.string("the path of the music file in quotes"), span: first2.span };
-    for (; ; ) {
-      const t = this.tok;
-      if (isWord(t, "from")) {
-        this.once(t, stmt.from);
-        this.pos++;
-        stmt.from = this.time('a time after "from"');
-      } else if (isWord(t, "gain")) {
-        this.once(t, stmt.gain);
-        this.pos++;
-        stmt.gain = this.scalar('a gain after "gain"');
-      } else
-        break;
-    }
-    return this.finish(stmt, first2);
-  }
-  imageDecl(first2) {
-    this.pos++;
-    const name2 = this.name("a name for the image");
-    this.pos++;
-    return this.finish({ kind: "imageDecl", name: name2.name, nameSpan: name2.span, path: this.string("the path of the image in quotes"), span: first2.span }, first2);
-  }
-  letDecl(first2) {
-    this.pos++;
-    const name2 = this.name('a name after "let"');
-    if (!isPunct(this.tok, "="))
-      this.expected(`"=" after "${name2.name}"`);
-    this.pos++;
-    return this.finish({ kind: "let", name: name2.name, nameSpan: name2.span, value: this.value(`a value for "${name2.name}"`), span: first2.span }, first2);
-  }
-  mark(first2) {
-    this.pos++;
-    const name2 = this.name("a name for the mark");
-    if (!isWord(this.tok, "at"))
-      this.expected(`"at" after "${name2.name}"`);
-    this.pos++;
-    return this.finish({ kind: "mark", name: name2.name, nameSpan: name2.span, at: this.time('a time after "at"'), span: first2.span }, first2);
-  }
-  lens(first2) {
-    this.pos++;
-    return this.finish({ kind: "lens", value: this.scalar("a focal length"), span: first2.span }, first2);
-  }
-  bg(first2) {
-    this.pos++;
-    const paint2 = this.value("a colour or a gradient");
-    if (paint2.kind !== "color" && paint2.kind !== "ident" && paint2.kind !== "paint")
-      this.fail(paint2.span, "expected a colour or a gradient");
-    return this.finish({ kind: "bg", paint: paint2, span: first2.span }, first2);
-  }
-  scene(first2) {
-    this.pos++;
-    const name2 = this.name("a scene name");
-    const stmt = { kind: "scene", name: name2.name, nameSpan: name2.span, body: [], span: first2.span };
-    for (; ; ) {
-      const t = this.tok;
-      if (isWord(t, "for")) {
-        this.once(t, stmt.duration);
-        this.pos++;
-        stmt.duration = this.scalar('a duration after "for"');
-      } else if (isWord(t, "origin")) {
-        this.once(t, stmt.origin);
-        this.pos++;
-        stmt.origin = [this.scalar('the X of the origin ("origin X Y Z")'), this.scalar('the Y of the origin ("origin X Y Z")'), this.scalar('the Z of the origin ("origin X Y Z")')];
-      } else if (isWord(t, "intent")) {
-        this.once(t, stmt.intent);
-        this.pos++;
-        stmt.intent = this.string("the intent in quotes");
-      } else
-        break;
-    }
-    this.blockColon();
-    return this.finish(stmt, first2);
-  }
-  note(first2) {
-    this.pos++;
-    return this.finish({ kind: "note", text: this.string("the note in quotes"), span: first2.span }, first2);
-  }
-  flash(first2) {
-    this.pos++;
-    const stmt = { kind: "flash", color: this.color("a colour"), duration: this.scalar("a duration"), span: first2.span };
-    if (isWord(this.tok, "at")) {
-      this.pos++;
-      stmt.at = this.time('a time after "at"');
-    }
-    return this.finish(stmt, first2);
-  }
-  element(first2, kind, args) {
-    this.pos++;
-    const stmt = { kind: "element", element: kind, args: [], body: [], span: first2.span };
-    if (kind === "text" || kind === "path") {
-      const t = this.tok;
-      if (t.kind === "str") {
-        stmt.args.push({ kind: "str", value: t.value, span: t.span });
-        this.pos++;
-      } else
-        stmt.args.push(this.nameValue(args[0]));
-    } else if (kind === "image") {
-      stmt.args.push(this.nameValue(args[0]));
-    } else {
-      for (const what2 of args)
-        stmt.args.push(this.scalar(what2));
-    }
-    for (; ; ) {
-      const t = this.tok;
-      if (kind === "rect" && isWord(t, "radius")) {
-        this.once(t, stmt.radius);
-        this.pos++;
-        stmt.radius = this.scalar('a corner radius after "radius"');
-      } else if (isWord(t, "at")) {
-        this.once(t, stmt.at);
-        this.pos++;
-        stmt.at = this.time('a time after "at"');
-      } else if (isWord(t, "for")) {
-        this.once(t, stmt.duration);
-        this.pos++;
-        stmt.duration = this.scalar('a duration after "for"');
-      } else
-        break;
-    }
-    this.blockColon();
-    return this.finish(stmt, first2);
-  }
-  prop(first2) {
-    this.pos++;
-    const chain = { start: this.tuple(`a value for "${first2.name}"`), steps: [] };
-    for (; ; ) {
-      const arrow = this.tok;
-      if (!isPunct(arrow, "->"))
-        break;
-      this.pos++;
-      const step = { values: this.tuple('a value after "->"'), span: arrow.span };
-      for (; ; ) {
-        const t2 = this.tok;
-        if (isWord(t2, "ease")) {
-          this.once(t2, step.ease);
-          this.pos++;
-          const name2 = this.tok;
-          if (name2.kind !== "ident" || RESERVED.has(name2.name))
-            return this.expected('the name of an easing after "ease"');
-          step.ease = name2.name;
-          step.easeSpan = name2.span;
-          this.pos++;
-        } else if (isWord(t2, "over")) {
-          this.once(t2, step.over);
-          this.pos++;
-          step.over = this.scalar('a duration after "over"');
-        } else
-          break;
-      }
-      step.span = join(arrow.span, this.prevSpan());
-      chain.steps.push(step);
-    }
-    const t = this.tok;
-    if (isWord(t, "at")) {
-      this.pos++;
-      chain.at = this.time('a time after "at"');
-    } else if (isWord(t, "ease") || isWord(t, "over")) {
-      this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
-    }
-    return this.finish({ kind: "prop", name: first2.name, nameSpan: first2.span, chain, span: first2.span }, first2);
-  }
-  // ---- values ----
+  return best;
+}
+function swapped(a, b) {
+  if (a.length !== b.length)
+    return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i])
+    i++;
+  return i + 1 < a.length && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+}
+function differInKind(word, candidate) {
+  const digits = (s) => s.replace(/\D/g, "");
+  if (digits(word) !== digits(candidate))
+    return true;
+  return (/[xyz]$/i.test(word) || /[XYZ]$/.test(candidate)) && word.at(-1) !== candidate.at(-1);
+}
+function suggest(word, candidates) {
+  const names = [...new Set(candidates)];
+  const lower = word.toLowerCase();
+  const same2 = names.filter((name2) => name2.toLowerCase() === lower);
+  if (same2.length > 0)
+    return { suggestion: same2[0], safe: same2.length === 1 };
+  const suggestion = nearest(word, names);
+  if (suggestion === void 0)
+    return void 0;
+  const slips = names.filter((name2) => Math.abs(name2.length - word.length) <= 1 && (swapped(word, name2) || editDistance(word, name2) === 1));
+  return { suggestion, safe: slips.length === 1 && slips[0] === suggestion && !differInKind(word, suggestion) };
+}
+
+// packages/lang/dist/syntax/parse/values.js
+var RESERVED = /* @__PURE__ */ new Set(["at", "for", "over", "ease"]);
+var isHexColor = (digits) => /^[0-9a-fA-F]+$/.test(digits) && (digits.length === 3 || digits.length === 6 || digits.length === 8);
+var num = (t) => ({ kind: "num", value: t.value, unit: t.unit, span: t.span });
+var ident = (t) => ({ kind: "ident", name: t.name, span: t.span });
+var Values = class extends Cursor {
   /** One or more values in a row: `50% 42%`. Stops at the first token that cannot be a value. */
   tuple(what2) {
     const values = [];
@@ -6048,37 +5892,582 @@ var Parser = class {
     return expr;
   }
 };
-function parse(text, file) {
-  const parser = new Parser(text, file);
+
+// packages/lang/dist/syntax/parse/elements.js
+var ELEMENTS = new Map([
+  ["group", []],
+  ["rect", ["a width", "a height"]],
+  ["ellipse", ["a width", "a height"]],
+  ["poly", ["a number of sides", "a radius"]],
+  ["star", ["a number of points", "an outer radius", "an inner radius"]],
+  ["line", ["x1", "y1", "x2", "y2"]],
+  ["path", ["the path data in quotes"]],
+  ["text", ["the text in quotes"]],
+  ["image", ["the name of an image"]]
+].map(([kind, args]) => [kind, { kind, args }]));
+var PROPERTIES = /* @__PURE__ */ new Set([
+  "pos",
+  "scale",
+  "rotate",
+  "tilt",
+  "opacity",
+  "anchor",
+  "blend",
+  "blur",
+  "fill",
+  "stroke",
+  "dash",
+  "trim",
+  "size",
+  "radius",
+  "shadow",
+  "font",
+  "weight",
+  "color",
+  "align",
+  "tracking",
+  "look",
+  "zoom",
+  "orbit",
+  "roll",
+  "exposure",
+  "contrast",
+  "saturation",
+  "temperature",
+  "vignette",
+  "grain",
+  "rgbsplit"
+]);
+var Elements = class extends Values {
+  element(first2, kind, args) {
+    this.pos++;
+    const stmt = { kind: "element", element: kind, args: [], body: [], span: first2.span };
+    if (kind === "text" || kind === "path") {
+      const t = this.tok;
+      if (t.kind === "str") {
+        stmt.args.push({ kind: "str", value: t.value, span: t.span });
+        this.pos++;
+      } else
+        stmt.args.push(this.nameValue(args[0]));
+    } else if (kind === "image") {
+      stmt.args.push(this.nameValue(args[0]));
+    } else {
+      for (const what2 of args)
+        stmt.args.push(this.scalar(what2));
+    }
+    for (; ; ) {
+      const t = this.tok;
+      if (kind === "rect" && isWord(t, "radius")) {
+        this.once(t, stmt.radius);
+        this.pos++;
+        stmt.radius = this.scalar('a corner radius after "radius"');
+      } else if (isWord(t, "at")) {
+        this.once(t, stmt.at);
+        this.pos++;
+        stmt.at = this.time('a time after "at"');
+      } else if (isWord(t, "for")) {
+        this.once(t, stmt.duration);
+        this.pos++;
+        stmt.duration = this.scalar('a duration after "for"');
+      } else
+        break;
+    }
+    this.blockColon();
+    return this.finish(stmt, first2);
+  }
+  prop(first2) {
+    this.pos++;
+    const chain = { start: this.tuple(`a value for "${first2.name}"`), steps: [] };
+    for (; ; ) {
+      const arrow = this.tok;
+      if (!isPunct(arrow, "->"))
+        break;
+      this.pos++;
+      const step = { values: this.tuple('a value after "->"'), span: arrow.span };
+      for (; ; ) {
+        const t2 = this.tok;
+        if (isWord(t2, "ease")) {
+          this.once(t2, step.ease);
+          this.pos++;
+          const name2 = this.tok;
+          if (name2.kind !== "ident" || RESERVED.has(name2.name))
+            return this.expected('the name of an easing after "ease"');
+          step.ease = name2.name;
+          step.easeSpan = name2.span;
+          this.pos++;
+        } else if (isWord(t2, "over")) {
+          this.once(t2, step.over);
+          this.pos++;
+          step.over = this.scalar('a duration after "over"');
+        } else
+          break;
+      }
+      step.span = join(arrow.span, this.prevSpan());
+      chain.steps.push(step);
+    }
+    const t = this.tok;
+    if (isWord(t, "at")) {
+      this.pos++;
+      chain.at = this.time('a time after "at"');
+    } else if (isWord(t, "ease") || isWord(t, "over")) {
+      this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
+    }
+    return this.finish({ kind: "prop", name: first2.name, nameSpan: first2.span, chain, span: first2.span }, first2);
+  }
+  flash(first2) {
+    this.pos++;
+    const stmt = { kind: "flash", color: this.color("a colour"), duration: this.scalar("a duration"), span: first2.span };
+    if (isWord(this.tok, "at")) {
+      this.pos++;
+      stmt.at = this.time('a time after "at"');
+    }
+    return this.finish(stmt, first2);
+  }
+};
+
+// packages/lang/dist/syntax/parse/statements.js
+var KEYWORDS = [
+  "project",
+  "palette",
+  "tempo",
+  "music",
+  "image",
+  "let",
+  "mark",
+  "lens",
+  "bg",
+  "scene",
+  "note",
+  "flash",
+  ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
+  ...PROPERTIES
+];
+var Statements = class extends Elements {
+  statement(context) {
+    const t = this.tok;
+    if (t.kind === "blank") {
+      this.pos += 2;
+      return { kind: "blank", span: t.span };
+    }
+    if (t.kind === "comment") {
+      this.pos += 2;
+      return { kind: "comment", text: t.comment, span: t.span };
+    }
+    if (t.kind !== "ident")
+      return this.fail(t.span, `unexpected ${describe2(t)}: a statement starts with a word`);
+    const lost = context === "lost";
+    const atTop = context === "top" || lost;
+    const inSceneOrTop = context !== "group" && context !== "leaf";
+    switch (t.name) {
+      case "project":
+        this.only(t, atTop, "at the top level");
+        return this.project(t);
+      case "palette":
+        this.only(t, atTop, "at the top level");
+        return this.palette(t);
+      case "tempo":
+        this.only(t, atTop, "at the top level");
+        return this.tempo(t);
+      case "music":
+        this.only(t, atTop, "at the top level");
+        return this.music(t);
+      case "let":
+        this.only(t, atTop, "at the top level");
+        return this.letDecl(t);
+      case "mark":
+        this.only(t, atTop, "at the top level");
+        return this.mark(t);
+      case "lens":
+        this.only(t, atTop, "at the top level");
+        return this.lens(t);
+      case "scene":
+        this.only(t, atTop, "at the top level: a scene cannot be inside a block");
+        return this.scene(t);
+      case "note":
+        this.only(t, context === "scene" || lost, "directly inside a scene");
+        return this.note(t);
+      case "bg":
+        this.only(t, inSceneOrTop, "at the top level or directly inside a scene");
+        return this.bg(t);
+      case "flash":
+        this.only(t, inSceneOrTop, "at the top level or directly inside a scene");
+        return this.flash(t);
+      case "image":
+        if (isPunct(this.peek(2), "=")) {
+          if (!atTop)
+            this.fail(t.span, "an image is declared at the top level, not inside a block");
+          return this.imageDecl(t);
+        }
+        break;
+    }
+    const element2 = ELEMENTS.get(t.name);
+    if (element2 !== void 0) {
+      if (context === "leaf")
+        this.fail(t.span, "only a group can contain other elements");
+      return this.element(t, element2.kind, element2.args);
+    }
+    if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
+      return this.fail(t.span, `unknown statement "${t.name}"`, "E111", correction(t.span, suggest(t.name, KEYWORDS)));
+    }
+    return this.prop(t);
+  }
+  /** True when the rest of the line ends with a colon, before any ID and comment. */
+  opensBlock() {
+    let last;
+    for (let i = this.pos; i < this.tokens.length; i++) {
+      const t = this.tokens[i];
+      if (t.kind === "comment" || t.kind === "newline" || t.kind === "eof")
+        break;
+      if (t.kind === "hash" && this.endsLine(i + 1 - this.pos))
+        break;
+      last = t;
+    }
+    return last !== void 0 && isPunct(last, ":");
+  }
+  project(first2) {
+    this.pos++;
+    const stmt = { kind: "project", name: this.string("the project name in quotes"), span: first2.span };
+    for (; ; ) {
+      const t = this.tok;
+      if (t.kind === "size") {
+        if (stmt.size !== void 0)
+          this.fail(t.span, "the size is given twice");
+        stmt.size = { kind: "size", w: t.w, h: t.h, span: t.span };
+      } else if (t.kind === "fps") {
+        if (stmt.fps !== void 0)
+          this.fail(t.span, "the frame rate is given twice");
+        stmt.fps = { kind: "fps", value: t.value, span: t.span };
+      } else
+        break;
+      this.pos++;
+    }
+    return this.finish(stmt, first2);
+  }
+  palette(first2) {
+    this.pos++;
+    const stmt = { kind: "palette", entries: [], span: first2.span };
+    for (; ; ) {
+      const name2 = this.name("a colour name");
+      stmt.entries.push({ name: name2.name, nameSpan: name2.span, color: this.color(`a colour for "${name2.name}"`) });
+      if (!isPunct(this.tok, ","))
+        break;
+      this.pos++;
+    }
+    return this.finish(stmt, first2);
+  }
+  tempo(first2) {
+    this.pos++;
+    const stmt = { kind: "tempo", bpm: this.scalar("a tempo in beats per minute"), span: first2.span };
+    if (isWord(this.tok, "offset")) {
+      this.pos++;
+      stmt.offset = this.time('a time after "offset"');
+    }
+    return this.finish(stmt, first2);
+  }
+  music(first2) {
+    this.pos++;
+    const stmt = { kind: "music", path: this.string("the path of the music file in quotes"), span: first2.span };
+    for (; ; ) {
+      const t = this.tok;
+      if (isWord(t, "from")) {
+        this.once(t, stmt.from);
+        this.pos++;
+        stmt.from = this.time('a time after "from"');
+      } else if (isWord(t, "gain")) {
+        this.once(t, stmt.gain);
+        this.pos++;
+        stmt.gain = this.scalar('a gain after "gain"');
+      } else
+        break;
+    }
+    return this.finish(stmt, first2);
+  }
+  imageDecl(first2) {
+    this.pos++;
+    const name2 = this.name("a name for the image");
+    this.pos++;
+    return this.finish({ kind: "imageDecl", name: name2.name, nameSpan: name2.span, path: this.string("the path of the image in quotes"), span: first2.span }, first2);
+  }
+  letDecl(first2) {
+    this.pos++;
+    const name2 = this.name('a name after "let"');
+    if (!isPunct(this.tok, "="))
+      this.expected(`"=" after "${name2.name}"`);
+    this.pos++;
+    return this.finish({ kind: "let", name: name2.name, nameSpan: name2.span, value: this.value(`a value for "${name2.name}"`), span: first2.span }, first2);
+  }
+  mark(first2) {
+    this.pos++;
+    const name2 = this.name("a name for the mark");
+    if (!isWord(this.tok, "at"))
+      this.expected(`"at" after "${name2.name}"`);
+    this.pos++;
+    return this.finish({ kind: "mark", name: name2.name, nameSpan: name2.span, at: this.time('a time after "at"'), span: first2.span }, first2);
+  }
+  lens(first2) {
+    this.pos++;
+    return this.finish({ kind: "lens", value: this.scalar("a focal length"), span: first2.span }, first2);
+  }
+  bg(first2) {
+    this.pos++;
+    const paint2 = this.value("a colour or a gradient");
+    if (paint2.kind !== "color" && paint2.kind !== "ident" && paint2.kind !== "paint")
+      this.fail(paint2.span, "expected a colour or a gradient");
+    return this.finish({ kind: "bg", paint: paint2, span: first2.span }, first2);
+  }
+  scene(first2) {
+    this.pos++;
+    const name2 = this.name("a scene name");
+    const stmt = { kind: "scene", name: name2.name, nameSpan: name2.span, body: [], span: first2.span };
+    for (; ; ) {
+      const t = this.tok;
+      if (isWord(t, "for")) {
+        this.once(t, stmt.duration);
+        this.pos++;
+        stmt.duration = this.scalar('a duration after "for"');
+      } else if (isWord(t, "origin")) {
+        this.once(t, stmt.origin);
+        this.pos++;
+        stmt.origin = [this.scalar('the X of the origin ("origin X Y Z")'), this.scalar('the Y of the origin ("origin X Y Z")'), this.scalar('the Z of the origin ("origin X Y Z")')];
+      } else if (isWord(t, "intent")) {
+        this.once(t, stmt.intent);
+        this.pos++;
+        stmt.intent = this.string("the intent in quotes");
+      } else
+        break;
+    }
+    this.blockColon();
+    return this.finish(stmt, first2);
+  }
+  note(first2) {
+    this.pos++;
+    return this.finish({ kind: "note", text: this.string("the note in quotes"), span: first2.span }, first2);
+  }
+};
+
+// packages/lang/dist/syntax/parser.js
+var MAX_DEPTH = 32;
+var Parser = class extends Statements {
+  file() {
+    const file = { kind: "file", body: [] };
+    const stack = [{ body: file.body, context: "top" }];
+    let prev = null;
+    let troubled = false;
+    let misdented = false;
+    let emptyBlock = null;
+    for (; ; ) {
+      const t = this.tok;
+      if (t.kind === "eof")
+        break;
+      if (t.kind === "indent") {
+        this.pos++;
+        let frame2 = this.open(prev, t, troubled);
+        if (frame2.context === "group" && stack.filter((f) => f.context === "group").length >= MAX_DEPTH) {
+          if (!troubled)
+            this.report("E209", prev.stmt.span, `groups can be nested ${MAX_DEPTH} deep at most`);
+          troubled = true;
+          frame2 = { body: [], context: "lost" };
+        }
+        stack.push(frame2);
+        prev = null;
+        continue;
+      }
+      if (t.kind === "dedent") {
+        this.pos++;
+        if (stack.length > 1)
+          stack.pop();
+        prev = null;
+        continue;
+      }
+      if (t.kind === "misdent") {
+        this.pos++;
+        if (!troubled)
+          this.report("E102", t.span, "this indentation matches no enclosing block");
+        misdented = true;
+        continue;
+      }
+      const frame = stack[stack.length - 1];
+      const statement = t.kind !== "blank" && t.kind !== "comment";
+      if (statement && stack.length === 1 && !misdented)
+        troubled = false;
+      misdented = false;
+      prev = this.line(frame.context);
+      if (prev.stmt !== null)
+        frame.body.push(prev.stmt);
+      const flagged = this.flagged.has(t.span.line);
+      if (statement && emptyBlock !== null) {
+        if (!flagged) {
+          this.report("E102", emptyBlock.span, 'nothing is indented under this ":"');
+          troubled = true;
+        }
+        emptyBlock = null;
+      }
+      if (flagged)
+        troubled = true;
+      if (prev.colon !== null && this.tok.kind !== "indent")
+        emptyBlock = prev.colon;
+    }
+    if (emptyBlock !== null)
+      this.report("E102", emptyBlock.span, 'nothing is indented under this ":"');
+    this.diagnostics.sort((a, b) => a.line - b.line || a.col - b.col);
+    return file;
+  }
+  /** Decides where the lines of a block that is opening go. `quiet` holds back the complaint about an indent nothing asked for. */
+  open(prev, indent, quiet) {
+    const lost = { body: [], context: "lost" };
+    if (prev === null) {
+      if (!quiet)
+        this.report("E102", indent.span, "unexpected indent: the first line of a file is not indented");
+      return lost;
+    }
+    const stmt = prev.stmt;
+    if (stmt === null)
+      return lost;
+    if (prev.colon === null) {
+      if (quiet)
+        return lost;
+      this.report("E102", indent.span, 'unexpected indent: the line above does not end with ":"');
+    }
+    if (stmt.kind === "scene")
+      return { body: stmt.body, context: "scene" };
+    if (stmt.kind === "element")
+      return { body: stmt.body, context: stmt.element === "group" ? "group" : "leaf" };
+    return lost;
+  }
+  /** Parses one line. A line that cannot be parsed has been reported and is skipped. */
+  line(context) {
+    this.colon = null;
+    try {
+      const stmt = this.statement(context);
+      return { stmt, colon: this.colon };
+    } catch (err) {
+      if (err !== ABANDON_LINE)
+        throw err;
+      while (this.tok.kind !== "newline" && this.tok.kind !== "eof")
+        this.pos++;
+      if (this.tok.kind === "newline")
+        this.pos++;
+      return { stmt: null, colon: null };
+    }
+  }
+};
+function parse(text2, file) {
+  const parser = new Parser(text2, file);
   const ast = parser.file();
   return { ast, diagnostics: parser.diagnostics };
 }
 
-// packages/lang/dist/compile/names.js
-function editDistance2(a, b) {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row.push(Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    }
-    prev = row;
-  }
-  return prev[b.length];
+// packages/lang/dist/compile/units.js
+var BEATS_PER_BAR = 4;
+var SIXTEENTHS_PER_BEAT = 4;
+function tidy(n) {
+  const scaled = n * 1e6;
+  if (!Number.isFinite(scaled))
+    return n;
+  const rounded2 = Math.round(scaled) / 1e6;
+  return rounded2 === 0 ? 0 : rounded2;
 }
-function nearest2(word, candidates) {
-  let best;
-  let bestDistance = Math.min(word.length <= 4 ? 1 : 2, word.length - 1) + 1;
-  for (const candidate of candidates) {
-    if (Math.abs(candidate.length - word.length) >= bestDistance)
-      continue;
-    const d = editDistance2(word, candidate);
-    if (d < bestDistance) {
-      best = candidate;
-      bestDistance = d;
+function durationFrames(value2, unit, base) {
+  switch (unit) {
+    case "s":
+      return value2 * base.fps;
+    case "ms":
+      return value2 * base.fps / 1e3;
+    case "f":
+      return value2;
+    case "b":
+    case "bar": {
+      if (base.tempo === null)
+        return "tempo";
+      const beats = unit === "bar" ? value2 * BEATS_PER_BAR : value2;
+      return beats * 60 * base.fps / base.tempo.bpm;
     }
+    case "":
+      return value2 === 0 ? 0 : "unit";
+    default:
+      return "unit";
   }
-  return best;
+}
+function positionFrames(pos, base) {
+  const sixteenth = pos.sixteenth ?? 1;
+  if (!(pos.bar >= 1) || !(pos.beat >= 1 && pos.beat <= BEATS_PER_BAR) || !(sixteenth >= 1 && sixteenth <= SIXTEENTHS_PER_BEAT))
+    return "range";
+  if (base.tempo === null)
+    return "tempo";
+  const beats = (pos.bar - 1) * BEATS_PER_BAR + (pos.beat - 1) + (sixteenth - 1) / SIXTEENTHS_PER_BEAT;
+  return base.tempo.offset * base.fps + beats * 60 * base.fps / base.tempo.bpm;
+}
+function hundredth(value2) {
+  if (!Number.isFinite(value2))
+    return value2 / 100;
+  const text2 = String(value2);
+  const exp = /^(.*)e([+-]\d+)$/.exec(text2);
+  const shifted = Number(exp ? `${exp[1]}e${Number(exp[2]) - 2}` : `${text2}e-2`);
+  return Number.isFinite(shifted) ? shifted : value2 / 100;
+}
+function convert(value2, unit, kind, frame) {
+  switch (kind) {
+    case "percent":
+      return unit === "%" ? hundredth(value2) : unit === "" ? value2 : void 0;
+    case "length":
+      return unit === "px" || unit === "" ? value2 : void 0;
+    case "lengthX":
+    case "lengthY":
+      if (unit === "px" || unit === "")
+        return value2;
+      return unit === "%" ? tidy(value2 * (kind === "lengthX" ? frame.width : frame.height) / 100) : void 0;
+    case "angle":
+      return unit === "deg" || unit === "" ? value2 : void 0;
+    case "number":
+      return unit === "" ? value2 : void 0;
+    case "gain":
+      return unit === "db" || unit === "" ? value2 : void 0;
+  }
+}
+function describeKind(kind) {
+  switch (kind) {
+    case "percent":
+      return 'a percent ("50%") or a ratio ("0.5")';
+    case "length":
+      return "pixels";
+    case "lengthX":
+      return "pixels or a percent of the frame's width";
+    case "lengthY":
+      return "pixels or a percent of the frame's height";
+    case "angle":
+      return "degrees";
+    case "number":
+      return "a plain number";
+    case "gain":
+      return "decibels";
+  }
+}
+var COLOR_NAMES = {
+  white: [1, 1, 1, 1],
+  black: [0, 0, 0, 1],
+  red: [1, 0, 0, 1],
+  green: [0, 1, 0, 1],
+  blue: [0, 0, 1, 1],
+  yellow: [1, 1, 0, 1],
+  cyan: [0, 1, 1, 1],
+  magenta: [1, 0, 1, 1]
+};
+function namedColor(name2) {
+  const color = Object.hasOwn(COLOR_NAMES, name2) ? COLOR_NAMES[name2] : void 0;
+  return color === void 0 ? void 0 : [color[0], color[1], color[2], color[3]];
+}
+function hexColor(hex2) {
+  if (!/^[0-9a-fA-F]+$/.test(hex2))
+    return void 0;
+  const byte = (i) => parseInt(hex2.slice(i, i + 2), 16) / 255;
+  const nibble = (i) => parseInt(hex2[i], 16) * 17 / 255;
+  if (hex2.length === 3)
+    return [nibble(0), nibble(1), nibble(2), 1];
+  if (hex2.length === 6)
+    return [byte(0), byte(2), byte(4), 1];
+  if (hex2.length === 8)
+    return [byte(0), byte(2), byte(4), byte(6)];
+  return void 0;
 }
 
 // packages/lang/dist/compile/properties.js
@@ -6089,6 +6478,7 @@ var BLEND_MODES = ["normal", "add", "screen", "multiply"];
 var ALIGNMENTS = ["left", "center", "right"];
 var NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" };
 var WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" };
+var SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" };
 function element(name2, elements, usage, slots, extra = {}) {
   return { name: name2, scope: "element", elements, usage, slots, min: slots.length, tracks: null, ...extra };
 }
@@ -6097,7 +6487,7 @@ function piece(scope, name2, usage, slots, tracks, extra = {}) {
 }
 var PROPERTIES2 = [
   element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"] }),
-  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1] }),
+  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
   element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
   element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
@@ -6167,178 +6557,28 @@ var LAYER_TRACKS = [
 var CAMERA_TRACKS = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"];
 var FINISH_TRACKS = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
 
-// packages/lang/dist/compile/units.js
-var BEATS_PER_BAR = 4;
-var SIXTEENTHS_PER_BEAT = 4;
-function tidy(n) {
-  const scaled = n * 1e6;
-  if (!Number.isFinite(scaled))
-    return n;
-  const rounded = Math.round(scaled) / 1e6;
-  return rounded === 0 ? 0 : rounded;
+// packages/lang/dist/compile/paths.js
+function isNetworkPath(written) {
+  return /^(?:[\\/]{2}|file:[\\/]{2}[^\\/])/i.test(written);
 }
-function durationFrames(value2, unit, base) {
-  switch (unit) {
-    case "s":
-      return value2 * base.fps;
-    case "ms":
-      return value2 * base.fps / 1e3;
-    case "f":
-      return value2;
-    case "b":
-    case "bar": {
-      if (base.tempo === null)
-        return "tempo";
-      const beats = unit === "bar" ? value2 * BEATS_PER_BAR : value2;
-      return beats * 60 * base.fps / base.tempo.bpm;
-    }
-    case "":
-      return value2 === 0 ? 0 : "unit";
-    default:
-      return "unit";
-  }
-}
-function positionFrames(pos, base) {
-  const sixteenth = pos.sixteenth ?? 1;
-  if (!(pos.bar >= 1) || !(pos.beat >= 1 && pos.beat <= BEATS_PER_BAR) || !(sixteenth >= 1 && sixteenth <= SIXTEENTHS_PER_BEAT))
-    return "range";
-  if (base.tempo === null)
-    return "tempo";
-  const beats = (pos.bar - 1) * BEATS_PER_BAR + (pos.beat - 1) + (sixteenth - 1) / SIXTEENTHS_PER_BEAT;
-  return base.tempo.offset * base.fps + beats * 60 * base.fps / base.tempo.bpm;
-}
-function hundredth(value2) {
-  if (!Number.isFinite(value2))
-    return value2 / 100;
-  const text = String(value2);
-  const exp = /^(.*)e([+-]\d+)$/.exec(text);
-  const shifted = Number(exp ? `${exp[1]}e${Number(exp[2]) - 2}` : `${text}e-2`);
-  return Number.isFinite(shifted) ? shifted : value2 / 100;
-}
-function convert(value2, unit, kind, frame) {
-  switch (kind) {
-    case "percent":
-      return unit === "%" ? hundredth(value2) : unit === "" ? value2 : void 0;
-    case "length":
-      return unit === "px" || unit === "" ? value2 : void 0;
-    case "lengthX":
-    case "lengthY":
-      if (unit === "px" || unit === "")
-        return value2;
-      return unit === "%" ? tidy(value2 * (kind === "lengthX" ? frame.width : frame.height) / 100) : void 0;
-    case "angle":
-      return unit === "deg" || unit === "" ? value2 : void 0;
-    case "number":
-      return unit === "" ? value2 : void 0;
-    case "gain":
-      return unit === "db" || unit === "" ? value2 : void 0;
-  }
-}
-function describeKind(kind) {
-  switch (kind) {
-    case "percent":
-      return 'a percent ("50%") or a ratio ("0.5")';
-    case "length":
-      return "pixels";
-    case "lengthX":
-      return "pixels or a percent of the frame's width";
-    case "lengthY":
-      return "pixels or a percent of the frame's height";
-    case "angle":
-      return "degrees";
-    case "number":
-      return "a plain number";
-    case "gain":
-      return "decibels";
-  }
-}
-var COLOR_NAMES = {
-  white: [1, 1, 1, 1],
-  black: [0, 0, 0, 1],
-  red: [1, 0, 0, 1],
-  green: [0, 1, 0, 1],
-  blue: [0, 0, 1, 1],
-  yellow: [1, 1, 0, 1],
-  cyan: [0, 1, 1, 1],
-  magenta: [1, 0, 1, 1]
-};
-function namedColor(name2) {
-  const color = Object.hasOwn(COLOR_NAMES, name2) ? COLOR_NAMES[name2] : void 0;
-  return color === void 0 ? void 0 : [color[0], color[1], color[2], color[3]];
-}
-function hexColor(hex2) {
-  if (!/^[0-9a-fA-F]+$/.test(hex2))
-    return void 0;
-  const byte = (i) => parseInt(hex2.slice(i, i + 2), 16) / 255;
-  const nibble = (i) => parseInt(hex2[i], 16) * 17 / 255;
-  if (hex2.length === 3)
-    return [nibble(0), nibble(1), nibble(2), 1];
-  if (hex2.length === 6)
-    return [byte(0), byte(2), byte(4), 1];
-  if (hex2.length === 8)
-    return [byte(0), byte(2), byte(4), byte(6)];
-  return void 0;
+function isFontFile(name2) {
+  return /\.(?:ttf|otf|ttc|woff2?)$/i.test(name2);
 }
 
-// packages/lang/dist/compile/compile.js
-var EPS = 1e-6;
-var SLACK = 1 - EPS;
-var MAX_FRAMES = 1e9;
+// packages/lang/dist/compile/scope.js
 var MAX_SIDE = 16384;
+var MAX_AREA = 2 ** 28;
 var MAX_FPS = 240;
-var MAX_DEPTH = 32;
 var PLACEHOLDER_SIDE = 400;
-var DEFAULT_LENS = 50;
-var DEFAULT_FONT = "Inter";
-var DEFAULT_TEXT_PERCENT = 8;
-var DEFAULT_WEIGHT = 700;
-var TOP = "top";
 var STAND_IN = { width: 1080, height: 1920, fps: 30 };
-var STAND_IN_TEMPO = { bpm: 120, offset: 0 };
 var FIRST = { line: 1, col: 1, endLine: 1, endCol: 1 };
 var TAKEN = new Map([
   ...Object.keys(COLOR_NAMES).map((name2) => [name2, "a built-in colour"]),
   ["none", "no paint"],
   ["end", "the end of a block"]
 ]);
-var round = (frames2) => Math.round(tidy(frames2));
-var isNone = (v) => v !== void 0 && v.kind === "ident" && v.name === "none";
-var copyColor = (c) => [c[0], c[1], c[2], c[3]];
-function copyEase(e) {
-  switch (e.kind) {
-    case "bezier":
-      return { kind: "bezier", p: [e.p[0], e.p[1], e.p[2], e.p[3]] };
-    case "spring":
-      return { kind: "spring", mass: e.mass, stiffness: e.stiffness, damping: e.damping };
-    case "fn":
-      return { kind: "fn", name: e.name };
-    case "hold":
-      return { kind: "hold" };
-  }
-}
-var hold = () => ({ kind: "hold" });
 function put(record, key, value2) {
   Object.defineProperty(record, key, { value: value2, enumerable: true, writable: true, configurable: true });
-}
-function describeValue(v) {
-  switch (v.kind) {
-    case "num":
-      return `"${v.value}${v.unit}"`;
-    case "color":
-      return `the colour "#${v.hex}"`;
-    case "str":
-      return "a string";
-    case "ident":
-      return `"${v.name}"`;
-    case "size":
-      return "a frame size";
-    case "fps":
-      return "a frame rate";
-    case "mpos":
-      return "a musical position";
-    case "paint":
-      return "a gradient";
-  }
 }
 function* everyStatement(body) {
   const stack = [{ list: body, next: 0 }];
@@ -6354,42 +6594,13 @@ function* everyStatement(body) {
       stack.push({ list: stmt.body, next: 0 });
   }
 }
-function collectRefs(ast) {
-  const sources = [];
-  const fonts = [];
-  const lets = /* @__PURE__ */ new Map();
-  for (const s of ast.body)
-    if (s.kind === "let" && !lets.has(s.name))
-      lets.set(s.name, s.value);
-  const add = (list2, item) => {
-    if (!list2.includes(item))
-      list2.push(item);
-  };
-  for (const s of everyStatement(ast.body)) {
-    if (s.kind === "music" || s.kind === "imageDecl")
-      add(sources, s.path.value);
-    else if (s.kind === "prop" && s.name === "font") {
-      let v = s.chain.start[0];
-      for (let hops = 0; v !== void 0 && v.kind === "ident" && hops <= lets.size; hops++)
-        v = lets.get(v.name);
-      if (v !== void 0 && v.kind === "str")
-        add(fonts, v.value);
-    }
-  }
-  return { sources, fonts };
-}
-var Compiler = class {
+var Declarations = class {
   input;
-  ast;
   diagnostics = [];
   name = "";
   width = STAND_IN.width;
   height = STAND_IN.height;
   fps = STAND_IN.fps;
-  tempo = null;
-  lens = DEFAULT_LENS;
-  /** The frame the last scene ends on: the length of the piece. */
-  end = 0;
   project;
   tempoStmt;
   musicStmt;
@@ -6400,84 +6611,29 @@ var Compiler = class {
   palette = /* @__PURE__ */ new Map();
   marks = /* @__PURE__ */ new Map();
   images = /* @__PURE__ */ new Map();
-  scenes = [];
-  sceneOf = /* @__PURE__ */ new Map();
-  sceneByName = /* @__PURE__ */ new Map();
   /** Statement IDs, with the line each was first written on. */
   ids = /* @__PURE__ */ new Map();
-  /** Lets already reported as defined in terms of themselves. */
-  circular = /* @__PURE__ */ new Set();
-  tempoMissing = false;
-  /** True while the tempo's offset is read: marks and scenes are not known yet, and may depend on it. */
-  plain = false;
-  counter = { elements: 0, backdrops: 0 };
-  /** Top-level backdrops come first in the timeline, so that a scene's own backdrop is always drawn over them. */
-  globalBackdrops = [];
-  layers = [];
   sources = {};
-  audio = [];
   statements = {};
-  /** The camera and finish statements written at the top level. */
-  pieceMotions = [];
-  flashes = [];
-  constructor(input, ast) {
+  constructor(input) {
     this.input = input;
-    this.ast = ast;
-  }
-  run() {
-    const body = this.ast.body;
-    this.registerIds(body);
-    this.declare(body);
-    this.readProject();
-    this.readTempo();
-    this.readLens();
-    for (const rec of this.palette.values())
-      this.paletteColor(rec);
-    this.readScenes(body);
-    for (const rec of this.marks.values())
-      this.markFrame(rec, rec.stmt.nameSpan);
-    this.walk(body);
-    this.readMusic();
-    const { camera: camera2, finish } = this.pieceTracks();
-    if (this.scenes.length === 0) {
-      this.report("W404", this.project?.span ?? FIRST, 'the piece has no scenes, so it has no length: add one, such as "scene one for 2s:"');
-    }
-    this.warnUnused();
-    const palette = {};
-    for (const [name2, rec] of this.palette)
-      if (rec.color !== void 0)
-        put(palette, name2, copyColor(rec.color));
-    const marks = {};
-    for (const [name2, rec] of this.marks)
-      if (rec.frame !== void 0)
-        put(marks, name2, rec.frame);
-    return {
-      version: 2,
-      name: this.name,
-      width: this.width,
-      height: this.height,
-      fps: this.fps,
-      duration: this.end,
-      tempo: this.tempoStmt !== void 0 && this.tempo !== null ? { bpm: this.tempo.bpm, offset: this.tempo.offset } : null,
-      palette,
-      sources: this.sources,
-      layers: [...this.globalBackdrops, ...this.layers],
-      camera: { lens: this.lens, tracks: camera2 },
-      finish,
-      audio: this.audio,
-      marks,
-      scenes: this.scenes.map((s) => s.info),
-      statements: this.statements
-    };
   }
   // ---- reporting ----
   report(code, span, message, extra) {
     this.diagnostics.push(diagnostic(code, this.input.file, span, message, extra));
   }
-  /** Reports a word that names nothing, with the nearest candidate as a suggestion and as a fix that replaces the word. */
+  /** Reports a word that names nothing, with the nearest candidate, and with a fix that puts it in when that is safe. */
   misspelt(code, span, message, word, candidates) {
-    const suggestion = nearest2(word, candidates);
-    this.report(code, span, message, suggestion === void 0 ? void 0 : { suggestion, fix: { ...span, text: suggestion } });
+    this.report(code, span, message, correction(span, suggest(word, candidates)));
+  }
+  /**
+   * The same for a colour or a mark, and never with a fix. These are the
+   * author's own names, often close to each other on purpose, and a wrong one
+   * that a tool put in would show as a wrong picture and nothing else.
+   */
+  unknownName(code, span, message, word, candidates) {
+    const found = suggest(word, candidates);
+    this.report(code, span, message, found && { suggestion: found.suggestion });
   }
   /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. */
   statement(key, stmt, start, end) {
@@ -6573,17 +6729,25 @@ var Compiler = class {
     const sources = this.input.sources;
     return sources != null && Object.hasOwn(sources, path) ? sources[path] ?? null : null;
   }
+  /** Whether a path leads to another machine, which is reported here. No file and no font is taken from there. */
+  elsewhere(path, span) {
+    if (!isNetworkPath(path))
+      return false;
+    this.report("E213", span, `${quoteString(path)} is on the network, and a script names files on this machine only: copy the file into the project`);
+    return true;
+  }
   /** The source an image name stands for. A file that is missing, or is not an image, becomes a placeholder: a storyboard can be made before the assets exist. */
   imageSource(stmt) {
     const path = stmt.path.value;
     const meta = this.lookUp(path);
-    if (meta !== null && meta.kind === "image") {
-      return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+    if (!this.elsewhere(path, stmt.path.span)) {
+      if (meta !== null && "kind" in meta && meta.kind === "image") {
+        return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+      }
+      this.report("W405", stmt.path.span, meta === null ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder` : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the image "${stmt.name}" is drawn as a placeholder` : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     }
-    this.report("W405", stmt.path.span, meta === null ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder` : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     return { id: `missing:${stmt.name}`, kind: "image", path, duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE };
   }
-  // ---- settings ----
   readProject() {
     const p = this.project;
     if (p === void 0) {
@@ -6598,11 +6762,18 @@ var Compiler = class {
     if (p.size !== void 0) {
       const { w, h } = p.size;
       const fits = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
-      if (fits(w) && fits(h)) {
+      const even = (n) => Math.max(2, n - n % 2);
+      if (!fits(w) || !fits(h))
+        this.report("E209", p.size.span, `the frame is from 2 to ${MAX_SIDE} pixels on each side`);
+      else if (even(w) !== w || even(h) !== h) {
+        const text2 = `${even(w)}x${even(h)}`;
+        this.report("E209", p.size.span, "each side of the frame has to be an even number of pixels: an H.264 video has no other sizes", { suggestion: text2, fix: { ...p.size.span, text: text2 } });
+      } else if ((w + 128) * (h + 128) >= MAX_AREA)
+        this.report("E209", p.size.span, `a frame of ${w}x${h} has more pixels than a video can have`);
+      else {
         this.width = w;
         this.height = h;
-      } else
-        this.report("E209", p.size.span, `the frame is from 1 to ${MAX_SIDE} pixels on each side`);
+      }
     }
     if (p.fps !== void 0) {
       if (p.fps.value > 0 && p.fps.value <= MAX_FPS)
@@ -6610,122 +6781,6 @@ var Compiler = class {
       else
         this.report("E209", p.fps.span, `the frame rate is more than 0 and at most ${MAX_FPS}`);
     }
-  }
-  readTempo() {
-    const s = this.tempoStmt;
-    if (s === void 0)
-      return;
-    const bpm = this.number(s.bpm, "number", "the tempo");
-    if (bpm === void 0)
-      return;
-    if (!(bpm > 0)) {
-      this.report("E209", s.bpm.span, "the tempo is more than zero beats per minute");
-      return;
-    }
-    this.tempo = { bpm, offset: 0 };
-    if (s.offset === void 0)
-      return;
-    this.plain = true;
-    const frames2 = this.time(s.offset, { start: 0, end: 0, scene: null, kind: "piece", sound: false }, "the tempo's offset");
-    this.plain = false;
-    if (frames2 !== void 0)
-      this.tempo.offset = tidy(frames2 / this.fps);
-  }
-  readLens() {
-    const s = this.lensStmt;
-    if (s === void 0)
-      return;
-    const lens = this.number(s.value, "number", "the lens");
-    if (lens === void 0)
-      return;
-    if (lens > 0)
-      this.lens = lens;
-    else
-      this.report("E209", s.value.span, "the lens is a focal length of more than zero");
-  }
-  readMusic() {
-    const s = this.musicStmt;
-    if (s === void 0)
-      return;
-    let sourceIn = 0;
-    let gainDb = 0;
-    let failed = false;
-    if (s.from !== void 0) {
-      const frames2 = this.time(s.from, this.piece(), '"from"');
-      if (frames2 === void 0)
-        failed = true;
-      else if (frames2 < -EPS) {
-        this.report("E304", s.from.span, "the music cannot start from before the beginning of its file");
-        failed = true;
-      } else
-        sourceIn = tidy(frames2 / this.fps);
-    }
-    if (s.gain !== void 0 && !failed) {
-      const gain = this.number(s.gain, "gain", '"gain"');
-      if (gain === void 0)
-        failed = true;
-      else
-        gainDb = gain;
-    }
-    const path = s.path.value;
-    const meta = this.lookUp(path);
-    if (meta === null || meta.kind !== "audio") {
-      this.report("W405", s.path.span, meta === null ? `the file ${quoteString(path)} was not found: the piece has no music` : `${quoteString(path)} is not a sound file: the piece has no music`);
-      return;
-    }
-    if (failed)
-      return;
-    put(this.sources, meta.id, { id: meta.id, kind: "audio", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height });
-    this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
-  }
-  /** Lays the scenes end to end. Each bound is the exact running total rounded to a frame, so rounding never adds up. */
-  readScenes(body) {
-    let cursor = 0;
-    for (const s of body) {
-      if (s.kind !== "scene")
-        continue;
-      const first2 = this.sceneByName.get(s.name);
-      if (s.name === TOP)
-        this.report("E206", s.nameSpan, `a scene cannot be named "${TOP}": that name numbers the elements outside every scene`);
-      else if (first2 !== void 0)
-        this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on line ${first2.stmt.span.line}`);
-      let frames2;
-      if (s.duration === void 0)
-        this.report("E301", s.span, `the scene "${s.name}" needs a duration: write it as "scene ${s.name} for 2s"`);
-      else {
-        const d = this.duration(s.duration, "the duration of a scene");
-        if (d !== void 0 && d <= 0)
-          this.report("E303", s.duration.span, "a scene lasts longer than zero");
-        else
-          frames2 = d;
-      }
-      const start = round(cursor);
-      if (frames2 !== void 0 && cursor + frames2 > MAX_FRAMES) {
-        this.report("E209", s.duration?.span ?? s.span, "the piece is too long: a scene cannot end this late");
-        frames2 = void 0;
-      }
-      cursor += frames2 ?? 0;
-      const end = round(cursor);
-      if (frames2 !== void 0 && end <= start) {
-        this.report("E303", s.duration?.span ?? s.span, `the scene "${s.name}" is shorter than one frame`);
-        frames2 = void 0;
-      }
-      const info = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s) };
-      const rec = { stmt: s, info, sound: frames2 !== void 0, counter: { elements: 0, backdrops: 0 }, motions: [] };
-      this.scenes.push(rec);
-      this.sceneOf.set(s, rec);
-      if (first2 === void 0)
-        this.sceneByName.set(s.name, rec);
-    }
-    this.end = round(cursor);
-  }
-  origin(s) {
-    if (s.origin === void 0)
-      return [0, 0, 0];
-    const x = this.number(s.origin[0], "lengthX", "the X of an origin");
-    const y = x === void 0 ? void 0 : this.number(s.origin[1], "lengthY", "the Y of an origin");
-    const z = y === void 0 ? void 0 : this.number(s.origin[2], "length", "the Z of an origin");
-    return x === void 0 || y === void 0 || z === void 0 ? [0, 0, 0] : [x, y, z];
   }
   warnUnused() {
     for (const [name2, rec] of this.lets)
@@ -6738,6 +6793,39 @@ var Compiler = class {
       if (!rec.used)
         this.report("W401", rec.stmt.nameSpan, `"${name2}" is never used`);
   }
+};
+
+// packages/lang/dist/compile/values.js
+var TURNS = /* @__PURE__ */ new Map([
+  ["rotatex", { suggestion: "tilt", message: 'a turn about the X axis is the first angle of "tilt X Y"' }],
+  ["rotatey", { suggestion: "tilt", message: 'a turn about the Y axis is the second angle of "tilt X Y"' }],
+  ["rotatez", { suggestion: "rotate", message: 'a turn about the Z axis is "rotate"' }]
+]);
+var isNone = (v) => v !== void 0 && v.kind === "ident" && v.name === "none";
+var copyColor = (c) => [c[0], c[1], c[2], c[3]];
+function describeValue(v) {
+  switch (v.kind) {
+    case "num":
+      return `"${v.value}${v.unit}"`;
+    case "color":
+      return `the colour "#${v.hex}"`;
+    case "str":
+      return "a string";
+    case "ident":
+      return `"${v.name}"`;
+    case "size":
+      return "a frame size";
+    case "fps":
+      return "a frame rate";
+    case "mpos":
+      return "a musical position";
+    case "paint":
+      return "a gradient";
+  }
+}
+var Values2 = class extends Declarations {
+  /** Lets already reported as defined in terms of themselves. */
+  circular = /* @__PURE__ */ new Set();
   // ---- values ----
   /**
    * Follows a name through the lets to the value it stands for. A name that is
@@ -6793,10 +6881,6 @@ var Compiler = class {
       this.report("E204", value2.span, `${what2} takes ${describeKind(kind)}, not "${v.unit}"`);
       return void 0;
     }
-    if (!Number.isFinite(n)) {
-      this.report("E209", value2.span, "this number is too large");
-      return void 0;
-    }
     return n;
   }
   string(value2, what2) {
@@ -6809,6 +6893,20 @@ var Compiler = class {
       this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("str"));
     else
       this.report("E204", value2.span, `${what2} is a string in quotes, not ${describeValue(v)}`);
+    return void 0;
+  }
+  /** The data of a path, read here to its end: what cannot be read would not be drawn, and nothing would say so. */
+  pathData(value2) {
+    const d = this.string(value2, "the data of a path");
+    if (d === void 0)
+      return void 0;
+    const { problem } = readPath(d);
+    if (problem === null)
+      return d;
+    const { span } = this.deref(value2);
+    const exact = d.trim() !== "" && span.endCol - span.col - 2 === d.length;
+    const col = span.col + 1 + problem.at;
+    this.report("E209", exact ? { ...span, col, endCol: col + 1 } : span, `this path data cannot be read from here on: ${problem.why}`);
     return void 0;
   }
   color(value2, what2) {
@@ -6834,7 +6932,7 @@ var Compiler = class {
       if (v.name === "none")
         this.report("E204", at, `${what2} takes a colour, and "none" is not one`);
       else
-        this.misspelt("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
+        this.unknownName("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
       return void 0;
     }
     this.report("E204", at, `${what2} takes a colour, not ${describeValue(v)}`);
@@ -6894,15 +6992,124 @@ var Compiler = class {
       this.report("E204", value2.span, `${choices}, not ${describeValue(v)}`);
     return void 0;
   }
-  // ---- time ----
+  // ---- properties ----
+  /** The property a statement names, as it applies in `place`. `undefined`, with a report, when there is none. */
+  property(p, place) {
+    const found = findProperty(p.name, place);
+    if (typeof found !== "string")
+      return found;
+    if (found === "unknown") {
+      const turn = TURNS.get(p.name.toLowerCase());
+      if (turn !== void 0)
+        this.report("E202", p.nameSpan, `unknown property "${p.name}": ${turn.message}`, { suggestion: turn.suggestion });
+      else
+        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
+      return void 0;
+    }
+    const spec = PROPERTIES2.find((s) => s.name === p.name);
+    let message;
+    if (spec.scope !== "element") {
+      message = `"${p.name}" belongs to the ${spec.scope}, not to an element: write it in the scene or at the top level`;
+    } else if (place === "scene") {
+      message = `"${p.name}" is a property of an element: write it indented under the element it belongs to`;
+    } else {
+      const takers = [...new Set(PROPERTIES2.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
+      message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
+      if (p.name === "fill" && place === "text")
+        message += '; the colour of a text is "color"';
+      if (p.name === "color" && place !== "group" && place !== "image")
+        message += '; the colour of a shape is "fill"';
+    }
+    this.report("E212", p.nameSpan, message);
+    return void 0;
+  }
+  /** Checks how many values a property was given. */
+  count(spec, values) {
+    const most = spec.slots.length;
+    if (values.length >= spec.min && values.length <= most)
+      return true;
+    const takes = `"${spec.name}" takes ${spec.usage}`;
+    if (values.length > most)
+      this.report("E110", values[most].span, `${takes}: this value is one too many`);
+    else
+      this.report("E110", values[values.length - 1].span, `${takes}: ${values.length === 1 ? "one value is" : `${values.length} values are`} not enough`);
+    return false;
+  }
+  /** The numbers of a property whose values are all numbers, converted and checked against its range. */
+  numbers(spec, values) {
+    if (!this.count(spec, values))
+      return void 0;
+    const out = [];
+    for (let i = 0; i < values.length; i++) {
+      const n = this.number(values[i], spec.slots[i], `"${spec.name}"`);
+      if (n === void 0)
+        return void 0;
+      if (spec.range !== void 0 && (n < spec.range[0] || n > spec.range[1])) {
+        this.report("E209", values[i].span, `"${spec.name}" is ${spec.rangeText ?? "out of range"}`);
+        return void 0;
+      }
+      out.push(n);
+    }
+    return out;
+  }
+};
+
+// packages/lang/dist/compile/times.js
+var EPS = 1e-4;
+var SLACK = 1 - EPS;
+var MAX_FRAMES = 1e9;
+var STAND_IN_TEMPO = { bpm: 120, offset: 0 };
+var round = (frames2) => Math.floor(frames2 + 0.5 + EPS);
+var Times = class extends Values2 {
+  tempo = null;
+  /** When the last scene ends, exactly, and the frame that is on: the length of the piece. */
+  t1 = 0;
+  end = 0;
+  sceneByName = /* @__PURE__ */ new Map();
+  tempoMissing = false;
+  /** True while the tempo's offset is read: marks and scenes are not known yet, and may depend on it. */
+  plain = false;
+  readTempo() {
+    const s = this.tempoStmt;
+    if (s === void 0)
+      return;
+    const bpm = this.number(s.bpm, "number", "the tempo");
+    if (bpm === void 0)
+      return;
+    if (!(bpm > 0)) {
+      this.report("E209", s.bpm.span, "the tempo is more than zero beats per minute");
+      return;
+    }
+    this.tempo = { bpm, offset: 0 };
+    if (s.offset === void 0)
+      return;
+    this.plain = true;
+    const frames2 = this.time(s.offset, { t0: 0, t1: 0, start: 0, end: 0, scene: null, kind: "piece", sound: false }, "the tempo's offset");
+    this.plain = false;
+    if (frames2 !== void 0)
+      this.tempo.offset = tidy(frames2 / this.fps);
+  }
   piece() {
-    return { start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0 };
+    return { t0: 0, t1: this.t1, start: 0, end: this.end, scene: null, kind: "piece", sound: this.end > 0 };
   }
   /** How a block is named in a message about a statement written in it. */
   where(block) {
     if (block.kind === "element")
       return "its element";
     return block.scene !== null ? `the scene "${block.scene.info.name}"` : "the piece";
+  }
+  /**
+   * Reports a statement that starts when its block is over: it could never be
+   * seen, and is nearly always a time counted from the wrong start. It is
+   * measured in frames, like what is drawn. Says whether it did.
+   */
+  startsTooLate(what2, t, block, at) {
+    const f = round(t);
+    if (!block.sound || f < block.end)
+      return false;
+    const frames2 = (n) => `${n} frame${n === 1 ? "" : "s"}`;
+    this.report("E302", at, block.kind === "element" ? `${what2} starts ${frames2(f - block.start)} into its element, which is ${frames2(block.end - block.start)} long: a bare time counts from the start of the element, not of the scene` : `${what2} starts when ${this.where(block)} is over (on frame ${f}, and it ends on frame ${block.end})`);
+    return true;
   }
   /** Beats were written and there is no tempo. Said once, with a stand-in tempo from then on: one missing line is one diagnostic. */
   needTempo(at) {
@@ -6980,11 +7187,11 @@ var Compiler = class {
       return this.position(base, at);
     if (base.kind === "num") {
       const d = this.frames(base, what2, at);
-      return d === void 0 ? void 0 : block.start + d;
+      return d === void 0 ? void 0 : block.t0 + d;
     }
     const name2 = base.name;
     if (name2 === "end")
-      return block.end;
+      return block.t1;
     if (name2.includes("."))
       return this.sceneEdge(base.name, base.span, block);
     if (this.lets.has(name2)) {
@@ -7002,7 +7209,7 @@ var Compiler = class {
     if (this.plain)
       this.report("E205", base.span, `${what2} is a plain time: marks and scenes are placed after it, and may depend on it`);
     else
-      this.misspelt("E205", base.span, `unknown mark "${name2}"`, name2, [...this.marks.keys(), ...this.letsOf("num")]);
+      this.unknownName("E205", base.span, `unknown mark "${name2}"`, name2, [...this.marks.keys(), ...this.letsOf("num")]);
     return void 0;
   }
   /** `NAME.start` or `NAME.end`: an edge of a scene. `scene` names the enclosing one. */
@@ -7011,22 +7218,20 @@ var Compiler = class {
     const sceneName = parts[0];
     const edge = parts[1];
     if (parts.length !== 2 || edge !== "start" && edge !== "end") {
-      const near2 = parts.length === 2 ? nearest2(edge ?? "", ["start", "end"]) : void 0;
-      const suggestion2 = near2 === void 0 ? void 0 : `${sceneName}.${near2}`;
-      this.report("E205", span, `"${name2}" is not a time: an edge of a scene is written SCENE.start or SCENE.end`, suggestion2 === void 0 ? void 0 : { suggestion: suggestion2, fix: { ...span, text: suggestion2 } });
+      const near = parts.length === 2 ? suggest(edge ?? "", ["start", "end"]) : void 0;
+      this.report("E205", span, `"${name2}" is not a time: an edge of a scene is written SCENE.start or SCENE.end`, correction(span, near && { suggestion: `${sceneName}.${near.suggestion}`, safe: near.safe }));
       return void 0;
     }
     const rec = sceneName === "scene" && block.scene !== null ? block.scene : this.sceneByName.get(sceneName);
     if (rec !== void 0 && !this.plain)
-      return edge === "start" ? rec.info.start : rec.info.end;
+      return edge === "start" ? rec.t0 : rec.t1;
     if (this.plain) {
       this.report("E205", span, "the tempo's offset is a plain time: scenes are placed after it, and may depend on it");
       return void 0;
     }
-    const near = nearest2(sceneName, [...this.sceneByName.keys()]);
-    const suggestion = near === void 0 ? void 0 : `${near}.${edge}`;
     const message = sceneName === "scene" ? '"scene" means the enclosing scene, and there is none here' : `unknown scene "${sceneName}"`;
-    this.report("E205", span, message, suggestion === void 0 ? void 0 : { suggestion, fix: { ...span, text: suggestion } });
+    const found = suggest(sceneName, [...this.sceneByName.keys()]);
+    this.report("E205", span, message, found && { suggestion: `${found.suggestion}.${edge}` });
     return void 0;
   }
   /** The frame of a mark, worked out the first time it is asked for, so that marks can be built on each other in any order. */
@@ -7048,70 +7253,234 @@ var Compiler = class {
     }
     return rec.frame;
   }
-  // ---- the body ----
-  walk(body) {
-    const piece2 = this.piece();
-    for (const s of body) {
-      switch (s.kind) {
-        case "scene":
-          this.scene(this.sceneOf.get(s));
-          break;
-        case "element":
-          this.element(s, piece2, null, 0);
-          break;
-        case "bg":
-          this.backdrop(s, piece2);
-          break;
-        case "prop":
-          this.pieceProperty(s, piece2);
-          break;
-        case "flash":
-          this.flash(s, piece2);
-          break;
-        case "blank":
-        case "comment":
-          break;
-        default:
-          if (s.id !== void 0)
-            this.statement(s.id, s, 0, this.end);
-      }
-    }
+};
+
+// packages/lang/dist/compile/motion.js
+function copyEase(e) {
+  switch (e.kind) {
+    case "bezier":
+      return { kind: "bezier", p: [e.p[0], e.p[1], e.p[2], e.p[3]] };
+    case "spring":
+      return { kind: "spring", mass: e.mass, stiffness: e.stiffness, damping: e.damping };
+    case "fn":
+      return { kind: "fn", name: e.name };
+    case "hold":
+      return { kind: "hold" };
   }
-  scene(rec) {
-    const { stmt, info } = rec;
-    const block = { start: info.start, end: info.end, scene: rec, kind: "scene", sound: rec.sound };
-    if (stmt.id !== void 0)
-      this.statement(stmt.id, stmt, info.start, info.end);
-    for (const s of stmt.body) {
-      switch (s.kind) {
-        case "note":
-          info.notes.push(s.text.value);
-          if (s.id !== void 0)
-            this.statement(s.id, s, info.start, info.end);
-          break;
-        case "bg":
-          this.backdrop(s, block);
-          break;
-        case "element":
-          this.element(s, block, null, 0);
-          break;
-        case "prop":
-          this.pieceProperty(s, block);
-          break;
-        case "flash":
-          this.flash(s, block);
-          break;
-        default:
-          break;
-      }
-    }
+}
+var hold = () => ({ kind: "hold" });
+function jump(keys, f, v) {
+  for (let i = keys.length - 1; i >= 0 && keys[i].f > f; i--)
+    keys[i].f = f;
+  for (let last = keys[keys.length - 1]; last !== void 0 && last.f === f; last = keys[keys.length - 1]) {
+    const before = keys[keys.length - 2];
+    const endsMove = before !== void 0 && before.f < f && last.ease?.kind !== "hold";
+    if (endsMove)
+      break;
+    keys.pop();
   }
+  keys.push({ f, v, ease: hold() });
+}
+function write(keys, m, i) {
+  const t0 = m.keys[0].f;
+  const v = m.keys[0].v[i];
+  const steps = m.keys.slice(1);
+  const last = keys[keys.length - 1];
+  const start = steps.length === 0 ? round(t0) : t0;
+  if (last !== void 0 && last.v !== v) {
+    const f = Math.min(round(t0), start);
+    jump(keys, f, v);
+    if (f < start)
+      keys.push({ f: start, v, ease: hold() });
+  } else if (last === void 0 || start > last.f + EPS)
+    keys.push({ f: start, v, ease: hold() });
+  for (const k of steps)
+    keys.push({ f: Math.max(k.f, keys[keys.length - 1].f), v: k.v[i], ease: copyEase(k.ease) });
+}
+var Motions = class extends Times {
+  ease(step) {
+    const name2 = step.ease ?? DEFAULT_EASE;
+    const spec = Object.hasOwn(EASINGS, name2) ? EASINGS[name2] : void 0;
+    if (spec !== void 0)
+      return spec;
+    const span = step.easeSpan ?? step.span;
+    const message = `unknown easing "${name2}"`;
+    if (name2 === "spring")
+      this.report("E203", span, message, correction(span, { suggestion: "spring.default", safe: true }));
+    else
+      this.misspelt("E203", span, message, name2, Object.keys(EASINGS));
+    return void 0;
+  }
+  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`. */
+  tuple(spec, values, origin) {
+    if (spec.name === "fill") {
+      if (!this.count(spec, values))
+        return void 0;
+      const v = this.deref(values[0]);
+      if (v === void 0)
+        return void 0;
+      if (v.kind === "paint" || isNone(v)) {
+        this.report("E212", values[0].span, `a fill that changes over time is a solid colour throughout, not ${v.kind === "paint" ? "a gradient" : '"none"'}`);
+        return void 0;
+      }
+      return this.colorOf(v, values[0].span, '"fill"');
+    }
+    const out = this.numbers(spec, values);
+    if (out === void 0)
+      return void 0;
+    if (spec.name === "scale" && out.length === 1)
+      out.push(out[0]);
+    if (origin !== void 0) {
+      for (let i = 0; i < out.length; i++)
+        out[i] = tidy(out[i] + origin[i]);
+    }
+    return out;
+  }
+  /** Resolves one statement of a property that can change over time: its values, its easings, and when each key falls. */
+  motion(p, spec, block, origin) {
+    const { chain } = p;
+    const tuples = [];
+    for (const values of [chain.start, ...chain.steps.map((s) => s.values)]) {
+      const t2 = this.tuple(spec, values, origin);
+      if (t2 === void 0)
+        return void 0;
+      tuples.push(t2);
+    }
+    const parts = tuples[0].length;
+    const odd = tuples.findIndex((t2) => t2.length !== parts);
+    if (odd > 0) {
+      this.report("E110", chain.steps[odd - 1].span, `"${p.name}" starts with ${parts} values, so every step needs ${parts} too`);
+      return void 0;
+    }
+    const eases = [];
+    for (const step of chain.steps) {
+      const ease = this.ease(step);
+      if (ease === void 0)
+        return void 0;
+      eases.push(ease);
+    }
+    let t = block.t0;
+    if (chain.at !== void 0) {
+      const at = this.time(chain.at, block, '"at"');
+      if (at === void 0)
+        return void 0;
+      if (block.sound && at <= block.t0 - SLACK) {
+        this.report("E304", chain.at.span, `"${p.name}" cannot start before ${this.where(block)} does`);
+        return void 0;
+      }
+      if (this.startsTooLate(`"${p.name}"`, at, block, chain.at.span))
+        return void 0;
+      t = block.sound ? Math.max(at, block.t0) : at;
+    }
+    const keys = [{ f: tidy(t), v: tuples[0] }];
+    for (let i = 0; i < chain.steps.length; i++) {
+      const step = chain.steps[i];
+      let length;
+      if (step.over !== void 0) {
+        const over = this.duration(step.over, '"over"');
+        if (over === void 0)
+          return void 0;
+        if (over <= 0) {
+          this.report("E303", step.over.span, "a step takes longer than zero");
+          return void 0;
+        }
+        length = over;
+      } else if (i < chain.steps.length - 1) {
+        this.report("E303", step.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
+        return void 0;
+      } else {
+        length = block.sound ? block.t1 - t : 1;
+        if (length <= EPS) {
+          this.report("E303", step.span, `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`);
+          return void 0;
+        }
+      }
+      t += length;
+      keys.push({ f: tidy(t), v: tuples[i + 1], ease: eases[i] });
+    }
+    return {
+      stmt: p,
+      name: spec.name,
+      tracks: spec.tracks.slice(0, parts),
+      keys,
+      t0: keys[0].f,
+      t1: keys[keys.length - 1].f,
+      step: chain.steps.length === 0 && chain.at !== void 0
+    };
+  }
+  /**
+   * The statements on one property of one block, in time order, with any that
+   * overlap an earlier one reported and left out. Two may meet end to start;
+   * two may not cover the same time, or start at the same time.
+   */
+  inOrder(motions) {
+    const sorted = [...motions].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
+    const kept = [];
+    for (const m of sorted) {
+      const prev = kept[kept.length - 1];
+      if (prev !== void 0 && (m.t0 < prev.t1 - EPS || m.t0 <= prev.t0 + EPS)) {
+        const [first2, second] = prev.stmt.span.line <= m.stmt.span.line ? [prev, m] : [m, prev];
+        this.report("E305", second.stmt.span, `"${m.name}" is already set for this time, on line ${first2.stmt.span.line}: two statements on one property cannot overlap`);
+        continue;
+      }
+      kept.push(m);
+    }
+    return kept;
+  }
+  /**
+   * The tracks of `names` that the statements of a block make, in that order.
+   * On each track the first statement's start value holds from before its first
+   * key, as `evalTrack` has it; every later statement holds the value before it
+   * until its own start (see `write`). A step (a still value with `at`) that
+   * opens a track starts from the value at rest, and so does a track that the
+   * first statement leaves out: the Z that only a later `pos` has must not show
+   * before that one starts.
+   */
+  tracksOf(motions, names, block, atRest) {
+    const built = /* @__PURE__ */ new Map();
+    const own = motions.filter((m) => names.includes(m.tracks[0]));
+    for (const name2 of new Set(own.map((m) => m.name))) {
+      this.inOrder(own.filter((other) => other.name === name2)).forEach((m, nth) => {
+        m.tracks.forEach((track, i) => {
+          let keys = built.get(track);
+          if (keys === void 0)
+            built.set(track, keys = []);
+          if (keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start)
+            keys.push({ f: block.start, v: atRest(track) });
+          write(keys, m, i);
+        });
+      });
+    }
+    for (const keys of built.values())
+      delete keys[0].ease;
+    const tracks = {};
+    for (const name2 of names) {
+      const keys = built.get(name2);
+      if (keys !== void 0)
+        tracks[name2] = { keys };
+    }
+    return tracks;
+  }
+};
+
+// packages/lang/dist/compile/elements.js
+var DEFAULT_FONT = "Inter";
+var DEFAULT_TEXT_PERCENT = 8;
+var DEFAULT_WEIGHT = 700;
+var TOP = "top";
+var Elements2 = class extends Motions {
+  counter = { elements: 0, backdrops: 0 };
+  /** Top-level backdrops come first in the timeline, so that a scene's own backdrop is always drawn over them. */
+  globalBackdrops = [];
+  layers = [];
   newLayer(id, block, parent) {
     return {
       id,
       kind: "group",
       parent,
       scene: block.scene?.info.name ?? null,
+      of: null,
+      words: null,
       start: block.start,
       end: block.end,
       shape: null,
@@ -7121,10 +7490,18 @@ var Compiler = class {
       stroke: null,
       shadow: null,
       tracks: {},
+      slot: null,
       anchorX: 0.5,
       anchorY: 0.5,
       blend: "normal",
-      motionBlur: true
+      motionBlur: true,
+      step: null,
+      fixed: false,
+      z: 0,
+      clip: false,
+      flat: false,
+      mask: null,
+      effects: []
     };
   }
   /** `bg PAINT`: a layer that fills the frame for as long as its block lasts. */
@@ -7141,7 +7518,7 @@ var Compiler = class {
     layer.fill = fill;
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
   }
-  element(stmt, parent, parentId, depth) {
+  element(stmt, parent, parentId) {
     const counter = parent.scene?.counter ?? this.counter;
     const number = ++counter.elements;
     const id = stmt.id ?? `${parent.scene?.info.name ?? TOP}/${number}`;
@@ -7154,34 +7531,24 @@ var Compiler = class {
     if (stmt.element !== "group")
       return;
     for (const child of stmt.body) {
-      if (child.kind !== "element")
-        continue;
-      if (depth + 1 > MAX_DEPTH) {
-        this.report("E209", child.span, `groups can be nested ${MAX_DEPTH} deep at most`);
-        return;
-      }
-      this.element(child, block, id, depth + 1);
+      if (child.kind === "element")
+        this.element(child, block, id);
     }
   }
   /** When an element starts and ends: its parent's bounds, unless `at` and `for` say otherwise. */
   bounds(stmt, parent) {
-    let start = parent.start;
-    let end = parent.end;
-    let exact = parent.start;
-    let sound = parent.sound;
+    let { t0, t1, sound } = parent;
     const home = parent.kind === "element" ? "the group it is in" : this.where(parent);
     if (stmt.at !== void 0) {
       const t = this.time(stmt.at, parent, '"at"');
       if (t === void 0)
         sound = false;
-      else if (t <= parent.start - SLACK) {
+      else if (t <= parent.t0 - SLACK) {
         if (parent.sound)
           this.report("E304", stmt.at.span, `this element starts before ${home} does`);
         sound = false;
-      } else {
-        exact = Math.max(t, parent.start);
-        start = round(exact);
-      }
+      } else
+        t0 = Math.max(t, parent.t0);
     }
     if (stmt.duration !== void 0) {
       const d = this.duration(stmt.duration, '"for"');
@@ -7191,10 +7558,13 @@ var Compiler = class {
         this.report("E303", stmt.duration.span, "an element lasts longer than zero");
         sound = false;
       } else {
-        const until = exact + d;
-        end = until > parent.end && until < parent.end + SLACK ? parent.end : round(until);
+        t1 = t0 + d;
+        if (t1 > parent.t1 && t1 < parent.t1 + SLACK)
+          t1 = parent.t1;
       }
     }
+    const start = round(t0);
+    const end = round(t1);
     if (sound && (start > parent.end || end > parent.end)) {
       const over = start > parent.end ? "starts" : "ends";
       this.report("E302", stmt.span, `this element ${over} after ${home} ends (frame ${over === "starts" ? start : end}, and the end is frame ${parent.end})`);
@@ -7203,7 +7573,7 @@ var Compiler = class {
       this.report("E303", (stmt.duration ?? stmt.at ?? stmt).span, "this element lasts no frames at all");
       sound = false;
     }
-    return { start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
+    return { t0, t1: Math.max(t0, t1), start, end: Math.max(start, end), scene: parent.scene, kind: "element", sound };
   }
   /** What the header of an element says it is: a shape with its numbers, a text, or an image. */
   header(stmt, layer) {
@@ -7217,7 +7587,7 @@ var Compiler = class {
         failed = true;
       return n ?? 0;
     };
-    const size = (value2, what2) => {
+    const size2 = (value2, what2) => {
       const n = num3(value2, "length", what2);
       if (n >= 0)
         return n;
@@ -7237,25 +7607,25 @@ var Compiler = class {
       case "group":
         return;
       case "rect": {
-        const w = size(args[0], "the width of a rect");
-        const h = size(args[1], "the height of a rect");
-        layer.shape = { kind: "rect", w, h, radius: stmt.radius === void 0 ? 0 : size(stmt.radius, "the radius of a rect") };
+        const w = size2(args[0], "the width of a rect");
+        const h = size2(args[1], "the height of a rect");
+        layer.shape = { kind: "rect", w, h, radius: stmt.radius === void 0 ? 0 : size2(stmt.radius, "the radius of a rect") };
         break;
       }
       case "ellipse": {
-        const w = size(args[0], "the width of an ellipse");
-        layer.shape = { kind: "ellipse", w, h: size(args[1], "the height of an ellipse") };
+        const w = size2(args[0], "the width of an ellipse");
+        layer.shape = { kind: "ellipse", w, h: size2(args[1], "the height of an ellipse") };
         break;
       }
       case "poly": {
         const sides = count2(args[0], "sides", "a polygon");
-        layer.shape = { kind: "poly", sides, r: size(args[1], "the radius of a polygon") };
+        layer.shape = { kind: "poly", sides, r: size2(args[1], "the radius of a polygon") };
         break;
       }
       case "star": {
         const points = count2(args[0], "points", "a star");
-        const r = size(args[1], "the outer radius of a star");
-        layer.shape = { kind: "star", points, r, inner: size(args[2], "the inner radius of a star") };
+        const r = size2(args[1], "the outer radius of a star");
+        layer.shape = { kind: "star", points, r, inner: size2(args[2], "the inner radius of a star") };
         break;
       }
       case "line": {
@@ -7266,7 +7636,7 @@ var Compiler = class {
         break;
       }
       case "path":
-        layer.shape = { kind: "path", d: (args[0] === void 0 ? void 0 : this.string(args[0], "the data of a path")) ?? "" };
+        layer.shape = { kind: "path", d: (args[0] === void 0 ? void 0 : this.pathData(args[0])) ?? "" };
         break;
       case "text":
         layer.kind = "text";
@@ -7280,6 +7650,7 @@ var Compiler = class {
           tracking: 0,
           stroke: null
         };
+        layer.words = layer.text.text;
         return;
       case "image": {
         layer.kind = "image";
@@ -7301,62 +7672,6 @@ var Compiler = class {
     layer.kind = "shape";
     layer.fill = { kind: "solid", color: [1, 1, 1, 1] };
   }
-  // ---- properties ----
-  /** The property a statement names, as it applies in `place`. `undefined`, with a report, when there is none. */
-  property(p, place) {
-    const found = findProperty(p.name, place);
-    if (typeof found !== "string")
-      return found;
-    if (found === "unknown") {
-      this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
-      return void 0;
-    }
-    const spec = PROPERTIES2.find((s) => s.name === p.name);
-    let message;
-    if (spec.scope !== "element") {
-      message = `"${p.name}" belongs to the ${spec.scope}, not to an element: write it in the scene or at the top level`;
-    } else if (place === "scene") {
-      message = `"${p.name}" is a property of an element: write it indented under the element it belongs to`;
-    } else {
-      const takers = [...new Set(PROPERTIES2.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
-      message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
-      if (p.name === "fill" && place === "text")
-        message += '; the colour of a text is "color"';
-      if (p.name === "color" && place !== "group" && place !== "image")
-        message += '; the colour of a shape is "fill"';
-    }
-    this.report("E212", p.nameSpan, message);
-    return void 0;
-  }
-  /** Checks how many values a property was given. */
-  count(spec, values) {
-    const most = spec.slots.length;
-    if (values.length >= spec.min && values.length <= most)
-      return true;
-    const takes = `"${spec.name}" takes ${spec.usage}`;
-    if (values.length > most)
-      this.report("E110", values[most].span, `${takes}: this value is one too many`);
-    else
-      this.report("E110", values[values.length - 1].span, `${takes}: ${values.length === 1 ? "one value is" : `${values.length} values are`} not enough`);
-    return false;
-  }
-  /** The numbers of a property whose values are all numbers, converted and checked against its range. */
-  numbers(spec, values) {
-    if (!this.count(spec, values))
-      return void 0;
-    const out = [];
-    for (let i = 0; i < values.length; i++) {
-      const n = this.number(values[i], spec.slots[i], `"${spec.name}"`);
-      if (n === void 0)
-        return void 0;
-      if (spec.range !== void 0 && (n < spec.range[0] || n > spec.range[1])) {
-        this.report("E209", values[i].span, `"${spec.name}" is ${spec.rangeText ?? "out of range"}`);
-        return void 0;
-      }
-      out.push(n);
-    }
-    return out;
-  }
   /** The properties written under an element: the fixed ones go on the layer, the rest become tracks. */
   properties(stmt, layer, block) {
     const props = stmt.body.filter((s) => s.kind === "prop");
@@ -7372,7 +7687,7 @@ var Compiler = class {
         if (m !== void 0)
           motions.push(m);
         if (p.id !== void 0)
-          this.statement(p.id, p, m?.t0 ?? block.start, block.end);
+          this.statement(p.id, p, m === void 0 ? block.start : round(m.t0), block.end);
         continue;
       }
       if (p.id !== void 0)
@@ -7496,7 +7811,7 @@ var Compiler = class {
       layer.text.stroke = stroke;
     else if (stroke !== null)
       layer.stroke = { color: stroke.color, width: stroke.width, dash };
-    layer.tracks = this.layerTracks(motions, block, (track) => this.atRest(layer, track));
+    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track));
     const { fillR, fillG, fillB, fillA } = layer.tracks;
     if (fillR !== void 0 && fillG !== void 0 && fillB !== void 0 && fillA !== void 0) {
       layer.fill = { kind: "solid", color: [fillR.keys[0].v, fillG.keys[0].v, fillB.keys[0].v, fillA.keys[0].v] };
@@ -7514,22 +7829,27 @@ var Compiler = class {
         this.report("E204", value2.span, `"font" is the name of a font in quotes, not ${describeValue(v)}`);
       return void 0;
     }
+    if (this.elsewhere(v.value, v.span))
+      return void 0;
     const fonts = this.input.fonts ?? [];
+    if (isFontFile(v.value)) {
+      this.report("E208", v.span, `${quoteString(v.value)} is a font file, and font files cannot be used yet: the fonts are ${fonts.join(", ")}`);
+      return void 0;
+    }
     if (fonts.includes(v.value))
       return v.value;
-    const lower = v.value.toLowerCase();
-    const suggestion = fonts.find((f) => f.toLowerCase() === lower) ?? nearest2(v.value, fonts);
-    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`, suggestion === void 0 ? void 0 : { suggestion, fix: { ...v.span, text: quoteString(suggestion) } });
+    const found = suggest(v.value, fonts);
+    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`, correction(v.span, found, found && quoteString(found.suggestion)));
     return void 0;
   }
-  /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `recipe.ts` uses. */
+  /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */
   atRest(layer, track) {
     const shape = layer.shape;
     switch (track) {
       case "posX":
-        return layer.parent === null ? this.width / 2 : 0;
+        return restPosition(layer, this.width, this.height)[0];
       case "posY":
-        return layer.parent === null ? this.height / 2 : 0;
+        return restPosition(layer, this.width, this.height)[1];
       case "scaleX":
       case "scaleY":
       case "opacity":
@@ -7556,168 +7876,189 @@ var Compiler = class {
         return 0;
     }
   }
-  ease(step) {
-    const name2 = step.ease ?? DEFAULT_EASE;
-    const spec = Object.hasOwn(EASINGS, name2) ? EASINGS[name2] : void 0;
-    if (spec !== void 0)
-      return spec;
-    this.misspelt("E203", step.easeSpan ?? step.span, `unknown easing "${name2}"`, name2, Object.keys(EASINGS));
-    return void 0;
+};
+
+// packages/lang/dist/compile/piece.js
+var MAX_PIECE = 5e5;
+var DEFAULT_LENS = 50;
+var AT_REST = new Map(PROPERTIES2.flatMap(({ scope, tracks, defaults }) => scope === "element" || tracks === null ? [] : tracks.map((track, i) => [track, defaults?.[i] ?? 0])));
+var LOOK = ["lookX", "lookY", "lookZ"];
+var Piece = class extends Elements2 {
+  lens = DEFAULT_LENS;
+  scenes = [];
+  sceneOf = /* @__PURE__ */ new Map();
+  audio = [];
+  /** The camera and finish statements written at the top level. */
+  pieceMotions = [];
+  flashes = [];
+  /** Whether the piece animates its camera's `look`. */
+  pieceLooksAround = false;
+  // ---- settings ----
+  readLens() {
+    const s = this.lensStmt;
+    if (s === void 0)
+      return;
+    const lens = this.number(s.value, "number", "the lens");
+    if (lens === void 0)
+      return;
+    if (lens > 0)
+      this.lens = lens;
+    else
+      this.report("E209", s.value.span, "the lens is a focal length of more than zero");
   }
-  /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`. */
-  tuple(spec, values, origin) {
-    if (spec.name === "fill") {
-      if (!this.count(spec, values))
-        return void 0;
-      const v = this.deref(values[0]);
-      if (v === void 0)
-        return void 0;
-      if (v.kind === "paint" || isNone(v)) {
-        this.report("E212", values[0].span, `a fill that changes over time is a solid colour throughout, not ${v.kind === "paint" ? "a gradient" : '"none"'}`);
-        return void 0;
-      }
-      return this.colorOf(v, values[0].span, '"fill"');
+  readMusic() {
+    const s = this.musicStmt;
+    if (s === void 0)
+      return;
+    let sourceIn = 0;
+    let gainDb = 0;
+    let failed = false;
+    if (s.from !== void 0) {
+      const frames2 = this.time(s.from, this.piece(), '"from"');
+      if (frames2 === void 0)
+        failed = true;
+      else if (frames2 < -EPS) {
+        this.report("E304", s.from.span, "the music cannot start from before the beginning of its file");
+        failed = true;
+      } else
+        sourceIn = tidy(frames2 / this.fps);
     }
-    const out = this.numbers(spec, values);
-    if (out === void 0)
-      return void 0;
-    if (spec.name === "scale" && out.length === 1)
-      out.push(out[0]);
-    if (origin !== void 0) {
-      for (let i = 0; i < out.length; i++) {
-        out[i] = tidy(out[i] + origin[i]);
-        if (!Number.isFinite(out[i])) {
-          this.report("E209", values[i].span, "this number is too large");
-          return void 0;
-        }
-      }
+    if (s.gain !== void 0 && !failed) {
+      const gain = this.number(s.gain, "gain", '"gain"');
+      if (gain === void 0)
+        failed = true;
+      else
+        gainDb = gain;
     }
-    return out;
+    const path = s.path.value;
+    if (this.elsewhere(path, s.path.span))
+      return;
+    const meta = this.lookUp(path);
+    if (meta === null || !("kind" in meta) || meta.kind !== "audio") {
+      this.report("W405", s.path.span, meta === null ? `the file ${quoteString(path)} was not found: the piece has no music` : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the piece has no music` : `${quoteString(path)} is not a sound file: the piece has no music`);
+      return;
+    }
+    if (failed)
+      return;
+    if (s.from !== void 0 && meta.duration > 0 && sourceIn >= meta.duration - EPS / this.fps) {
+      this.report("E302", s.from.span, `the music starts ${sourceIn}s into ${quoteString(path)}, which is ${tidy(meta.duration)}s long: there is nothing left of it to hear`);
+      return;
+    }
+    put(this.sources, meta.id, { id: meta.id, kind: "audio", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height });
+    this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
-  /** Resolves one statement of a property that can change over time: its values, its easings, and when each key falls. */
-  motion(p, spec, block, origin) {
-    const { chain } = p;
-    const tuples = [];
-    for (const values of [chain.start, ...chain.steps.map((s) => s.values)]) {
-      const t2 = this.tuple(spec, values, origin);
-      if (t2 === void 0)
-        return void 0;
-      tuples.push(t2);
-    }
-    const parts = tuples[0].length;
-    const odd = tuples.findIndex((t2) => t2.length !== parts);
-    if (odd > 0) {
-      this.report("E110", chain.steps[odd - 1].span, `"${p.name}" starts with ${parts} values, so every step needs ${parts} too`);
-      return void 0;
-    }
-    const eases = [];
-    for (const step of chain.steps) {
-      const ease = this.ease(step);
-      if (ease === void 0)
-        return void 0;
-      eases.push(ease);
-    }
-    let t = block.start;
-    if (chain.at !== void 0) {
-      const at = this.time(chain.at, block, '"at"');
-      if (at === void 0)
-        return void 0;
-      if (block.sound && at <= block.start - SLACK) {
-        this.report("E304", chain.at.span, `"${p.name}" cannot start before ${this.where(block)} does`);
-        return void 0;
-      }
-      t = block.sound ? Math.max(at, block.start) : at;
-    }
-    const keys = [{ f: tidy(t), v: tuples[0] }];
-    for (let i = 0; i < chain.steps.length; i++) {
-      const step = chain.steps[i];
-      let length;
-      if (step.over !== void 0) {
-        const over = this.duration(step.over, '"over"');
-        if (over === void 0)
-          return void 0;
-        if (over <= 0) {
-          this.report("E303", step.over.span, "a step takes longer than zero");
-          return void 0;
-        }
-        length = over;
-      } else if (i < chain.steps.length - 1) {
-        this.report("E303", step.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
-        return void 0;
-      } else {
-        length = block.sound ? block.end - t : 1;
-        if (length <= EPS) {
-          this.report("E303", step.span, `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`);
-          return void 0;
-        }
-      }
-      t += length;
-      keys.push({ f: tidy(t), v: tuples[i + 1], ease: eases[i] });
-    }
-    return {
-      stmt: p,
-      name: spec.name,
-      tracks: spec.tracks.slice(0, parts),
-      keys,
-      t0: keys[0].f,
-      t1: keys[keys.length - 1].f,
-      step: chain.steps.length === 0 && chain.at !== void 0
-    };
-  }
-  /**
-   * The statements on one property of one block, in time order, with any that
-   * overlap an earlier one reported and left out. Two may meet end to start;
-   * two may not cover the same time, or start at the same time.
-   */
-  inOrder(motions) {
-    const sorted = [...motions].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
-    const kept = [];
-    for (const m of sorted) {
-      const prev = kept[kept.length - 1];
-      if (prev !== void 0 && (m.t0 < prev.t1 - EPS || m.t0 <= prev.t0 + EPS)) {
-        const [first2, second] = prev.stmt.span.line <= m.stmt.span.line ? [prev, m] : [m, prev];
-        this.report("E305", second.stmt.span, `"${m.name}" is already set for this time, on line ${first2.stmt.span.line}: two statements on one property cannot overlap`);
+  /** Lays the scenes end to end, on an exact running total, so that rounding never adds up. */
+  readScenes(body) {
+    let cursor = 0;
+    for (const s of body) {
+      if (s.kind !== "scene")
         continue;
+      const first2 = this.sceneByName.get(s.name);
+      if (s.name === TOP)
+        this.report("E206", s.nameSpan, `a scene cannot be named "${TOP}": that name numbers the elements outside every scene`);
+      else if (first2 !== void 0)
+        this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on line ${first2.stmt.span.line}`);
+      let frames2;
+      if (s.duration === void 0)
+        this.report("E301", s.span, `the scene "${s.name}" needs a duration: write it as "scene ${s.name} for 2s"`);
+      else {
+        const d = this.duration(s.duration, "the duration of a scene");
+        if (d !== void 0 && d <= 0)
+          this.report("E303", s.duration.span, "a scene lasts longer than zero");
+        else
+          frames2 = d;
       }
-      kept.push(m);
+      const t0 = cursor;
+      const start = round(t0);
+      if (frames2 !== void 0 && cursor + frames2 > MAX_PIECE) {
+        const count2 = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+        this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count2(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count2(Math.ceil(cursor + frames2))}`);
+        frames2 = void 0;
+      }
+      cursor += frames2 ?? 0;
+      const end = round(cursor);
+      if (frames2 !== void 0 && end <= start) {
+        this.report("E303", s.duration?.span ?? s.span, `the scene "${s.name}" is shorter than one frame`);
+        frames2 = void 0;
+      }
+      const info = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
+      const rec = { stmt: s, info, t0, t1: cursor, sound: frames2 !== void 0, counter: { elements: 0, backdrops: 0 }, motions: [] };
+      this.scenes.push(rec);
+      this.sceneOf.set(s, rec);
+      if (first2 === void 0)
+        this.sceneByName.set(s.name, rec);
     }
-    return kept;
+    this.t1 = cursor;
+    this.end = round(cursor);
   }
-  /**
-   * The tracks of a layer. On each track the first statement's start value
-   * holds from before its first key, as `evalTrack` has it; every later
-   * statement holds the value before it until its own start. A step (a still
-   * value with `at`) that opens a track starts from the value at rest.
-   */
-  layerTracks(motions, block, atRest) {
-    const built = /* @__PURE__ */ new Map();
-    for (const name2 of new Set(motions.map((m) => m.name))) {
-      for (const m of this.inOrder(motions.filter((other) => other.name === name2))) {
-        m.tracks.forEach((track, i) => {
-          let keys = built.get(track);
-          if (keys === void 0)
-            built.set(track, keys = []);
-          const start = m.keys[0];
-          const last = keys[keys.length - 1];
-          if (last === void 0) {
-            if (m.step && start.f > block.start + EPS)
-              keys.push({ f: block.start, v: atRest(track) }, { f: start.f, v: start.v[i], ease: hold() });
-            else
-              keys.push({ f: start.f, v: start.v[i] });
-          } else if (last.f !== start.f || last.v !== start.v[i])
-            keys.push({ f: start.f, v: start.v[i], ease: hold() });
-          for (const k of m.keys.slice(1))
-            keys.push({ f: k.f, v: k.v[i], ease: copyEase(k.ease) });
-        });
+  origin(s) {
+    if (s.origin === void 0)
+      return [0, 0, 0];
+    const x = this.number(s.origin[0], "lengthX", "the X of an origin");
+    const y = x === void 0 ? void 0 : this.number(s.origin[1], "lengthY", "the Y of an origin");
+    const z = y === void 0 ? void 0 : this.number(s.origin[2], "length", "the Z of an origin");
+    return x === void 0 || y === void 0 || z === void 0 ? [0, 0, 0] : [x, y, z];
+  }
+  // ---- the body ----
+  walk(body) {
+    const piece2 = this.piece();
+    for (const s of body) {
+      switch (s.kind) {
+        case "scene":
+          this.scene(this.sceneOf.get(s));
+          break;
+        case "element":
+          this.element(s, piece2, null);
+          break;
+        case "bg":
+          this.backdrop(s, piece2);
+          break;
+        case "prop":
+          this.pieceProperty(s, piece2);
+          break;
+        case "flash":
+          this.flash(s, piece2);
+          break;
+        case "blank":
+        case "comment":
+          break;
+        default:
+          if (s.id !== void 0)
+            this.statement(s.id, s, 0, this.end);
       }
     }
-    const tracks = {};
-    for (const name2 of LAYER_TRACKS) {
-      const keys = built.get(name2);
-      if (keys !== void 0)
-        tracks[name2] = { keys };
+  }
+  sceneBlock(rec) {
+    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound };
+  }
+  scene(rec) {
+    const { stmt, info } = rec;
+    const block = this.sceneBlock(rec);
+    if (stmt.id !== void 0)
+      this.statement(stmt.id, stmt, info.start, info.end);
+    for (const s of stmt.body) {
+      switch (s.kind) {
+        case "note":
+          info.notes.push(s.text.value);
+          if (s.id !== void 0)
+            this.statement(s.id, s, info.start, info.end);
+          break;
+        case "bg":
+          this.backdrop(s, block);
+          break;
+        case "element":
+          this.element(s, block, null);
+          break;
+        case "prop":
+          this.pieceProperty(s, block);
+          break;
+        case "flash":
+          this.flash(s, block);
+          break;
+        default:
+          break;
+      }
     }
-    return tracks;
   }
   // ---- camera and finish ----
   /** A camera or finish statement, in a scene or at the top level. */
@@ -7726,26 +8067,20 @@ var Compiler = class {
     let m;
     if (spec !== void 0) {
       m = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : void 0);
-      if (m !== void 0 && block.scene !== null && block.sound && m.t1 > block.end) {
-        if (m.t1 >= block.end + SLACK) {
-          this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts: shorten it, or write it at the top level`);
-          m = void 0;
-        } else {
-          for (const key of m.keys)
-            key.f = Math.min(key.f, block.end);
-          m.t0 = m.keys[0].f;
-          m.t1 = block.end;
-        }
+      if (m !== void 0 && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
+        const moved = p.chain.at !== void 0 && p.chain.steps.length > 1 ? ' (its "at" moves every step, not the last one alone)' : "";
+        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts${moved}: shorten it, or write it at the top level`);
+        m = void 0;
       }
       if (m !== void 0)
         (block.scene?.motions ?? this.pieceMotions).push(m);
     }
     if (p.id !== void 0)
-      this.statement(p.id, p, m?.t0 ?? block.start, block.end);
+      this.statement(p.id, p, m === void 0 ? block.start : round(m.t0), block.end);
   }
   flash(stmt, block) {
     const color = this.color(stmt.color, '"flash"');
-    let start = block.start;
+    let t0 = block.t0;
     let length;
     let failed = color === void 0;
     if (!failed) {
@@ -7761,109 +8096,73 @@ var Compiler = class {
       const at = this.time(stmt.at, block, '"at"');
       if (at === void 0)
         failed = true;
-      else if (block.sound && at <= block.start - SLACK) {
+      else if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", stmt.at.span, `a flash cannot start before ${this.where(block)} does`);
         failed = true;
-      } else
-        start = block.sound ? Math.max(at, block.start) : at;
+      } else if (this.startsTooLate("a flash", at, block, stmt.at.span))
+        failed = true;
+      else
+        t0 = block.sound ? Math.max(at, block.t0) : at;
     }
     if (!failed && color !== void 0 && length !== void 0)
-      this.flashes.push({ stmt, start: tidy(start), end: tidy(start + length), color });
+      this.flashes.push({ stmt, t0, t1: t0 + length, color });
     if (stmt.id !== void 0)
-      this.statement(stmt.id, stmt, start, start + (length ?? 0));
+      this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
+  }
+  /** The value of a camera or finish track when nothing is written on it. */
+  untouched(track) {
+    return track === "lookX" ? this.width / 2 : track === "lookY" ? this.height / 2 : AT_REST.get(track);
   }
   /**
-   * The keys of one camera or finish property.
+   * What a scene sets of the camera and the finish, and only that: what it
+   * leaves out is the piece's (camera.ts in the timeline puts the two
+   * together). So a step in a scene starts from what the piece has on its
+   * first frame.
    *
-   * A statement in a scene holds for that scene: the value steps in where the
-   * statement starts and steps back when the scene ends. What it steps back to
-   * is the property's default, or the still value written at the top level.
-   *
-   * `look` has one more rule, because its default depends on the scene: once
-   * any scene has an origin or a look of its own, every scene start gets a key
-   * for where that scene looks.
-   *
-   * An animation at the top level owns its property for the whole piece, so no
-   * scene can also write it.
+   * `look` has one more rule, because the scene may be elsewhere in the world.
+   * Where it says nothing of where it looks, its camera goes along to its
+   * origin, by as much as that is away; and what it leaves out of a `look` of
+   * its own is there too. A `look` that the piece animates is a way through
+   * the world: a scene either leaves the camera on it or looks by itself.
    */
-  propertyTracks(spec) {
-    const out = /* @__PURE__ */ new Map();
-    const tracks = spec.tracks;
-    const top = this.inOrder(this.pieceMotions.filter((m) => m.name === spec.name));
-    const perScene = this.scenes.map((s) => this.inOrder(s.motions.filter((m) => m.name === spec.name)));
-    const look3 = spec.name === "look";
-    const rest = look3 ? [this.width / 2, this.height / 2, 0] : spec.defaults ?? tracks.map(() => 0);
-    const step = (keys, f, v) => {
-      const last = keys[keys.length - 1];
-      if (last === void 0 || last.f !== f || last.v !== v)
-        keys.push({ f, v, ease: hold() });
+  sceneTracks(rec, camera, finish) {
+    const { info, motions } = rec;
+    const block = this.sceneBlock(rec);
+    const home = (axis) => {
+      const name2 = LOOK[axis];
+      const still = this.pieceLooksAround ? void 0 : camera[name2];
+      return tidy(info.origin[axis] + evalTrack(still, 0, this.untouched(name2)));
     };
-    const write = (keys, m, i) => {
-      step(keys, m.keys[0].f, m.keys[0].v[i]);
-      for (const k of m.keys.slice(1))
-        keys.push({ f: k.f, v: k.v[i], ease: copyEase(k.ease) });
+    const atRest = (track) => {
+      const axis = LOOK.indexOf(track);
+      return axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis);
     };
-    const still = top.length === 1 && !top[0].step && top[0].keys.length === 1 ? top[0] : void 0;
-    if (top.length > 0 && still === void 0) {
-      for (const m of perScene.flat()) {
-        this.report("E305", m.stmt.span, `"${spec.name}" is animated for the whole piece on line ${top[0].stmt.span.line}: a scene cannot set it as well`);
-      }
-      tracks.forEach((track, i) => {
-        const keys = [];
-        for (const m of top) {
-          if (i >= m.tracks.length)
-            continue;
-          if (keys.length === 0 && m.step && m.t0 > EPS)
-            step(keys, 0, rest[i]);
-          write(keys, m, i);
-        }
-        if (keys.length > 0)
-          out.set(track, keys);
-      });
-      return out;
-    }
-    const base = tracks.map((_, i) => still !== void 0 && i < still.tracks.length ? still.keys[0].v[i] : rest[i]);
-    const sceneWrites = perScene.some((ms) => ms.length > 0);
-    const everyScene = look3 && (sceneWrites || this.scenes.some((s) => s.stmt.origin !== void 0));
-    if (!sceneWrites && !everyScene) {
-      if (still !== void 0)
-        still.tracks.forEach((track, i) => out.set(track, [{ f: still.keys[0].f, v: still.keys[0].v[i], ease: hold() }]));
-      return out;
-    }
-    tracks.forEach((track, i) => {
-      const written = everyScene || still !== void 0 && i < still.tracks.length || perScene.some((ms) => ms.some((m) => i < m.tracks.length));
-      if (!written)
-        return;
-      const keys = [];
-      let wrote = false;
-      this.scenes.forEach((scene, n) => {
-        const ms = perScene[n].filter((m) => i < m.tracks.length);
-        const home = look3 ? tidy(scene.info.origin[i] + base[i]) : base[i];
-        const first2 = ms[0];
-        if ((first2 === void 0 || first2.t0 > scene.info.start + EPS) && (everyScene || wrote))
-          step(keys, scene.info.start, home);
-        for (const m of ms)
-          write(keys, m, i);
-        wrote = ms.length > 0;
-      });
-      const last = this.scenes[this.scenes.length - 1];
-      if (wrote && !look3 && last !== void 0)
-        step(keys, last.info.end, base[i]);
-      if (keys.length > 0 && keys[0].f > EPS)
-        keys.unshift({ f: 0, v: base[i], ease: hold() });
-      if (keys.length > 0)
-        out.set(track, keys);
+    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest);
+    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest);
+    const look2 = {};
+    const alongOrigin = !this.pieceLooksAround || motions.some((m) => m.name === "look");
+    LOOK.forEach((name2, axis) => {
+      const written = own[name2];
+      if (written !== void 0)
+        look2[name2] = written;
+      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0))
+        look2[name2] = { keys: [{ f: info.start, v: home(axis) }] };
     });
-    return out;
+    info.camera = { ...look2, ...own };
   }
-  /** A flash is a one-shot: full at its start, gone at its end, eased with `arrive`. Its colour is held from its start. */
+  /**
+   * A flash is a one-shot: full on the frame it starts on, gone its length
+   * later, eased with `arrive`. The curve falls so steeply that a start
+   * between two frames would have the first of them drawn at a tenth of the
+   * flash or less, so the whole of it moves to the frame. Its colour is held
+   * from its start.
+   */
   flashTracks() {
-    const out = /* @__PURE__ */ new Map();
-    const sorted = [...this.flashes].sort((a, b) => a.start - b.start || a.stmt.span.line - b.stmt.span.line);
+    const sorted = [...this.flashes].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
     const kept = [];
     for (const fl of sorted) {
       const prev = kept[kept.length - 1];
-      if (prev !== void 0 && (fl.start < prev.end - EPS || fl.start <= prev.start + EPS)) {
+      if (prev !== void 0 && (fl.t0 < prev.t1 - EPS || fl.t0 <= prev.t0 + EPS)) {
         const [first2, second] = prev.stmt.span.line <= fl.stmt.span.line ? [prev, fl] : [fl, prev];
         this.report("E305", second.stmt.span, `this flash overlaps the one on line ${first2.stmt.span.line}`);
         continue;
@@ -7871,41 +8170,108 @@ var Compiler = class {
       kept.push(fl);
     }
     if (kept.length === 0)
-      return out;
+      return {};
     const flash = [];
     const channels = [[], [], []];
-    if (kept[0].start > EPS)
+    if (round(kept[0].t0) > 0)
       flash.push({ f: 0, v: 0, ease: hold() });
     for (const fl of kept) {
-      flash.push({ f: fl.start, v: fl.color[3], ease: hold() }, { f: fl.end, v: 0, ease: copyEase(EASINGS.arrive) });
-      channels.forEach((keys, i) => keys.push({ f: fl.start, v: fl.color[i], ease: hold() }));
+      const start = round(fl.t0);
+      jump(flash, start, fl.color[3]);
+      flash.push({ f: tidy(start + fl.t1 - fl.t0), v: 0, ease: copyEase(EASINGS.arrive) });
+      channels.forEach((keys, i) => jump(keys, start, fl.color[i]));
     }
-    out.set("flash", flash);
-    out.set("flashR", channels[0]);
-    out.set("flashG", channels[1]);
-    out.set("flashB", channels[2]);
-    return out;
+    const track = (keys) => ({ keys });
+    return { flash: track(flash), flashR: track(channels[0]), flashG: track(channels[1]), flashB: track(channels[2]) };
   }
+  /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   pieceTracks() {
-    const built = /* @__PURE__ */ new Map();
-    for (const spec of PROPERTIES2) {
-      if (spec.scope === "element")
-        continue;
-      for (const [track, keys] of this.propertyTracks(spec))
-        built.set(track, keys);
+    const atRest = (track) => this.untouched(track);
+    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest);
+    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest);
+    this.pieceLooksAround = LOOK.some((name2) => (camera[name2]?.keys.length ?? 0) > 1);
+    for (const rec of this.scenes)
+      this.sceneTracks(rec, camera, finish);
+    return { camera, finish: { ...finish, ...this.flashTracks() } };
+  }
+};
+
+// packages/lang/dist/compile/compile.js
+function collectRefs(ast) {
+  const sources = [];
+  const fonts = [];
+  const lets = /* @__PURE__ */ new Map();
+  for (const s of ast.body)
+    if (s.kind === "let" && !lets.has(s.name))
+      lets.set(s.name, s.value);
+  const add = (list2, item) => {
+    if (!list2.includes(item))
+      list2.push(item);
+  };
+  for (const s of everyStatement(ast.body)) {
+    if (s.kind === "music" || s.kind === "imageDecl")
+      add(sources, s.path.value);
+    else if (s.kind === "prop" && s.name === "font") {
+      let v = s.chain.start[0];
+      for (let hops = 0; v !== void 0 && v.kind === "ident" && hops <= lets.size; hops++)
+        v = lets.get(v.name);
+      if (v !== void 0 && v.kind === "str")
+        add(fonts, v.value);
     }
-    for (const [track, keys] of this.flashTracks())
-      built.set(track, keys);
-    const pick = (names) => {
-      const tracks = {};
-      for (const name2 of names) {
-        const keys = built.get(name2);
-        if (keys !== void 0)
-          tracks[name2] = { keys };
-      }
-      return tracks;
+  }
+  return { sources, fonts };
+}
+var Compiler = class extends Piece {
+  ast;
+  constructor(input, ast) {
+    super(input);
+    this.ast = ast;
+  }
+  run() {
+    const body = this.ast.body;
+    this.registerIds(body);
+    this.declare(body);
+    this.readProject();
+    this.readTempo();
+    this.readLens();
+    for (const rec of this.palette.values())
+      this.paletteColor(rec);
+    this.readScenes(body);
+    for (const rec of this.marks.values())
+      this.markFrame(rec, rec.stmt.nameSpan);
+    this.walk(body);
+    this.readMusic();
+    const { camera, finish } = this.pieceTracks();
+    if (this.scenes.length === 0) {
+      this.report("W404", this.project?.span ?? FIRST, 'the piece has no scenes, so it has no length: add one, such as "scene one for 2s:"');
+    }
+    this.warnUnused();
+    const palette = {};
+    for (const [name2, rec] of this.palette)
+      if (rec.color !== void 0)
+        put(palette, name2, copyColor(rec.color));
+    const marks = {};
+    for (const [name2, rec] of this.marks)
+      if (rec.frame !== void 0)
+        put(marks, name2, rec.frame);
+    return {
+      version: 3,
+      name: this.name,
+      width: this.width,
+      height: this.height,
+      fps: this.fps,
+      duration: this.end,
+      tempo: this.tempoStmt !== void 0 && this.tempo !== null ? { bpm: this.tempo.bpm, offset: this.tempo.offset } : null,
+      palette,
+      sources: this.sources,
+      layers: [...this.globalBackdrops, ...this.layers],
+      camera: { lens: this.lens, tracks: camera },
+      finish,
+      audio: this.audio,
+      marks,
+      scenes: this.scenes.map((s) => s.info),
+      statements: this.statements
     };
-    return { camera: pick(CAMERA_TRACKS), finish: pick(FINISH_TRACKS) };
   }
 };
 function compileParsed(parsed, input) {
@@ -7919,14 +8285,14 @@ function compileParsed(parsed, input) {
 
 // packages/lang/dist/fmt.js
 function plainNumber(n) {
-  const text = String(n);
-  const e = text.indexOf("e");
+  const text2 = String(n);
+  const e = text2.indexOf("e");
   if (e < 0)
-    return text;
-  const negative = text.startsWith("-");
-  const [whole = "", fraction = ""] = text.slice(negative ? 1 : 0, e).split(".");
+    return text2;
+  const negative = text2.startsWith("-");
+  const [whole = "", fraction = ""] = text2.slice(negative ? 1 : 0, e).split(".");
   const digits = whole + fraction;
-  const point = whole.length + Number(text.slice(e + 1));
+  const point = whole.length + Number(text2.slice(e + 1));
   let out;
   if (point <= 0)
     out = `0.${"0".repeat(-point)}${digits}`;
@@ -7937,9 +8303,9 @@ function plainNumber(n) {
   return negative ? `-${out}` : out;
 }
 function timesHundred(n) {
-  const text = plainNumber(n);
-  const negative = text.startsWith("-");
-  const [whole = "", fraction = ""] = (negative ? text.slice(1) : text).split(".");
+  const text2 = plainNumber(n);
+  const negative = text2.startsWith("-");
+  const [whole = "", fraction = ""] = (negative ? text2.slice(1) : text2).split(".");
   const padded = fraction.padEnd(2, "0");
   const moved = `${whole}${padded.slice(0, 2)}.${padded.slice(2)}0`;
   return Number(negative ? `-${moved}` : moved);
@@ -7968,6 +8334,8 @@ function settle(v, kind) {
   if (unit === void 0)
     return;
   const value2 = unit === "%" ? timesHundred(v.value) : v.value;
+  if (Math.abs(value2) > MAX_NUMBER2)
+    return;
   if (convert(value2, unit, kind, ANY_FRAME) !== convert(v.value, "", kind, ANY_FRAME))
     return;
   v.value = value2;
@@ -8053,10 +8421,10 @@ function time(t) {
   const base = t.base.kind === "num" ? num2(t.base) : t.base.kind === "mpos" ? mpos(t.base) : t.base.name;
   return t.offset === void 0 ? base : base + t.offset.sign + scalar(t.offset.value);
 }
-function comment(text) {
-  if (text === "")
+function comment(text2) {
+  if (text2 === "")
     return "#";
-  return text.startsWith("#") ? `#${text}` : `# ${text}`;
+  return text2.startsWith("#") ? `#${text2}` : `# ${text2}`;
 }
 function head(s) {
   switch (s.kind) {
@@ -8135,19 +8503,19 @@ function print(file) {
         lines.push("");
       continue;
     }
-    let text;
+    let text2;
     if (s.kind === "comment")
-      text = comment(s.text);
+      text2 = comment(s.text);
     else {
-      text = head(s);
+      text2 = head(s);
       if (hasBlock(s))
-        text += ":";
+        text2 += ":";
       if (s.id !== void 0)
-        text += `  #${s.id}`;
+        text2 += `  #${s.id}`;
       if (s.comment !== void 0)
-        text += `  ${comment(s.comment)}`;
+        text2 += `  ${comment(s.comment)}`;
     }
-    lines.push("  ".repeat(top.depth) + text);
+    lines.push("  ".repeat(top.depth) + text2);
     if (hasBlock(s))
       stack.push({ body: s.body, next: 0, depth: top.depth + 1 });
   }
@@ -8188,38 +8556,38 @@ function sameTree(a, b) {
   }
   return true;
 }
-function reprint(text, file) {
-  const { ast, diagnostics } = parse(text, file);
+function reprint(text2, file) {
+  const { ast, diagnostics } = parse(text2, file);
   if (diagnostics.some((d) => d.severity === "error"))
     return null;
   settleUnits(ast);
-  const firstBreak = text.indexOf("\n");
-  const eol = firstBreak > 0 && text[firstBreak - 1] === "\r" ? "\r\n" : "\n";
-  const bom = text.charCodeAt(0) === 65279 ? "\uFEFF" : "";
+  const firstBreak = text2.indexOf("\n");
+  const eol = firstBreak > 0 && text2[firstBreak - 1] === "\r" ? "\r\n" : "\n";
+  const bom = text2.charCodeAt(0) === 65279 ? "\uFEFF" : "";
   return { text: bom + print(ast).map((line) => line + eol).join(""), tree: ast };
 }
-function format(text, file) {
-  const printed = reprint(text, file);
+function format(text2, file) {
+  const printed = reprint(text2, file);
   if (printed === null)
-    return text;
+    return text2;
   const again = parse(printed.text, file);
   if (again.diagnostics.length > 0 || !sameTree(printed.tree, again.ast))
-    return text;
+    return text2;
   return printed.text;
 }
 
 // packages/lang/dist/fix.js
-function applyFixes(text, diagnostics) {
+function applyFixes(text2, diagnostics) {
   const starts = [0];
-  for (let i = 0; i < text.length; i++)
-    if (text.charCodeAt(i) === 10)
+  for (let i = 0; i < text2.length; i++)
+    if (text2.charCodeAt(i) === 10)
       starts.push(i + 1);
-  const offset = (line, col) => {
+  const offset2 = (line, col) => {
     if (!Number.isInteger(line) || !Number.isInteger(col) || line < 1 || line > starts.length || col < 1)
       return void 0;
     const start = starts[line - 1];
-    let end = line < starts.length ? starts[line] - 1 : text.length;
-    if (end > start && text.charCodeAt(end - 1) === 13)
+    let end = line < starts.length ? starts[line] - 1 : text2.length;
+    if (end > start && text2.charCodeAt(end - 1) === 13)
       end--;
     const at = start + col - 1;
     return at <= end ? at : void 0;
@@ -8229,14 +8597,14 @@ function applyFixes(text, diagnostics) {
     const fix = d.fix;
     if (fix === void 0 || typeof fix.text !== "string")
       continue;
-    const start = offset(fix.line, fix.col);
-    const end = offset(fix.endLine, fix.endCol);
+    const start = offset2(fix.line, fix.col);
+    const end = offset2(fix.endLine, fix.endCol);
     if (start === void 0 || end === void 0 || end < start)
       continue;
     edits.push({ start, end, text: fix.text });
   }
   if (edits.length === 0)
-    return text;
+    return text2;
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
   const kept = [];
   for (const edit of edits) {
@@ -8249,7 +8617,7 @@ function applyFixes(text, diagnostics) {
     }
     kept.push(edit);
   }
-  let out = text;
+  let out = text2;
   for (let i = kept.length - 1; i >= 0; i--) {
     const edit = kept[i];
     out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
@@ -8286,22 +8654,22 @@ var EXPLANATIONS = new Map([
   [
     "E111",
     "unknown statement",
-    'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in.'
+    'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, bg, scene, note and flash; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.'
   ],
   [
     "E201",
     "unknown name",
-    `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists) or add the definition.`
+    `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`
   ],
   [
     "E202",
     "unknown property",
-    `A line inside a block starts with a word that is not a property. An element takes ${list(propertiesOf2("element"))}, each on the kinds of element it applies to; a scene and the top level take the camera properties ${list(propertiesOf2("camera"))} and the finish properties ${list(propertiesOf2("finish"))}. The diagnostic suggests the nearest property that can be written in that place, and "vs check --fix" puts it in.`
+    `A line inside a block starts with a word that is not a property. An element takes ${list(propertiesOf2("element"))}, each on the kinds of element it applies to; a scene and the top level take the camera properties ${list(propertiesOf2("camera"))} and the finish properties ${list(propertiesOf2("finish"))}. The diagnostic suggests the nearest property that can be written in that place, and "vs check --fix" puts it in when it is one slip away and no other is.`
   ],
   [
     "E203",
     "unknown easing",
-    `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in.`
+    `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in when it is one slip away and no other is.`
   ],
   [
     "E204",
@@ -8311,7 +8679,7 @@ var EXPLANATIONS = new Map([
   [
     "E205",
     "unknown mark or scene",
-    'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one.'
+    'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one, and leaves it to you to put it in.'
   ],
   [
     "E206",
@@ -8321,12 +8689,12 @@ var EXPLANATIONS = new Map([
   [
     "E208",
     "unknown font",
-    `The family named by "font" is not one that can be used. The fonts that come with Videoscript are ${list(BUNDLED_FONTS)}, and the message lists every family the project can use. The name is written in quotes, and upper and lower case matter. The diagnostic suggests the nearest family, and "vs check --fix" puts it in.`
+    `The family named by "font" is not one that can be used. The fonts that come with Videoscript are ${list(BUNDLED_FONTS)}, and the message lists every family the project can use. The name is written in quotes, and upper and lower case matter. The diagnostic suggests the nearest family, and "vs check --fix" puts it in when it is one slip away and no other is. A font given as a file, such as "fonts/Mine.ttf", cannot be used yet, and nothing is suggested for it.`
   ],
   [
     "E209",
     "value out of range",
-    'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups nested too deep, and a number or a time too large to use. The message gives the range that is allowed.'
+    'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.'
   ],
   [
     "E210",
@@ -8344,6 +8712,11 @@ var EXPLANATIONS = new Map([
     'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt" and "opacity". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".'
   ],
   [
+    "E213",
+    "path on the network",
+    'An image, a music line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.'
+  ],
+  [
     "E301",
     "scene needs a duration",
     'A scene header has no "for". Scenes play one after another and the piece ends when the last one does, so each has to say how long it lasts, as in "scene logo for 2s:". The duration can be in seconds, milliseconds, frames, beats or bars.'
@@ -8351,12 +8724,12 @@ var EXPLANATIONS = new Map([
   [
     "E302",
     "element extends past its scene",
-    'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value reverts there. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.'
+    'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.'
   ],
   [
     "E303",
     "zero or negative duration",
-    'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, and to a last step that starts when its block has already ended. Give the duration a positive value, or add the "over" that is missing.'
+    'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, and to a last step that finds none left. Give the duration a positive value, or add the "over" that is missing.'
   ],
   [
     "E304",
@@ -8366,7 +8739,7 @@ var EXPLANATIONS = new Map([
   [
     "E305",
     "overlapping animations of one property",
-    'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; two flashes cannot overlap; and a camera or finish property that is animated at the top level cannot be set inside a scene as well. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.'
+    'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; and two flashes cannot overlap. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.'
   ],
   [
     "W401",
@@ -8381,7 +8754,7 @@ var EXPLANATIONS = new Map([
   [
     "W405",
     "file not found",
-    "A file named by an image or a music line is not where the path says, or is there and is not a picture or a sound. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case."
+    "A file named by an image or a music line is not where the path says, or is there and cannot be used; the message says which. A picture is a PNG, a JPEG, a WebP, an AVIF, a GIF, a BMP or an ICO, and one that moves is drawn as its first frame. Paths are relative to the folder of the .vs file. It is a warning, so that a storyboard can be made before the assets exist: an image that is missing is drawn as a crossed box with its name, and music that is missing is silence. Check the path, its spelling and its upper and lower case."
   ]
 ].map(([code, title, body]) => [code, `${code} ${title}. ${body}`]));
 function explainCode(code) {
@@ -8408,9 +8781,9 @@ function paint(p) {
   const stops = p.stops.map((s) => hex(s.color));
   return p.kind === "linear" ? `linear(${[...stops, deg(p.angle)].join(", ")})` : `radial(${stops.join(", ")})`;
 }
-function quoted(text) {
-  const MOST = 40;
-  return quoteString(text.length > MOST ? `${text.slice(0, MOST - 3)}...` : text);
+function quoted(text2) {
+  const MOST2 = 40;
+  return quoteString(text2.length > MOST2 ? `${text2.slice(0, MOST2 - 3)}...` : text2);
 }
 var name = (id) => id.includes("/") ? id : `#${id}`;
 var frames = (start, end) => `frames ${show(start)} to ${show(end - 1)}`;
@@ -8426,14 +8799,14 @@ function movingUntil(track, frame) {
   }
   return null;
 }
-function entry(text, tracks, frame) {
+function entry(text2, tracks, frame) {
   let until = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until))
       until = end;
   }
-  return until === null ? text : `${text} (moving until frame ${show(until)})`;
+  return until === null ? text2 : `${text2} (moving until frame ${show(until)})`;
 }
 function where(tl, id) {
   const s = Object.hasOwn(tl.statements, id) ? tl.statements[id] : void 0;
@@ -8466,14 +8839,14 @@ function what(tl, layer, draw) {
       return `path ${quoted(shape.d)}`;
   }
 }
-function placement(tl, layer, frame, drawnOpacity) {
+function placement2(tl, layer, frame, drawnOpacity) {
   const t = layer.tracks;
   const at = (track, fallback) => evalTrack(track, frame, fallback);
-  const root = layer.parent === null;
   const out = [];
   if (t.posX || t.posY || t.posZ) {
+    const rest = restPosition(layer, tl.width, tl.height);
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
-    out.push(entry(`pos ${px(at(t.posX, root ? tl.width / 2 : 0))} ${px(at(t.posY, root ? tl.height / 2 : 0))}${z}`, [t.posX, t.posY, t.posZ], frame));
+    out.push(entry(`pos ${px(at(t.posX, rest[0]))} ${px(at(t.posY, rest[1]))}${z}`, [t.posX, t.posY, t.posZ], frame));
   }
   if (t.scaleX || t.scaleY) {
     const x = at(t.scaleX, 1);
@@ -8507,15 +8880,15 @@ function appearance(layer, draw, frame) {
   }
   if (draw.shadow !== null)
     out.push(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`);
-  const text = draw.text;
-  if (text !== null) {
-    out.push(`font ${quoteString(text.font)}`, `size ${px(text.size)}`, `weight ${show(text.weight)}`, `color ${hex(text.color)}`);
-    if (text.align !== "center")
-      out.push(`align ${text.align}`);
-    if (text.tracking !== 0)
-      out.push(`tracking ${px(text.tracking)}`);
-    if (text.stroke !== null)
-      out.push(`stroke ${hex(text.stroke.color)} ${px(text.stroke.width)}`);
+  const text2 = draw.text;
+  if (text2 !== null) {
+    out.push(`font ${quoteString(text2.font)}`, `size ${px(text2.size)}`, `weight ${show(text2.weight)}`, `color ${hex(text2.color)}`);
+    if (text2.align !== "center")
+      out.push(`align ${text2.align}`);
+    if (text2.tracking !== 0)
+      out.push(`tracking ${px(text2.tracking)}`);
+    if (text2.stroke !== null)
+      out.push(`stroke ${hex(text2.stroke.color)} ${px(text2.stroke.width)}`);
   }
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5)
@@ -8531,7 +8904,7 @@ function explainAt(tl, frame) {
   const lines = [];
   const done = () => lines.map((l) => `${l}
 `).join("");
-  const seconds = (f) => `${show(f / tl.fps)}s`;
+  const seconds2 = (f) => `${show(f / tl.fps)}s`;
   if (!(tl.duration > 0)) {
     lines.push(tl.scenes.length === 0 ? "the piece has no frames: it has no scenes" : "the piece has no frames");
     return done();
@@ -8541,13 +8914,13 @@ function explainAt(tl, frame) {
     return done();
   }
   if (frame < 0 || frame >= tl.duration) {
-    const runs = `the piece runs from frame 0 to frame ${show(tl.duration - 1)} (${seconds(tl.duration)} at ${show(tl.fps)} fps)`;
+    const runs = `the piece runs from frame 0 to frame ${show(tl.duration - 1)} (${seconds2(tl.duration)} at ${show(tl.fps)} fps)`;
     lines.push(`frame ${show(frame)} is ${frame < 0 ? "before the start" : "past the end"}: ${runs}`);
     return done();
   }
-  lines.push(`frame ${show(frame)} of ${show(tl.duration)} (${seconds(frame)} of ${seconds(tl.duration)}), ${show(tl.width)}x${show(tl.height)} at ${show(tl.fps)} fps`);
-  const scene = tl.scenes.find((s) => frame >= s.start && frame < s.end);
-  if (scene === void 0)
+  lines.push(`frame ${show(frame)} of ${show(tl.duration)} (${seconds2(frame)} of ${seconds2(tl.duration)}), ${show(tl.width)}x${show(tl.height)} at ${show(tl.fps)} fps`);
+  const scene = sceneAt(tl, frame);
+  if (scene === null)
     lines.push("no scene covers this frame");
   else {
     lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
@@ -8559,7 +8932,7 @@ function explainAt(tl, frame) {
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]) === Math.floor(frame));
   if (marks.length > 0)
     lines.push(`marks on this frame: ${marks.join(", ")}`);
-  const cam = tl.camera.tracks;
+  const cam = cameraTracks(tl, scene);
   const at = (track, fallback) => evalTrack(track, frame, fallback);
   lines.push(`camera: ${[
     entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
@@ -8569,7 +8942,7 @@ function explainAt(tl, frame) {
   ].join(", ")}`);
   const recipe = frameRecipe(tl, frame);
   const fin = recipe.finish;
-  const ft = tl.finish;
+  const ft = finishTracks(tl, scene);
   const finish = [];
   if (fin.exposure !== 0)
     finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
@@ -8605,7 +8978,7 @@ function explainAt(tl, frame) {
     const layer = byId.get(draw.id);
     if (layer === void 0)
       continue;
-    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, draw.opacity);
+    const placed = draw.kind === "backdrop" ? [] : placement2(tl, layer, frame, draw.opacity);
     describe3(layer, what(tl, layer, draw), [...placed, ...appearance(layer, draw, frame)]);
   }
   const alive = (layer) => {
@@ -8621,7 +8994,7 @@ function explainAt(tl, frame) {
   if (groups.length > 0)
     lines.push("groups:");
   for (const group of groups)
-    describe3(group, "", placement(tl, group, frame, null));
+    describe3(group, "", placement2(tl, group, frame, null));
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id];
     return !byId.has(id) && frame >= s.start && frame < s.end;
@@ -8713,6 +9086,29 @@ var Project = class {
    * left exactly as it was before the call, and can be updated again.
    */
   update(input) {
+    const steps = this.steps(input);
+    for (; ; ) {
+      const step = steps.next();
+      if (step.done === true)
+        return step.value;
+    }
+  }
+  /**
+   * The same, for a caller that has others waiting: `pause` is called after
+   * each segment that is hashed, which is where the time goes in a long piece,
+   * and the work goes on when what it returns has resolved. The project is as
+   * it was until the end, and must not be updated by anyone else before that.
+   */
+  async updateWithPauses(input, pause) {
+    const steps = this.steps(input);
+    for (; ; ) {
+      const step = steps.next();
+      if (step.done === true)
+        return step.value;
+      await pause();
+    }
+  }
+  *steps(input) {
     const parsed = this.parseStage(input);
     const compiled2 = this.compileStage(parsed, input);
     const before = this.good;
@@ -8721,7 +9117,7 @@ var Project = class {
     let revision = this.revision;
     let dirty = [];
     if (timeline !== null && compiled2.print !== null && (before === null || timeline !== before.timeline)) {
-      const segments2 = before !== null && before.print.picture === compiled2.print.picture ? before.segments : this.cut(timeline, before);
+      const segments2 = before !== null && before.print.picture === compiled2.print.picture ? before.segments : yield* this.cut(timeline, before);
       dirty = dirtySegments(before === null ? [] : before.segments, segments2);
       good = { timeline, print: compiled2.print, segments: segments2 };
       revision++;
@@ -8753,8 +9149,8 @@ var Project = class {
     const out = compileParsed(parsed.out, input);
     if (out.timeline === null)
       return { key, out, print: null };
-    const { statements, ...picture } = out.timeline;
-    const print3 = { picture: this.hash(exactText(picture)), lines: this.hash(exactText(statements)) };
+    const { statements, ...picture2 } = out.timeline;
+    const print3 = { picture: this.hash(exactText(picture2)), lines: this.hash(exactText(statements)) };
     const good = this.good;
     if (good !== null && good.print.picture === print3.picture && good.print.lines === print3.lines) {
       return { key, out: { timeline: good.timeline, diagnostics: out.diagnostics }, print: good.print };
@@ -8762,122 +9158,675 @@ var Project = class {
     return { key, out, print: print3 };
   }
   /** Timeline → segments. Run only when the picture's hash has changed; `before` is what it was last cut into. */
-  cut(timeline, before) {
-    const segments = segmentRanges(timeline).map((range) => ({
-      index: range.index,
-      start: range.start,
-      end: range.end,
-      hash: this.hash(segmentKey(timeline, range.start, range.end, this.settings))
-    }));
+  *cut(timeline, before) {
+    const segments = [];
+    for (const { index, start, end } of segmentRanges(timeline)) {
+      segments.push({ index, start, end, hash: this.hash(segmentKey(timeline, start, end, this.settings)) });
+      yield;
+    }
     return before !== null && sameSegments(before.segments, segments) ? before.segments : segments;
   }
 };
 
-// packages/lang/dist/board.js
-var POSE = 0.6;
-var MIN_TRAVEL = 0.04;
+// packages/lang/dist/board/camera.js
+var NOTICED = 0.018;
+var MOST_WORDS = 2;
+var RAD4 = Math.PI / 180;
+var dot2 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+var between = (a, b) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+function axes(a, b) {
+  const row = (i) => {
+    const sum = [a.view[i] + b.view[i], a.view[4 + i] + b.view[4 + i], a.view[8 + i] + b.view[8 + i]];
+    const length = Math.hypot(...sum);
+    return length < 1e-6 ? [a.view[i], a.view[4 + i], a.view[8 + i]] : [sum[0] / length, sum[1] / length, sum[2] / length];
+  };
+  return [row(0), row(1), row(2)];
+}
+function cameraWords(a, b, focal, width, height) {
+  const [right, down, ahead] = axes(a, b);
+  const look2 = between(a.look, b.look);
+  const eye = between(a.eye, b.eye);
+  const distance = Math.sqrt(a.distance * b.distance);
+  const pan = dot2(look2, right) * focal / distance / width;
+  const tilt = dot2(look2, down) * focal / distance / height;
+  const push = Math.log(a.distance / Math.max(a.distance - dot2(eye, ahead), a.distance / 100)) / 2;
+  const round2 = (angle, way) => {
+    const arc = Math.abs(angle) * RAD4;
+    const gone = arc > Math.PI ? arc : angle * way > 0 ? Math.min(arc, Math.abs(way) / distance) : 0;
+    return Math.sign(angle) * gone / 2;
+  };
+  const orbit = round2(b.yaw - a.yaw, dot2(eye, right));
+  const rise = round2(b.pitch - a.pitch, -dot2(eye, down));
+  const roll = (b.roll - a.roll) * RAD4 / 2;
+  const moves = [
+    [push, push > 0 ? "pushes in" : "pulls back"],
+    [pan, pan > 0 ? "pans right" : "pans left"],
+    [tilt, tilt > 0 ? "tilts down" : "tilts up"],
+    [orbit, orbit > 0 ? "orbits right" : "orbits left"],
+    [rise, rise > 0 ? "rises" : "sinks"],
+    [roll, "rolls"]
+  ];
+  return moves.filter(([by]) => Math.abs(by) > NOTICED).sort(([x], [y]) => Math.abs(y) - Math.abs(x)).slice(0, MOST_WORDS).map(([, words]) => words);
+}
+
+// packages/lang/dist/board/stage.js
 var MAX_PARENT_DEPTH2 = 64;
 function wholeFrames(start, end) {
   const first2 = Math.ceil(start);
   const last = Math.ceil(end) - 1;
   return first2 <= last ? { first: first2, last } : null;
 }
-function writable(value2) {
-  if (typeof value2 === "number")
-    return Number.isFinite(value2) ? value2 : String(value2);
-  if (Array.isArray(value2))
-    return value2.map(writable);
-  if (value2 !== null && typeof value2 === "object")
-    return Object.fromEntries(Object.entries(value2).map(([k, v]) => [k, writable(v)]));
-  return value2;
+function once(make) {
+  const made = /* @__PURE__ */ new Map();
+  return (key) => {
+    let value2 = made.get(key);
+    if (value2 === void 0)
+      made.set(key, value2 = make(key));
+    return value2;
+  };
 }
-function look(recipe) {
-  const { frame: _frame, camera: camera2, layers, finish: { seed: _seed, ...finish }, ...rest } = recipe;
-  return canonicalJson(writable({
-    ...rest,
-    finish,
-    camera: camera2.viewProj,
-    layers: layers.map(({ open: _open, close: _close, ...layer }) => layer)
-  }));
-}
-function onScreen(recipe, layer) {
-  const anchor = layer.kind === "text" ? [0, 0, 0] : [layer.ax * layer.width, layer.ay * layer.height, 0];
-  const p = project(recipe.camera.viewProj, transformPoint(layer.model, anchor));
-  if (!(p.w > 0))
-    return null;
-  const x = (p.x + 1) / 2 * recipe.width;
-  const y = (1 - p.y) / 2 * recipe.height;
-  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
-}
-var hundredth2 = (v) => Math.round(v * 100) / 100 + 0;
-function arrowsBetween(tl, first2, last) {
-  const starts = new Map(first2.layers.map((l) => [l.id, l]));
-  const ends = new Map(last.layers.map((l) => [l.id, l]));
-  const least = MIN_TRAVEL * Math.hypot(tl.width, tl.height);
-  const arrows = [];
-  for (const { id } of tl.layers) {
-    const a = starts.get(id);
-    const b = ends.get(id);
-    if (a === void 0 || b === void 0 || a.kind === "backdrop")
-      continue;
-    const from = onScreen(first2, a);
-    const to = onScreen(last, b);
-    if (from === null || to === null || !(Math.hypot(to[0] - from[0], to[1] - from[1]) > least))
-      continue;
-    const arrow = { id, from: from.map(hundredth2), to: to.map(hundredth2) };
-    if ([...arrow.from, ...arrow.to].every(Number.isFinite))
-      arrows.push(arrow);
-  }
-  return arrows;
-}
-function textsDuring(tl, byId, first2, last) {
-  const texts = [];
-  for (const layer of tl.layers) {
-    if (layer.kind !== "text" || layer.text === null)
-      continue;
-    let from = first2;
-    let to = last;
+function stageOf(tl, byId, scene, { first: first2, last }) {
+  const life = /* @__PURE__ */ new Map();
+  const layers = tl.layers.filter((layer) => {
+    const span = { first: first2, last };
     let cur = layer;
     for (let i = 0; cur !== void 0 && i < MAX_PARENT_DEPTH2; i++) {
-      from = Math.max(from, Math.ceil(cur.start));
-      to = Math.min(to, Math.ceil(cur.end) - 1);
+      span.first = Math.max(span.first, Math.ceil(cur.start));
+      span.last = Math.min(span.last, Math.ceil(cur.end) - 1);
       cur = cur.parent === null ? void 0 : byId.get(cur.parent);
     }
-    if (from <= to)
-      texts.push(layer.text.text);
-  }
-  return texts;
+    if (!(span.first <= span.last))
+      return false;
+    life.set(layer.id, span);
+    return true;
+  });
+  const own = { ...tl, layers };
+  const index = layerIndex(own);
+  return {
+    tl: own,
+    first: first2,
+    last,
+    life,
+    parentOf: (layer) => layer.parent === null ? void 0 : index.byId.get(layer.parent),
+    at: once((frame) => layersAt(own, frame, index, scene)),
+    camera: once((frame) => cameraPose(own, frame, frame, scene)),
+    cameraTracks: cameraTracks(tl, scene),
+    finishTracks: finishTracks(tl, scene)
+  };
 }
-function captionOf(tl, scene, texts) {
-  const seconds = (frame) => `${(frame / tl.fps).toFixed(2)}s`;
-  return { title: scene.name, time: `${seconds(scene.start)} \u2013 ${seconds(scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] };
+function boxOf(stage, layer, frame) {
+  const { width, height } = layer.kind === "text" && layer.text !== null ? textExtent(layer.text) : stage.at(frame).box(layer);
+  return { x0: -layer.anchorX * width, y0: -layer.anchorY * height, x1: (1 - layer.anchorX) * width, y1: (1 - layer.anchorY) * height };
+}
+var AHEAD = (p) => p[2] - 1;
+var SIDES = [AHEAD, (p) => p[2] + p[0], (p) => p[2] - p[0], (p) => p[2] + p[1], (p) => p[2] - p[1]];
+function outlineIn(tl, viewProj, model, box, whole = false) {
+  const raw = (u, v) => {
+    const x = model[0] * u + model[4] * v + model[12];
+    const y = model[1] * u + model[5] * v + model[13];
+    const z = model[2] * u + model[6] * v + model[14];
+    return [
+      viewProj[0] * x + viewProj[4] * y + viewProj[8] * z + viewProj[12],
+      viewProj[1] * x + viewProj[5] * y + viewProj[9] * z + viewProj[13],
+      viewProj[3] * x + viewProj[7] * y + viewProj[11] * z + viewProj[15],
+      u,
+      v
+    ];
+  };
+  let rest = [raw(box.x0, box.y0), raw(box.x1, box.y0), raw(box.x1, box.y1), raw(box.x0, box.y1)];
+  if (!rest.every((p) => Number.isFinite(p[0] + p[1] + p[2] + p[3] + p[4])))
+    return [];
+  for (const inside of whole ? [AHEAD] : SIDES) {
+    if (rest.every((p) => inside(p) >= 0))
+      continue;
+    rest = rest.flatMap((b, i) => {
+      const a = rest[(i + rest.length - 1) % rest.length];
+      const [da, db] = [inside(a), inside(b)];
+      const cut = da >= 0 !== db >= 0 ? [a.map((n, k) => n + (b[k] - n) * da / (da - db))] : [];
+      return db >= 0 ? [...cut, b] : cut;
+    });
+  }
+  return rest.map(([cx, cy, w, u, v]) => ({ u, v, x: (cx / w + 1) / 2 * tl.width, y: (1 - cy / w) / 2 * tl.height }));
+}
+var areaOf = (outline) => Math.abs(outline.reduce((sum, b, i) => {
+  const a = outline[(i + outline.length - 1) % outline.length];
+  return sum + a.x * b.y - b.x * a.y;
+}, 0)) / 2;
+var NOWHERE = 1e6;
+function seenAt(tl, viewProj, [x, y, z]) {
+  const row = (i) => viewProj[i] * x + viewProj[4 + i] * y + viewProj[8 + i] * z + viewProj[12 + i];
+  const w = row(3);
+  if (!(w > 1e-6))
+    return null;
+  const p = [(row(0) / w + 1) / 2 * tl.width, (1 - row(1) / w) / 2 * tl.height];
+  return p.every((n) => Math.abs(n) < NOWHERE) ? p : null;
+}
+var inFrame = (tl, [x, y]) => x >= 0 && x <= tl.width && y >= 0 && y <= tl.height;
+
+// packages/lang/dist/board/frames.js
+var SECONDS_A_POSE = 2.5;
+var MOST_POSES = 5;
+var POSE = 0.6;
+var MIDDLE = [0.25, 0.85];
+var RESTS = 0.02;
+function onTheWay(ease) {
+  if (ease === void 0)
+    return [RESTS, 1 - RESTS];
+  const steps = 100;
+  let leaves = 0;
+  while (leaves < steps && Math.abs(evalEase(ease, (leaves + 1) / steps)) <= RESTS)
+    leaves++;
+  let arrives = steps;
+  while (arrives > leaves && Math.abs(1 - evalEase(ease, (arrives - 1) / steps)) <= RESTS)
+    arrives--;
+  return [leaves / steps, arrives / steps];
+}
+var GRADE = ["exposure", "contrast", "saturation", "temperature"];
+function busyFrames(stage) {
+  const { tl, first: first2, last } = stage;
+  const busy = new Array(last - first2 + 1).fill(0);
+  const counted = new Array(busy.length).fill(-1);
+  const ways = /* @__PURE__ */ new Map();
+  const wayOf = (ease) => {
+    const name2 = JSON.stringify(ease) ?? "";
+    let way = ways.get(name2);
+    if (way === void 0)
+      ways.set(name2, way = onTheWay(ease));
+    return way;
+  };
+  const step = (a, b) => a !== void 0 && b !== void 0 && b.f > a.f && b.ease?.kind !== "hold" ? b.v - a.v : 0;
+  let thing = 0;
+  const count2 = (tracks, from, to) => {
+    thing++;
+    for (const track of tracks) {
+      const keys = track?.keys ?? [];
+      for (let i = 1; i < keys.length; i++) {
+        const [a, b] = [keys[i - 1], keys[i]];
+        if (b.f <= from || a.f >= to || step(a, b) === 0)
+          continue;
+        const [leaves, arrives] = wayOf(b.ease);
+        let start = a.f + leaves * (b.f - a.f);
+        let end = a.f + arrives * (b.f - a.f);
+        if (b.ease === void 0 || b.ease.kind === "bezier" && b.ease.p[0] === b.ease.p[1] && b.ease.p[2] === b.ease.p[3]) {
+          if (step(keys[i - 2], a) * step(a, b) > 0)
+            start = a.f - 0.5;
+          if (step(b, keys[i + 1]) * step(a, b) > 0)
+            end = b.f + 0.5;
+        }
+        for (let f = Math.max(from, Math.floor(start) + 1); f <= to && f < end; f++) {
+          if (counted[f - first2] === thing)
+            continue;
+          counted[f - first2] = thing;
+          busy[f - first2]++;
+        }
+      }
+    }
+  };
+  for (const layer of tl.layers) {
+    const life = stage.life.get(layer.id);
+    count2(Object.values(layer.tracks), life.first, life.last);
+  }
+  count2(Object.values(stage.cameraTracks), first2, last);
+  count2(GRADE.map((name2) => stage.finishTracks[name2]), first2, last);
+  return busy;
+}
+function poseFrames(stage) {
+  const { tl, first: first2, last } = stage;
+  const length = last + 1 - first2;
+  const count2 = Math.min(MOST_POSES, Math.max(1, Math.round(length / tl.fps / SECONDS_A_POSE)));
+  const stretch = length / count2;
+  const busy = busyFrames(stage);
+  const poses = [];
+  for (let i = 0; i < count2; i++) {
+    const start = first2 + i * stretch;
+    const middle = Math.min(last, Math.round(start + POSE * stretch));
+    let pose = middle;
+    const better = (f) => {
+      const [now, then] = [busy[f - first2], busy[pose - first2]];
+      if (now !== then)
+        return now < then;
+      const [near, far] = [Math.abs(f - middle), Math.abs(pose - middle)];
+      return near !== far ? near < far : f > pose;
+    };
+    const to = Math.min(last, Math.floor(start + MIDDLE[1] * stretch));
+    for (let f = Math.ceil(start + MIDDLE[0] * stretch); f <= to; f++)
+      if (better(f))
+        pose = f;
+    if (poses.length === 0 || pose > poses[poses.length - 1])
+      poses.push(pose);
+  }
+  return poses;
+}
+var SAME_PLACE = 2e-3;
+var SAME_SHADE = 0.03;
+var SAME_TRIM = 0.01;
+function looksTheSame(stage, a, b) {
+  const { tl } = stage;
+  const differs = (x, y, by) => Math.abs(x - y) > by;
+  if (GRADE.some((name2) => differs(a.finish[name2], b.finish[name2], SAME_SHADE)))
+    return false;
+  const least = SAME_PLACE * Math.hypot(tl.width, tl.height);
+  const byId = new Map(tl.layers.map((l) => [l.id, l]));
+  const seen = (recipe, draw) => {
+    if (!(draw.opacity > SAME_SHADE))
+      return null;
+    if (draw.kind === "backdrop")
+      return [];
+    const box = draw.kind === "text" ? boxOf(stage, byId.get(draw.id), recipe.frame) : { x0: 0, y0: 0, x1: draw.width, y1: draw.height };
+    const outline = outlineIn(tl, recipe.camera.viewProj, draw.model, box);
+    return outline.length === 0 ? null : outline;
+  };
+  const shown = (recipe) => recipe.layers.flatMap((draw) => {
+    const outline = seen(recipe, draw);
+    return outline === null ? [] : [{ draw, outline }];
+  });
+  const [inA, inB] = [shown(a), shown(b)];
+  const [allA, allB] = [new Map(a.layers.map((l) => [l.id, l])), new Map(b.layers.map((l) => [l.id, l]))];
+  const keeps = (from, to, others) => from.every(({ draw, outline }) => {
+    const other = others.get(draw.id);
+    if (other === void 0 || differs(draw.opacity, other.opacity, SAME_SHADE))
+      return false;
+    if (draw.fill?.kind === "solid" && other.fill?.kind === "solid" && draw.fill.color.some((c, i) => differs(c, other.fill.color[i], SAME_SHADE)))
+      return false;
+    if ((draw.trim ?? [0, 1]).some((t, i) => differs(t, (other.trim ?? [0, 1])[i], SAME_TRIM)))
+      return false;
+    if (draw.shape?.kind === "rect" && other.shape?.kind === "rect" && differs(draw.shape.radius, other.shape.radius, least))
+      return false;
+    const [sx, sy] = [draw.width > 0 ? other.width / draw.width : 1, draw.height > 0 ? other.height / draw.height : 1];
+    return outline.every(({ u, v, x, y }) => {
+      const at = seenAt(tl, to.camera.viewProj, transformPoint(other.model, [u * sx, v * sy, 0]));
+      return at !== null && Math.hypot(at[0] - x, at[1] - y) <= least;
+    });
+  });
+  if (!keeps(inA, b, allB) || !keeps(inB, a, allA))
+    return false;
+  const [idsA, idsB] = [inA.map((s) => s.draw.id), inB.map((s) => s.draw.id)];
+  const [inBoth, there] = [new Set(idsB), new Set(idsA)];
+  const order = idsB.filter((id) => there.has(id));
+  return idsA.filter((id) => inBoth.has(id)).every((id, i) => id === order[i]);
+}
+var recipeAt = (stage, frame) => frameRecipe(stage.tl, frame);
+
+// packages/lang/dist/board/moves.js
+var MIN_TRAVEL = 0.04;
+var MIN_TURN = 45;
+var NEARLY = 0.25;
+var NEARLY_TURNED = 0.1;
+var MOST = 6;
+var SAME_PLACE2 = 0.02;
+var VISIBLE = 0.1;
+var WORDS = 24;
+var EMPTY = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+var around = (points) => points.reduce(([lo, hi], p) => [[Math.min(lo[0], p[0]), Math.min(lo[1], p[1]), Math.min(lo[2], p[2])], [Math.max(hi[0], p[0]), Math.max(hi[1], p[1]), Math.max(hi[2], p[2])]], EMPTY);
+var middleOf = ([lo, hi]) => [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+var plus = (a, b) => a.map((n, i) => n + b[i]);
+var minus = (a, b) => a.map((n, i) => n - b[i]);
+var size = (a) => Math.hypot(...a);
+var hundredth2 = (v) => Math.round(v * 100) / 100 + 0;
+var rounded = ([x, y]) => [hundredth2(x), hundredth2(y)];
+var givenName = (layer) => layer.id.includes("/") ? null : layer.id;
+function nameOf(tl, part) {
+  const { layer } = part;
+  const given = givenName(layer);
+  if (given !== null)
+    return given;
+  if (part.kids.length > 0) {
+    const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name2) => name2 !== null));
+    return names.size === 1 ? [...names][0] : null;
+  }
+  if (layer.words !== null) {
+    const words = [...layer.words.trim().replace(/\s+/g, " ")];
+    if (words.length === 0)
+      return null;
+    return `"${words.length + 2 > WORDS ? `${words.slice(0, WORDS - 3).join("").trimEnd()}\u2026` : words.join("")}"`;
+  }
+  if (layer.kind === "image" && layer.source !== null)
+    return tl.sources[layer.source]?.path.split(/[\\/]/).pop() ?? null;
+  return null;
+}
+function partsBetween(stage, from, to) {
+  const inside = /* @__PURE__ */ new Map();
+  for (const layer of stage.tl.layers) {
+    if (layer.kind === "backdrop")
+      continue;
+    const parent = stage.parentOf(layer)?.id ?? null;
+    const kids = inside.get(parent);
+    if (kids === void 0)
+      inside.set(parent, [layer]);
+    else
+      kids.push(layer);
+  }
+  const make = (layer, parent) => {
+    const part = { layer, first: Infinity, last: -Infinity, parent, kids: [], leaves: [] };
+    if (layer.kind === "group") {
+      part.kids = (inside.get(layer.id) ?? []).flatMap((kid) => make(kid, part) ?? []);
+      part.leaves = part.kids.flatMap((kid) => kid.leaves);
+      part.first = Math.min(...part.kids.map((kid) => kid.first));
+      part.last = Math.max(...part.kids.map((kid) => kid.last));
+      return part.kids.length > 0 ? part : null;
+    }
+    const life = stage.life.get(layer.id);
+    let [first2, last] = [Math.max(from, life.first), Math.min(to, life.last)];
+    const seen = (frame) => stage.at(frame).opacity(layer) >= VISIBLE;
+    while (first2 <= last && !seen(first2))
+      first2++;
+    while (first2 <= last && !seen(last))
+      last--;
+    part.leaves = [part];
+    [part.first, part.last] = [first2, last];
+    return first2 <= last ? part : null;
+  };
+  return (inside.get(null) ?? []).flatMap((layer) => make(layer, null) ?? []);
+}
+function inAll(kind, part, { first: first2, last } = part) {
+  let sum = kind.own(part, first2, last);
+  for (let p = part.parent; p !== null; p = p.parent)
+    sum = plus(sum, kind.own(p, first2, last));
+  return sum;
+}
+function movesIn(tl, kind, part, taken = /* @__PURE__ */ new Set()) {
+  const leaves = part.leaves.filter((leaf) => !taken.has(leaf) && kind.shows(leaf, part));
+  if (leaves.length === 0)
+    return [];
+  const alike = (a, b, way2) => size(minus(a, b)) <= Math.max(kind.nearly * size(way2), kind.least / 2);
+  const all = inAll(kind, part);
+  const inside = leaves.map((leaf) => {
+    let sum = all.map(() => 0);
+    for (let p = leaf; p !== part && p !== null; p = p.parent)
+      sum = plus(sum, kind.own(p, leaf.first, leaf.last));
+    return sum;
+  });
+  const mean = inside.reduce(plus).map((n) => n / inside.length);
+  const way = plus(all, mean);
+  if (inside.every((one) => alike(one, mean, way))) {
+    return size(way) >= kind.least ? [{ part, leaves, name: nameOf(tl, part), given: givenName(part.layer) !== null, way }] : [];
+  }
+  const still = all.map(() => 0);
+  const along2 = size(all) >= kind.least ? leaves.filter((_, i) => alike(inside[i], still, all)) : [];
+  const rest = /* @__PURE__ */ new Set([...taken, ...along2]);
+  const found = along2.length > 0 ? [{ part, leaves: along2, name: givenName(part.layer), given: givenName(part.layer) !== null, way: all }] : [];
+  for (const move of part.kids.flatMap((kid) => movesIn(tl, kind, kid, rest))) {
+    const same2 = move.given ? void 0 : found.find((f) => !f.given && f.leaves !== along2 && alike(f.way, move.way, f.way));
+    if (same2 === void 0) {
+      found.push(move);
+      continue;
+    }
+    same2.way = plus(same2.way.map((n) => n * same2.leaves.length), move.way.map((n) => n * move.leaves.length)).map((n) => n / (same2.leaves.length + move.leaves.length));
+    same2.name = same2.name === move.name ? same2.name : null;
+    same2.part = part;
+    same2.leaves = [...same2.leaves, ...move.leaves];
+  }
+  return found;
+}
+function crosses(tl, from, to) {
+  let [enters, leaves] = [0, 1];
+  for (const [i, end] of [[0, tl.width], [1, tl.height]]) {
+    const by = to[i] - from[i];
+    if (by === 0) {
+      if (from[i] < 0 || from[i] > end)
+        return false;
+      continue;
+    }
+    const [a, b] = [-from[i] / by, (end - from[i]) / by];
+    enters = Math.max(enters, Math.min(a, b));
+    leaves = Math.min(leaves, Math.max(a, b));
+  }
+  return enters < leaves;
+}
+function movesBetween(stage, from, to) {
+  const { tl } = stage;
+  const diagonal = Math.hypot(tl.width, tl.height);
+  const { viewProj } = stage.camera(from);
+  const see = (p) => seenAt(tl, viewProj, p);
+  const boxMiddle = (layer, frame) => {
+    const box = boxOf(stage, layer, frame);
+    return [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, 0];
+  };
+  const contentOf = (part, leaves) => around(part.kids.flatMap((kid) => {
+    const local = stage.at(kid.first).local(kid.layer, kid.first);
+    if (kid.kids.length === 0) {
+      if (leaves !== null && !leaves.has(kid))
+        return [];
+      const { x0, y0, x1, y1 } = boxOf(stage, kid.layer, kid.first);
+      return [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]].map((p) => transformPoint(local, p));
+    }
+    const [lo, hi] = contentOf(kid, leaves);
+    if (!(lo[0] <= hi[0]))
+      return [];
+    return [lo[0], hi[0]].flatMap((x) => [lo[1], hi[1]].flatMap((y) => [lo[2], hi[2]].map((z) => transformPoint(local, [x, y, z]))));
+  }));
+  const contents = /* @__PURE__ */ new Map();
+  const content = (part) => {
+    let bounds = contents.get(part);
+    if (bounds === void 0)
+      contents.set(part, bounds = contentOf(part, null));
+    return bounds;
+  };
+  const pivotOf = (part, frame) => {
+    const { layer } = part;
+    if (part.kids.length === 0) {
+      return layer.anchorX >= 0 && layer.anchorX <= 1 && layer.anchorY >= 0 && layer.anchorY <= 1 ? [0, 0, 0] : boxMiddle(layer, frame);
+    }
+    const [lo, hi] = content(part);
+    return lo[0] <= 0 && hi[0] >= 0 && lo[1] <= 0 && hi[1] >= 0 ? [0, 0, 0] : middleOf([lo, hi]);
+  };
+  const scaleOf = (m) => Math.hypot(m[0], m[1], m[2]) * Math.hypot(m[4], m[5], m[6]);
+  const groundOf = (part, first2, last) => {
+    if (part.parent === null) {
+      const origin = tl.scenes.find((s) => s.name === part.layer.scene)?.origin;
+      return origin === void 0 ? identity() : translation(...origin);
+    }
+    const [a, b] = [first2, last].map((f) => stage.at(f).world(part.parent.layer, f));
+    return scaleOf(b) > 4 * scaleOf(a) ? b : a;
+  };
+  const known = /* @__PURE__ */ new Map();
+  const travel = {
+    least: MIN_TRAVEL * diagonal,
+    nearly: NEARLY,
+    shows: () => true,
+    own: (part, first2, last) => {
+      let ways = known.get(part);
+      if (ways === void 0)
+        known.set(part, ways = /* @__PURE__ */ new Map());
+      const key = first2 * 1e6 + last;
+      let way = ways.get(key);
+      if (way !== void 0)
+        return way;
+      const [a, b] = [first2, last].map((f) => transformPoint(stage.at(f).local(part.layer, f), pivotOf(part, f)));
+      way = [0, 0];
+      if (a.some((n, i) => n !== b[i])) {
+        const ground = groundOf(part, first2, last);
+        const [p, q] = [see(transformPoint(ground, a)), see(transformPoint(ground, b))];
+        if (p !== null && q !== null)
+          way = minus(q, p);
+        else if (part.kids.length === 0)
+          way = [NaN, NaN];
+      }
+      ways.set(key, way);
+      return way;
+    }
+  };
+  const isDisc = ({ layer, first: first2 }) => {
+    const box = stage.at(first2).box(layer);
+    return layer.shape?.kind === "ellipse" && Math.abs(box.width - box.height) < 0.01 * box.width && layer.fill?.kind !== "linear" && (layer.stroke?.dash ?? null) === null && layer.tracks.trimStart === void 0 && layer.tracks.trimEnd === void 0;
+  };
+  const turn = {
+    least: MIN_TURN,
+    nearly: NEARLY_TURNED,
+    own: ({ layer }, first2, last) => {
+      const by = evalTrack(layer.tracks.rotate, last, 0) - evalTrack(layer.tracks.rotate, first2, 0);
+      return [Number.isFinite(by) ? by : 0];
+    },
+    shows: (leaf, part) => {
+      if (!isDisc(leaf))
+        return true;
+      if (leaf === part)
+        return false;
+      const [lo, hi] = content(part);
+      const [x, y] = middleOf(contentOf(part, /* @__PURE__ */ new Set([leaf])));
+      return lo[0] <= 0 && hi[0] >= 0 && lo[1] <= 0 && hi[1] >= 0 && Math.hypot(x, y) > 0.1 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1]);
+    }
+  };
+  const placeOf = ({ part, leaves }) => {
+    const world = stage.at(part.first).world(part.layer, part.first);
+    let bounds;
+    if (part.kids.length === 0) {
+      const { x0, y0, x1, y1 } = boxOf(stage, part.layer, part.first);
+      bounds = [[x0, y0, 0], [x1, y1, 0]];
+    } else
+      bounds = contentOf(part, new Set(leaves));
+    const middle = middleOf(bounds);
+    const at = see(transformPoint(world, middle));
+    const edge = see(transformPoint(world, [bounds[1][0], bounds[1][1], middle[2]]));
+    return at === null ? null : { at, reach: edge === null ? 0 : Math.hypot(edge[0] - at[0], edge[1] - at[1]) };
+  };
+  const isSeen2 = ({ part, leaves }) => [part.first, part.last].some((frame) => leaves.some(({ layer }) => {
+    const at = seenAt(tl, stage.camera(frame).viewProj, transformPoint(stage.at(frame).world(layer, frame), boxMiddle(layer, frame)));
+    return at !== null && inFrame(tl, at);
+  }));
+  const marks = [];
+  const mark = (move, { at, reach }, to2, degrees, weight, inPicture) => {
+    const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= SAME_PLACE2 * diagonal;
+    const same2 = marks.find((m) => close(m.from, at) && (to2 === null ? m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees) : m.to !== null && close(m.to, to2)));
+    const names = move.given ? [move.name] : [];
+    if (same2 === void 0) {
+      if (inPicture || isSeen2(move))
+        marks.push({ names, label: move.name, part: move.part, weight, order: marks.length, shown: inPicture, from: at, to: to2, degrees, reach });
+      return;
+    }
+    if (same2.names.length === 0 && (names.length > 0 || same2.label === null))
+      Object.assign(same2, { label: move.name, part: move.part, from: at, to: to2 });
+    same2.reach = Math.max(same2.reach, reach);
+    same2.names = [.../* @__PURE__ */ new Set([...same2.names, ...names])];
+    same2.weight = Math.max(same2.weight, weight);
+  };
+  const parts = partsBetween(stage, from, to);
+  const lost = new Set(parts.flatMap((part) => part.leaves).filter((leaf) => !inAll(travel, leaf).every(Number.isFinite)));
+  for (const move of parts.flatMap((part) => movesIn(tl, travel, part, lost))) {
+    const place = placeOf(move);
+    const end = place && [place.at[0] + move.way[0], place.at[1] + move.way[1]];
+    if (place === null || end === null || ![...place.at, ...end].every(Number.isFinite))
+      continue;
+    mark(move, place, end, 0, size(move.way), crosses(tl, place.at, end));
+  }
+  for (const move of parts.flatMap((part) => movesIn(tl, turn, part))) {
+    const place = placeOf(move);
+    if (place === null)
+      continue;
+    const ground = groundOf(move.part, move.part.first, move.part.last);
+    const centre = transformPoint(stage.at(move.part.first).local(move.part.layer, move.part.first), pivotOf(move.part, move.part.first));
+    const [p, x, y] = [[0, 0], [1, 0], [0, 1]].map(([dx, dy]) => see(transformPoint(ground, [centre[0] + dx, centre[1] + dy, centre[2]])));
+    const mirrored = p && x && y ? (x[0] - p[0]) * (y[1] - p[1]) - (x[1] - p[1]) * (y[0] - p[0]) < 0 : false;
+    const degrees = move.way[0] * (mirrored ? -1 : 1);
+    mark(move, place, null, degrees, Math.abs(degrees) * Math.PI * place.reach / 180, inFrame(tl, place.at));
+  }
+  const ranked = [...marks].sort((a, b) => Number(b.names.length > 0) - Number(a.names.length > 0) || b.weight - a.weight);
+  const kept = ranked.filter((m) => m.shown).slice(0, MOST);
+  const others = ranked.filter((m) => !kept.includes(m));
+  kept.sort((a, b) => a.order - b.order);
+  const labelOf = (m) => m.names.length > 0 ? m.names.slice(0, 2).join(", ") : m.label;
+  const said = new Set(kept.flatMap((m) => m.names.slice(0, 2)));
+  const drawn2 = new Set(kept.map((m) => m.part));
+  return {
+    arrows: kept.flatMap((m) => m.to === null ? [] : [{ name: labelOf(m), from: rounded(m.from), to: rounded(m.to) }]),
+    turns: kept.flatMap((m) => m.to !== null ? [] : [{ name: kept.some((k) => k.to !== null && k.part === m.part) ? null : labelOf(m), at: rounded(m.from), degrees: Math.round(m.degrees) + 0, reach: hundredth2(m.reach) }]),
+    also: {
+      names: [.../* @__PURE__ */ new Set([...kept.flatMap((m) => m.names.slice(2)), ...others.flatMap((m) => m.names)])].filter((name2) => !said.has(name2)),
+      more: new Set(others.filter((m) => m.names.length === 0 && !drawn2.has(m.part)).map((m) => m.part)).size
+    }
+  };
+}
+
+// packages/lang/dist/board.js
+var LOOKS = 24;
+var PART_OF_TEXT = 0.25;
+var PART_OF_FRAME = 0.1;
+var SPECK = 2e-5;
+var MANY = 3;
+function isSeen(stage, layer, frame) {
+  if (!(stage.at(frame).opacity(layer) >= VISIBLE))
+    return false;
+  const { tl } = stage;
+  const { viewProj } = stage.camera(frame);
+  const model = stage.at(frame).world(layer, frame);
+  const box = boxOf(stage, layer, frame);
+  const [inside, all] = [false, true].map((whole) => areaOf(outlineIn(tl, viewProj, model, box, whole)));
+  const picture2 = tl.width * tl.height;
+  return inside > SPECK * picture2 && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture2);
+}
+function textsDuring(stage) {
+  const cameraKeys = keyFrames(Object.values(stage.cameraTracks));
+  const seen = stage.tl.layers.filter((layer) => {
+    if (layer.words === null || layer.words.trim() === "")
+      return false;
+    const { first: first2, last } = stage.life.get(layer.id);
+    const keys = [first2, last, ...cameraKeys];
+    for (let cur = layer, i = 0; cur !== void 0 && i < 64; i++, cur = stage.parentOf(cur))
+      keys.push(...keyFrames(Object.values(cur.tracks)));
+    const stops = [...new Set(keys.map(Math.round))].filter((f) => f >= first2 && f <= last).sort((a, b) => a - b);
+    const frames2 = stops.flatMap((f, i) => i === 0 ? [f] : [Math.round((stops[i - 1] + f) / 2), f]);
+    const every = Math.max(1, frames2.length / LOOKS);
+    return Array.from({ length: Math.ceil(frames2.length / every) }, (_, i) => frames2[Math.floor(i * every)]).some((f) => isSeen(stage, layer, f));
+  }).map((layer) => layer.words);
+  const texts = [];
+  for (let i = 0; i < seen.length; ) {
+    let end = i;
+    while (end < seen.length && [...seen[end].trim()].length <= 2)
+      end++;
+    if (end - i >= MANY)
+      texts.push(seen.slice(i, end).map((words) => words.trim()).join(", "));
+    else
+      texts.push(...seen.slice(i, end = Math.max(end, i + 1)));
+    i = end;
+  }
+  return [...new Set(texts)];
+}
+var keyFrames = (tracks) => tracks.flatMap((track) => track.keys.length > 1 ? track.keys.map((k) => k.f) : []);
+var seconds = (tl, frame) => `${(frame / tl.fps).toFixed(2)}s`;
+var captionOf = (tl, scene, texts) => ({ title: scene.name, time: `${seconds(tl, scene.start)} \u2013 ${seconds(tl, scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] });
+function shotsOf(stage) {
+  const { first: first2, last } = stage;
+  const poses = poseFrames(stage).map((frame) => ({ label: "pose", frame }));
+  const start = { label: "start", frame: first2, recipe: recipeAt(stage, first2) };
+  const shots = poses[0].frame > first2 ? [start] : [];
+  for (const shot of [...poses, ...poses[poses.length - 1].frame < last ? [{ label: "end", frame: last }] : []]) {
+    const recipe = recipeAt(stage, shot.frame);
+    const before = shots[shots.length - 1];
+    if (before !== void 0 && looksTheSame(stage, before.recipe, recipe)) {
+      const { arrows, turns } = movesBetween(stage, before.frame, shot.frame);
+      if (before.label !== "start" || arrows.length + turns.length > 0)
+        continue;
+      shots.pop();
+    }
+    shots.push({ ...shot, recipe });
+  }
+  return shots.map(({ label, frame }) => ({ label, frame }));
 }
 function boardPanels(tl) {
   if (![tl.width, tl.height, tl.fps].every((n) => Number.isFinite(n) && n > 0))
     return [];
   const byId = new Map(tl.layers.map((l) => [l.id, l]));
+  const focal = tl.camera.lens * tl.width / 36;
   const panels = [];
   for (const scene of tl.scenes) {
-    if (!Number.isFinite(scene.start) || !Number.isFinite(scene.end))
-      continue;
-    const span = wholeFrames(scene.start, scene.end);
+    const span = Number.isFinite(scene.start) && Number.isFinite(scene.end) ? wholeFrames(scene.start, scene.end) : null;
     if (span === null)
       continue;
-    const { first: first2, last } = span;
-    const pose = Math.min(last, first2 + Math.round(POSE * (last + 1 - first2)));
-    const atFirst = frameRecipe(tl, first2);
-    const atLast = last === first2 ? atFirst : frameRecipe(tl, last);
-    const poseLook = look(pose === last ? atLast : frameRecipe(tl, pose));
-    const shots = [{ label: "pose", frame: pose }];
-    if (first2 !== pose && look(atFirst) !== poseLook)
-      shots.unshift({ label: "start", frame: first2 });
-    if (last !== pose && look(atLast) !== poseLook)
-      shots.push({ label: "end", frame: last });
-    const arrows = arrowsBetween(tl, atFirst, atLast);
-    const cameraMove = canonicalJson(writable(atFirst.camera.viewProj)) !== canonicalJson(writable(atLast.camera.viewProj));
-    const texts = textsDuring(tl, byId, first2, last);
+    const stage = stageOf(tl, byId, scene, span);
+    const texts = textsDuring(stage);
+    const shots = shotsOf(stage);
     shots.forEach(({ label, frame }, i) => {
-      panels.push({ scene: scene.name, index: panels.length, frame, label, caption: captionOf(tl, scene, texts), arrows: i === 0 ? arrows : [], cameraMove });
+      const next = shots[i + 1]?.frame ?? span.last;
+      panels.push({
+        scene: scene.name,
+        index: panels.length,
+        frame,
+        time: seconds(tl, frame),
+        label,
+        caption: captionOf(tl, scene, texts),
+        camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
+        ...movesBetween(stage, frame, next)
+      });
     });
   }
   return panels;
@@ -8885,17 +9834,32 @@ function boardPanels(tl) {
 
 // packages/media/dist/board.js
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir3, readdir as readdir3, rename as rename3 } from "node:fs/promises";
-import { dirname as dirname7, join as join10, resolve as resolve6 } from "node:path";
+import { mkdir as mkdir3, readdir as readdir3, realpath, rename as rename3 } from "node:fs/promises";
+import { dirname as dirname7, join as join10, relative as relative4, resolve as resolve8 } from "node:path";
 
 // packages/media/dist/browser.js
 import { createRequire } from "node:module";
 
 // packages/media/dist/folders.js
-import { existsSync } from "node:fs";
-import { dirname, join as join2 } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join as join2, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 var here = dirname(fileURLToPath(import.meta.url));
+var PLACES = [["packages", "media", "src"], ["packages", "media", "dist"], ["plugin", "dist"]];
+function repository(from = here) {
+  for (const place of PLACES) {
+    const root = join2(from, ...place.map(() => ".."));
+    if (join2(root, ...place) !== resolve(from))
+      continue;
+    try {
+      const { name: name2 } = JSON.parse(readFileSync(join2(root, "package.json"), "utf8"));
+      if (name2 === "videoscript-monorepo")
+        return root;
+    } catch {
+    }
+  }
+  return null;
+}
 var first = (paths) => paths.find((path) => existsSync(path)) ?? paths[0];
 function assetFolders() {
   return {
@@ -8909,8 +9873,8 @@ function setupCommand(dataDir) {
 }
 
 // packages/media/dist/toolchain.js
-import { existsSync as existsSync2, readFileSync } from "node:fs";
-import { join as join3, resolve } from "node:path";
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+import { isAbsolute, join as join3, relative, resolve as resolve2, sep } from "node:path";
 var VsError = class extends Error {
   code;
   constructor(code, message) {
@@ -8921,24 +9885,33 @@ var VsError = class extends Error {
 };
 function resolveDataDir(flag) {
   const chosen = [flag, process.env.VIDEOSCRIPT_DATA, process.env.CLAUDE_PLUGIN_DATA].find((dir) => dir !== void 0 && dir !== "");
-  return resolve(chosen ?? ".vsdata");
+  if (chosen !== void 0)
+    return resolve2(chosen);
+  const root = repository();
+  if (root !== null)
+    return join3(root, ".vsdata");
+  throw new VsError("X001", `no data folder: name the one that setup has filled with --data DIR, or set VIDEOSCRIPT_DATA; to fill one, run ${setupCommand("DIR")}`);
+}
+function isInside(folder, path) {
+  const way = relative(folder, path);
+  return way !== "" && way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way);
 }
 function asRecord(value2) {
   return typeof value2 === "object" && value2 !== null && !Array.isArray(value2) ? value2 : null;
 }
 function findToolchain(dataDir) {
-  const dir = resolve(dataDir);
+  const dir = resolve2(dataDir);
   const manifestPath = join3(dir, "toolchain.json");
   const missing = (why) => new VsError("X001", `toolchain missing: run setup (${setupCommand(dir)}): ${why}`);
-  let text;
+  let text2;
   try {
-    text = readFileSync(manifestPath, "utf8");
+    text2 = readFileSync2(manifestPath, "utf8");
   } catch {
     throw missing(`no readable toolchain.json in ${dir}`);
   }
   let manifest;
   try {
-    manifest = asRecord(JSON.parse(text));
+    manifest = asRecord(JSON.parse(text2));
   } catch {
     manifest = null;
   }
@@ -8950,9 +9923,12 @@ function findToolchain(dataDir) {
   if (ff.ok !== true)
     throw missing(`the ffmpeg install failed${typeof ff.reason === "string" ? ` (${ff.reason})` : ""}`);
   const binary = (name2) => {
-    const path = ff[name2];
-    if (typeof path !== "string" || path === "")
+    const written = ff[name2];
+    if (typeof written !== "string" || written === "")
       throw missing(`toolchain.json names no ${name2}`);
+    const path = resolve2(dir, written);
+    if (!isInside(dir, path))
+      throw missing(`toolchain.json names an ${name2} outside the data folder, which is not run: ${path}`);
     if (!existsSync2(path))
       throw missing(`${name2} is not at ${path}`);
     return path;
@@ -8965,8 +9941,8 @@ function findToolchain(dataDir) {
       encoders[name2] = has;
   }
   const pw = asRecord(manifest.playwright);
-  const module = pw?.ok === true && typeof pw.module === "string" ? pw.module : null;
-  const playwright = module !== null && existsSync2(join3(module, "package.json")) ? module : null;
+  const module = pw?.ok === true && typeof pw.module === "string" ? resolve2(dir, pw.module) : null;
+  const playwright = module !== null && isInside(dir, module) && existsSync2(join3(module, "package.json")) ? module : null;
   return { dataDir: dir, ffmpeg, ffprobe, encoders, playwright };
 }
 
@@ -8982,8 +9958,8 @@ var ARGS2 = [
 ];
 var START_MS = 6e4;
 function reason(error) {
-  const text = error instanceof Error ? error.message : String(error);
-  const lines = text.replace(/\u001b\[[0-9;]*m/g, "").split("\n").map((line) => line.trim());
+  const text2 = error instanceof Error ? error.message : String(error);
+  const lines = text2.replace(/\u001b\[[0-9;]*m/g, "").split("\n").map((line) => line.trim());
   return (lines.find((line) => line !== "") ?? "no reason was given").replace(/^[A-Za-z]+\.[A-Za-z]+: /, "");
 }
 function loadDriver(places, dataDir) {
@@ -9005,7 +9981,7 @@ async function openPage(tc, url, opts = {}) {
   let browser;
   try {
     const interrupts = opts.signal === void 0 ? {} : { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
-    browser = await driver.launch({ channel: name2, headless: opts.headed !== true, args: [...ARGS2, ...opts.extraArgs ?? []], timeout: START_MS, ...interrupts });
+    browser = await driver.launch({ channel: name2, headless: opts.headed !== true, chromiumSandbox: true, args: [...ARGS2, ...opts.extraArgs ?? []], timeout: START_MS, ...interrupts });
   } catch (error) {
     opts.signal?.throwIfAborted();
     const why = reason(error);
@@ -9034,8 +10010,8 @@ async function openPage(tc, url, opts = {}) {
 var inSeconds = (ms) => `${Math.round(ms / 100) / 10} seconds`;
 async function pageDone(page, work, timeoutMs) {
   let gone;
-  const lost = new Promise((resolve8) => {
-    gone = () => resolve8("lost");
+  const lost = new Promise((resolve10) => {
+    gone = () => resolve10("lost");
   });
   page.once("crash", gone);
   page.once("close", gone);
@@ -9101,6 +10077,10 @@ async function writeThrough(file, data) {
     await handle.close();
   }
 }
+async function sameFile(a, b) {
+  const [one, other] = await Promise.all([a, b].map((path) => stat(path, { bigint: true }).catch(() => null)));
+  return one != null && other != null && one.dev === other.dev && one.ino === other.ino;
+}
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -9127,7 +10107,7 @@ async function clearAway(folder) {
 import { watch } from "node:fs";
 import { open as open3, readdir as readdir2, stat as stat6 } from "node:fs/promises";
 import { createServer } from "node:http";
-import { basename as basename4, dirname as dirname6, extname as extname2, isAbsolute as isAbsolute4, join as join9 } from "node:path";
+import { basename as basename4, dirname as dirname6, extname as extname2, isAbsolute as isAbsolute5, join as join9 } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 // node_modules/ws/wrapper.mjs
@@ -9145,29 +10125,29 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir as mkdir2, rename as rename2, stat as stat5, writeFile as writeFile2 } from "node:fs/promises";
-import { basename as basename3, dirname as dirname5, extname, isAbsolute as isAbsolute3, join as join8, relative as relative2, resolve as resolve5, sep as sep2 } from "node:path";
+import { basename as basename3, dirname as dirname5, extname, isAbsolute as isAbsolute4, join as join8, relative as relative3, resolve as resolve7, sep as sep3, toNamespacedPath as toNamespacedPath2 } from "node:path";
 
 // packages/lang/dist/node/hash.js
 import { createHash } from "node:crypto";
-function sha256(text) {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+function sha256(text2) {
+  return createHash("sha256").update(text2, "utf8").digest("hex");
 }
 
 // packages/lang/dist/node/load.js
-import { basename, dirname as dirname2, isAbsolute, join as join5, normalize as normalize2 } from "node:path";
+import { basename, dirname as dirname2, isAbsolute as isAbsolute2, join as join5, normalize as normalize2 } from "node:path";
 function put2(record, key, value2) {
   Object.defineProperty(record, key, { value: value2, enumerable: true, writable: true, configurable: true });
 }
 async function loadProject(entry2, io) {
-  const text = await io.readFile(entry2);
+  const text2 = await io.readFile(entry2);
   const file = basename(entry2);
   const folder = dirname2(entry2);
   const sources = {};
   const known = /* @__PURE__ */ new Map();
-  for (const written of collectRefs(parse(text, file).ast).sources) {
+  for (const written of collectRefs(parse(text2, file).ast).sources) {
     let meta = null;
-    if (written !== "") {
-      const path = isAbsolute(written) ? normalize2(written) : join5(folder, written);
+    if (written !== "" && !isNetworkPath(written)) {
+      const path = isAbsolute2(written) ? normalize2(written) : join5(folder, written);
       const seen = known.get(path);
       if (seen !== void 0)
         meta = seen;
@@ -9178,18 +10158,22 @@ async function loadProject(entry2, io) {
     }
     put2(sources, written, meta);
   }
-  return { file, text, sources, fonts: [...io.fonts] };
+  return { file, text: text2, sources, fonts: [...io.fonts] };
 }
+
+// packages/media/dist/ffpath.js
+import { resolve as resolve3, toNamespacedPath } from "node:path";
+var ffFile = (path) => `file:${toNamespacedPath(resolve3(path))}`;
 
 // packages/media/dist/session.js
 import { readFile as readFile2, stat as stat4 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute2, join as join7, normalize as normalize3, relative, resolve as resolve4, sep } from "node:path";
+import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute3, join as join7, relative as relative2, resolve as resolve6, sep as sep2 } from "node:path";
 
 // packages/media/dist/hashes.js
 import { createHash as createHash2 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat as stat2, writeFile } from "node:fs/promises";
-import { dirname as dirname3, join as join6, resolve as resolve2 } from "node:path";
+import { dirname as dirname3, join as join6, resolve as resolve4 } from "node:path";
 var FORMAT_VERSION = 1;
 var MAX_READS = 3;
 async function sha256File(path) {
@@ -9198,11 +10182,11 @@ async function sha256File(path) {
     hash.update(chunk);
   return hash.digest("hex");
 }
-function parseEntries(text) {
+function parseEntries(text2) {
   const entries = /* @__PURE__ */ new Map();
   let data;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text2);
   } catch {
     return entries;
   }
@@ -9214,9 +10198,9 @@ function parseEntries(text) {
   for (const [path, value2] of Object.entries(files)) {
     if (typeof value2 !== "object" || value2 === null)
       continue;
-    const { size, mtimeMs, hash } = value2;
-    if (typeof size === "number" && typeof mtimeMs === "number" && typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) {
-      entries.set(path, { size, mtimeMs, hash });
+    const { size: size2, mtimeMs, hash } = value2;
+    if (typeof size2 === "number" && typeof mtimeMs === "number" && typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) {
+      entries.set(path, { size: size2, mtimeMs, hash });
     }
   }
   return entries;
@@ -9229,7 +10213,7 @@ var HashCache = class {
   saved = Promise.resolve();
   /** `cacheDir` is created when the first hash is saved. */
   constructor(cacheDir) {
-    this.file = join6(resolve2(cacheDir), "hashes.json");
+    this.file = join6(resolve4(cacheDir), "hashes.json");
   }
   /**
    * SHA-256 of the file's bytes, as lowercase hex. The file is read only when it
@@ -9239,7 +10223,7 @@ var HashCache = class {
    * Rejects with the file system's error (`ENOENT`, …) when the file cannot be read.
    */
   async hashFile(path) {
-    const absolute = resolve2(path);
+    const absolute = resolve4(path);
     const entries = await this.load();
     let hash = "";
     for (let read = 0; read < MAX_READS; read++) {
@@ -9291,66 +10275,115 @@ function sourceId(hash) {
 // packages/media/dist/probe.js
 import { execFile } from "node:child_process";
 import { open as open2, stat as stat3 } from "node:fs/promises";
-import { resolve as resolve3 } from "node:path";
-var PROBE_TIMEOUT_MS = 6e4;
-var REPORT_ARGS = [
-  "-v",
-  "error",
-  "-print_format",
-  "json",
-  "-show_entries",
-  "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=format_name,duration"
-];
-function ffprobeReport(ffprobe, args) {
-  return new Promise((done, fail) => {
-    execFile(ffprobe, args, { encoding: "utf8", shell: false, windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
-      if (error) {
-        if (typeof error.syscall === "string") {
-          fail(new VsError("X001", `toolchain missing: run setup again: ffprobe cannot be started at ${ffprobe} (${String(error.code)})`));
-        } else
-          done(null);
-        return;
-      }
-      try {
-        const report = JSON.parse(stdout);
-        done(typeof report === "object" && report !== null ? report : null);
-      } catch {
-        done(null);
-      }
-    });
-  });
-}
-function toNumber(value2) {
-  if (typeof value2 === "number")
-    return value2;
-  return typeof value2 === "string" && value2.trim() !== "" ? Number(value2) : NaN;
-}
-function isStillContainer(formatName) {
-  if (typeof formatName !== "string")
-    return false;
-  return formatName.split(",").some((name2) => name2 === "image2" || name2 === "gif" || name2.endsWith("_pipe"));
-}
-function classify2(report, path) {
-  const streams = Array.isArray(report.streams) ? report.streams : [];
-  const first2 = streams[0];
-  if (first2?.codec_type === "video" && isStillContainer(report.format?.format_name)) {
-    const width = toNumber(first2.width);
-    const height = toNumber(first2.height);
-    if (!(width > 0 && height > 0))
-      return null;
-    return { kind: "image", path, duration: 0, width, height };
+import { resolve as resolve5 } from "node:path";
+
+// packages/media/dist/picture.js
+var HEAD_BYTES = 256 * 1024;
+var HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"];
+var text = (head2, from, to) => head2.toString("latin1", from, to);
+function pictureKind(head2) {
+  if (text(head2, 0, 8) === "\x89PNG\r\n\n")
+    return "png";
+  if (text(head2, 0, 3) === "\xFF\xD8\xFF")
+    return head2[3] === 247 ? null : "jpeg";
+  if (/^GIF8[79]a/.test(text(head2, 0, 6)))
+    return "gif";
+  if (text(head2, 0, 2) === "BM")
+    return "bmp";
+  if (text(head2, 0, 4) === "\0\0\0")
+    return "ico";
+  if (text(head2, 0, 4) === "RIFF" && text(head2, 8, 12) === "WEBP")
+    return "webp";
+  if (text(head2, 4, 8) === "ftyp") {
+    const brands = text(head2, 8, Math.min(head2.length, 256, head2.readUInt32BE(0))).match(/.{4}/gs) ?? [];
+    if (brands.includes("avif") || brands.includes("avis"))
+      return "avif";
+    return HEIC_BRANDS.includes(brands[0] ?? "") ? "heic" : null;
   }
-  const audio = streams.filter((s) => s.codec_type === "audio");
-  const moving = streams.some((s) => s.codec_type === "video" && toNumber(s.disposition?.attached_pic) !== 1);
-  if (audio.length === 0 || moving)
-    return null;
-  const duration = [report.format?.duration, ...audio.map((s) => s.duration)].map(toNumber).find((d) => Number.isFinite(d) && d > 0);
-  return duration === void 0 ? null : { kind: "audio", path, duration, width: 0, height: 0 };
+  const markup = head2.toString("utf8", 0, 8192).replace(/^\uFEFF?\s*(?:<\?.*?\?>\s*|<!--.*?-->\s*|<!DOCTYPE\s+svg[^>]*>\s*)*/s, "");
+  return /^<(?:\w+:)?svg[\s>/]/.test(markup) ? "svg" : null;
 }
-var JPEG_HEAD_BYTES = 256 * 1024;
-function exifOrientation(head2) {
-  if (head2.length < 4 || head2[0] !== 255 || head2[1] !== 216)
-    return 1;
+function webpSize(head2, bytes) {
+  if (head2.length < 30 || head2.readUInt32LE(4) + 8 > bytes)
+    return null;
+  switch (text(head2, 12, 16)) {
+    case "VP8X":
+      return { width: head2.readUIntLE(24, 3) + 1, height: head2.readUIntLE(27, 3) + 1 };
+    case "VP8L": {
+      const bits = head2.readUInt32LE(21);
+      return { width: (bits & 16383) + 1, height: (bits >>> 14 & 16383) + 1 };
+    }
+    case "VP8 ":
+      return some({ width: head2.readUInt16LE(26) & 16383, height: head2.readUInt16LE(28) & 16383 });
+    default:
+      return null;
+  }
+}
+var some = (size2) => size2.width > 0 && size2.height > 0 ? size2 : null;
+function boxes(head2, from, to) {
+  const found = [];
+  let at = from;
+  while (at < to && at + 16 <= head2.length) {
+    let size2 = head2.readUInt32BE(at);
+    let header = 8;
+    if (size2 === 1) {
+      size2 = Number(head2.readBigUInt64BE(at + 8));
+      header = 16;
+    } else if (size2 === 0)
+      size2 = to - at;
+    if (size2 < header || at + size2 > to)
+      return null;
+    found.push({ type: text(head2, at + 4, at + 8), from: at + header, to: at + size2 });
+    at += size2;
+  }
+  return found;
+}
+function avifSize(head2, bytes) {
+  try {
+    const inside = (parent, skip = 0) => parent === void 0 ? [] : boxes(head2, parent.from + skip, parent.to) ?? [];
+    const named = (list2, type) => list2.find((box) => box.type === type);
+    const meta = inside(named(boxes(head2, 0, bytes) ?? [], "meta"), 4);
+    const primary = named(meta, "pitm");
+    const table = inside(named(meta, "iprp"));
+    const owners = named(table, "ipma");
+    if (primary === void 0 || owners === void 0)
+      return null;
+    const item = head2[primary.from] === 0 ? head2.readUInt16BE(primary.from + 4) : head2.readUInt32BE(primary.from + 4);
+    const properties = inside(named(table, "ipco"));
+    const longIds = head2[owners.from] > 0;
+    const longIndexes = (head2[owners.from + 3] & 1) === 1;
+    let at = owners.from + 8;
+    for (let left = head2.readUInt32BE(owners.from + 4); left > 0 && at < owners.to; left--) {
+      const id = longIds ? head2.readUInt32BE(at) : head2.readUInt16BE(at);
+      at += longIds ? 4 : 2;
+      const count2 = head2[at++];
+      const own = [];
+      for (let i = 0; i < count2; i++, at += longIndexes ? 2 : 1) {
+        const place = longIndexes ? head2.readUInt16BE(at) & 32767 : head2[at] & 127;
+        if (place > 0 && properties[place - 1] !== void 0)
+          own.push(properties[place - 1]);
+      }
+      if (id !== item)
+        continue;
+      const size2 = named(own, "ispe");
+      if (size2 === void 0)
+        return null;
+      const turn = named(own, "irot");
+      const [width, height] = [head2.readUInt32BE(size2.from + 4), head2.readUInt32BE(size2.from + 8)];
+      return some(turn !== void 0 && (head2[turn.from] & 1) === 1 ? { width: height, height: width } : { width, height });
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof RangeError)
+      return null;
+    throw error;
+  }
+}
+function isOnItsSide(kind, head2) {
+  const orientation = kind === "jpeg" ? jpegOrientation(head2) : kind === "png" ? pngOrientation(head2) : 1;
+  return orientation >= 5;
+}
+function jpegOrientation(head2) {
   let at = 2;
   while (at + 4 <= head2.length && head2[at] === 255) {
     const marker = head2[at + 1];
@@ -9360,20 +10393,31 @@ function exifOrientation(head2) {
     }
     if (marker === 218 || marker === 217)
       break;
-    const size = head2.readUInt16BE(at + 2);
-    if (size < 2)
+    const size2 = head2.readUInt16BE(at + 2);
+    if (size2 < 2)
       break;
-    if (marker === 225 && head2.toString("latin1", at + 4, at + 10) === "Exif\0\0") {
-      return tiffOrientation(head2.subarray(at + 10, at + 2 + size));
-    }
-    at += 2 + size;
+    if (marker === 225 && text(head2, at + 4, at + 10) === "Exif\0\0")
+      return tiffOrientation(head2.subarray(at + 10, at + 2 + size2));
+    at += 2 + size2;
+  }
+  return 1;
+}
+function pngOrientation(head2) {
+  for (let at = 8; at + 8 <= head2.length; ) {
+    const size2 = head2.readUInt32BE(at);
+    const type = text(head2, at + 4, at + 8);
+    if (type === "IDAT")
+      break;
+    if (type === "eXIf")
+      return tiffOrientation(head2.subarray(at + 8, at + 8 + size2));
+    at += size2 + 12;
   }
   return 1;
 }
 function tiffOrientation(tiff) {
   if (tiff.length < 8)
     return 1;
-  const order = tiff.toString("latin1", 0, 2);
+  const order = text(tiff, 0, 2);
   if (order !== "II" && order !== "MM")
     return 1;
   const u16 = (at) => order === "II" ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at);
@@ -9395,47 +10439,128 @@ function tiffOrientation(tiff) {
   }
   return 1;
 }
-async function jpegOrientation(path) {
+
+// packages/media/dist/probe.js
+var PROBE_TIMEOUT_MS = 6e4;
+var REPORT_ARGS = [
+  "-v",
+  "error",
+  "-print_format",
+  "json",
+  "-show_entries",
+  "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=format_name,duration"
+];
+function ffprobeReport({ ffprobe, dataDir }, args) {
+  return new Promise((done, fail) => {
+    const unstarted2 = (error) => fail(new VsError("X001", `toolchain missing: run setup again (${setupCommand(dataDir)}): ffprobe cannot be started at ${ffprobe} (${String(error.code)})`));
+    try {
+      execFile(ffprobe, args, { encoding: "utf8", shell: false, windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        if (error) {
+          if (typeof error.syscall === "string")
+            unstarted2(error);
+          else
+            done(null);
+          return;
+        }
+        try {
+          const report = JSON.parse(stdout);
+          done(typeof report === "object" && report !== null ? report : null);
+        } catch {
+          done(null);
+        }
+      });
+    } catch (error) {
+      unstarted2(error);
+    }
+  });
+}
+function toNumber(value2) {
+  if (typeof value2 === "number")
+    return value2;
+  return typeof value2 === "string" && value2.trim() !== "" ? Number(value2) : NaN;
+}
+function isPictureContainer(formatName) {
+  if (typeof formatName !== "string")
+    return false;
+  return formatName.split(",").some((name2) => ["image2", "gif", "apng", "ico"].includes(name2) || name2.endsWith("_pipe"));
+}
+var READERS = { png: "png_pipe", jpeg: "jpeg_pipe", gif: "gif", bmp: "bmp_pipe", ico: "ico" };
+var NAMES = { targa: "TGA", jpeg2000: "JPEG 2000", jpegls: "JPEG-LS", photocd: "Photo CD" };
+var SVG = { problem: "SVG is not supported yet: export it as a PNG, or paste its path data into a path" };
+var neither = (path) => /\.svgz?$/i.test(path) ? SVG : { problem: "it is neither a picture nor a sound" };
+var DAMAGED = { problem: "it is damaged, or only part of it is there" };
+var undecodable = (codec) => ({ problem: `it is a ${NAMES[codec] ?? codec.toUpperCase()}, which a browser cannot decode: save it as a PNG or a JPEG` });
+function classify2(report, path, kind) {
+  const streams = Array.isArray(report.streams) ? report.streams : [];
+  const first2 = streams[0];
+  if (first2?.codec_type === "video" && isPictureContainer(report.format?.format_name)) {
+    const sizes = (kind === "ico" ? streams : [first2]).map((s) => ({ width: toNumber(s.width), height: toNumber(s.height) }));
+    const { width, height } = sizes.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a);
+    if (!(width > 0 && height > 0))
+      return kind === null ? neither(path) : DAMAGED;
+    if (kind === null)
+      return undecodable(String(first2.codec_name));
+    return { kind: "image", path, duration: 0, width, height };
+  }
+  const audio = streams.filter((s) => s.codec_type === "audio");
+  const moving = streams.some((s) => s.codec_type === "video" && toNumber(s.disposition?.attached_pic) !== 1);
+  if (moving && report.format?.format_name !== "tty")
+    return { problem: "it is a video, and video is not supported yet" };
+  if (moving || audio.length === 0)
+    return kind === null ? neither(path) : DAMAGED;
+  const duration = [report.format?.duration, ...audio.map((s) => s.duration)].map(toNumber).find((d) => Number.isFinite(d) && d > 0);
+  return duration === void 0 ? { problem: "nothing in it says how long its sound is" } : { kind: "audio", path, duration, width: 0, height: 0 };
+}
+async function headOf(path) {
   const file = await open2(path, "r");
   try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(JPEG_HEAD_BYTES), 0, JPEG_HEAD_BYTES, 0);
-    return exifOrientation(buffer.subarray(0, bytesRead));
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+    return buffer.subarray(0, bytesRead);
   } finally {
     await file.close();
   }
 }
+function unread(error) {
+  const code = String(error.code);
+  return code === "ENOENT" || code === "ENOTDIR" ? null : { problem: `it cannot be read (${code})`, passing: true };
+}
 async function probe(tc, path) {
   if (path === "")
     return null;
-  const absolute = resolve3(path);
+  const absolute = resolve5(path);
+  let bytes;
+  let head2;
   try {
-    if (!(await stat3(absolute)).isFile())
-      return null;
-  } catch {
-    return null;
+    const info = await stat3(absolute);
+    if (!info.isFile())
+      return info.isDirectory() ? { problem: "it is a folder" } : neither(path);
+    bytes = info.size;
+    head2 = await headOf(absolute);
+  } catch (error) {
+    return unread(error);
   }
-  const input = `file:${absolute}`;
-  let report = null;
-  if (absolute.includes("%"))
-    report = await ffprobeReport(tc.ffprobe, [...REPORT_ARGS, "-pattern_type", "none", input]);
-  report ??= await ffprobeReport(tc.ffprobe, [...REPORT_ARGS, input]);
+  const kind = pictureKind(head2);
+  if (kind === "svg")
+    return SVG;
+  if (bytes === 0)
+    return { problem: "it is empty" };
+  if (kind === "heic")
+    return undecodable(kind);
+  if (kind === "webp" || kind === "avif") {
+    const size2 = kind === "webp" ? webpSize(head2, bytes) : avifSize(head2, bytes);
+    return size2 === null ? DAMAGED : { kind: "image", path, duration: 0, ...size2 };
+  }
+  const reader = kind === null ? void 0 : READERS[kind];
+  const report = await ffprobeReport(tc, [...REPORT_ARGS, ...reader === void 0 ? [] : ["-f", reader], ffFile(absolute)]);
   if (!report)
-    return null;
-  const meta = classify2(report, path);
-  if (meta?.kind !== "image" || report.streams?.[0]?.codec_name !== "mjpeg")
-    return meta;
-  let orientation;
-  try {
-    orientation = await jpegOrientation(absolute);
-  } catch {
-    return null;
-  }
-  return orientation >= 5 ? { ...meta, width: meta.height, height: meta.width } : meta;
+    return kind === null ? neither(path) : DAMAGED;
+  const meta = classify2(report, path, kind);
+  return "kind" in meta && isOnItsSide(kind, head2) ? { ...meta, width: meta.height, height: meta.width } : meta;
 }
 
 // packages/media/dist/session.js
 var DEFAULT_EXPORT_SETTINGS = Object.freeze({ codec: "avc", bitrate: 12e6, engine: "unversioned" });
-var FONT_FILE = /\.(ttf|otf|woff2?)$/i;
+var LONGEST_TURN_MS = 20;
 var EntryUnreadable = class extends Error {
   reason;
   constructor(reason2) {
@@ -9476,13 +10601,6 @@ function compiled(session) {
   const errors = diagnostics.filter((d) => d.severity === "error");
   const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
   throw new VsError("X006", `the file has errors: ${errors[0] === void 0 ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
-}
-async function isFile(path) {
-  try {
-    return (await stat4(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 var Session = class _Session {
   /** Absolute path of the `.vs` file. */
@@ -9532,7 +10650,7 @@ var Session = class _Session {
       full.bitrate = settings.bitrate;
     if (settings.engine !== void 0)
       full.engine = settings.engine;
-    const session = new _Session(resolve4(entry2), tc, full);
+    const session = new _Session(resolve6(entry2), tc, full);
     try {
       await session.load();
     } catch (error) {
@@ -9595,7 +10713,7 @@ var Session = class _Session {
       return null;
     const path = this.paths.get(id);
     const known = path === void 0 ? void 0 : this.probes.get(path);
-    return path !== void 0 && known?.meta?.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
+    return path !== void 0 && known !== void 0 && "id" in known.meta && known.meta.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
   }
   async reload() {
     try {
@@ -9612,40 +10730,28 @@ var Session = class _Session {
     const io = {
       fonts: [...BUNDLED_FONTS],
       readFile: async (path) => {
-        let text;
         try {
-          text = await readFile2(path, "utf8");
+          return await readFile2(path, "utf8");
         } catch (error) {
           throw new EntryUnreadable(error);
         }
-        io.fonts = [...BUNDLED_FONTS, ...await this.fontFiles(text)];
-        return text;
       },
       probe: (path) => this.probeSource(path)
     };
     const input = await loadProject(this.entry, io);
-    const next = this.project.update(input);
+    let since = performance.now();
+    const next = await this.project.updateWithPauses(input, () => {
+      if (performance.now() - since < LONGEST_TURN_MS)
+        return void 0;
+      return new Promise((resume) => setImmediate(() => {
+        since = performance.now();
+        resume();
+      }));
+    });
     this.source = input.text;
     this.unread = null;
     this.current = next;
     return next;
-  }
-  /** A path the script names, as an absolute path: the loader's rule, so both look in the same place. */
-  locate(written) {
-    return isAbsolute2(written) ? normalize3(written) : join7(this.folder, written);
-  }
-  /**
-   * The fonts the script names by the path of a font file that is there. They
-   * are usable under the name the script gives them, beside the bundled
-   * families; a font file that is missing is an unknown font.
-   */
-  async fontFiles(text) {
-    const found = [];
-    for (const name2 of collectRefs(parse(text, basename2(this.entry)).ast).fonts) {
-      if (FONT_FILE.test(name2) && await isFile(this.locate(name2)))
-        found.push(name2);
-    }
-    return found;
   }
   /**
    * How a file is named in a timeline: its path from the entry's folder, with
@@ -9653,24 +10759,22 @@ var Session = class _Session {
    * reached that way (it is on another drive) goes by its name alone.
    */
   shownPath(absolute) {
-    const fromFolder = relative(this.folder, absolute);
-    if (fromFolder === "" || isAbsolute2(fromFolder))
+    const fromFolder = relative2(this.folder, absolute);
+    if (fromFolder === "" || isAbsolute3(fromFolder))
       return basename2(absolute);
-    return fromFolder.split(sep).join("/");
+    return fromFolder.split(sep2).join("/");
   }
   /**
-   * The loader's probe: what a file is and the id of its content, or `null`
-   * when it is missing or is not an image or audio. ffprobe and the hash are
+   * The loader's probe: what a file is and the id of its content, why it
+   * cannot be used, or `null` when it is missing. ffprobe and the hash are
    * asked only when the file is new here or its size or modification time
    * has changed.
    */
   async probeSource(path) {
-    const absolute = resolve4(path);
+    const absolute = resolve6(path);
     let stamp;
     try {
       const info = await stat4(absolute);
-      if (!info.isFile())
-        throw new Error("not a file");
       stamp = { size: info.size, mtimeMs: info.mtimeMs };
     } catch {
       this.probes.delete(absolute);
@@ -9680,14 +10784,25 @@ var Session = class _Session {
     if (known !== void 0 && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs)
       return this.remember(absolute, known.meta);
     const found = await probe(this.toolchain, absolute);
-    let meta = null;
-    if (found !== null) {
+    const gone = () => {
+      this.probes.delete(absolute);
+      return null;
+    };
+    if (found === null)
+      return gone();
+    let meta;
+    if ("problem" in found) {
+      meta = { problem: found.problem };
+      if (found.passing === true) {
+        this.probes.delete(absolute);
+        return meta;
+      }
+    } else {
       let hash;
       try {
         hash = await this.hashes.hashFile(absolute);
       } catch {
-        this.probes.delete(absolute);
-        return null;
+        return gone();
       }
       meta = { id: sourceId(hash), path: this.shownPath(absolute), kind: found.kind, duration: found.duration, width: found.width, height: found.height };
     }
@@ -9695,7 +10810,7 @@ var Session = class _Session {
     return this.remember(absolute, meta);
   }
   remember(absolute, meta) {
-    if (meta !== null)
+    if ("id" in meta)
       this.paths.set(meta.id, absolute);
     return meta;
   }
@@ -9742,7 +10857,7 @@ function exportFileName(name2) {
   return `${DEVICE.test(stem) ? "_" : ""}${stem}.mp4`;
 }
 var isUnchanged = (file, now) => now !== null && now.size === file.size && now.mtimeMs === file.mtimeMs;
-function look2(file) {
+function look(file) {
   try {
     return statSync(file);
   } catch {
@@ -9750,10 +10865,16 @@ function look2(file) {
   }
 }
 function run(name2, program, args, options) {
-  const { signal, timeout, input = "" } = options;
+  const { signal, timeout, input = "", cwd } = options;
   return new Promise((done, fail) => {
     signal.throwIfAborted();
-    const child = spawn(program, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const unstarted2 = (error) => fail(new VsError("X001", `toolchain missing: run setup again: ${name2} cannot be started (${error.code ?? "unknown error"})`));
+    let child;
+    try {
+      child = spawn(program, args, { cwd, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      return unstarted2(error);
+    }
     let stdout = "";
     let stderr = "";
     let late = false;
@@ -9767,13 +10888,13 @@ function run(name2, program, args, options) {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
     };
-    child.stdout.setEncoding("utf8").on("data", (text) => stdout += text);
-    child.stderr.setEncoding("utf8").on("data", (text) => stderr = (stderr + text).slice(-STDERR_KEPT));
+    child.stdout.setEncoding("utf8").on("data", (text2) => stdout += text2);
+    child.stderr.setEncoding("utf8").on("data", (text2) => stderr = (stderr + text2).slice(-STDERR_KEPT));
     child.once("error", (error) => {
       if (child.pid !== void 0)
         return;
       over();
-      fail(new VsError("X001", `toolchain missing: run setup again: ${name2} cannot be started (${error.code ?? "unknown error"})`));
+      unstarted2(error);
     });
     child.once("close", (code) => {
       over();
@@ -9839,21 +10960,21 @@ function incomplete(data) {
   while (at < data.length) {
     if (at + 8 > data.length)
       return "it has been cut short";
-    let size = data.readUInt32BE(at);
-    if (size === 0)
+    let size2 = data.readUInt32BE(at);
+    if (size2 === 0)
       return null;
-    if (size === 1)
-      size = at + 16 > data.length ? Infinity : Number(data.readBigUInt64BE(at + 8));
-    if (size < 8)
+    if (size2 === 1)
+      size2 = at + 16 > data.length ? Infinity : Number(data.readBigUInt64BE(at + 8));
+    if (size2 < 8)
       return "it cannot be read as an MP4 file";
-    at += size;
+    at += size2;
   }
   return at === data.length ? null : "it has been cut short";
 }
 var quoted2 = (path) => `'${path.replaceAll("'", "'\\''")}'`;
 function concatList(files, segments, fps) {
   const at = (frame) => Math.round(frame * 1e6 / fps);
-  const lines = segments.map((s, i) => `file ${quoted2(`file:${files[i]}`)}
+  const lines = segments.map((s, i) => `file ${quoted2(ffFile(files[i]))}
 duration ${((at(s.end) - at(s.start)) / 1e6).toFixed(6)}
 `);
   return `ffconcat version 1.0
@@ -9871,10 +10992,10 @@ function musicGraph(timeline) {
   return [...clips, `${all}${mixed}apad=whole_len=${length},atrim=end_sample=${length}[music]`].join(";");
 }
 function complaint(stderr, given) {
-  let line = stderr.split(/\r?\n/).filter((text) => text.trim() !== "").at(-1) ?? "";
+  let line = stderr.split(/\r?\n/).filter((text2) => text2.trim() !== "").at(-1) ?? "";
   line = line.replace(/^\[[^\]]*\] /, "").trim();
   for (const path of given) {
-    for (const spelt of [path, path.replaceAll("\\", "/")])
+    for (const spelt of [toNamespacedPath2(path), path, path.replaceAll("\\", "/")])
       line = line.replaceAll(`file:${spelt}`, basename3(path)).replaceAll(spelt, basename3(path));
   }
   if (line === "" || /[A-Za-z]:[\\/]|\\\\|(?:^|[\s'"(=:])\/\w/.test(line))
@@ -9955,7 +11076,7 @@ var ExportStore = class {
     }
     for (const clip of timeline.audio) {
       const file = sources.get(clip.source);
-      if (file === void 0 || !isUnchanged(file, look2(file.path)))
+      if (file === void 0 || !isUnchanged(file, look(file.path)))
         throw this.musicChanged(timeline, clip.source);
     }
     const jobId = randomUUID();
@@ -9965,7 +11086,7 @@ var ExportStore = class {
         break;
       this.jobs.delete(oldest);
     }
-    const isCached = (s) => look2(segmentFile(this.session.cacheDir, s.hash))?.isFile() === true;
+    const isCached = (s) => look(segmentFile(this.session.cacheDir, s.hash))?.isFile() === true;
     return { jobId, all: segments.map((s) => ({ ...s })), missing: segments.filter((s) => !isCached(s)).map((s) => ({ ...s })) };
   }
   /**
@@ -9997,7 +11118,7 @@ var ExportStore = class {
         const why = unfit(seen, segment, timeline, true);
         if (why !== null)
           throw invalid(why);
-        const { size, mtimeMs } = await stat5(temporary);
+        const { size: size2, mtimeMs } = await stat5(temporary);
         try {
           await rename2(temporary, file);
         } catch (error) {
@@ -10007,7 +11128,7 @@ var ExportStore = class {
             return;
           await this.writing(this.segmentsDir, () => patiently(() => rename2(temporary, file), signal));
         }
-        this.known.set(hash, { size, mtimeMs, stream: seen.streams[0] });
+        this.known.set(hash, { size: size2, mtimeMs, stream: seen.streams[0] });
       } finally {
         await discard(temporary);
       }
@@ -10052,7 +11173,7 @@ var ExportStore = class {
     const job = this.jobs.get(jobId);
     if (job === void 0)
       throw new UnknownExport();
-    await this.prepare(this.outputOf(job, out));
+    await this.prepare(this.outputOf(job, out), job);
   }
   /**
    * Writes the video of a job: its segments joined in order, with the picture
@@ -10083,16 +11204,16 @@ var ExportStore = class {
         throw new UnknownExport();
       const { timeline } = job;
       const output = this.outputOf(job, out);
-      const picture = await this.ready(job, signal);
+      const picture2 = await this.ready(job, signal);
       for (const clip of timeline.audio) {
         const file = job.sources.get(clip.source);
-        if (!isUnchanged(file, look2(file.path)))
+        if (!isUnchanged(file, look(file.path)))
           throw this.musicChanged(timeline, clip.source);
       }
       const temporary = temporaryIn(dirname5(output));
       try {
-        await this.prepare(output);
-        const problem = await this.join(job, picture, temporary, signal);
+        await this.prepare(output, job);
+        const problem = await this.join(job, picture2, temporary, signal);
         const seen = problem === null ? await this.probe(temporary, "packets", signal) : null;
         const made = { frames: Number(seen?.streams[0]?.nb_read_packets), seconds: Number(seen?.streams[0]?.duration) };
         if (problem !== null || !isWhole(seen, made, timeline)) {
@@ -10117,7 +11238,7 @@ var ExportStore = class {
   sourcePath(id) {
     for (const job of this.jobs.values()) {
       const file = job.sources.get(id);
-      if (file !== void 0 && isUnchanged(file, look2(file.path)))
+      if (file !== void 0 && isUnchanged(file, look(file.path)))
         return file.path;
     }
     return null;
@@ -10144,13 +11265,16 @@ var ExportStore = class {
   }
   /** Where the video of a job goes, in full. */
   outputOf({ timeline }, out) {
-    return out === void 0 ? join8(this.outDir, exportFileName(timeline.name)) : resolve5(out);
+    return out === void 0 ? join8(this.outDir, exportFileName(timeline.name)) : resolve7(out);
   }
   /** Makes the folders of an output, and makes sure that a file can be written there under its name. */
-  async prepare(output) {
+  async prepare(output, job) {
     const refused2 = (why) => new VsError("X003", `cannot write "${this.shown(output)}": ${why}`);
     if (extname(output).toLowerCase() !== ".mp4")
       throw refused2("the video is an MP4 file, and its name has to end in .mp4");
+    for (const { path } of job.sources.values())
+      if (await sameFile(path, output))
+        throw refused2("the piece uses this file");
     const folder = dirname5(output);
     const trial = temporaryIn(folder);
     try {
@@ -10177,8 +11301,8 @@ var ExportStore = class {
   }
   /** A path as a message may show it: from the project's folder when it is in it, else as it is, since then the caller gave it. */
   shown(path) {
-    const inside = relative2(this.folder, path);
-    return inside === "" || inside === ".." || inside.startsWith(`..${sep2}`) || isAbsolute3(inside) ? path : inside.split(sep2).join("/");
+    const inside = relative3(this.folder, path);
+    return inside === "" || inside === ".." || inside.startsWith(`..${sep3}`) || isAbsolute4(inside) ? path : inside.split(sep3).join("/");
   }
   /** Runs what writes to `target`, and turns a refusal of the system into `X003`. */
   async writing(target, work, whenInUse) {
@@ -10203,7 +11327,7 @@ var ExportStore = class {
    */
   async probe(file, count2, signal) {
     const counting = count2 === "nothing" ? [] : count2 === "packets" ? ["-count_packets"] : ["-threads", String(DECODE_THREADS), "-count_packets", "-count_frames"];
-    const args = ["-v", "error", ...counting, "-show_entries", `stream=${STREAM_FIELDS.join(",")}`, "-print_format", "json", `file:${file}`];
+    const args = ["-v", "error", ...counting, "-show_entries", `stream=${STREAM_FIELDS.join(",")}`, "-print_format", "json", ffFile(file)];
     const { code, stdout, stderr } = await run("ffprobe", this.tc.ffprobe, args, { signal, timeout: FFPROBE_TIMEOUT_MS });
     if (code !== 0)
       return null;
@@ -10224,12 +11348,12 @@ var ExportStore = class {
   async ready(job, signal) {
     const found = await each(job.segments, LOOKS_AT_ONCE, async (segment) => {
       const file = segmentFile(this.session.cacheDir, segment.hash);
-      const info = look2(file);
+      const info = look(file);
       if (info === null || !info.isFile())
         return null;
-      const { size, mtimeMs } = info;
+      const { size: size2, mtimeMs } = info;
       const known = this.known.get(segment.hash);
-      if (known !== void 0 && known.size === size && known.mtimeMs === mtimeMs)
+      if (known !== void 0 && known.size === size2 && known.mtimeMs === mtimeMs)
         return { file, mtimeMs, stream: known.stream };
       const seen = await this.probe(file, "nothing", signal);
       if (unfit(seen, segment, job.timeline, false) !== null) {
@@ -10237,7 +11361,7 @@ var ExportStore = class {
         return null;
       }
       const stream = seen.streams[0];
-      this.known.set(segment.hash, { size, mtimeMs, stream });
+      this.known.set(segment.hash, { size: size2, mtimeMs, stream });
       return { file, mtimeMs, stream };
     });
     const there = found.filter((f) => f !== null);
@@ -10268,11 +11392,11 @@ var ExportStore = class {
     return this.writing(this.segmentsDir, () => remove(file));
   }
   /** Runs FFmpeg on the segments and the music of a job. Returns why it failed, or null. */
-  async join(job, picture, target, signal) {
+  async join(job, picture2, target, signal) {
     const { timeline, segments } = job;
     const files = segments.map((s) => segmentFile(this.session.cacheDir, s.hash));
     const music = timeline.audio.map((clip) => job.sources.get(clip.source).path);
-    const colour = RELABELLED.includes(picture.color_space) ? ["-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] : [];
+    const colour = RELABELLED.includes(picture2.color_space) ? ["-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] : [];
     const sound = music.length > 0 ? ["-filter_complex", musicGraph(timeline), "-map", "[music]", "-c:a", "aac", "-b:a", AUDIO_BITRATE] : [];
     const args = [
       "-hide_banner",
@@ -10289,7 +11413,7 @@ var ExportStore = class {
       "file,pipe",
       "-i",
       "pipe:0",
-      ...music.flatMap((path) => ["-i", `file:${path}`]),
+      ...music.flatMap((path) => ["-i", ffFile(path)]),
       "-map",
       "0:v:0",
       "-c:v",
@@ -10305,7 +11429,7 @@ var ExportStore = class {
       "+faststart",
       "-f",
       "mp4",
-      `file:${target}`
+      ffFile(target)
     ];
     const { code, stderr } = await run("ffmpeg", this.tc.ffmpeg, args, { signal, timeout: FFMPEG_TIMEOUT_MS, input: concatList(files, segments, timeline.fps) });
     if (code === 0)
@@ -10355,6 +11479,7 @@ async function chooseRawEncoder(tc, piece2, bitrate, signal = new AbortControlle
 }
 var frameSize = ({ width, height }) => width * height * 1.5;
 var refused = (why) => new VsError("X102", `invalid segment: ${why}`);
+var unstarted = (code = "unknown error") => new VsError("X001", `toolchain missing: run setup again: ffmpeg cannot be started (${code})`);
 var Encoding = class {
   place;
   file;
@@ -10365,7 +11490,12 @@ var Encoding = class {
   unstarted = null;
   /** Resolves when the process is gone, with its exit code; null when it was killed, or never was. */
   over;
-  /** `file` is where FFmpeg writes. It is this object's to delete. */
+  /**
+   * `file` is where FFmpeg writes. It is this object's to delete.
+   *
+   * @throws VsError `X001` when FFmpeg is no program at all. One that cannot be
+   *   started for another reason is noticed by the first frame.
+   */
   constructor(tc, encoder, place, file) {
     this.place = place;
     this.file = file;
@@ -10391,26 +11521,31 @@ var Encoding = class {
       ...encoding(encoder, bitrate, segment.end - segment.start),
       "-f",
       "mp4",
-      `file:${file}`
+      ffFile(file)
     ];
-    const child = this.child = spawn2(tc.ffmpeg, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    try {
+      this.child = spawn2(tc.ffmpeg, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      throw unstarted(error.code);
+    }
+    const { child } = this;
     child.stdout.resume();
-    child.stderr.setEncoding("utf8").on("data", (text) => this.stderr = (this.stderr + text).slice(-STDERR_KEPT));
+    child.stderr.setEncoding("utf8").on("data", (text2) => this.stderr = (this.stderr + text2).slice(-STDERR_KEPT));
     child.stdin.on("error", () => void 0);
-    this.over = new Promise((resolve8) => {
+    this.over = new Promise((resolve10) => {
       child.on("error", (error) => {
         if (child.pid !== void 0)
           return;
         this.unstarted = error.code ?? "unknown error";
-        resolve8(null);
+        resolve10(null);
       });
-      child.once("close", (code) => resolve8(code));
+      child.once("close", (code) => resolve10(code));
     });
   }
   /** Hands FFmpeg the frame that is due, and resolves when it has gone into the pipe: the bytes are not needed after. */
   async write(bytes) {
     try {
-      await new Promise((resolve8, reject) => this.child.stdin.write(bytes, (error) => error ? reject(error) : resolve8()));
+      await new Promise((resolve10, reject) => this.child.stdin.write(bytes, (error) => error ? reject(error) : resolve10()));
     } catch {
       this.child.kill("SIGKILL");
       await this.over;
@@ -10435,7 +11570,7 @@ var Encoding = class {
   }
   failure() {
     if (this.unstarted !== null)
-      return new VsError("X001", `toolchain missing: run setup again: ffmpeg cannot be started (${this.unstarted})`);
+      return unstarted(this.unstarted);
     const { start, end } = this.place.segment;
     return new VsError("X205", `ffmpeg could not encode frames ${start} to ${end - 1}${complaint(this.stderr, [this.file])}`);
   }
@@ -10454,8 +11589,8 @@ var Conversation = class {
   waiting = 0;
   /** Set when nothing more is to be done for the client. */
   over = false;
-  constructor(around, socket) {
-    this.around = around;
+  constructor(around2, socket) {
+    this.around = around2;
     this.socket = socket;
     socket.on("message", (data, binary) => this.next(() => this.take(data, binary)));
     socket.once("close", () => {
@@ -10609,15 +11744,7 @@ var MAX_SHEETS = 99;
 var DRAIN_MS = 1e4;
 var SOURCE_ID = /^[0-9a-f]{16}$/;
 var OWN_FOLDER = /^\.videoscript(?:[\\/]|$)/i;
-var TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".map": "application/json; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-  ".svg": "image/svg+xml",
+var SOURCE_TYPES = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -10626,22 +11753,35 @@ var TYPES = {
   ".gif": "image/gif",
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
-  ".wasm": "application/wasm",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
   ".wav": "audio/wav",
   ".mp3": "audio/mpeg",
   ".m4a": "audio/mp4",
   ".aac": "audio/aac",
   ".flac": "audio/flac",
   ".ogg": "audio/ogg",
-  ".opus": "audio/ogg",
+  ".opus": "audio/ogg"
+};
+var PAGE_TYPES = {
+  ...SOURCE_TYPES,
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
   ".mp4": "video/mp4",
   ".webm": "video/webm"
 };
-var typeOf = (path) => TYPES[extname2(path).toLowerCase()] ?? "application/octet-stream";
+var typeOf = (path, types) => types[extname2(path).toLowerCase()] ?? "application/octet-stream";
+var SOURCE_POLICY = "default-src 'none'; sandbox";
 var REASONS = {
   400: "bad request",
   403: "forbidden",
@@ -10673,19 +11813,19 @@ function failure(error) {
   return { status: 500, code: "internal", message: "internal error" };
 }
 function readBody(req, limit) {
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve10, reject) => {
     let chunks = [];
-    let size = 0;
-    const take = (chunk) => {
-      size += chunk.length;
-      if (size > limit)
+    let size2 = 0;
+    const take2 = (chunk) => {
+      size2 += chunk.length;
+      if (size2 > limit)
         refuse();
       else
         chunks.push(chunk);
     };
     const refuse = () => {
       chunks = [];
-      req.off("data", take);
+      req.off("data", take2);
       req.resume();
       const cut = setTimeout(() => req.destroy(), DRAIN_MS);
       req.once("close", () => clearTimeout(cut));
@@ -10693,24 +11833,24 @@ function readBody(req, limit) {
     };
     req.on("error", () => reject(new ClientGone()));
     req.once("close", () => reject(new ClientGone()));
-    req.once("end", () => req.complete ? resolve8(Buffer.concat(chunks, size)) : reject(new ClientGone()));
+    req.once("end", () => req.complete ? resolve10(Buffer.concat(chunks, size2)) : reject(new ClientGone()));
     if (req.destroyed)
       return reject(new ClientGone());
     if (Number(req.headers["content-length"]) > limit)
       return refuse();
-    req.on("data", take);
+    req.on("data", take2);
   });
 }
 var PNG_START = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 var PNG_END = Buffer.from([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
 var isPng = (bytes) => bytes.subarray(0, PNG_START.length).equals(PNG_START) && bytes.subarray(-PNG_END.length).equals(PNG_END);
 async function readJson(req) {
-  const text = (await readBody(req, MAX_JSON_BYTES)).toString("utf8");
-  if (text.trim() === "")
+  const text2 = (await readBody(req, MAX_JSON_BYTES)).toString("utf8");
+  if (text2.trim() === "")
     return {};
   let value2;
   try {
-    value2 = JSON.parse(text);
+    value2 = JSON.parse(text2);
   } catch {
     value2 = null;
   }
@@ -10768,7 +11908,7 @@ async function fileWithin(root, names) {
   }
   return path;
 }
-function byteRange(header, size) {
+function byteRange(header, size2) {
   if (header === void 0)
     return null;
   const m = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
@@ -10776,15 +11916,15 @@ function byteRange(header, size) {
     return null;
   if (m[1] === "") {
     const last = Number(m[2]);
-    return last === 0 || size === 0 ? "none" : { start: Math.max(0, size - last), end: size - 1 };
+    return last === 0 || size2 === 0 ? "none" : { start: Math.max(0, size2 - last), end: size2 - 1 };
   }
   const start = Number(m[1]);
-  const end = m[2] === "" ? size - 1 : Number(m[2]);
+  const end = m[2] === "" ? size2 - 1 : Number(m[2]);
   if (m[2] !== "" && end < start)
     return null;
-  return start >= size ? "none" : { start, end: Math.min(end, size - 1) };
+  return start >= size2 ? "none" : { start, end: Math.min(end, size2 - 1) };
 }
-async function isFile2(path) {
+async function isFile(path) {
   try {
     return (await stat6(path)).isFile();
   } catch {
@@ -10803,13 +11943,13 @@ function standing(file, code, message) {
 }
 var fingerprint = (payload) => JSON.stringify([payload.revision, payload.diagnostics, payload.segments]);
 function farewell(client) {
-  return new Promise((resolve8) => {
+  return new Promise((resolve10) => {
     if (client.readyState === import_websocket.default.CLOSED)
-      return resolve8();
+      return resolve10();
     const cut = setTimeout(() => client.terminate(), CLOSE_GRACE_MS);
     client.once("close", () => {
       clearTimeout(cut);
-      resolve8();
+      resolve10();
     });
     client.close(1001, "the server is closing");
   });
@@ -10956,14 +12096,14 @@ var LocalServer = class {
   }
   /** Listens on one port of the loopback address. Rejects with the system's error when it cannot. */
   listen(port) {
-    return new Promise((resolve8, reject) => {
+    return new Promise((resolve10, reject) => {
       const failed = (error) => {
         this.http.off("listening", listening);
         reject(error);
       };
       const listening = () => {
         this.http.off("error", failed);
-        resolve8(this.http.address().port);
+        resolve10(this.http.address().port);
       };
       this.http.once("error", failed);
       this.http.once("listening", listening);
@@ -10983,7 +12123,7 @@ var LocalServer = class {
     this.timer = this.rewatch = null;
     this.watcher?.close();
     this.watcher = null;
-    const stopped = new Promise((resolve8) => this.http.close(() => resolve8()));
+    const stopped = new Promise((resolve10) => this.http.close(() => resolve10()));
     const gone = [...this.sockets.values()].flatMap((hub) => [...hub.clients].map(farewell));
     for (const hub of this.sockets.values())
       hub.close();
@@ -11010,7 +12150,9 @@ var LocalServer = class {
    *     the page's own or the user's. That closes what `Origin` leaves open:
    *     another site's `<img>`, `<script>` or `<audio>` aimed here carries no
    *     `Origin`. A link followed from another site to a page here is the
-   *     user opening the editor, and is let through as the plain GET it is.
+   *     user opening the editor, and is let through as the plain GET it is. A
+   *     link to anything else here, the project's state or one of its files,
+   *     is nobody opening the editor, and is not.
    */
   trusts(req) {
     const host = req.headers.host;
@@ -11023,7 +12165,10 @@ var LocalServer = class {
     if (site === void 0 || site === "same-origin" || site === "none")
       return true;
     const reading = req.method === "GET" || req.method === "HEAD";
-    return reading && req.headers.upgrade === void 0 && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
+    if (!reading || req.headers.upgrade !== void 0 || req.headers["sec-fetch-mode"] !== "navigate" || req.headers["sec-fetch-dest"] !== "document")
+      return false;
+    const parts = pathParts(req.url);
+    return parts === null || !this.reserved.has(parts[0]);
   }
   // -------------------------------------------------------------------------
   // Requests
@@ -11080,34 +12225,36 @@ var LocalServer = class {
     this.sendReason(call, 426);
   }
   async sendSource(call) {
+    call.res.setHeader("Content-Security-Policy", SOURCE_POLICY);
     const id = call.params[0];
     const path = SOURCE_ID.test(id) ? this.session.sourcePath(id) ?? this.exports.sourcePath(id) : null;
     if (path === null)
       return this.sendReason(call, 404);
-    await this.sendFile(call, path, true);
+    await this.sendFile(call, path, typeOf(path, SOURCE_TYPES), true);
   }
   async sendFont(call) {
     const path = await fileWithin(this.fontsDir, call.params);
     if (path === null)
       return this.sendReason(call, 404);
-    await this.sendFile(call, path, false);
+    await this.sendFile(call, path, typeOf(path, PAGE_TYPES), false);
   }
   async sendPage(call) {
     const names = call.params.length === 1 && call.params[0] === "" ? ["index.html"] : call.params;
     const path = await fileWithin(this.editorDir, names);
     if (path === null)
       return this.sendReason(call, 404);
-    await this.sendFile(call, path, false);
+    await this.sendFile(call, path, typeOf(path, PAGE_TYPES), false);
   }
   /**
-   * Sends a file this server chose. With `ranges` it answers a `Range` header
-   * with that part (206), or with 416 when the file has no such part.
+   * Sends a file this server chose, as the content type the caller says. With
+   * `ranges` it answers a `Range` header with that part (206), or with 416 when
+   * the file has no such part.
    *
    * The file is opened once and both sized and read through that one handle,
    * so the length sent is the length of what is sent even if the file is
    * replaced meanwhile.
    */
-  async sendFile(call, path, ranges) {
+  async sendFile(call, path, type, ranges) {
     const { req, res } = call;
     let file;
     try {
@@ -11119,19 +12266,19 @@ var LocalServer = class {
       const info = await file.stat();
       if (!info.isFile())
         return this.sendReason(call, 404);
-      const size = info.size;
+      const size2 = info.size;
       if (ranges)
         res.setHeader("Accept-Ranges", "bytes");
-      const range = ranges && req.headers["if-range"] === void 0 ? byteRange(req.headers.range, size) : null;
+      const range = ranges && req.headers["if-range"] === void 0 ? byteRange(req.headers.range, size2) : null;
       if (range === "none") {
-        res.setHeader("Content-Range", `bytes */${size}`);
+        res.setHeader("Content-Range", `bytes */${size2}`);
         return this.sendReason(call, 416);
       }
       const start = range?.start ?? 0;
-      const end = range?.end ?? size - 1;
+      const end = range?.end ?? size2 - 1;
       if (range !== null)
-        res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
-      res.writeHead(range === null ? 200 : 206, { "Content-Type": typeOf(path), "Content-Length": end - start + 1 });
+        res.setHeader("Content-Range", `bytes ${start}-${end}/${size2}`);
+      res.writeHead(range === null ? 200 : 206, { "Content-Type": type, "Content-Length": end - start + 1 });
       if (call.head || end < start) {
         res.end();
         return;
@@ -11203,8 +12350,8 @@ var LocalServer = class {
     }
     this.announce({ type: "export", phase: "finishing", jobId });
     try {
-      const { output, frames: frames2, seconds } = await this.exports.finish(jobId, out === void 0 ? void 0 : join9(this.exports.outDir, out));
-      const made = { output: `.videoscript/out/${basename4(output)}`, frames: frames2, seconds };
+      const { output, frames: frames2, seconds: seconds2 } = await this.exports.finish(jobId, out === void 0 ? void 0 : join9(this.exports.outDir, out));
+      const made = { output: `.videoscript/out/${basename4(output)}`, frames: frames2, seconds: seconds2 };
       this.announce({ type: "export", phase: "done", jobId, ...made });
       return made;
     } catch (error) {
@@ -11235,14 +12382,14 @@ var LocalServer = class {
     };
     expected();
     const n = call.params[0];
-    const sheet = /^[1-9]\d?$/.test(n) ? Number(n) : Number.NaN;
-    if (!(sheet <= MAX_SHEETS))
+    const sheet2 = /^[1-9]\d?$/.test(n) ? Number(n) : Number.NaN;
+    if (!(sheet2 <= MAX_SHEETS))
       throw new Refusal(400, "bad-request", `the sheets of a storyboard are numbered from 1 to ${MAX_SHEETS}`);
     const bytes = await readBody(call.req, MAX_SHEET_BYTES);
     if (!isPng(bytes))
       throw new Refusal(422, "not-png", "the sheet is not a whole PNG");
-    await expected().put(sheet, bytes);
-    return { sheet };
+    await expected().put(sheet2, bytes);
+    return { sheet: sheet2 };
   }
   // -------------------------------------------------------------------------
   // Sockets
@@ -11250,9 +12397,9 @@ var LocalServer = class {
   /** A request to open a socket. It is refused in plain HTTP, before any upgrade, unless it is trusted and names a socket. */
   upgrade(req, socket, head2) {
     socket.on("error", () => void 0);
-    const refuse = (status, text) => {
+    const refuse = (status, text2) => {
       socket.once("finish", () => socket.destroy());
-      socket.end(`HTTP/1.1 ${status} ${text}\r
+      socket.end(`HTTP/1.1 ${status} ${text2}\r
 Connection: close\r
 Content-Length: 0\r
 X-Content-Type-Options: nosniff\r
@@ -11280,10 +12427,10 @@ X-Content-Type-Options: nosniff\r
   }
   /** Sends one message to every client of the live socket. */
   broadcast(message) {
-    const text = JSON.stringify(message);
+    const text2 = JSON.stringify(message);
     for (const client of this.live.clients) {
       if (client.readyState === import_websocket.default.OPEN)
-        client.send(text);
+        client.send(text2);
     }
   }
   /** Runs `job` after everything queued before it, whether or not that failed. */
@@ -11298,14 +12445,14 @@ X-Content-Type-Options: nosniff\r
   /** The session's state now, and what a client is told of it. */
   async snapshot() {
     const state = this.session.state();
-    const unread = this.session.problem();
+    const unread2 = this.session.problem();
     const fault = this.fault;
-    const cached = await Promise.all(state.segments.map((segment) => isFile2(segmentFile(this.session.cacheDir, segment.hash))));
+    const cached = await Promise.all(state.segments.map((segment) => isFile(segmentFile(this.session.cacheDir, segment.hash))));
     const diagnostics = [...state.diagnostics];
     if (fault !== null)
       diagnostics.unshift(fault);
-    if (unread !== null)
-      diagnostics.unshift(standing(this.file, "X002", `cannot read "${this.file}": ${unread}`));
+    if (unread2 !== null)
+      diagnostics.unshift(standing(this.file, "X002", `cannot read "${this.file}": ${unread2}`));
     const payload = {
       revision: state.revision,
       file: this.file,
@@ -11357,7 +12504,7 @@ X-Content-Type-Options: nosniff\r
         if (typeof name2 === "string") {
           if (OWN_FOLDER.test(name2))
             return;
-          if (isAbsolute4(name2))
+          if (isAbsolute5(name2))
             this.unwatch();
         }
         this.changed();
@@ -11435,14 +12582,47 @@ function startServer(opts) {
   return new LocalServer(opts).start();
 }
 
+// packages/media/dist/sheets.js
+import { open as open4 } from "node:fs/promises";
+import { crc32 } from "node:zlib";
+var FIRST_CHUNK_ENDS = 33;
+var MARK = (() => {
+  const body = Buffer.from("tEXtSoftware\0Videoscript", "latin1");
+  const chunk = Buffer.alloc(body.length + 8);
+  chunk.writeUInt32BE(body.length - 4, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(body), body.length + 4);
+  return chunk;
+})();
+var marked = (png) => Buffer.concat([png.subarray(0, FIRST_CHUNK_ENDS), MARK, png.subarray(FIRST_CHUNK_ENDS)]);
+async function madeBy(path) {
+  try {
+    const file = await open4(path, "r");
+    try {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(FIRST_CHUNK_ENDS + MARK.length), 0, FIRST_CHUNK_ENDS + MARK.length, 0);
+      return buffer.subarray(FIRST_CHUNK_ENDS, bytesRead).equals(MARK) ? "ours" : "theirs";
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    return error.code === "ENOENT" ? "nobody" : "theirs";
+  }
+}
+async function refuseTheirs(path, command) {
+  if (await madeBy(path) !== "theirs")
+    return;
+  throw new VsError("X003", `cannot write "${path}": a picture that "${command}" did not make has this name: move it, or name another ${command === "vs board" ? "folder" : "file"} with -o`);
+}
+
 // packages/media/dist/board.js
 var TIMEOUT_MS = 6e4;
 var TIMEOUT_PER_PANEL_MS = 5e3;
 var FAILED = "the storyboard could not be drawn";
-var sheetName = (sheet) => `board-${String(sheet).padStart(2, "0")}.png`;
+var sheetName = (sheet2) => `board-${String(sheet2).padStart(2, "0")}.png`;
 var SHEET_NAME = /^board-(0[1-9]|[1-9]\d)\.png$/;
 var SheetStore = class {
   dir;
+  own;
   /** The temporary file of each sheet that has come in, by its number. */
   parts = /* @__PURE__ */ new Map();
   /** The writes under way. */
@@ -11450,8 +12630,10 @@ var SheetStore = class {
   taking = true;
   /** Why a sheet could not be written, for the run to report: the page that sent it is told less. */
   problem = null;
-  constructor(dir) {
+  /** `own` for a folder that is the project's own and nobody else's: what has a sheet's name there may be replaced, whoever made it. */
+  constructor(dir, own = false) {
     this.dir = dir;
+    this.own = own;
   }
   /** Whether sheets are still taken. */
   get open() {
@@ -11462,28 +12644,28 @@ var SheetStore = class {
     return this.problem;
   }
   /** Keeps the bytes of a sheet. A sheet that comes again takes the place of the one before. */
-  put(sheet, png) {
+  put(sheet2, png) {
     if (!this.taking)
       return Promise.reject(new VsError("X204", `${FAILED}: a sheet came in after the end`));
-    const write = this.write(sheet, png);
-    this.writing.add(write);
-    const done = () => void this.writing.delete(write);
-    write.then(done, done);
-    return write;
+    const write2 = this.write(sheet2, png);
+    this.writing.add(write2);
+    const done = () => void this.writing.delete(write2);
+    write2.then(done, done);
+    return write2;
   }
-  async write(sheet, png) {
+  async write(sheet2, png) {
     const temporary = temporaryIn(this.dir);
     try {
       await mkdir3(this.dir, { recursive: true });
-      await writeThrough(temporary, png);
+      await writeThrough(temporary, marked(png));
     } catch (error) {
       await discard(temporary);
       const why = fileProblem(error);
-      this.problem ??= new VsError("X003", `cannot write "${join10(this.dir, sheetName(sheet))}": ${why}`);
-      throw new VsError("X003", `cannot write ${sheetName(sheet)}: ${why}`);
+      this.problem ??= new VsError("X003", `cannot write "${join10(this.dir, sheetName(sheet2))}": ${why}`);
+      throw new VsError("X003", `cannot write ${sheetName(sheet2)}: ${why}`);
     }
-    const before = this.parts.get(sheet);
-    this.parts.set(sheet, temporary);
+    const before = this.parts.get(sheet2);
+    this.parts.set(sheet2, temporary);
     if (before !== void 0)
       await discard(before);
   }
@@ -11492,7 +12674,7 @@ var SheetStore = class {
    * the sheets that run had beyond these. Resolves with their paths, in order.
    *
    * @throws VsError `X204` when a sheet is missing, `X003` when a file cannot
-   *   be replaced. What was not renamed is deleted.
+   *   be replaced or is someone else's. What was not renamed is deleted.
    */
   async commit() {
     this.taking = false;
@@ -11503,11 +12685,13 @@ var SheetStore = class {
         if (sheets[i] !== i + 1)
           throw new VsError("X204", `${FAILED}: the page said it was done, and sheet ${i + 1} is missing`);
       }
+      for (const sheet2 of sheets)
+        await this.free(sheet2);
       const paths = [];
-      for (const sheet of sheets) {
-        const path = join10(this.dir, sheetName(sheet));
-        await this.change(path, () => patiently(() => rename3(this.parts.get(sheet), path)));
-        this.parts.delete(sheet);
+      for (const sheet2 of sheets) {
+        const path = join10(this.dir, sheetName(sheet2));
+        await this.change(path, () => patiently(() => rename3(this.parts.get(sheet2), path)));
+        this.parts.delete(sheet2);
         paths.push(path);
       }
       await this.clear(sheets.length);
@@ -11516,7 +12700,16 @@ var SheetStore = class {
       await this.discard();
     }
   }
-  /** Deletes the sheets of an earlier run whose number is above `last`. Only files, and only by the names this tool gives. */
+  /**
+   * Makes sure that a sheet can have its name.
+   *
+   * @throws VsError `X003` when a picture has it that is no sheet of ours.
+   */
+  async free(sheet2) {
+    if (!this.own)
+      await refuseTheirs(join10(this.dir, sheetName(sheet2)), "vs board");
+  }
+  /** Deletes the sheets of an earlier run whose number is above `last`: files with the names this tool gives, and its mark. */
   async clear(last) {
     const entries = await readdir3(this.dir, { withFileTypes: true }).catch(() => []);
     for (const entry2 of entries) {
@@ -11524,7 +12717,8 @@ var SheetStore = class {
       if (number <= last || !entry2.isFile())
         continue;
       const path = join10(this.dir, entry2.name);
-      await this.change(path, () => remove(path));
+      if (await madeBy(path) === "ours")
+        await this.change(path, () => remove(path));
     }
     await clearAway(this.dir);
   }
@@ -11544,14 +12738,21 @@ var SheetStore = class {
     }
   }
 };
+async function leadsAway(project2, folder) {
+  const [top, real] = await Promise.all([realpath(project2), realpath(folder).catch(() => null)]);
+  return real !== null && real !== join10(top, relative4(project2, folder));
+}
 async function boardProject(session, opts = {}) {
   const timeline = compiled(session);
-  const store = new SheetStore(resolve6(opts.outDir ?? join10(dirname7(session.entry), ".videoscript", "out")));
+  const folder = join10(dirname7(session.entry), ".videoscript", "out");
+  const own = opts.outDir === void 0 && !await leadsAway(dirname7(session.entry), folder);
+  const store = new SheetStore(resolve8(opts.outDir ?? folder), own);
   const panels = boardPanels(timeline).length;
   if (panels === 0) {
     await store.clear(0);
     return [];
   }
+  await store.free(1);
   const { fontsDir, editorDir } = { ...assetFolders(), ...opts.editorDir === void 0 ? {} : { editorDir: opts.editorDir } };
   if (!existsSync3(join10(editorDir, "board.html"))) {
     throw new VsError("X204", `${FAILED}: the page that draws it is not built (in the repository, "npm run build" builds it)`);
@@ -11586,15 +12787,18 @@ var EncoderFailure = class extends VsError {
     this.reason = reason2;
   }
 };
+var OF_THE_PIECE = /^The image .* cannot be decoded by this browser\b|^This GPU cannot draw a picture of /s;
 var stateOf = (page) => page.evaluate(() => window.vsRender ?? null).catch(() => null);
 function failureOf({ message, code, encoder }) {
   if (encoder)
     return new EncoderFailure(message);
+  if (OF_THE_PIECE.test(message))
+    return new VsError("X206", `the piece cannot be rendered: ${message}`);
   if (code !== null && /^X\d{3}$/.test(code))
     return new VsError(code, message.replace(`${code} `, ""));
   return new VsError("X204", `${FAILED2}: ${message}`);
 }
-async function drawn(page, look3, stallMs, signal) {
+async function drawn(page, look2, stallMs, signal) {
   const stop = new AbortController();
   let quiet = 0;
   let last = "";
@@ -11614,7 +12818,7 @@ async function drawn(page, look3, stallMs, signal) {
           return;
         last = now;
         quiet = 0;
-        look3(state);
+        look2(state);
       });
     }, LOOK_MS);
     const onAbort = () => reject(signal.reason);
@@ -11659,7 +12863,7 @@ async function renderAs(session, encoder, opts) {
         const { page, close } = await openPage(session.toolchain, address, opts);
         try {
           let begun = false;
-          const look3 = ({ gpu, drawing, fraction }) => {
+          const look2 = ({ gpu, drawing, fraction }) => {
             if (gpu === null || !drawing)
               return;
             renderer = gpu.renderer;
@@ -11670,7 +12874,7 @@ async function renderAs(session, encoder, opts) {
               onProgress?.({ phase: "drawn", frames: Math.round(fraction * frames2), of: frames2 });
           };
           try {
-            await drawn(page, look3, opts.stallMs ?? STALL_MS, signal);
+            await drawn(page, look2, opts.stallMs ?? STALL_MS, signal);
           } catch (error) {
             signal?.throwIfAborted();
             const failure2 = (await stateOf(page))?.failure ?? null;
@@ -11678,15 +12882,15 @@ async function renderAs(session, encoder, opts) {
           }
           const last = await stateOf(page);
           if (last !== null)
-            look3(last);
+            look2(last);
         } finally {
           await close();
         }
       }
       onProgress?.({ phase: "joining", total: all.length });
       try {
-        const { output, frames: frames2, seconds } = await server.exports.finish(jobId, opts.out);
-        return { output, frames: frames2, seconds, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
+        const { output, frames: frames2, seconds: seconds2 } = await server.exports.finish(jobId, opts.out);
+        return { output, frames: frames2, seconds: seconds2, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
       } catch (error) {
         if (!(error instanceof VsError) || error.code !== "X101" || attempt === ATTEMPTS)
           throw error;
@@ -11722,6 +12926,183 @@ async function renderProject(session, opts = {}) {
   return renderAs(raw, encoder, opts);
 }
 
+// packages/media/dist/sheet.js
+import { mkdir as mkdir4, readFile as readFile4, readdir as readdir4, rename as rename4, stat as stat7 } from "node:fs/promises";
+import { basename as basename5, dirname as dirname8, extname as extname3, join as join12 } from "node:path";
+var MAX_TILES = 60;
+var MAX_SHEETS2 = 99;
+var MAX_SHOWN = MAX_TILES * MAX_SHEETS2;
+var MAX_SIDE2 = 2e3;
+var GAP = 6;
+var GAP_COLOUR = "0x24262c";
+var MIN_TILE = 160;
+var PROBE_TIMEOUT_MS2 = 6e4;
+var DECODE_TIMEOUT_MS = 30 * 6e4;
+var none = (why) => new VsError("X301", `no video to take frames from: ${why}`);
+async function lookAt2(tc, path, signal) {
+  const info = await stat7(path).catch((error) => {
+    throw unreadable(path, error);
+  });
+  if (!info.isFile())
+    throw none(`"${basename5(path)}" is not a file`);
+  const ask = async (timeout, ...more) => {
+    const { code, stdout } = await run("ffprobe", tc.ffprobe, [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      ...more,
+      "-show_entries",
+      "stream=width,height,avg_frame_rate,nb_frames,nb_read_frames",
+      "-print_format",
+      "json",
+      ffFile(path)
+    ], { signal, timeout });
+    if (code !== 0)
+      return void 0;
+    return JSON.parse(stdout).streams?.[0];
+  };
+  const stream = await ask(PROBE_TIMEOUT_MS2);
+  const frames2 = Number(stream?.nb_frames ?? (stream === void 0 ? 0 : (await ask(DECODE_TIMEOUT_MS, "-count_frames"))?.nb_read_frames));
+  const [over, under] = String(stream?.avg_frame_rate).split("/").map(Number);
+  const video = { path, width: Number(stream?.width), height: Number(stream?.height), frames: frames2, fps: over / under };
+  if (!(video.width > 0 && video.height > 0 && frames2 > 0 && video.fps > 0 && Number.isFinite(video.fps)))
+    throw none(`"${basename5(path)}" has no picture that FFmpeg can read`);
+  return video;
+}
+var countOf = ({ from, to, every }) => Math.floor((to - from) / every) + 1;
+function layout(tiles, { width, height }) {
+  const enlarged = Math.max(1, MIN_TILE / width);
+  let best = { columns: 1, rows: tiles, width: 0, height: 0 };
+  for (let columns = 1; columns <= tiles; columns++) {
+    const rows = Math.ceil(tiles / columns);
+    const room = (n) => (MAX_SIDE2 - GAP * (n + 1)) / n;
+    const scale = Math.min(enlarged, room(columns) / width, room(rows) / height);
+    const size2 = { columns, rows, width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
+    if (size2.width >= best.width)
+      best = size2;
+  }
+  return best;
+}
+var SIGNATURE_LENGTH = 8;
+function pictures(bytes) {
+  const found = [];
+  let start = 0;
+  for (let at = SIGNATURE_LENGTH; at + 8 <= bytes.length; ) {
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    at += bytes.readUInt32BE(at) + 12;
+    if (type !== "IEND" || at > bytes.length)
+      continue;
+    found.push(bytes.subarray(start, at));
+    start = at;
+    at += SIGNATURE_LENGTH;
+  }
+  return found;
+}
+async function take(tc, video, filters, targets, signal) {
+  const folder = dirname8(targets[0]);
+  const writing = async (path, change) => {
+    try {
+      return await change();
+    } catch (error) {
+      if (error instanceof VsError || signal.aborted)
+        throw error;
+      throw new VsError("X003", `cannot write "${path}": ${fileProblem(error)}`);
+    }
+  };
+  await writing(targets[0], () => mkdir4(folder, { recursive: true }));
+  for (const target of targets)
+    await refuseTheirs(target, "vs sheet");
+  const parts = targets.map(() => temporaryIn(folder));
+  const together = temporaryIn(folder);
+  try {
+    const { code, stderr } = await run("ffmpeg", tc.ffmpeg, [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-i",
+      ffFile(video.path),
+      "-map",
+      "0:v:0",
+      "-vf",
+      filters,
+      // One after another into one file: a pattern for the names of several would read a "%" in a folder's name as part of it.
+      "-fps_mode",
+      "passthrough",
+      "-frames:v",
+      String(targets.length),
+      "-c:v",
+      "png",
+      "-f",
+      "image2pipe",
+      "-y",
+      ffFile(together)
+    ], {
+      signal,
+      timeout: DECODE_TIMEOUT_MS,
+      // The font is named without its folder, whose path would have to be escaped twice, and which FreeType cannot open in every script.
+      cwd: assetFolders().fontsDir
+    });
+    if (code === null)
+      throw none(`FFmpeg was not done with "${basename5(video.path)}" after ${DECODE_TIMEOUT_MS / 6e4} minutes`);
+    const made = code === 0 ? pictures(await writing(targets[0], () => readFile4(together))) : [];
+    if (made.length !== targets.length)
+      throw none(`FFmpeg cannot read "${basename5(video.path)}" to its end${complaint(stderr, [video.path, together])}`);
+    for (const [i, target] of targets.entries())
+      await writing(target, () => writeThrough(parts[i], marked(made[i])));
+    for (const [i, target] of targets.entries())
+      await writing(target, () => patiently(() => rename4(parts[i], target), signal));
+  } finally {
+    for (const part of [...parts, together])
+      await discard(part);
+    await clearAway(folder);
+  }
+}
+function pictureFolder(video) {
+  const folder = dirname8(video);
+  return basename5(folder) === "out" && basename5(dirname8(folder)) === ".videoscript" ? folder : join12(folder, ".videoscript", "out");
+}
+var stemOf = (path) => basename5(path, extname3(path));
+async function drawSheets(tc, video, shown, out, signal) {
+  const { from, to, every } = shown;
+  const count2 = countOf(shown);
+  const sheets = Math.ceil(count2 / MAX_TILES);
+  const tiles = Math.ceil(count2 / sheets);
+  const { columns, rows, width, height } = layout(tiles, video);
+  const target = out ?? join12(pictureFolder(video.path), `${stemOf(video.path)}-sheet.png`);
+  const stem = stemOf(target);
+  const numbered = (sheet2) => join12(dirname8(target), `${stem}-${String(sheet2).padStart(2, "0")}${extname3(target)}`);
+  const targets = sheets === 1 ? [target] : Array.from({ length: sheets }, (_, i) => numbered(i + 1));
+  const size2 = Math.min(28, Math.max(18, Math.round(Math.min(width, height) / 12)));
+  const edge = Math.round(size2 / 4);
+  await take(tc, video, [
+    // Ends the video there, so that FFmpeg does not read the rest of it.
+    `trim=end_frame=${to + 1}`,
+    `select='gte(n,${from})*not(mod(n-${from},${every}))'`,
+    // The careful arithmetic: the quick one shifts every colour a little, and it is colours that are looked at.
+    `scale=${width}:${height}:flags=bicubic+accurate_rnd+full_chroma_int`,
+    "format=rgb24",
+    `drawtext=fontfile=${LABEL_FONT}:text='%{eif\\:${from}+n*${every}\\:d}':x=${edge}:y=${edge}:fontsize=${size2}:fontcolor=white:box=1:boxborderw=${edge}:boxcolor=black@0.7`,
+    `tile=${columns}x${rows}:nb_frames=${tiles}:margin=${GAP}:padding=${GAP}:color=${GAP_COLOUR}`
+  ].join(), targets, signal);
+  if (out === void 0) {
+    for (const name2 of await readdir4(dirname8(target)).catch(() => [])) {
+      const path = join12(dirname8(target), name2);
+      const isSheet = name2 === basename5(target) || name2.startsWith(`${stem}-`) && /^-\d\d\.png$/.test(name2.slice(stem.length));
+      if (isSheet && !targets.includes(path) && await madeBy(path) === "ours")
+        await remove(path).catch(() => void 0);
+    }
+  }
+  return targets;
+}
+var LABEL_FONT = "JetBrainsMono-Variable.ttf";
+async function drawFrame(tc, video, frame, out, signal) {
+  const target = out ?? join12(pictureFolder(video.path), `${stemOf(video.path)}-frame-${frame}.png`);
+  await take(tc, video, `trim=end_frame=${frame + 1},select='eq(n,${frame})'`, [target], signal);
+  return target;
+}
+
 // packages/media/dist/cli.js
 var USAGE = [
   "usage: vs COMMAND [options]",
@@ -11731,7 +13112,7 @@ var USAGE = [
   "  vs explain CODE                    what a diagnostic code means",
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
-  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH, which ends in .json, or to standard output",
   "  vs board FILE [-o DIR] [--headed] [--browser NAME]",
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
   "                                     board-01.png, board-02.png, \u2026 in .videoscript/out beside the file, or in DIR, and print",
@@ -11741,12 +13122,19 @@ var USAGE = [
   "                                     path that ends in .mp4; its path is the last line printed. Parts that an earlier render or",
   "                                     the editor has drawn are used again. A CPU instead of a GPU is refused unless",
   "                                     --allow-software; --raw has FFmpeg encode in place of the browser; Ctrl+C stops it",
+  "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
+  "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
+  "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
+  "                                     NAME-sheet.png in .videoscript/out beside the file, or PNG. --every N takes every Nth",
+  "                                     frame, --from and --to a part, --at one frame at full size. More than 60 frames go on more",
+  "                                     sheets, -01, -02, \u2026; their paths are the last lines printed. A TIME is written as for",
+  "                                     vs explain, and for an .mp4 as 12f or 1.5s",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
   "                                     the project is read again whenever a file changes, unless --no-watch; Ctrl+C stops it",
   "",
-  "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
+  "  --data DIR    the data directory with the toolchain; else the one in VIDEOSCRIPT_DATA, else in CLAUDE_PLUGIN_DATA",
   "  -h, --help    this text",
   "",
   "exit codes: 0 done, 1 the file needs work, 2 the command could not be run, 3 no usable browser or GPU"
@@ -11761,6 +13149,10 @@ var OPTIONS = {
   browser: { type: "string" },
   "allow-software": { type: "boolean" },
   raw: { type: "boolean" },
+  every: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+  at: { type: "string" },
   port: { type: "string" },
   "no-watch": { type: "boolean" },
   data: { type: "string" },
@@ -11773,21 +13165,44 @@ function toolchain(flags) {
 }
 async function readEntry(file) {
   try {
-    return await readFile4(resolve7(file), "utf8");
+    return await readFile5(resolve9(file), "utf8");
   } catch (error) {
     throw unreadable(file, error);
   }
 }
-async function writeText(path, shown, text) {
+async function writeText(path, shown, text2, expected) {
+  let temporary = null;
   try {
-    await mkdir4(dirname8(path), { recursive: true });
-    await writeFile3(path, text, "utf8");
+    await mkdir5(dirname9(path), { recursive: true });
+    const file = await realpath2(path).catch(() => path);
+    const there = await stat8(file).catch(() => null);
+    const unchanged = async () => expected === void 0 || await readFile5(file, "utf8") === expected;
+    if (!await unchanged())
+      return false;
+    if (there !== null)
+      await access(file, constants.W_OK);
+    temporary = temporaryIn(dirname9(file));
+    await writeThrough(temporary, Buffer.from(text2, "utf8"));
+    if (there !== null)
+      await chmod(temporary, there.mode);
+    let done = false;
+    await patiently(async () => {
+      done = await unchanged();
+      if (done)
+        await rename5(temporary, file);
+    });
+    return done;
   } catch (error) {
     throw new VsError("X003", `cannot write "${shown}": ${fileProblem(error)}`);
+  } finally {
+    if (temporary !== null)
+      await discard(temporary);
   }
 }
-function printText(text, out) {
-  const lines = text.split("\n");
+var REWRITE_TRIES = 5;
+var neverStill = (shown) => new VsError("X003", `cannot write "${shown}": it is being changed by another program all the time, and was left as it is`);
+function printText(text2, out) {
+  const lines = text2.split("\n");
   if (lines[lines.length - 1] === "")
     lines.pop();
   for (const line of lines)
@@ -11804,17 +13219,21 @@ async function check(args, flags, out) {
   let state = session.state();
   if (flags.fix) {
     let rewritten = false;
-    for (let pass = 0; pass < FIX_PASSES; pass++) {
-      const text = session.text();
-      const fixed = applyFixes(text, state.diagnostics);
-      if (fixed === text)
+    let overtaken = 0;
+    for (let pass = 0; pass < FIX_PASSES; ) {
+      const text2 = session.text();
+      const fixed = applyFixes(text2, state.diagnostics);
+      if (fixed === text2)
         break;
-      await writeText(session.entry, args[0], fixed);
-      rewritten = true;
+      if (await writeText(session.entry, args[0], fixed, text2)) {
+        rewritten = true;
+        pass++;
+      } else if (++overtaken === REWRITE_TRIES)
+        throw neverStill(args[0]);
       state = await session.refresh();
     }
     if (rewritten && !flags.json)
-      out(`fixed ${basename5(session.entry)}`);
+      out(`fixed ${basename6(session.entry)}`);
   }
   if (flags.json)
     out(JSON.stringify(state.diagnostics));
@@ -11825,25 +13244,33 @@ async function check(args, flags, out) {
 async function fmt(args, flags, out) {
   if (flags.check && flags.write)
     throw new UsageError('"--check" and "--write" cannot be used together');
-  const file = args[0];
-  const name2 = basename5(file);
-  const text = await readEntry(file);
-  const errors = parse(text, name2).diagnostics.filter((d) => d.severity === "error");
+  for (let tries = 0; tries < REWRITE_TRIES; tries++) {
+    const code = await formatOnce(args[0], flags, out);
+    if (code !== null)
+      return code;
+  }
+  throw neverStill(args[0]);
+}
+async function formatOnce(file, flags, out) {
+  const name2 = basename6(file);
+  const text2 = await readEntry(file);
+  const errors = parse(text2, name2).diagnostics.filter((d) => d.severity === "error");
   if (errors.length > 0) {
     printDiagnostics(errors, out);
     return 1;
   }
-  const formatted = format(text, name2);
+  const formatted = format(text2, name2);
   if (flags.check) {
-    if (formatted === text)
+    if (formatted === text2)
       return 0;
     out(`${name2} is not in canonical form: "vs fmt --write" rewrites it`);
     return 1;
   }
   if (flags.write) {
-    if (formatted === text)
+    if (formatted === text2)
       return 0;
-    await writeText(resolve7(file), file, formatted);
+    if (!await writeText(resolve9(file), file, formatted, text2))
+      return null;
     out(`formatted ${name2}`);
     return 0;
   }
@@ -11853,7 +13280,7 @@ async function fmt(args, flags, out) {
 var TOOL_CODES = /* @__PURE__ */ new Map([
   [
     "X001",
-    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.'
+    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when no data directory is named, when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else, in a checkout of the repository, .vsdata there. The working directory is never looked in, and a program that toolchain.json names outside the data directory is not run. Run the setup command the message gives, or point --data at a directory that has been set up.'
   ],
   [
     "X002",
@@ -11861,7 +13288,7 @@ var TOOL_CODES = /* @__PURE__ */ new Map([
   ],
   [
     "X003",
-    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.'
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or "vs sheet" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. It is also refused when something would be lost by it: when the output is the script or a file the script uses, when a sheet would replace a picture that this tool did not make, and when a script that was to be rewritten is being changed by another program all the time. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.'
   ],
   [
     "X004",
@@ -11906,11 +13333,19 @@ var TOOL_CODES = /* @__PURE__ */ new Map([
   [
     "X205",
     "X205 FFmpeg could not encode. With --raw, or when the browser's own encoder is of no use, the frames of a video are encoded by FFmpeg, two seconds at a time. It ended before a part was done; the message has the frames of that part and the last thing FFmpeg said. The parts before it are kept. Render again; if the code comes back, the disk may be full, or the FFmpeg in the data directory damaged, which the setup script puts right."
+  ],
+  [
+    "X206",
+    "X206 the piece cannot be rendered. Something in it cannot be drawn into a video, however often it is tried: a picture that is damaged or of a kind the browser cannot decode, which shows only when it is decoded and not when the file is checked, or a frame larger than this graphics card can draw. The message names it. Change it in the project and render again; the parts that were already drawn are kept."
+  ],
+  [
+    "X301",
+    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.'
   ]
 ]);
-var NUMBER = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
+var NUMBER2 = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
 var NAME = "[A-Za-z_][A-Za-z0-9_]*";
-var TIME = new RegExp(`^(?:(\\d+):(\\d+)(?:\\.(\\d+))?|([+-]?${NUMBER})([A-Za-z%]*)|(${NAME})(?:\\.(${NAME}))?)(?:([+-])(${NUMBER})([A-Za-z%]*))?$`);
+var TIME = new RegExp(`^(?:(\\d+):(\\d+)(?:\\.(\\d+))?|([+-]?${NUMBER2})([A-Za-z%]*)|(${NAME})(?:\\.(${NAME}))?)(?:([+-])(${NUMBER2})([A-Za-z%]*))?$`);
 var BEATS_PER_BAR2 = 4;
 var SIXTEENTHS_PER_BEAT2 = 4;
 var TimeProblem = class extends Error {
@@ -11920,9 +13355,9 @@ function tidy2(n) {
   return Number.isFinite(scaled) ? Math.round(scaled) / 1e6 : n;
 }
 function frameAt(tl, written) {
-  const text = written.replace(/\s+/g, "").replace(/^@/, "");
+  const text2 = written.replace(/\s+/g, "").replace(/^@/, "");
   const shown = `"${written}"`;
-  const m = TIME.exec(text);
+  const m = TIME.exec(text2);
   if (m === null)
     throw new TimeProblem(`${shown} is not a time: write @1.5s, @45f, @2b, @17:3, a mark, @SCENE.start or @SCENE.end, with +DUR or -DUR after it if need be`);
   const length = (digits, unit, lead) => {
@@ -11956,14 +13391,14 @@ function frameAt(tl, written) {
   let at;
   if (m[1] !== void 0) {
     const bar = Number(m[1]);
-    const beat = Number(m[2]);
+    const beat2 = Number(m[2]);
     const sixteenth = m[3] === void 0 ? 1 : Number(m[3]);
-    if (!(bar >= 1) || !(beat >= 1 && beat <= BEATS_PER_BAR2) || !(sixteenth >= 1 && sixteenth <= SIXTEENTHS_PER_BEAT2)) {
+    if (!(bar >= 1) || !(beat2 >= 1 && beat2 <= BEATS_PER_BAR2) || !(sixteenth >= 1 && sixteenth <= SIXTEENTHS_PER_BEAT2)) {
       throw new TimeProblem(`${shown} is not a position: bars, beats and sixteenths count from 1, with four beats to a bar and four sixteenths to a beat`);
     }
     if (tl.tempo === null)
       throw new TimeProblem(`${shown} is a musical position, and the file has no tempo line`);
-    const beats = (bar - 1) * BEATS_PER_BAR2 + (beat - 1) + (sixteenth - 1) / SIXTEENTHS_PER_BEAT2;
+    const beats = (bar - 1) * BEATS_PER_BAR2 + (beat2 - 1) + (sixteenth - 1) / SIXTEENTHS_PER_BEAT2;
     at = tl.tempo.offset * tl.fps + beats * 60 * tl.fps / tl.tempo.bpm;
   } else if (m[4] !== void 0) {
     at = length(m[4], m[5] ?? "", "@");
@@ -11978,7 +13413,7 @@ function frameAt(tl, written) {
       if (scene === void 0) {
         if (name2 === "scene")
           throw new TimeProblem(`"scene" means the enclosing scene, and a time on the command line is in none: name the scene, as in @${scenes[0] ?? "NAME"}.${edge}`);
-        const near = nearest2(name2, scenes);
+        const near = nearest(name2, scenes);
         const known = scenes.length === 0 ? "the file has no scenes" : `the scenes are ${scenes.join(", ")}`;
         throw new TimeProblem(`unknown scene "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}.${edge}"?`}: ${known}`);
       }
@@ -11991,7 +13426,7 @@ function frameAt(tl, written) {
       throw new TimeProblem(`"${name2}" is a scene: write @${name2}.start or @${name2}.end`);
     else {
       const marks = Object.keys(tl.marks);
-      const near = nearest2(name2, marks);
+      const near = nearest(name2, marks);
       const known = marks.length === 0 ? "the file has no marks" : `the marks are ${marks.join(", ")}`;
       throw new TimeProblem(`unknown mark "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}"?`}: ${known}`);
     }
@@ -12056,6 +13491,9 @@ ${keys.map((key) => `${inner}${JSON.stringify(key)}: ${stableJson(record[key], i
 ${indent}}`;
 }
 async function compileFile(args, flags, out) {
+  if (flags.out !== void 0 && extname4(flags.out).toLowerCase() !== ".json") {
+    throw new UsageError(`the timeline is written as JSON: "-o" takes a path that ends in .json, not "${flags.out}"`);
+  }
   const session = await Session.open(args[0], toolchain(flags));
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
@@ -12068,7 +13506,12 @@ async function compileFile(args, flags, out) {
     return 0;
   }
   printDiagnostics(diagnostics, out);
-  await writeText(resolve7(flags.out), flags.out, `${json}
+  const own = [session.entry, ...collectRefs(parse(session.text(), basename6(session.entry)).ast).sources.map((path) => resolve9(dirname9(session.entry), path))];
+  for (const [i, path] of own.entries()) {
+    if (await sameFile(path, flags.out))
+      throw new VsError("X003", `cannot write "${flags.out}": it is ${i === 0 ? "the script itself" : "a file the script uses"}`);
+  }
+  await writeText(resolve9(flags.out), flags.out, `${json}
 `);
   out(`wrote ${flags.out} (${timeline.duration} frames)`);
   return 0;
@@ -12189,6 +13632,89 @@ function aborted(signal) {
       signal.addEventListener("abort", () => done(), { once: true });
   });
 }
+var VIDEO_TIME = new RegExp(`^@?(${NUMBER2})(f|s|ms)$`);
+function frameIn(video, written) {
+  const m = VIDEO_TIME.exec(written.replace(/\s+/g, ""));
+  if (m === null)
+    throw new TimeProblem(`"${written}" is not a time of a video: write 12f or 1.5s (the marks, scenes and beats of a piece are in its .vs file: name that)`);
+  const value2 = Number(m[1]);
+  return Math.floor(tidy2(m[2] === "f" ? value2 : value2 * video.fps / (m[2] === "s" ? 1 : 1e3)));
+}
+async function videoOf(session, timeline, out) {
+  const path = join13(dirname9(session.cacheDir), "out", exportFileName(timeline.name));
+  const made = await stat8(path).catch(() => null);
+  if (made === null)
+    throw new VsError("X301", `no video to take frames from: "${basename6(session.entry)}" has not been rendered to .videoscript/out/${basename6(path)}: run "vs render" first, or name the .mp4`);
+  const script = await stat8(session.entry).catch(() => null);
+  const newer = script !== null && script.mtimeMs > made.mtimeMs ? "the script" : Object.entries(timeline.sources).find(([id]) => (session.sourceFile(id)?.mtimeMs ?? 0) > made.mtimeMs)?.[1].path;
+  if (newer !== void 0)
+    out(`the video is older than ${newer}: "vs render" makes it anew`);
+  return path;
+}
+var ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+var USUAL_TILES = 40;
+async function sheet(args, flags, out, run2) {
+  const { every, from, to, at } = flags;
+  if (at !== void 0 && (every ?? from ?? to) !== void 0)
+    throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--from" or "--to"');
+  if (every !== void 0 && !/^0*[1-9]\d{0,8}$/.test(every))
+    throw new UsageError(`"--every" takes a whole number from 1, not "${every}"`);
+  if (flags.out !== void 0 && extname4(flags.out).toLowerCase() !== ".png")
+    throw new UsageError(`a sheet is a PNG: "-o" takes a path that ends in .png, not "${flags.out}"`);
+  const target = flags.out === void 0 ? void 0 : resolve9(flags.out);
+  const file = args[0];
+  const tc = toolchain(flags);
+  return interruptible(run2.signal, async (signal) => {
+    let path = resolve9(file);
+    let timeline = null;
+    if (extname4(file).toLowerCase() !== ".mp4") {
+      const session = await Session.open(file, tc);
+      const state = session.state();
+      timeline = state.timeline;
+      if (timeline === null) {
+        printDiagnostics(state.diagnostics, out);
+        return 1;
+      }
+      path = await videoOf(session, timeline, out);
+    }
+    const video = await lookAt2(tc, path, signal);
+    const last = video.frames - 1;
+    const frameOf = (written) => {
+      const frame = timeline === null ? frameIn(video, written) : frameAt(timeline, written);
+      if (frame === video.frames)
+        return last;
+      if (frame < 0 || frame > last)
+        throw new TimeProblem(`"${written}" is frame ${frame}, and the video has the frames 0 to ${last}`);
+      return frame;
+    };
+    try {
+      if (at !== void 0) {
+        const frame = frameOf(at);
+        const picture2 = await drawFrame(tc, video, frame, target, signal);
+        out(`frame ${frame}`);
+        out(picture2);
+        return 0;
+      }
+      const shown = { from: from === void 0 ? 0 : frameOf(from), to: to === void 0 ? last : frameOf(to), every: 1 };
+      if (shown.to < shown.from)
+        throw new TimeProblem(`"--from" is frame ${shown.from} and "--to" frame ${shown.to}: the part has to begin before it ends`);
+      shown.every = every === void 0 ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Number(every);
+      const count2 = countOf(shown);
+      if (count2 > MAX_SHOWN)
+        throw new TimeProblem(`that is ${count2} frames, and ${MAX_SHEETS2} sheets have room for ${MAX_SHOWN}: take fewer with --every, --from or --to`);
+      const sheets = await drawSheets(tc, video, shown, target, signal);
+      out(`every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame, ${shown.from} to ${shown.to}`);
+      for (const path2 of sheets)
+        out(path2);
+      return 0;
+    } catch (error) {
+      if (!(error instanceof TimeProblem) && !signal.aborted)
+        throw error;
+      out(error instanceof TimeProblem ? error.message : "stopped: no sheet was written");
+      return 2;
+    }
+  });
+}
 async function serve(args, flags, out, run2) {
   let port;
   if (flags.port !== void 0) {
@@ -12200,8 +13726,8 @@ async function serve(args, flags, out, run2) {
   const folders = assetFolders();
   const server = await startServer({ session, port, watch: flags["no-watch"] !== true, ...folders });
   try {
-    out(`serving ${basename5(session.entry)} at ${server.url}`);
-    if (!existsSync5(join12(folders.editorDir, "index.html")))
+    out(`serving ${basename6(session.entry)} at ${server.url}`);
+    if (!existsSync5(join13(folders.editorDir, "index.html")))
       out("the editor is not built: this address serves the project's state and media, and no page");
     await interruptible(run2.signal, aborted);
   } finally {
@@ -12216,8 +13742,10 @@ var COMMANDS = {
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   render: { options: ["out", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
+  sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve }
 };
+var takesValue = (name2) => OPTIONS[name2].type === "string";
 function readArgs(argv) {
   const { tokens } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const args = [];
@@ -12232,7 +13760,7 @@ function readArgs(argv) {
       throw new UsageError(`unknown option "${token.rawName}"`);
     const name2 = token.name;
     typed.set(name2, token.rawName);
-    if (name2 === "out" || name2 === "data" || name2 === "port" || name2 === "browser") {
+    if (takesValue(name2)) {
       if (typeof token.value !== "string" || !token.inlineValue && token.value.startsWith("-"))
         throw new UsageError(`"${token.rawName}" needs a value`);
       flags[name2] = token.value;
@@ -12266,7 +13794,7 @@ async function dispatch(argv, out, run2) {
     throw new UsageError(`"vs ${name2}" takes ${command.takes}`);
   return command.run(rest, flags, out, run2);
 }
-var EXITS = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3 };
+var EXITS = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3, X206: 1 };
 function print2(line) {
   process.stdout.write(`${line}
 `);
@@ -12293,7 +13821,7 @@ function isProgram() {
   try {
     const run2 = realpathSync.native(script);
     const self = realpathSync.native(fileURLToPath2(import.meta.url));
-    if (!/^(cli|vs)(\.[cm]?[jt]s)?$/.test(basename5(self)))
+    if (!/^(cli|vs)(\.[cm]?[jt]s)?$/.test(basename6(self)))
       return false;
     return process.platform === "win32" ? run2.toLowerCase() === self.toLowerCase() : run2 === self;
   } catch {
