@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn by hand in the way of Illustrator: classes, entities, names of its own. -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+	<!ENTITY ns_svg "http://www.w3.org/2000/svg">
+	<!ENTITY ns_xlink "http://www.w3.org/1999/xlink">
+]>
+<svg version="1.1" id="Layer_1" xmlns="&ns_svg;" xmlns:xlink="&ns_xlink;" x="0px" y="0px" viewBox="-20 -20 240 240"
+	 style="enable-background:new -20 -20 240 240;" xml:space="preserve">
+<style type="text/css">
+<![CDATA[
+	.st0{fill:#1B4332;}
+	.st1{fill:none;stroke:#D8F3DC;stroke-width:6;stroke-miterlimit:10;}
+	.st2{fill:#95D5B2;}
+	.st0.st3{fill:#081C15;}
+	.st4{fill-rule:evenodd;clip-rule:evenodd;fill:#FFB703;}
+]]>
+</style>
+<g id="Ring">
+	<path class="st0" d="M100-10L121.8,6.6L148.9,2L163.7,25.1L190.4,31.3L195.3,58.3L217.9,73.7L212,100.5L226,124L200,140l-6,27l-27,5l-16,22
+		l-27-5l-24,14l-24-14l-27,5l-16-22l-27-5l-6-27l-22-16l12-23.5l-6-26.8L4.7,58.3l4.9-27L36.3,25.1L51.1,2l27.1,4.6L100-10z"/>
+	<circle class="st1" cx="100" cy="98" r="78"/>
+	<circle class="st0 st3" cx="100" cy="98" r="62"/>
+</g>
+<g id="Leaf">
+	<path class="st2" d="M100,50c28.2,16.4,42,36.1,42,58.2c0,21.5-14.3,36.4-42,44.8c-27.7-8.4-42-23.3-42-44.8C58,86.1,71.8,66.4,100,50z"/>
+	<path class="st4" d="M100,72c14.6,10.8,22,22.8,22,36.1c0,12.4-7.4,21.8-22,28.2c-14.6-6.4-22-15.8-22-28.2C78,94.8,85.4,82.8,100,72z
+		 M100,90c-7,6.6-10.4,12.7-10.4,18.4c0,5.9,3.4,10.6,10.4,14.1c7-3.5,10.4-8.2,10.4-14.1C110.4,102.7,107,96.6,100,90z"/>
+</g>
+</svg>
