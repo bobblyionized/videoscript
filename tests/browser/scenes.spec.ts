@@ -149,3 +149,44 @@ test("what one scene has drawn is not drawn again because another one is there",
   expect(await drawnBy(two({ transition: "wipe 16f", old: card("one"), next: card("two") }))).toEqual([0, 0, ...Array<number>(18).fill(2)]);
   expect(await drawnBy(two({ transition: "wipe 16f", old: card("both"), next: card("both") }))).toEqual(Array<number>(20).fill(0));
 });
+
+/** The two scenes of a seam: things that move all through it, blurred by their motion, a finish of its own each, and a camera of the piece that goes on. */
+const RESTLESS = {
+  around: ["zoom 100% -> 108% ease linear over 60f at 20f"],
+  old: ["exposure -0.6", "vignette 60%", "grain 8%", "rect 60 60:", "  fill lime", "  pos 20% 20% -> 80% 20% ease linear", "  echo 3 every 2f"],
+  next: ["saturation 60%", "vignette 10%", "grain 2%", "palette sun #ffffff over 30f", "rect 60 60:", "  fill sun", "  pos 20% 80% -> 80% 80% ease linear", "  rotate 0deg -> 180deg ease linear", "  echo 3 every 2f"],
+};
+
+for (const transition of ["fade 16f", "fade 16f ease linear", "blur 16f", "wipe 16f", "wipe 16f ease linear", "zoom 16f", "glow lime 16f"]) {
+  test(`nothing jumps where a transition begins and ends: ${transition}`, async ({ page }) => {
+    const tl = two({ transition, ...RESTLESS });
+    const frames = await shots(page, tl, Array.from({ length: 22 }, (_, i) => FIRST - 3 + i), { grain: false });
+    const steps = frames.slice(1).map((p, i) => apart(p, frames[i]!));
+    // The step onto the first frame of the transition is the third, and the one off its last is the nineteenth.
+    const [onto, off] = [steps[2]!, steps[18]!], inside = Math.max(...steps.slice(3, 18));
+    const said = steps.map((s) => s.toFixed(2)).join(" ");
+    expect(onto, said).toBeLessThan(inside);
+    expect(off, said).toBeLessThan(inside);
+    // Off the last frame there is no more left to go than there was a frame before, but for what moves by itself.
+    expect(off, said).toBeLessThanOrEqual(steps[17]! + 0.5);
+  });
+}
+
+test("what moves in the two scenes moves on under the transition, at its own pace and with its own blur", async ({ page }) => {
+  // The wipe comes from below: the old square is above its edge all through the first frames, and the new one below it all through the last.
+  const tl = two({ transition: "wipe -90deg 16f ease linear", ...RESTLESS, next: [...RESTLESS.next.slice(0, -2), "  echo 3 every 2f"].map((line) => line.replace("fill sun", "fill lime")) });
+  const lies = (p: Shot, y0: number, y1: number): { from: number; to: number } => {
+    const xs: number[] = [];
+    for (let x = 0; x < W; x++) for (let y = y0; y < y1; y++) { const [r, g, b] = at(p, x, y) as [number, number, number]; if (g > 100 && r < 100 && b < 100) { xs.push(x); break; } }
+    return { from: xs[0]!, to: xs.at(-1)! };
+  };
+  for (const [first, y0, y1] of [[FIRST - 3, 60, 130], [AFTER - 4, 350, 430]] as const) {
+    const places = (await shots(page, tl, Array.from({ length: 7 }, (_, i) => first + i), { grain: false })).map((p) => lies(p, y0, y1));
+    const said = JSON.stringify(places);
+    const steps = places.slice(1).map((l, i) => l.to - places[i]!.to), wide = places.map((l) => l.to - l.from);
+    // 162 px of its way in a second, on a camera that comes nearer.
+    expect(Math.min(...steps), said).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...steps), said).toBeLessThanOrEqual(4);
+    expect(Math.max(...wide) - Math.min(...wide), said).toBeLessThanOrEqual(2);
+  }
+});
