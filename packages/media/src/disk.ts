@@ -68,6 +68,12 @@ export async function writeThrough(file: string, data: Buffer): Promise<void> {
   }
 }
 
+/** Whether two paths lead to one file, however they are spelt: in other letters, through a link, or as a second name of it. */
+export async function sameFile(a: string, b: string): Promise<boolean> {
+  const [one, other] = await Promise.all([a, b].map((path) => stat(path, { bigint: true }).catch(() => null)));
+  return one != null && other != null && one.dev === other.dev && one.ino === other.ino;
+}
+
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0); // asks, and sends nothing

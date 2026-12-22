@@ -18,18 +18,19 @@
  * Diagnostics are printed one to a line as `CODE file:line:col message`, where
  * `file` is the entry's own name without its folders.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { constants, existsSync, realpathSync } from "node:fs";
+import { access, chmod, mkdir, readFile, realpath, rename, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
+  ALL_CODES, applyFixes, collectRefs, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
 import { BROWSERS, type BrowserName } from "./browser.js";
+import { discard, patiently, sameFile, temporaryIn, writeThrough } from "./disk.js";
 import { assetFolders } from "./folders.js";
 import { startServer } from "./server.js";
 import { renderProject, type RenderProgress } from "./render.js";
@@ -46,7 +47,7 @@ const USAGE: readonly string[] = [
   "  vs explain CODE                    what a diagnostic code means",
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
-  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH, which ends in .json, or to standard output",
   "  vs board FILE [-o DIR] [--headed] [--browser NAME]",
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
   "                                     board-01.png, board-02.png, … in .videoscript/out beside the file, or in DIR, and print",
@@ -128,15 +129,47 @@ async function readEntry(file: string): Promise<string> {
   }
 }
 
-/** Writes a file, making the folders it needs. `shown` is the path as the user knows it. */
-async function writeText(path: string, shown: string, text: string): Promise<void> {
+/**
+ * Writes a file, making the folders it needs. `shown` is the path as the user
+ * knows it. The text is written under a temporary name first, so whoever reads
+ * the file meanwhile, and whatever goes wrong, finds all of the old or all of
+ * the new one.
+ *
+ * With `expected`, the file is replaced only if that is what it still holds
+ * when the new text is ready; false when it is not, and then nothing has been
+ * done. Someone may be at work on a script while a command rewrites it.
+ */
+async function writeText(path: string, shown: string, text: string, expected?: string): Promise<boolean> {
+  let temporary: string | null = null;
   try {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, text, "utf8");
+    // Where the path goes through a link, the file it leads to: a rename would put the new file in the link's place.
+    const file = await realpath(path).catch(() => path);
+    const there = await stat(file).catch(() => null);
+    const unchanged = async () => expected === undefined || (await readFile(file, "utf8")) === expected;
+    if (!(await unchanged())) return false;
+    // A rename does not ask whether the file it replaces may be written.
+    if (there !== null) await access(file, constants.W_OK);
+    temporary = temporaryIn(dirname(file));
+    await writeThrough(temporary, Buffer.from(text, "utf8"));
+    if (there !== null) await chmod(temporary, there.mode);
+    let done = false;
+    await patiently(async () => {
+      done = await unchanged();
+      if (done) await rename(temporary!, file);
+    });
+    return done;
   } catch (error) {
     throw new VsError("X003", `cannot write "${shown}": ${fileProblem(error)}`);
+  } finally {
+    if (temporary !== null) await discard(temporary);
   }
 }
+
+/** How many times a script is read again because it was saved while it was being rewritten, before that is given up. */
+const REWRITE_TRIES = 5;
+
+const neverStill = (shown: string): VsError => new VsError("X003", `cannot write "${shown}": it is being changed by another program all the time, and was left as it is`);
 
 /** Prints a text one line at a time. The text's own line break at the end is not a line of its own. */
 function printText(text: string, out: Out): void {
@@ -163,13 +196,16 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
   let state: ProjectState = session.state();
   if (flags.fix) {
     let rewritten = false;
-    for (let pass = 0; pass < FIX_PASSES; pass++) {
+    let overtaken = 0;
+    for (let pass = 0; pass < FIX_PASSES; ) {
       // The session's text is the text these diagnostics were made from, so the fixes land where they point.
       const text = session.text();
       const fixed = applyFixes(text, state.diagnostics);
       if (fixed === text) break;
-      await writeText(session.entry, args[0]!, fixed);
-      rewritten = true;
+      if (await writeText(session.entry, args[0]!, fixed, text)) {
+        rewritten = true;
+        pass++;
+      } else if (++overtaken === REWRITE_TRIES) throw neverStill(args[0]!);
       state = await session.refresh();
     }
     if (rewritten && !flags.json) out(`fixed ${basename(session.entry)}`);
@@ -186,7 +222,15 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
 /** Formatting needs only the text: nothing is probed, so it works before the toolchain is set up. */
 async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
   if (flags.check && flags.write) throw new UsageError('"--check" and "--write" cannot be used together');
-  const file = args[0]!;
+  for (let tries = 0; tries < REWRITE_TRIES; tries++) {
+    const code = await formatOnce(args[0]!, flags, out);
+    if (code !== null) return code;
+  }
+  throw neverStill(args[0]!);
+}
+
+/** `null` when the file was saved between being read and being rewritten, and nothing has been done. */
+async function formatOnce(file: string, flags: Flags, out: Out): Promise<number | null> {
   const name = basename(file);
   const text = await readEntry(file);
   // A file that cannot be read as a tree cannot be printed from one. It is left as it is.
@@ -203,7 +247,7 @@ async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
   }
   if (flags.write) {
     if (formatted === text) return 0;
-    await writeText(resolve(file), file, formatted);
+    if (!(await writeText(resolve(file), file, formatted, text))) return null;
     out(`formatted ${name}`);
     return 0;
   }
@@ -444,6 +488,10 @@ function stableJson(value: unknown, indent = ""): string {
 }
 
 async function compileFile(args: string[], flags: Flags, out: Out): Promise<number> {
+  // Asked for by name, so that a slip ("-o" and the script again) cannot replace what is not a timeline.
+  if (flags.out !== undefined && extname(flags.out).toLowerCase() !== ".json") {
+    throw new UsageError(`the timeline is written as JSON: "-o" takes a path that ends in .json, not "${flags.out}"`);
+  }
   const session = await Session.open(args[0]!, toolchain(flags));
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
@@ -457,6 +505,10 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
     return 0;
   }
   printDiagnostics(diagnostics, out);
+  const own = [session.entry, ...collectRefs(parse(session.text(), basename(session.entry)).ast).sources.map((path) => resolve(dirname(session.entry), path))];
+  for (const [i, path] of own.entries()) {
+    if (await sameFile(path, flags.out)) throw new VsError("X003", `cannot write "${flags.out}": it is ${i === 0 ? "the script itself" : "a file the script uses"}`);
+  }
   await writeText(resolve(flags.out), flags.out, `${json}\n`);
   out(`wrote ${flags.out} (${timeline.duration} frames)`);
   return 0;

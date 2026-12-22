@@ -41,7 +41,7 @@ import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
 import { segmentKey, type Segment, type Timeline } from "@videoscript/lang";
 import { sha256 } from "@videoscript/lang/node";
-import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
+import { clearAway, discard, inUse, patiently, remove, sameFile, temporaryIn, writeThrough } from "./disk.js";
 import { ffFile } from "./ffpath.js";
 import { fileProblem, type Session, type SourceFile } from "./session.js";
 import { VsError, type Toolchain } from "./toolchain.js";
@@ -532,7 +532,7 @@ export class ExportStore {
   async checkOutput(jobId: string, out?: string): Promise<void> {
     const job = this.jobs.get(jobId);
     if (job === undefined) throw new UnknownExport();
-    await this.prepare(this.outputOf(job, out));
+    await this.prepare(this.outputOf(job, out), job);
   }
 
   /**
@@ -571,7 +571,7 @@ export class ExportStore {
 
       const temporary = temporaryIn(dirname(output));
       try {
-        await this.prepare(output);
+        await this.prepare(output, job);
         const problem = await this.join(job, picture, temporary, signal);
         const seen = problem === null ? await this.probe(temporary, "packets", signal) : null;
         const made = { frames: Number(seen?.streams[0]?.nb_read_packets), seconds: Number(seen?.streams[0]?.duration) };
@@ -631,9 +631,10 @@ export class ExportStore {
   }
 
   /** Makes the folders of an output, and makes sure that a file can be written there under its name. */
-  private async prepare(output: string): Promise<void> {
+  private async prepare(output: string, job: Job): Promise<void> {
     const refused = (why: string) => new VsError("X003", `cannot write "${this.shown(output)}": ${why}`);
     if (extname(output).toLowerCase() !== ".mp4") throw refused("the video is an MP4 file, and its name has to end in .mp4");
+    for (const { path } of job.sources.values()) if (await sameFile(path, output)) throw refused("the piece uses this file");
     const folder = dirname(output);
     const trial = temporaryIn(folder);
     try {

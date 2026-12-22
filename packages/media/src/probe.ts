@@ -206,7 +206,6 @@ export async function probe(tc: Toolchain, path: string): Promise<ProbeResult | 
     return size === null ? DAMAGED : { kind: "image", path, duration: 0, ...size };
   }
 
-
   const reader = kind === null ? undefined : READERS[kind];
   const report = await ffprobeReport(tc, [...REPORT_ARGS, ...(reader === undefined ? [] : ["-f", reader]), ffFile(absolute)]);
   if (!report) return kind === null ? neither(path) : DAMAGED;
