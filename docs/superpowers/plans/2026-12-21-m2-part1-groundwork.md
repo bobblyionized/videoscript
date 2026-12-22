@@ -202,7 +202,7 @@ Values and expressions call each other, and the parser's classes are layered. `E
 - `E214` "a calculation without a result": units that cannot be added, a product of two lengths, a division by zero, a function with the wrong arguments.
 - Top-level `seed N`.
 
-- [ ] **Step 1: Write the failing tests.** `at(line)` compiles the text below and returns the layer's values at rest; `codesFor(line)` and `fixed(line)` use the same text, so the line is line 5 and starts at column 5. `codesFor` returns errors only: most of these lines leave `lift` unused, which is the warning `W401 2:5`.
+- [x] **Step 1: Write the failing tests.** `at(line)` compiles the text below and returns the layer's values at rest; `codesFor(line)` and `fixed(line)` use the same text, so the line is line 5 and starts at column 5. `codesFor` returns errors only: most of these lines leave `lift` unused, which is the warning `W401 2:5`.
 
 ```ts
 const text = (line: string) => `project "t" 100x100 @10\nlet lift = 10px\nscene a for 1s:\n  rect 10 10:\n    ${line}\n`;
@@ -237,10 +237,20 @@ it("gives the same random number for the same place in the piece", () => {
 });
 ```
 
-- [ ] **Step 2:** Run. Expected: fail with `E101` for `*`.
-- [ ] **Step 3:** Implement. An operator is read only between brackets; a signed number after a complete term is a subtraction there. `vs fmt` prints one space around each operator and none inside a bracket's ends.
-- [ ] **Step 4:** Run `npx vitest run packages/lang tests/skill.test.ts`. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail with `E101` for `*`.
+- [x] **Step 3:** Implement. An operator is read only between brackets; a signed number after a complete term is a subtraction there. `vs fmt` prints one space around each operator and none inside a bracket's ends.
+- [x] **Step 4:** Run `npx vitest run packages/lang tests/skill.test.ts`. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- Parser classes: `Cursor` → `Expressions` → `Values` → `Elements` → `Parts` → `Statements` → `Parser`.
+- `evaluate(value, scope, random, report)` for a value in a statement, `evaluateGiven(…, copy)` for what is handed to a part or a list, `evaluateTime` for a point in time. All three may be called after the expansion too: a `Scope` is plain data (`parent`, `values`, `path`, `known`), so it can be handed on with statements that are worked out later.
+- `FUNCTIONS` (`expand/functions.ts`) is the table of all functions, with what each takes.
+- `Span.written` says where a value stands that a part, a loop or a sum has given: a span, or `null` when it is written nowhere. A fix is placed there, and only when it is safe (`correction` in `diagnostics.ts`).
+- Limits: 32 brackets inside each other, 1000 operations in a line, 64 colours in one `mix`.
+
+A point in time is not a value for a `let` (`E214`, which advises `mark`).
 
 ### Task 4: Parts and copies
 
@@ -260,7 +270,7 @@ Design, section 2.
 - `E306` a part that uses itself, `E307` a file that cannot be included (missing, or already being read).
 - The parser's limit of 32 groups inside each other does not see what a part brings with it, and the recipe follows a layer through 64 parents at most. So `expand` counts the depth itself and reports more than 32 as the parser does.
 
-- [ ] **Step 1: Write the failing tests.** `piece(top, body)` is `project "t" 100x100 @10`, then `top`, then `scene a for 1s:` with `body` indented by two.
+- [x] **Step 1: Write the failing tests.** `piece(top, body)` is `project "t" 100x100 @10`, then `top`, then `scene a for 1s:` with `body` indented by two.
 
 ```ts
 const chip = `def chip(label, tint = white):
@@ -309,10 +319,21 @@ it("names the included file in a diagnostic", () => {
 
   In `node/load.test.ts`: an included file is read relative to the main file, its own `image` paths are relative to the main file too, a missing one is `E307` on the `include` line, and `a.vs` including `b.vs` including `a.vs` ends. In `pipeline.test.ts`: changing an included file's text gives a new revision; changing nothing gives none.
 
-- [ ] **Step 2:** Run. Expected: `E111` for `def`.
-- [ ] **Step 3:** Implement. Copies are expanded depth first with a running count of elements, and the limit of 20,000 is checked while expanding, not after. Diagnostics with the same code, place and message are reported once.
-- [ ] **Step 4:** Run `npx vitest run packages/lang packages/media tests/skill.test.ts`. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: `E111` for `def`.
+- [x] **Step 3:** Implement. Copies are expanded depth first with a running count of elements, and the limit of 20,000 is checked while expanding, not after. Diagnostics with the same code, place and message are reported once.
+- [x] **Step 4:** Run `npx vitest run packages/lang packages/media tests/skill.test.ts`. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- `expand(ast, includes, main): { ast, diagnostics, stopped }`. A file without anything to work out (`File.live` is not set) comes back untouched, so Milestone 1 scripts cost nothing. The stages are `expandParsed` and `compileExpanded` in `compile/compile.ts`.
+- `StmtBase.copy` is the path of the copy a statement is in, and `File.copies[path]` says what that is (`outer`, `span`, `part`, `i`, `n`, `t`, `d`). `StmtBase.worked` is set where something was worked out. In the timeline the same is in `StatementInfo.copy` and `StatementInfo.became` (the line as it came out).
+- A copy of a loop is a group: `dot.1`, and `dot.1.box` in it; without a name `a/3`. The copies are siblings and there is no group for the loop itself.
+- `Declarations.find(name, by): string | null` is the one lookup of an element by its name: in the statement's own copy first, then outwards. `fullId(copy, id)` makes the full ID.
+- `Findings` (`compile/findings.ts`) says a mistake in a line once, however many copies have it, and names a copy only when not all have it.
+- `isHeader(stmt)` says which statements have others under them. Everything that walks a tree uses `everyStatement`.
+- The loader reads included files (paths from the folder of the main file, 256 at most) and finds the fonts in what the script comes to, not only in what it says. `Session.files()` lists all files of a script. `vs check --fix` changes the main file only.
+- Limits: 20,000 layers, 16 parts inside each other, 32 groups, and 1,200,000 units of work, so that a runaway loop ends in one error, mostly in under 0.6 s.
 
 ### Task 5: Time
 
@@ -332,7 +353,7 @@ Design, section 3.
 - Statement kinds `moveProp` for `wiggle PROP …` and `sway PROP …`; property `step N fps` on elements and groups (written `step 12fps`).
 - `E308` "nothing before this" for `<` and `>`, `E302` stays for what ends past its block. More than 10,000 keys from one `every` is `E209`.
 
-- [ ] **Step 1: Write the failing tests** (10 fps; `keys(line)` are the `[frame, value]` pairs of the line's first track)
+- [x] **Step 1: Write the failing tests** (10 fps; `keys(line)` are the `[frame, value]` pairs of the line's first track)
 
 ```ts
 it.each([
@@ -369,10 +390,18 @@ it("moves smoothly through every point at an even speed", () => {
 });
 ```
 
-- [ ] **Step 2:** Run. Expected: they fail as unknown words.
-- [ ] **Step 3:** Implement. `every` repeats a chain's keys and puts a cut (two keys on one frame) where a run begins again. `at` stays the last word of a line.
-- [ ] **Step 4:** Run `npx vitest run packages/lang tests/skill.test.ts`. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: they fail as unknown words.
+- [x] **Step 3:** Implement. `every` repeats a chain's keys and puts a cut (two keys on one frame) where a run begins again. `at` stays the last word of a line.
+- [x] **Step 4:** Run `npx vitest run packages/lang tests/skill.test.ts`. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- Compiler classes: `Declarations` → `Values` → `Times` → `Motions` → `Paints` → `Texts` → `Elements` → `Palettes` → `Piece` → `Compiler`.
+- `Motions.motion` reads a chain of any kind of value: a `Reader<V>` says how a point is read, `write(keys, motion, i)` puts one run of it on a track, `jump` a cut; `period`, `runs` and `room` do the repeats. Numbers and colours go the same way.
+- `Block`, `Beside` and `nearOf` (`compile/times.ts`) are what `<` and `>` count from: the statement of the same kind before this one, in the same copy.
+- `ease NAME(…)`: the functions among the easings are in `EASE_FUNCTIONS` (`spring`, `bezier`, `steps`).
+- Limits: 10,000 keys from one line, 500,000 in all, a piece of 500,000 frames.
 
 ### Task 6: Colour that changes
 
@@ -390,7 +419,7 @@ Design, sections 1 (colours) and 6.
 - `palette NAME COLOR, … [ease NAME] [over D] [at T]` inside a scene fills `SceneInfo.colors`. The block `palette [ease NAME] [over D] every D [times N] [at T]:` with one palette to a line fills it too: line after line, again from the first until the scene ends. A name a line leaves out keeps its colour. More than 10,000 keys are `E209`.
 - `mix` and `alpha` of a palette name whose meaning changes stay a `Color` with `mix`; everything else is worked out by the compiler.
 
-- [ ] **Step 1: Write the failing tests.** `paintOf(recipe, id)` is the colour of a layer's solid fill, or of its first gradient stop, or of its stroke when it has no fill.
+- [x] **Step 1: Write the failing tests.** `paintOf(recipe, id)` is the colour of a layer's solid fill, or of its first gradient stop, or of its stroke when it has no fill.
 
 ```ts
 it("mixes in OKLab", () => {
@@ -441,10 +470,25 @@ it("puts stops where they are written", () => expect(fillOf("linear(white 0%, wh
 
   In `raster.spec.ts`: `radial(white, black, x=25%, y=50%, r=50%)` on a 200x100 rect is brightest at (50, 50) and black at (150, 50).
 
-- [ ] **Step 2:** Run. Expected: fail.
-- [ ] **Step 3:** Implement. A colour in the timeline keeps a palette name as a name; the recipe resolves it for the layer's scene. A name whose meaning never changes compiles to the plain colour, so scripts without a palette change give the same recipes and the same cached segments as before.
-- [ ] **Step 4:** Run the language suite and `raster.spec.ts`, `renderer.spec.ts`. Expected: PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run. Expected: fail.
+- [x] **Step 3:** Implement. A colour in the timeline keeps a palette name as a name; the recipe resolves it for the layer's scene. A name whose meaning never changes compiles to the plain colour, so scripts without a palette change give the same recipes and the same cached segments as before.
+- [x] **Step 4:** Run the language suite and `raster.spec.ts`, `renderer.spec.ts`. Expected: PASS.
+- [x] **Step 5:** Commit.
+
+**As built.** What later tasks use:
+
+- In the timeline a `Color` is `RGBA`, `{ name, alpha }` or `{ mix: [Color, Color], t, alpha }`; `Paint`, `Stroke`, `Shadow` and `GradientStop` take the kind of colour as a parameter, and a recipe has them with `RGBA`. Colour tracks are in `Layer.colors` and `SceneInfo.colors`: keys `{ f, c, ease? }` under `fill`, `fill.N`, `stroke` and `shadow`. `Effect.colors` and `Transition.colors` are `Color[]`, whose meaning is looked up when they are drawn.
+- `lookOf(layer, now, meaning)` (`timeline/look.ts`) is a layer's fill and stroke on a frame. `meaningAt(tl, scene, frame)` says what the names mean then, once for all layers.
+- `Paints` (`compile/paints.ts`): `PAINTED` are the properties that are a paint, and `tracksOfPaint(layer, "stroke")` the tracks that belong to one. `GRADIENTS` in `compile/properties.ts` lists the numbers of each kind of gradient with their ranges, in the shape that patterns need (Task 14).
+- `compile/glyphs.ts` changed with it: `cutText(whole, layout, cuts, em)`, where `em` is `{ look, paint, says }`. The paint of a text is on its layers, no longer in `Look`.
+
+Settled while building:
+
+- `x`, `y` and `r` of a radial gradient are shares of the box.
+- On the right of a scene's `palette`, a name means the colour of the file's palette, so two names can change places. A change of the palette has to end within its scene (`E302`).
+- All statements on one paint have to be of one kind (`E215`). `none` cannot change, and a colour cannot be `smooth` (`E212`).
+- Moving colours are mixed in OKLab, also in scripts of Milestone 1.
+- A marked word whose own colour comes later keeps the colour that the text begins with, also when the text's colour moves meanwhile. A change of the palette it does follow.
 
 ### Task 7: Text from outlines
 
@@ -511,10 +555,10 @@ it("names the characters a font does not have", () => expect(messagesOf(scene('t
 
 **As built.** What later tasks use:
 
-- `compile/glyphs.ts` turns a text into layers. `setText(text, fonts)` gives `{ layout, words, marked, cuts }`; `wholeShape(layout)` is the text as one layer; `cutText(whole, fill, stroke, layout, cuts)` makes one layer for each `LetterRun` (`from`, `to` in the layout's letters, and a fill or a stroke of its own). All cutting is in there.
+- `compile/glyphs.ts` turns a text into layers. `setText(text, fonts)` gives `{ layout, words, marked, cuts }`; `wholeShape(layout)` is the text as one layer; `cutText(whole, layout, cuts, em)` makes one layer for each `LetterRun` (`from`, `to` in the layout's letters, and whether they are marked). All cutting is in there.
 - A text in one look is one layer. One with marked words, or larger than 2048 px, is a `group` with the text's ID, place, turn and `words`, and its pieces are `ID:1`, `ID:2` … (`of` and `parent` = the text, a slot, `tracks: {}`). An ID with a slash or a colon is one the compiler made: `isGiven(id)`.
 - A glyphs shape has an optional `at`, the corner of a piece's box in the box of the whole. The engine draws the piece on the same grid of pixels, so that it looks as it would in one layer. `Layer.paintBox` and `DrawLayer.paintBox` are what a paint is laid over when that is not the layer's own box: a gradient runs through all pieces.
-- `EM_PROPERTIES` are what `em:` takes. `isBlockHeader(stmt)` says which statements have others under them.
+- `EM_PROPERTIES` are what `em:` takes.
 - `CompileInput.fonts` is a `FontBook`. The loader asks for one only when the script has a text (`LoaderIO.fonts(files) → { book, problems }`), and the command loads the font code only then (`fontTools()` in `@videoscript/lang/node`). A session keeps opened font files by path, size and time. No fonts at all is `X007`.
 - In the engine, `letters.ts` draws them: one `Path2D` for each outline and each doubling of the size. A small light letter is drawn a little heavier (`thinness`: in full up to 100 texels, not at all from 200), as every browser does with its own text. A text's stroke lies under its fill, with round joins and ends.
 

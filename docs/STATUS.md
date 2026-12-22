@@ -9,9 +9,8 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress, on branches until they are reviewed:** two of the three streams of Milestone 2, Part 1.
+**In progress, on a branch until it is reviewed:** the last of the three streams of Milestone 2, Part 1.
 
-- `m2-language`: Tasks 3 to 6, in this order
 - `m2-pictures`: Tasks 8 and 9
 
 ## Where things are
@@ -30,7 +29,7 @@ This file is the single place that says where the build is. Claude reads it at t
 |---|---|---|
 | 0 | Scaffold and research | done 2026-12-20 |
 | 1 | Language core, graphics engine core, storyboard, editor v0, export | done 2026-12-21 |
-| 2 | Motion toolkit | in progress: Part 1, Tasks 3 to 9 |
+| 2 | Motion toolkit | in progress: Part 1, Tasks 8 and 9 |
 | 3 | Sound environment | designed; starts after Milestone 2 |
 | 4 | Media and ML | not started |
 | 5 | Oversight | not started |
@@ -45,10 +44,10 @@ This file is the single place that says where the build is. Claude reads it at t
 
 - [x] 1 Split the parser and the compiler
 - [x] 2 Timeline 3 and what the recipe reads from it
-- [ ] 3 Calculations
-- [ ] 4 Parts and copies
-- [ ] 5 Time
-- [ ] 6 Colour that changes
+- [x] 3 Calculations
+- [x] 4 Parts and copies
+- [x] 5 Time
+- [x] 6 Colour that changes
 - [x] 7 Text from outlines
 - [ ] 8 One picture: panel, flat, mask
 - [ ] 9 Blur, focus, shadow, glow
