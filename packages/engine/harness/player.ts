@@ -13,7 +13,7 @@
 //   vsReference(recipe, quality?)  the recipe as the page's own renderer draws it, packed
 //   vsReferenceInfo()              the GPU the page's own renderer found
 //   vsAudio                        every AudioContext the page has made
-//   vsStarts                       every start of an audio buffer: when, from what offset, and the context's time then
+//   vsStarts                       every start of an audio buffer: when, from what offset, for how long, and the context's time then
 //   vsGains                        every gain node the page has made
 //
 // `quality` is "final" (the default), "play", or a partial quality whose missing parts come from QUALITY_FINAL.
@@ -31,6 +31,10 @@
 // page has seen a real pointer or key event. Headless Edge starts every context at once, so
 // this is the only way to see what the Player does when it may not. (The browser's own word
 // on whether the user has acted is no use here: it counts a test's script as the user.)
+//
+// With `latency`, a context says that its sound is heard that many seconds after it was made,
+// as one that plays through a Bluetooth speaker does. `vsLatency` holds the figure and can be
+// changed at any time: it is what happens when the user puts a headset on.
 
 import {
   AssetPool, Player, QUALITY_FINAL, QUALITY_PLAY, RasterCache, Renderer, loadFonts, sourceUrl, type Quality,
@@ -48,6 +52,8 @@ interface MountOptions {
   workerUrl?: string;
   /** Contexts made from now on may not start before a user action. */
   holdAudio?: boolean;
+  /** What contexts say of their output latency, in seconds, in place of the machine's own. */
+  latency?: number;
   /** Mount on the canvas of the Player before, which keeps it: a canvas can be handed over once, so this throws. */
   sameCanvas?: boolean;
 }
@@ -95,6 +101,8 @@ interface Allowance {
 interface AudioStart {
   when: number;
   offset: number;
+  /** How much of the buffer it may play, in seconds; infinity when nothing was said. */
+  duration: number;
   /** The context's `currentTime` when `start` was called. */
   at: number;
 }
@@ -116,6 +124,7 @@ declare global {
     vsAudio: AudioContext[];
     vsStarts: AudioStart[];
     vsGains: GainNode[];
+    vsLatency: number | null;
   }
 }
 
@@ -123,6 +132,7 @@ declare global {
 window.vsAudio = [];
 window.vsStarts = [];
 window.vsGains = [];
+window.vsLatency = null;
 let holdAudio = false;
 
 /** Whether the page has seen an event that only a user (or a test's mouse and keyboard) can make. */
@@ -147,6 +157,10 @@ window.AudioContext = class extends RealAudioContext {
     return this.held ? "suspended" : super.state;
   }
 
+  override get outputLatency(): number {
+    return window.vsLatency ?? super.outputLatency;
+  }
+
   override resume(): Promise<void> {
     // As the browser does it: until the user has acted the promise stays pending.
     if (this.held && !userActed) return new Promise<void>(() => undefined);
@@ -157,7 +171,7 @@ window.AudioContext = class extends RealAudioContext {
 
 const realStart = AudioBufferSourceNode.prototype.start;
 AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, when?: number, offset?: number, duration?: number): void {
-  window.vsStarts.push({ when: when ?? 0, offset: offset ?? 0, at: this.context.currentTime });
+  window.vsStarts.push({ when: when ?? 0, offset: offset ?? 0, duration: duration ?? Number.POSITIVE_INFINITY, at: this.context.currentTime });
   if (duration === undefined) realStart.call(this, when, offset);
   else realStart.call(this, when, offset, duration);
 };
@@ -193,6 +207,7 @@ function mount(options: MountOptions = {}): void {
     canvas.remove();
   }
   holdAudio = options.holdAudio === true;
+  window.vsLatency = options.latency ?? null;
   mediaBase = options.mediaBase ?? MEDIA;
   // A new canvas every time: one that has been handed to a Worker cannot be handed to another.
   canvas = document.createElement("canvas");

@@ -147,7 +147,11 @@ const view = (): View => chosen ?? (project?.timeline && hasMotion(project.timel
 
 function show(): void {
   const on = shown();
-  if (on !== "timeline") player?.pause();
+  if (on !== "timeline") {
+    player?.pause();
+    // Nor does it go on when a playhead that is still held is let go of: there is no picture to see it in.
+    heldPlaying = false;
+  }
   shell.update({ project, link, view: view(), shown: on });
   board.show(on === "board");
   exporting.setAvailable(hasPicture(project) && player !== null);

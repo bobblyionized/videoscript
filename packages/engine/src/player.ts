@@ -10,8 +10,10 @@ import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protoco
  * and tells it which frame to draw: at final quality while the playhead
  * stands still, at play quality (half size, no motion blur) while it runs.
  * What it owns is the clock. Without music that is the wall clock; with music
- * the playhead is held to the AudioContext's clock, so that the picture and
- * the sound cannot drift apart.
+ * the playhead is held to what is heard: the AudioContext's clock, less the
+ * time a sound takes from there to the ear. So the picture and the sound cannot
+ * drift apart, and a beat is seen when it is heard, also over a Bluetooth
+ * speaker that is a quarter of a second behind.
  */
 
 /** The GPU the Worker draws with. `software` is true for a CPU rasterizer. */
@@ -43,6 +45,14 @@ const STALL_MS = 100;
  * start a little ahead begins exactly when and where it was told to.
  */
 const AUDIO_LEAD = 0.04;
+/**
+ * How long, in seconds, a context has to have run before it can be relied on.
+ * One that is started for the first time says it is running a tenth of a second
+ * before its clock moves, and knows how late its sound is only after that.
+ */
+const AUDIO_SETTLES = 0.05;
+/** How long, in milliseconds, the picture holds its first frame for a context that is still starting. Then it goes on, and the music joins when it can. */
+const START_PATIENCE_MS = 300;
 /** What a user does that lets a browser start audio. */
 const USER_ACTIONS = ["pointerdown", "pointerup", "keydown"] as const;
 
@@ -101,6 +111,15 @@ export class PlayClock {
 }
 
 /**
+ * How long a sound takes, in seconds, from the clock of a context to the ear.
+ * A browser that does not know says 0 or nothing at all.
+ */
+function latencyOf(context: AudioContext): number {
+  const latency = context.outputLatency;
+  return latency > 0 && Number.isFinite(latency) ? latency : 0;
+}
+
+/**
  * When and from where a clip has to be started so that it is in place at
  * `position` (seconds into the timeline): `delay` seconds from now, `offset`
  * seconds into its source.
@@ -156,12 +175,12 @@ interface Music {
 interface Sound {
   nodes: AudioNode[];
   sources: AudioBufferSourceNode[];
-  /** The context's time when it was started, and the timeline position (seconds) that time stands for. */
+  /** The context's time it was started for, and the timeline position (seconds) whose sound the context makes then. It is heard `latencyOf` later. */
   time: number;
   position: number;
   /** The last value seen on the context's clock, and the wall time it was first seen at: `-Infinity` until the clock has moved. */
-  heard: number;
-  heardAt: number;
+  clock: number;
+  clockAt: number;
 }
 
 export class Player {
@@ -180,6 +199,10 @@ export class Player {
   private current = 0;
   /** The clock of the playback under way; null while paused. */
   private clock: PlayClock | null = null;
+  /** Whether playback has only just begun, from rest or from a seek, and no frame has gone by since: the one moment the picture may wait for the sound. */
+  private fresh = false;
+  /** When playback began, on the wall clock. */
+  private began = 0;
   private animation = 0;
   private disposed = false;
 
@@ -285,6 +308,7 @@ export class Player {
         // Another rate, other music or another frame: the clock and the music start again from the frame.
         this.silence();
         this.clock.reset(this.current / tl.fps, performance.now());
+        this.fresh = true;
       }
     }
     this.request();
@@ -299,7 +323,9 @@ export class Player {
     const tl = this.timeline;
     if (this.disposed || this.clock || !tl || !playable(tl)) return;
     if (this.current >= clampFrame(Number.POSITIVE_INFINITY, tl.duration)) this.current = 0;
-    this.clock = new PlayClock(this.current / tl.fps, performance.now());
+    this.began = performance.now();
+    this.clock = new PlayClock(this.current / tl.fps, this.began);
+    this.fresh = true;
     // Play is most often a user's action, the one thing that lets a held context start.
     this.wake();
     this.request();
@@ -327,6 +353,7 @@ export class Player {
     if (this.clock && tl) {
       this.silence();
       this.clock.reset(this.current / tl.fps, performance.now());
+      this.fresh = true;
     }
     this.request();
   }
@@ -522,6 +549,7 @@ export class Player {
     // The clock never runs backwards, so a frame is asked for once, when the playhead first reaches it.
     if (frame > this.current) {
       this.current = frame;
+      this.fresh = false;
       this.request();
     }
     this.animation = requestAnimationFrame(this.tick);
@@ -530,27 +558,38 @@ export class Player {
   /**
    * Where playback is at wall time `now`, in seconds, after seeing to the
    * music: it is started when it can sound and is not sounding, the clock is
-   * eased toward it while it runs, and it is started again at the playhead
-   * when the two have come apart. The playhead never waits for the music.
+   * eased toward what is heard of it while it runs, and it is started again at
+   * the playhead when the two have come apart. The playhead does not wait for
+   * music that cannot sound yet, but for the moment a context takes to start
+   * when it is played for the first time.
    */
   private keepTime(clock: PlayClock, tl: Timeline, now: number): number {
     const context = this.context;
     const sound = this.sound;
     if (sound && context) {
       const time = context.currentTime;
-      if (time !== sound.heard) {
-        sound.heard = time;
-        sound.heardAt = now;
+      if (time !== sound.clock) {
+        sound.clock = time;
+        sound.clockAt = now;
       }
       if (context.state !== "running") {
         this.silence();
-      } else if (now - sound.heardAt <= STALL_MS && !clock.follow(now, sound.position + (time - sound.time))) {
-        // The context's clock stood still for a while, or jumped. The picture went on; the music joins it again below.
+      } else if (now - sound.clockAt <= STALL_MS && !clock.follow(now, sound.position + (time - latencyOf(context) - sound.time))) {
+        // The context's clock stood still for a while, or jumped, or the sound comes out somewhere else now, sooner or
+        // later than before. The picture went on; the music joins it again below.
         this.silence();
       }
     }
-    if (!this.sound && context && context.state === "running" && !this.musicOnItsWay()) this.sing(context, tl, clock.at(now));
+    if (!this.sound && context && !this.musicOnItsWay()) {
+      if (this.fresh && this.starting(context) && now - this.began < START_PATIENCE_MS) clock.reset(this.current / tl.fps, now);
+      else if (context.state === "running") this.sing(context, tl, clock, now);
+    }
     return clock.at(now);
+  }
+
+  /** Whether a context is on its way to sounding for the first time. One that the browser holds back until the user has acted is not. */
+  private starting(context: AudioContext): boolean {
+    return context.currentTime < AUDIO_SETTLES && this.music.size > 0 && (context.state === "running" || navigator.userActivation?.hasBeenActive !== false);
   }
 
   /** Whether some music of the current timeline is still being fetched or decoded. The music starts when all of it can. */
@@ -560,32 +599,55 @@ export class Player {
   }
 
   /**
-   * Starts every clip of the timeline whose music is decoded, so that the
-   * context's time now stands for `position` seconds into the timeline. The
-   * clips start `AUDIO_LEAD` from now, from where they will have to be by then.
+   * Starts every clip of the timeline whose music is decoded, in step with the
+   * picture. What is started at wall time `now` is made `AUDIO_LEAD` later and
+   * heard later still.
+   *
+   * While the picture runs, the music starts from where the picture will be by
+   * the time it is heard. When playback has only just begun it is the other way
+   * round: the music starts from the playhead, to the sample, and the picture
+   * holds its frame until the first sound of it is out. Else the beat a piece
+   * opens on would be cut off every time it is played.
+   *
+   * A clip is started for as long as the piece lasts and no longer. In a page
+   * that is not looked at nothing here runs at the last frame.
    */
-  private sing(context: AudioContext, tl: Timeline, position: number): void {
-    const time = context.currentTime;
+  private sing(context: AudioContext, tl: Timeline, clock: PlayClock, now: number): void {
+    const time = context.currentTime + AUDIO_LEAD;
+    const lag = AUDIO_LEAD + latencyOf(context);
+    const playhead = this.current / tl.fps;
+    const clips = (tl.audio ?? []).flatMap((clip) => {
+      const buffer = this.music.get(clip.source)?.buffer;
+      return buffer ? [{ clip, buffer }] : [];
+    });
+    /** Where a clip is started from to be in place at `position`; null when it is over by then, or the piece is. */
+    const startOf = (clip: AudioClip, buffer: AudioBuffer, position: number) => {
+      const { delay, offset } = clipStart(clip, tl.fps, position);
+      const left = tl.duration / tl.fps - position - delay;
+      return offset >= 0 && offset < buffer.duration && left > 0 ? { delay, offset, left } : null;
+    };
+    const waits = this.fresh && clips.some(({ clip, buffer }) => startOf(clip, buffer, playhead)?.delay === 0);
+    const position = waits ? playhead : clock.at(now) + lag;
+
     const nodes: AudioNode[] = [];
     const sources: AudioBufferSourceNode[] = [];
-    for (const clip of tl.audio ?? []) {
-      const buffer = this.music.get(clip.source)?.buffer;
-      if (!buffer) continue;
-      const { delay, offset } = clipStart(clip, tl.fps, position + AUDIO_LEAD);
-      // Past the end of the file: the rest of the piece has no music.
-      if (!(offset >= 0 && offset < buffer.duration)) continue;
+    for (const { clip, buffer } of clips) {
+      const start = startOf(clip, buffer, position);
+      if (!start) continue;
       const source = context.createBufferSource();
       source.buffer = buffer;
       const gain = context.createGain();
       gain.gain.value = gainOf(clip.gainDb);
       source.connect(gain);
       gain.connect(context.destination);
-      source.start(time + AUDIO_LEAD + delay, offset);
+      source.start(time + start.delay, start.offset, start.left);
       sources.push(source);
       nodes.push(source, gain);
     }
     if (sources.length === 0) return;
-    this.sound = { nodes, sources, time, position, heard: time, heardAt: Number.NEGATIVE_INFINITY };
+    if (waits) clock.reset(playhead - lag, now);
+    this.fresh = false;
+    this.sound = { nodes, sources, time, position, clock: context.currentTime, clockAt: Number.NEGATIVE_INFINITY };
   }
 
   /** Stops the music that is sounding, if any. */

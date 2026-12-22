@@ -68,6 +68,7 @@ interface MountOptions {
   fontsBase?: string;
   workerUrl?: string;
   holdAudio?: boolean;
+  latency?: number;
   sameCanvas?: boolean;
 }
 
@@ -92,6 +93,7 @@ interface Comparison {
 interface AudioStart {
   when: number;
   offset: number;
+  duration: number;
   at: number;
 }
 
@@ -107,6 +109,7 @@ declare global {
     vsAudio: AudioContext[];
     vsStarts: AudioStart[];
     vsGains: GainNode[];
+    vsLatency: number | null;
   }
 }
 
@@ -218,8 +221,8 @@ async function snapshot(page: Page): Promise<Picture> {
 
 /**
  * Follows the playhead against the music for a while: at every animation frame, the Player's
- * frame and where the music is by the AudioContext's own clock (the offset the buffer was last
- * started from, and the context's time since).
+ * frame and what is heard of the music at that moment (the offset the buffer was last started
+ * from and the context's time since, less the time the sound takes to come out).
  */
 function followMusic(page: Page, ms: number): Promise<{ frame: number; heard: number; state: string }[]> {
   return page.evaluate(async (duration) => {
@@ -230,10 +233,19 @@ function followMusic(page: Page, ms: number): Promise<{ frame: number; heard: nu
       await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
       const context = window.vsAudio[0]!;
       const start = window.vsStarts.at(-1)!;
-      samples.push({ frame: window.vsPlayer.frame, heard: start.offset + (context.currentTime - start.when), state: context.state });
+      samples.push({ frame: window.vsPlayer.frame, heard: start.offset + (context.currentTime - (context.outputLatency || 0) - start.when), state: context.state });
     }
     return samples;
   }, ms);
+}
+
+/**
+ * What is seen belongs to what is heard, within two frames. `from` is the frame playback began on:
+ * the picture holds it until the first sound is out, so what is heard cannot be before it.
+ */
+function expectInStep(sample: { frame: number; heard: number }, from = 0): void {
+  const heard = Math.max(from, Math.floor(sample.heard * FPS));
+  expect(Math.abs(sample.frame - heard), `frame ${sample.frame} is seen with ${sample.heard.toFixed(3)} s heard`).toBeLessThanOrEqual(2);
 }
 
 test.beforeAll(async ({}, info) => {
@@ -372,7 +384,7 @@ test("with music, audio drives the clock", async ({ page }) => {
   expect(samples.length).toBeGreaterThan(30);
   for (const sample of samples) {
     expect(sample.state).toBe("running");
-    expect(Math.abs(sample.frame - Math.floor(sample.heard * FPS)), `frame ${sample.frame} with the music at ${sample.heard.toFixed(3)} s`).toBeLessThanOrEqual(2);
+    expectInStep(sample);
   }
   // The context's clock really ran, and the playhead with it.
   expect(samples.at(-1)!.heard - samples[0]!.heard).toBeGreaterThan(1.3);
@@ -396,18 +408,13 @@ test("with music, audio drives the clock", async ({ page }) => {
   });
   await page.waitForFunction((n) => window.vsStarts.length > n, starts);
   const restart = await page.evaluate((n) => window.vsStarts[n]!, starts);
-  expect(restart.offset).toBeGreaterThanOrEqual(90 / FPS);
-  expect(restart.offset).toBeLessThan(90 / FPS + 0.1);
-  for (const sample of await followMusic(page, 400)) {
-    expect(Math.abs(sample.frame - Math.floor(sample.heard * FPS))).toBeLessThanOrEqual(2);
-  }
+  expect(restart.offset).toBeCloseTo(90 / FPS, 6);
+  for (const sample of await followMusic(page, 400)) expectInStep(sample, 90);
 
   // A new version of the piece with the same music, while it plays: the music is not touched, and plays on.
   const playing = await page.evaluate(() => window.vsStarts.length);
   await show(page, compiled(text.replace(/(#dot\r?\n\s+fill) ink/, "$1 signal")));
-  for (const sample of await followMusic(page, 300)) {
-    expect(Math.abs(sample.frame - Math.floor(sample.heard * FPS))).toBeLessThanOrEqual(2);
-  }
+  for (const sample of await followMusic(page, 300)) expectInStep(sample);
   expect(await page.evaluate(() => window.vsStarts.length)).toBe(playing);
   expect((await playhead(page)).playing).toBe(true);
 
@@ -421,15 +428,57 @@ test("with music, audio drives the clock", async ({ page }) => {
   expect(changed.gain).toBeCloseTo(Math.pow(10, -12 / 20), 4);
   expect(changed.start.offset).toBeGreaterThanOrEqual(at / FPS);
   expect(changed.start.offset).toBeLessThan(at / FPS + 0.3);
-  for (const sample of await followMusic(page, 300)) {
-    expect(Math.abs(sample.frame - Math.floor(sample.heard * FPS))).toBeLessThanOrEqual(2);
-  }
+  for (const sample of await followMusic(page, 300)) expectInStep(sample, Math.round(changed.start.offset * FPS));
   await page.evaluate(() => window.vsPlayer.pause());
 
   // The music was fetched once, and the same timeline given again fetches nothing.
   await show(page, fixture);
   await page.waitForTimeout(200);
   expect(requests.filter((path) => path === `/media/source/${musicId}`)).toHaveLength(1);
+});
+
+test("the music starts with its first beat, and the picture with the sound of it", async ({ page }) => {
+  // A speaker that is a quarter of a second behind: more than the playhead and the music may ever be apart.
+  await mount(page, { latency: 0.25 });
+  await show(page, fixture);
+  await page.evaluate((id) => fetch(`/media/source/${id}`).then((r) => r.arrayBuffer()), musicId);
+  await page.waitForTimeout(400);
+  const first = await page.evaluate(async () => {
+    window.vsPlayer.play();
+    while (window.vsStarts.length === 0) await new Promise((resolve) => requestAnimationFrame(resolve));
+    return window.vsStarts[0]!;
+  });
+  // Nothing of the music is skipped: a beat on the first frame is the point of many a piece.
+  expect(first.offset).toBe(0);
+  const samples = await followMusic(page, 1500);
+  for (const sample of samples) expectInStep(sample);
+  expect(samples.at(-1)!.frame).toBeGreaterThan(25);
+  for (let i = 1; i < samples.length; i++) expect(samples[i]!.frame).toBeGreaterThanOrEqual(samples[i - 1]!.frame);
+  // And it was started once: what is heard and what is seen were never taken for two playbacks.
+  expect(await page.evaluate(() => window.vsStarts.length)).toBe(1);
+
+  // Sought while it plays, it starts again exactly there.
+  await seek(page, 90);
+  await page.waitForFunction(() => window.vsStarts.length > 1);
+  expect((await page.evaluate(() => window.vsStarts[1]!)).offset).toBeCloseTo(90 / FPS, 6);
+  for (const sample of await followMusic(page, 700)) expectInStep(sample, 90);
+
+  // The user takes the headset off: the sound is a quarter of a second earlier, and the two find each other again.
+  await page.evaluate(() => { window.vsLatency = 0.01; });
+  await page.waitForTimeout(700);
+  for (const sample of await followMusic(page, 500)) expectInStep(sample);
+});
+
+test("the music ends with the piece, whether or not anybody is there to stop it", async ({ page }) => {
+  // The music is longer than the piece. A page in the background gets no animation frames, so nothing the
+  // Player does at the last frame can be relied on: the end is part of what the browser is told at the start.
+  await mount(page);
+  await show(page, fixture);
+  await seek(page, 60);
+  await page.evaluate(() => window.vsPlayer.play());
+  await page.waitForFunction(() => window.vsStarts.length > 0);
+  const start = await page.evaluate(() => window.vsStarts[0]!);
+  expect(start.offset + start.duration).toBeCloseTo(FRAMES / FPS, 6);
 });
 
 test("a new timeline keeps the playhead and redraws", async ({ page }) => {
@@ -903,11 +952,11 @@ test("a context that may not start yet: the wall clock plays, and the first user
     await new Promise((resolve) => setTimeout(resolve, 600));
     return { frame: player.frame, playing: player.playing, elapsed: performance.now() - started, states: window.vsAudio.map((context) => context.state), starts: window.vsStarts.length };
   });
-  // No music yet, and the playhead is where the time says: it did not wait for the context.
+  // No music yet, and the playhead has gone on: it gave the context the third of a second one may need to start, and no more.
   expect(held.states).toEqual(["suspended"]);
   expect(held.starts).toBe(0);
   expect(held.playing).toBe(true);
-  expect(Math.abs(held.frame - (held.elapsed / 1000) * FPS)).toBeLessThanOrEqual(LAG);
+  expect(held.frame).toBeGreaterThanOrEqual((held.elapsed / 1000 - 0.3) * FPS - LAG);
 
   // A click anywhere on the page: the context may start now, and the music joins at the playhead.
   const before = await playhead(page);
@@ -920,9 +969,7 @@ test("a context that may not start yet: the wall clock plays, and the first user
   expect(joined.start.offset).toBeLessThan(before.frame / FPS + 1);
   expect(joined.frame).toBeGreaterThanOrEqual(before.frame);
   const samples = await followMusic(page, 800);
-  for (const sample of samples) {
-    expect(Math.abs(sample.frame - Math.floor(sample.heard * FPS)), `frame ${sample.frame} with the music at ${sample.heard.toFixed(3)} s`).toBeLessThanOrEqual(2);
-  }
+  for (const sample of samples) expectInStep(sample);
   for (let i = 1; i < samples.length; i++) expect(samples[i]!.frame).toBeGreaterThanOrEqual(samples[i - 1]!.frame);
 });
 
@@ -955,7 +1002,10 @@ const ms = (v: number) => v.toFixed(1);
 
 /** Plays the piece from its first frame to its end, and says what was drawn on the way. */
 async function playThrough(page: Page): Promise<{ numbers: number[]; took: number; worst: number; worstAt: number; gap: number; cost: ReturnType<typeof spread> }> {
+  const before = await mark(page);
   await seek(page, 0);
+  // The playback before this one may still be drawing its last frame again.
+  await drawn(page, 0, before);
   const from = await mark(page);
   await page.evaluate(() => window.vsPlayer.play());
   await page.waitForFunction((n) => window.vsLog.slice(n).some((entry) => entry.event === "state" && entry.data.playing === false), from, { timeout: 15_000 });

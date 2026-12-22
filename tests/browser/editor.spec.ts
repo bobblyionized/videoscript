@@ -218,6 +218,23 @@ test("a drag while playing holds the picture, and playback goes on from where it
   expect(await isPlaying(page)).toBe(true);
 });
 
+test("a drag that is let go of on the storyboard does not start the piece where nobody can see it", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Space");
+  await expect.poll(() => frameOf(page)).toBeGreaterThan(3);
+  const box = (await vs(page, "timeline").boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + 8);
+  await page.mouse.down();
+  await expect.poll(() => frameOf(page)).toBe(90);
+  await page.keyboard.press("b");
+  await expect(vs(page, "board")).toBeVisible();
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.keyboard.press("t");
+  expect(await isPlaying(page)).toBe(false);
+  expect(await frameOf(page)).toBe(90);
+});
+
 // ---------------------------------------------------------------------------
 // Keys
 // ---------------------------------------------------------------------------
