@@ -124,6 +124,26 @@ What is new since then:
 
 **Compiling.** The ten-second example, 58 layers in five scenes, takes 1.9 ms, and what is drawn on one of its frames 0.08 ms. A frame on which 74 layers stand in space at once takes 0.5 ms: half of that is finding out which of them is in front of which. `vs check` of a file with one text takes 0.30 s, more than half of it for loading the font code, and 0.57 s with 60 texts.
 
+## Scene transitions
+
+Measured 2026-12-22 on the same laptop, at 1080x1920: the median of all frames of a transition, and beside it what each of its two scenes takes when it is drawn alone on the same frames. The full scenes are a printed card each, with a word, a picture in dots and some sixty small marks, which stand still in the old one and are coming in in the new one; the plain ones are a colour with a word that moves.
+
+| Transition | Full scenes, alone | Together | Plain scenes, alone | Together |
+|---|---|---|---|---|
+| `fade` | 3.8 and 8.3 ms | 10.5 ms | 3.4 and 3.6 ms | 5.3 ms |
+| `blur` | 4.1 and 7.8 ms | 11.8 ms | 3.4 and 3.4 ms | 7.3 ms |
+| `wipe` | 3.8 and 7.7 ms | 10.8 ms | 3.3 and 3.3 ms | 5.4 ms |
+| `zoom` | 3.9 and 7.4 ms | 10.9 ms | 3.4 and 3.3 ms | 7.8 ms |
+| `glow` | 4.3 and 7.3 ms | 7.6 ms | 3.5 and 3.5 ms | 4.2 ms |
+| `scramble` | 4.0 and 6.4 ms | 7.9 ms | 3.2 and 3.3 ms | 5.0 ms |
+| `blocks` | 3.9 and 7.8 ms | 6.8 ms | 3.4 and 3.4 ms | 4.0 ms |
+
+At play quality the full scenes take 2.0 to 3.0 ms alone and 2.8 to 4.0 ms together, one frame in ten more than 5.3 ms at the most, so the preview goes on playing.
+
+**The target**, at most twice the longer of the two scenes, holds for the full scenes and everywhere at play quality. It does not hold in an export for `blur` (2.2 times) and `zoom` (2.3 times) between two plain scenes: they read the whole frame many times over, which counts for more the less there is in it. Such a frame still takes less than 14 ms at the slowest.
+
+**A scene of which nothing is seen is not drawn.** Under a `glow` or `blocks` that is one of the two on every frame, and under `zoom`, `blur` and `scramble` on half of them or more.
+
 ## Measured ahead for Milestone 2
 
 **Soft focus**, a blur worked out while the layer is drawn, with samples on a disc from a smaller copy of the picture. For a whole frame, best and median time:

@@ -17,8 +17,9 @@ export interface Laid {
 
 /** What a frame of two scenes is made of. */
 export interface Shared {
-  old: Laid;
-  next: Laid;
+  /** null for one of the two when nothing is seen of it (see `shows`). */
+  old: Laid | null;
+  next: Laid | null;
   /** null when nothing lies over the two. */
   over: Laid | null;
   transition: NonNullable<FrameRecipe["transition"]>;
@@ -37,7 +38,8 @@ export function drawPicture(gl: WebGL2RenderingContext, painter: Painter, onto: 
 /** Draws the frame, all but the finish that both have. */
 export function drawShared(gl: WebGL2RenderingContext, painter: Painter, onto: Lent, { old, next, over, transition, apart }: Shared, quality: Quality, pxScale: number): void {
   const { passes } = painter;
-  const sceneOf = (laid: Laid, own: FinishDraw | undefined): Lent => {
+  const sceneOf = (laid: Laid | null, own: FinishDraw | undefined): Lent | null => {
+    if (laid === null) return null;
     const drawn = passes.frame(onto);
     drawPicture(gl, painter, drawn, laid, pxScale);
     if (own === undefined) return drawn;
@@ -49,8 +51,8 @@ export function drawShared(gl: WebGL2RenderingContext, painter: Painter, onto: L
   const [a, b] = [sceneOf(old, apart?.picture), sceneOf(next, apart?.next)];
   // What has a finish of its own cannot be drawn on the two: it would do to them what is done to it.
   const under = over !== null && over.placed.length > 0 && apart !== null ? passes.frame(onto) : null;
-  TRANSITIONS[transition.kind](passes, transition, { old: a, next: b, onto: under ?? onto, scale: pxScale });
-  passes.giveBack(a, b);
+  TRANSITIONS[transition.kind](passes, transition, { old: a ?? b!, next: b ?? a!, onto: under ?? onto, scale: pxScale });
+  for (const one of [a, b]) if (one) passes.giveBack(one);
   if (over === null) return;
 
   if (under === null) painter.draw(over.placed, onto.target.framebuffer, onto, true);

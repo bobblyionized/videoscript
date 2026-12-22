@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EASINGS, evalEase, type RGBA, type TransitionKind } from "@videoscript/lang";
+import { shows } from "../../packages/engine/src/transitions.js";
 import { at, between as passBetween, flat, hex, mean, openPasses, type Pixels, type TransitionDraw } from "./pass-pictures.js";
 
 /** What is seen between two scenes, moment by moment. */
@@ -56,6 +57,24 @@ for (const [kind, how] of EVERY) {
     expect(frames.map((p) => count(p, (_r, _g, _b, a) => a !== 255))).toEqual(frames.map(() => 0));
     const again = await through(page, kind, 16, how);
     expect(again.map((p, i) => same(p, frames[i]!))).toEqual(frames.map(() => true));
+  });
+}
+
+for (const [kind, how] of EVERY) {
+  test(`says which of the two pictures it does not show, and does not: ${kind} ${(how.values ?? []).join()} with ${how.colors?.length ?? 0} colours`, async ({ page }) => {
+    const OTHER = word("#00ff00", "#003300", "other");
+    const list = draws(kind, 32, { ...how, steps: how.steps === undefined ? 0 : 2 * how.steps });
+    const shown = list.map(shows);
+    // One at the least on every frame: the old one on the first, the new one on the last.
+    expect(shown.filter(({ old, next }) => !old && !next)).toEqual([]);
+    expect([shown[0]!.old, shown[31]!.next]).toEqual([true, true]);
+    const [frames, noOld, noNext] = [await between(page, list), await between(page, list, [OTHER, NEW]), await between(page, list, [OLD, OTHER])];
+    for (const [i, { old, next }] of shown.entries()) {
+      if (!old) expect(same(frames[i]!, noOld[i]!), `frame ${i} shows the old one`).toBe(true);
+      if (!next) expect(same(frames[i]!, noNext[i]!), `frame ${i} shows the new one`).toBe(true);
+    }
+    // On as many frames as this there is only one of them.
+    expect(shown.filter(({ old, next }) => old !== next).length).toBeGreaterThanOrEqual({ fade: 0, wipe: 0, blur: 18, zoom: 24, glow: 32, scramble: 16, blocks: 32 }[kind]);
   });
 }
 

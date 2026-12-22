@@ -7,6 +7,7 @@ import type { TextureLookup } from "./layer-texture.js";
 import type { Lent } from "./passes.js";
 import { Painter, frameView } from "./picture.js";
 import { drawPicture, drawShared, type Laid } from "./scenes.js";
+import { shows } from "./transitions.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -191,8 +192,10 @@ export class Renderer {
     const { painter } = this;
     painter.begin(recipe.glyphs, textures, quality.blurTaps);
     const laid = (picture: Picture): Laid => ({ picture, placed: painter.place(frameView(picture, size, quality), picture.layers) });
-    const old = laid(recipe.picture);
-    const next = recipe.next && laid(recipe.next.picture);
+    const { transition } = recipe;
+    // Of two scenes only what is seen of them is drawn.
+    const seen = transition === null ? { old: true, next: false } : shows(transition);
+    const old = seen.old ? laid(recipe.picture) : null, next = seen.next && recipe.next ? laid(recipe.next.picture) : null;
     const over = recipe.over && laid(recipe.over);
     gl.bindVertexArray(this.corners.vertexArray);
     gl.activeTexture(gl.TEXTURE0);
@@ -206,8 +209,8 @@ export class Renderer {
     painter.drawSheets();
     const pxScale = size.width / recipe.width;
     const scene: Lent = { target: this.scene, tex: this.scene.texture, x: 0, y: 0, ...size, step: 1, drawn: size };
-    if (next === null || recipe.transition === null) drawPicture(gl, painter, scene, old, pxScale);
-    else drawShared(gl, painter, scene, { old, next, over, transition: recipe.transition, apart: recipe.apart }, quality, pxScale);
+    if (transition === null) drawPicture(gl, painter, scene, old!, pxScale);
+    else drawShared(gl, painter, scene, { old, next, over, transition, apart: recipe.apart }, quality, pxScale);
     drawFinish(painter.passes, scene, { ...size, target: { framebuffer: null } }, recipe.finish, quality, pxScale);
     painter.done();
 

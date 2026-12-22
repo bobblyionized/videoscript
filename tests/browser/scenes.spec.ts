@@ -148,6 +148,8 @@ test("what one scene has drawn is not drawn again because another one is there",
   // The card and its shadow when the second scene comes, and nothing after that. When both have the same one it is there already.
   expect(await drawnBy(two({ transition: "wipe 16f", old: card("one"), next: card("two") }))).toEqual([0, 0, ...Array<number>(18).fill(2)]);
   expect(await drawnBy(two({ transition: "wipe 16f", old: card("both"), next: card("both") }))).toEqual(Array<number>(20).fill(0));
+  // A scene that nothing is seen of yet is not drawn at all: a glow has to have covered the old one first.
+  expect(await drawnBy(two({ transition: "glow lime 16f", old: card("one"), next: card("two") }))).toEqual([...Array<number>(12).fill(0), ...Array<number>(8).fill(2)]);
 });
 
 /** The two scenes of a seam: things that move all through it, blurred by their motion, a finish of its own each, and a camera of the piece that goes on. */
