@@ -462,6 +462,8 @@ export class ExportStore {
     const { duration } = timeline;
     if (!(duration > 0)) throw new VsError("X103", "nothing to export: the piece has no length, because it has no scenes");
 
+    if (frames.length !== duration) throw new Error("nothing of this session can be exported: it was opened without the hashes of its frames");
+
     const { from = 0, to = duration, scale = this.session.settings.scale } = part;
     const why = nothingIn(from, to, duration);
     if (why !== null) throw new VsError("X104", `nothing to render: ${why}`);

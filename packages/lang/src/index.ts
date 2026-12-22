@@ -35,7 +35,7 @@ export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type S
 export { format } from "./fmt.js";
 export { applyFixes } from "./fix.js";
 export { explainAt, explainCode } from "./explain.js";
-export { Project, type ProjectState } from "./pipeline.js";
+export { Project, type Attempt, type ProjectOptions, type ProjectState } from "./pipeline.js";
 export { boardPanels, hasMotion, type Panel } from "./board.js";
 export { evenFrames, tellingFrames } from "./board/telling.js";
 export { tile, type Room, type Tiling } from "./board/tiles.js";

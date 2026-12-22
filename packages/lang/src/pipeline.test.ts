@@ -451,13 +451,14 @@ describe("edits that change no picture", () => {
 // Broken saves
 // ---------------------------------------------------------------------------
 
-describe("an update that lets others work in between", () => {
+describe("an attempt", () => {
   test("gives what update gives, and pauses while it works out frames", async () => {
     const other = new Project(SETTINGS, sha256);
     for (const [text, frames] of [[SRC, 180], [SRC, 0], [edit(SRC, "#00ff00", "#00ffff"), 60], ["", 0], [edit(SRC, "for 2s", "for 1s"), 90]] as const) {
       let pauses = 0;
       vi.mocked(frameRecipe).mockClear();
-      const state = await project.updateWithPauses(input(text), async () => void pauses++);
+      const { state, keep } = await project.attempt(input(text), async () => void pauses++);
+      expect(keep()).toBe(true);
       // Only what is worked out again is paused in: nothing is for the same text, and nothing for a broken one.
       expect([runs().frames, pauses]).toEqual([frames, frames / 30]);
       expect(state).toEqual(other.update(input(text)));
@@ -468,9 +469,59 @@ describe("an update that lets others work in between", () => {
   test("a pause that fails leaves the project as it was", async () => {
     const before = project.update(input(SRC));
     const longer = input(`${SRC}scene four for 2s:\n  rect 10 10\n`);
-    await expect(project.updateWithPauses(longer, () => Promise.reject(new Error("called off")))).rejects.toThrow("called off");
+    await expect(project.attempt(longer, () => Promise.reject(new Error("called off")))).rejects.toThrow("called off");
     expect(project.update(input(SRC))).toEqual({ ...before, dirty: [], dirtyRanges: [] });
     expect(project.update(longer).dirty).toEqual([3]);
+  });
+
+  test("changes nothing until it is kept, and then the same text is no work any more", async () => {
+    const before = project.update(input(SRC));
+    const text = edit(SRC, "#00ff00", "#00ffff");
+    const attempt = await project.attempt(input(text));
+    expect(attempt.state).toMatchObject({ revision: before.revision + 1, dirty: [1] });
+    const same = project.update(input(SRC));
+    expect(same.timeline).toBe(before.timeline);
+    expect(same.dirty).toEqual([]);
+
+    const again = await project.attempt(input(text));
+    expect(again.keep()).toBe(true);
+    vi.clearAllMocks();
+    const after = project.update(input(text));
+    expect(runs()).toEqual({ parse: 0, compile: 0, frames: 0 });
+    expect(after.timeline).toBe(again.state.timeline);
+    expect(after).toEqual({ ...again.state, dirty: [], dirtyRanges: [] });
+  });
+
+  test("one that was overtaken by an update is not kept", async () => {
+    project.update(input(SRC));
+    const attempt = await project.attempt(input(edit(SRC, "#00ff00", "#00ffff")));
+    const now = project.update(input(edit(SRC, "#0000ff", "#ffff00")));
+    expect(attempt.keep()).toBe(false);
+    expect(project.update(input(edit(SRC, "#0000ff", "#ffff00")))).toEqual({ ...now, dirty: [], dirtyRanges: [] });
+    // Kept once, it is over: what comes after it is measured against it.
+    const next = await project.attempt(input(SRC));
+    expect([next.keep(), next.keep()]).toEqual([true, false]);
+  });
+
+  test("of a text that does not compile has its problems, and the last good timeline", async () => {
+    const good = project.update(input(SRC));
+    const { state } = await project.attempt(input(`${SRC}wibble\n`));
+    expect(codes(state)).toEqual(["E111"]);
+    expect(state.timeline).toBe(good.timeline);
+  });
+});
+
+describe("a project of which nothing is exported", () => {
+  test("works out no frames and has no segments; all the rest is as ever", async () => {
+    const whole = new Project(SETTINGS, sha256);
+    const light = new Project(SETTINGS, sha256, { hashes: false });
+    const without = (state: ProjectState): ProjectState => ({ ...state, frames: [], segments: [], dirty: [], dirtyRanges: [] });
+    for (const text of [SRC, SRC, edit(SRC, "#00ff00", "#00ffff"), `${SRC}wibble\n`, edit(SRC, "for 2s", "for 1s"), `# a line more\n${SRC}`]) {
+      const wanted = without(whole.update(input(text)));
+      vi.mocked(frameRecipe).mockClear();
+      expect(light.update(input(text))).toEqual(wanted);
+      expect(runs().frames).toBe(0);
+    }
   });
 });
 
