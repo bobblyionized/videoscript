@@ -266,9 +266,10 @@ describe("top-level statements", () => {
     expect(line(src)).toBe(expected);
   });
 
-  test("a scene header: the duration first, then the origin in pixels, then the intent", () => {
+  test("a scene header: the duration first, then the origin in pixels, then the intent, and at the end how it comes", () => {
     expect(fmt('scene  a  intent "x" origin 0 0 500 for 1bar:\n  rect 1 1\n')).toBe('scene a for 1bar origin 0px 0px 500px intent "x":\n  rect 1 1\n');
     expect(fmt("scene a origin -5 10% depth for 2s\n")).toBe("scene a for 2s origin -5px 10% depth\n");
+    expect(fmt('scene a transition wipe 90 12f origin 0 0 500 for 1bar intent "x"  #a\n')).toBe('scene a for 1bar origin 0px 0px 500px intent "x" transition wipe 90deg 12f  #a\n');
   });
 
   test("strings keep their value: quotes, backslashes and line breaks are written as escapes", () => {
@@ -1310,6 +1311,15 @@ function generate(seed: number): string {
     const clauses = [words("for", pick(["2s", "60f", "2000ms", "1bar", "4b"]))];
     if (chance(0.3)) clauses.push(words("origin", pick(["0", "100px", "-50"]), pick(["0", "25%"]), pick(["0", "500", "200px"])));
     if (chance(0.5)) clauses.push(words("intent", pick(['"it moves"', '"a \\"quoted\\" word"'])));
+    if (i > 1 && chance(0.6)) {
+      const listed = (): string => Array.from({ length: int(1, 4) }, colour).join(pick([",", ", ", " , "]));
+      const [name, ...of] = pick([
+        ["fade"], ["zoom"], ["wipe", pick(["90", "-45deg", "(2*15deg)"])], ["blur", pick(["40", "12px", "(2 *20px)"])], ["glow", chance(0.8) ? colour() : pick(["mix(c1,white,20%)", "(red)"])], ["blocks", listed()], ["scramble"],
+      ]);
+      const needed = name === "glow" || name === "blocks";
+      const more = [...(name === "scramble" && chance(0.5) ? [words("rows", pick(["5", "(2+4)"]))] : []), ...(name === "scramble" && chance(0.5) ? [words("bars", listed())] : []), ...(chance(0.3) ? [words("ease", pick(["linear", "spring(.4)", "bezier(.2, 0,1 ,1.5)"]))] : [])];
+      clauses.push(words("transition", name!, ...(needed || chance(0.5) ? of : []), ...(chance(0.7) ? [pick(["12f", "0.2s", "(4f * 3)", "0.25b"])] : []), ...shuffle(more)));
+    }
     emit(0, words("scene", `s${i}`, ...shuffle(clauses)) + pick([":", " :"]) + tail());
     const inner = int(1, 4);
     if (chance(0.4)) emit(inner, words("note", '"remember this"') + tail());

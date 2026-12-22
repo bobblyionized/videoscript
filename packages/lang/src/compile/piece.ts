@@ -1,8 +1,8 @@
 /**
- * The piece as a whole: its scenes, laid end to end, what applies to the whole
+ * The piece as a whole: its scenes, one after the other, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
- * Built on palettes.ts, as one of the classes that make up the compiler
+ * Built on crossings.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
  * calls in this order: `readScenes` says when each scene is, `walk` goes
  * through everything written in the piece, and `pieceTracks` makes tracks of
@@ -16,10 +16,10 @@ import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
 import type { AudioClip, Color, EffectKind, Focus, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
+import { Crossings } from "./crossings.js";
 import { lineOf } from "./findings.js";
 import { TOP } from "./ids.js";
 import { copyEase, copyTrack, hold, jump, type Added, type Motion, type Point } from "./motion.js";
-import { Palettes } from "./palettes.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
@@ -47,7 +47,7 @@ const AT_REST: ReadonlyMap<string, number> = new Map(
 /** The camera's `look`, axis by axis. */
 const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
 
-export class Piece extends Palettes {
+export class Piece extends Crossings {
   protected lens = DEFAULT_LENS;
   private readonly sceneOf = new Map<SceneStmt, SceneRec>();
   protected readonly audio: AudioClip[] = [];
@@ -118,7 +118,7 @@ export class Piece extends Palettes {
     this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
 
-  /** Lays the scenes end to end, on an exact running total, so that rounding never adds up. */
+  /** Lays the scenes end to end, or one over the end of the other for as long as a transition takes, on an exact running total, so that rounding never adds up. */
   protected readScenes(body: readonly TopStmt[]): void {
     let cursor = 0;
     for (const s of body) {
@@ -134,6 +134,9 @@ export class Piece extends Palettes {
         if (d !== undefined && d <= 0) this.report("E303", s.duration.span, "a scene lasts longer than zero");
         else frames = d;
       }
+      const before = this.scenes.at(-1);
+      const crossing = this.crossing(s, before, frames);
+      cursor -= crossing?.length ?? 0;
       const t0 = cursor;
       const start = round(t0);
       if (frames !== undefined && cursor + frames > MAX_PIECE) {
@@ -148,8 +151,7 @@ export class Piece extends Palettes {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], effects: new Map(), changing: new Set() };
-      const before = this.scenes.at(-1);
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], effects: new Map(), changing: new Set(), ...(crossing && { crossing }) };
       if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
@@ -211,6 +213,7 @@ export class Piece extends Palettes {
     const outside = this.changing;
     this.changing = rec.changing;
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
+    info.transition = this.crossed(rec, this.scenes[this.scenes.indexOf(rec) - 1]);
     for (const s of stmt.body) {
       switch (s.kind) {
         case "note":

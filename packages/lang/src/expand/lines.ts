@@ -8,7 +8,7 @@
  * many there are, and the compiler works them out (compile/each.ts). How one
  * value is worked out is for whoever asks.
  */
-import type { Chain, ChainStep, DecodeStmt, MovePropStmt, MoveStep, MoveStmt, Moving, PropStmt, Scalar, Stagger, TimeExpr, TypeStmt, Value } from "../syntax/ast.js";
+import type { Chain, ChainStep, DecodeStmt, MovePropStmt, MoveStep, MoveStmt, Moving, PropStmt, Scalar, Stagger, TimeExpr, TransitionClause, TypeStmt, Value } from "../syntax/ast.js";
 import { EASINGS } from "../timeline/easing.js";
 import { standing } from "./evaluate.js";
 
@@ -100,6 +100,17 @@ function decoding(s: DecodeStmt, w: Working): DecodeStmt {
   const stagger = staggered(s.stagger, w);
   const at = time(s.at, w);
   return duration === s.duration && stagger === s.stagger && at === s.at ? s : { ...s, ...(duration && { duration }), ...(stagger && { stagger }), ...(at && { at }) };
+}
+
+/** What the header of a scene says of the way it comes. */
+export function workedTransition(s: TransitionClause, w: Working): TransitionClause {
+  const all = (values: Value[]): Value[] => mapped(values, (v) => w.value(v));
+  const args = mapped(s.args, all);
+  const rows = scalar(s.rows, w);
+  const bars = s.bars && all(s.bars);
+  const numbers = easeArgs(s, w);
+  if (args === s.args && rows === s.rows && bars === s.bars && numbers === s.easeArgs) return s;
+  return { ...s, args, ...(rows && { rows }), ...(bars && { bars }), ...(numbers && { easeArgs: numbers }) };
 }
 
 export type Line = PropStmt | MovePropStmt | MoveStmt | TypeStmt | DecodeStmt;
