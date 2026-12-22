@@ -93,15 +93,32 @@ class Face implements FontFace {
     return glyphs;
   }
 
+  /**
+   * How wide a figure's place is in figures of one width: that of the widest. A font with figures for tables has them all
+   * as wide already. Two of the four that come with the plugin have none, and are the two that a large number is most
+   * likely set in: theirs stand in the middle of their places.
+   */
+  private get figure(): number {
+    return (this.widest ??= Math.max(...this.font.layout("0123456789", { tnum: true }, null, null, "ltr").glyphs.map((g) => g.advanceWidth)));
+  }
+  private widest: number | undefined;
+
+  /** In figures of one width nothing is kerned to a figure either: one that takes another's place must not move what stands around it. */
   private shapeAnew(text: string, tabular: boolean, spaced: boolean): ShapedGlyph[] {
     const features = { ...(tabular ? { tnum: true } : {}), ...(spaced ? { liga: false, clig: false, calt: false } : {}) };
     const { glyphs, positions } = this.font.layout(text, features, null, null, "ltr");
     const em = this.font.unitsPerEm;
     const out: ShapedGlyph[] = [];
     let at = 0;
-    glyphs.forEach(({ id, codePoints }, i) => {
+    glyphs.forEach((glyph, i) => {
+      const { id, codePoints } = glyph;
       const length = standsFor(text, at, codePoints);
-      const { xAdvance, xOffset, yOffset } = positions[i]!;
+      let { xAdvance, xOffset } = positions[i]!;
+      const { yOffset } = positions[i]!;
+      if (tabular && isFigure(glyph)) {
+        xOffset += (this.figure - glyph.advanceWidth) / 2;
+        xAdvance = this.figure;
+      } else if (tabular && isFigure(glyphs[i + 1])) xAdvance = glyph.advanceWidth;
       // Glyph 0 is the box that says a character is missing.
       if (id !== 0) out.push({ glyph: id, at, length, advance: xAdvance / em, dx: xOffset / em, dy: -yOffset / em });
       at += length;
@@ -118,6 +135,8 @@ class Face implements FontFace {
     return outline;
   }
 }
+
+const isFigure = (glyph: { codePoints: number[] } | undefined): boolean => glyph !== undefined && glyph.codePoints.length === 1 && glyph.codePoints[0]! >= 48 && glyph.codePoints[0]! <= 57;
 
 /** How many characters of a text from `at` on a glyph with those code points stands for. */
 function standsFor(text: string, at: number, codePoints: number[]): number {

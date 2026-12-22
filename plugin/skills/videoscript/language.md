@@ -133,7 +133,7 @@ text "Brewed *slowly*,\nby hand.":
 | `leading` | percent of the size: how far apart the lines are | `120%` | no |
 | `wrap` | the width that lines are broken to, between words and as evenly as they go. `\n` still starts a line | no breaking | no |
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
-| `figures` | `normal`, or `tabular`: all figures equally wide, so that numbers stand in columns | `normal` | no |
+| `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
 A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
 

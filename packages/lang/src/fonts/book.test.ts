@@ -166,10 +166,33 @@ describe("shaping", () => {
     expect(face("Inter").shape("->", { spaced: true })).toHaveLength(2);
   });
 
-  it("has figures of one width when asked", () => {
-    const widths = face("Inter").shape("0123456789", { tabular: true }).map((g) => g.advance);
+  it.each(FILES.map((f) => f.family))("has figures of one width when asked, in %s", (family) => {
+    const f = face(family);
+    const widths = f.shape("0123456789", { tabular: true }).map((g) => g.advance);
     expect(new Set(widths).size).toBe(1);
-    expect(new Set(face("Inter").shape("0123456789").map((g) => g.advance)).size).toBeGreaterThan(1);
+    // As wide as the widest of them, so that none runs into the next.
+    if (family !== "Inter") expect(widths[0]).toBeCloseTo(Math.max(...[..."0123456789"].map((char) => widthOf(f, char))), 9);
+    if (family !== "JetBrains Mono") expect(new Set(f.shape("0123456789").map((g) => g.advance)).size).toBeGreaterThan(1);
+  });
+
+  it("stands a narrow figure in the middle of its place, in a font that has no figures for tables", () => {
+    const f = face("Anton");
+    const [plain, wide] = [f.shape("1")[0]!, f.shape("8", { tabular: true })[0]!];
+    const [one] = f.shape("1", { tabular: true });
+    expect(plain.advance).toBeLessThan(0.8 * wide.advance);
+    expect(one).toMatchObject({ glyph: plain.glyph, advance: wide.advance, dx: expect.closeTo((wide.advance - plain.advance) / 2, 9) as number });
+  });
+
+  it.each(FILES.map((f) => f.family))("moves nothing in %s when one figure takes the place of another", (family) => {
+    // Neighbours are kerned to each other, and a figure that changes would pull at what stands around it.
+    const places = (text: string): number[] => {
+      let x = 0;
+      return face(family).shape(text, { tabular: true }).map((g) => (x += g.advance) - g.advance);
+    };
+    for (const pattern of ["#.# T#", "$#,#", "A#V#", "#%"]) {
+      const at = places(pattern.replaceAll("#", "0"));
+      for (const figure of "123456789") places(pattern.replaceAll("#", figure)).forEach((x, i) => expect(x).toBeCloseTo(at[i]!, 9));
+    }
   });
 
   it("knows what it cannot draw, and leaves it out", () => {

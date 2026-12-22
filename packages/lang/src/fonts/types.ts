@@ -21,7 +21,7 @@ export interface ShapedGlyph {
 }
 
 export interface ShapeOptions {
-  /** Figures of one width, where the font has them. */
+  /** Figures of one width: the font's own, or its usual ones, each in the middle of a place as wide as the widest. */
   tabular?: boolean;
   /** For text with space added between its letters: none are joined, as in a browser. */
   spaced?: boolean;

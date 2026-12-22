@@ -168,7 +168,7 @@ Design, section 4, "Ready-made moves".
 **Files:**
 - Exists already: `compile/moves.ts` with its test (built ahead of the streams): the table, and what each move writes for one unit
 - Create: `compile/typing.ts` with a test beside it, `syntax/parse/moves.ts`, `compile/entrances.test.ts`
-- Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/text.ts` (figures of one width), `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
+- Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
 
 **Interfaces:**
 - `MoveStmt { kind: "move"; way: "in" | "out"; name: Ident; args: Value[]; duration?; by?: UnitKind; stagger?; ease?; at? }`; `TypeStmt { kind: "type"; each?: Scalar; over?: Scalar; cursor?: "bar" | "block" | "none"; at? }`; `DecodeStmt { kind: "decode"; duration?; stagger?; at? }`; `count` is a property of texts with one bare number and the track `count`, so it has chains, `ease` and `at` like every other.
@@ -201,7 +201,7 @@ Design, section 4, "Ready-made moves".
 - `decode`: default `24f stagger 2f`. Each letter has a `film` that changes every 33 ms, from the text's start until the letter lands: another capital for a capital, a small letter for a small one, a figure for a figure, and for anything else one of its kind from the same text; never the same twice in a row, never the right one, in the middle of the letter's place. Spaces stay.
 - `count`: default `48f arrive`. The text's `film` has an entry for each frame on which the words change. `{}` keeps the decimals that the last value is written with; `{,}` adds commas. No `{}` is `E216`. Below zero it has the true minus sign, U+2212, or a hyphen in a font without one.
   - `wrap` and `fit` are worked out for the last words and stay: the type does not change its size while it counts.
-  - Every figure is as wide as the widest. `figures tabular` asks the font for that, but Anton and Instrument Serif, the two that a large number is most likely set in, have no such figures: in a font without them each figure stands in the middle of a cell as wide as its widest one (Anton: 0.494 of the size, where its 1 is 0.331). That goes for `figures tabular` everywhere.
+  - A counted number has `figures tabular`, whatever the text says. Every font has them: where a font has none of its own, each figure stands in the middle of a place as wide as the widest (`fonts/book.ts`), and nothing is kerned to a figure, so a number that changes moves nothing around it.
   - A text in several pieces (`text "*{}* of 12"` with `em:`), or with units by word or line, has a film for each, and the place of each entry in it: `film: { f; shape; words; x; y }[]`, `x` and `y` from the slot to the middle of its box, 0 for a text in one piece. Units by letter are `E212`: the letters of a number come and go.
 - `Panel.changes: string[]`: what enters and leaves between a panel and the next, in the script's words: `Loop: in scatter by letter`. The sheet prints it under the panel, two lines at most.
 
