@@ -47,7 +47,7 @@ New files, by what they hold:
 | `lang/src/compile/measure.ts` | the box of an element that has settled |
 | `lang/src/compile/pieces.ts` | the units of a text (stands already), and a text as one layer for each |
 | `lang/src/compile/moves.ts` | the table of `in` and `out`, and what each writes (stands already) |
-| `lang/src/compile/typing.ts` | `type`, `decode`, `count` |
+| `lang/src/compile/typing.ts` | when `type`, `decode` and `count` show what (stands already) |
 | `lang/src/compile/layout.ts`, `lang/src/compile/places.ts` | slots from sizes (stands already); boxes and places by name |
 | `lang/src/syntax/svg.ts` | a drawing as shapes (stands already) |
 | `lang/src/check/` | what `expect` measures |
@@ -166,8 +166,8 @@ it("counts units toward the limit", () =>
 Design, section 4, "Ready-made moves".
 
 **Files:**
-- Exists already: `compile/moves.ts` with its test (built ahead of the streams): the table, and what each move writes for one unit
-- Create: `compile/typing.ts` with a test beside it, `syntax/parse/moves.ts`, `compile/entrances.test.ts`
+- Exist already, each with its test (built ahead of the streams): `compile/moves.ts` (the table, and what each move writes for one unit), `compile/typing.ts` (when each letter is typed and where the cursor is then, what a letter shows until it is found, what a text says while its number counts)
+- Create: `syntax/parse/moves.ts`, `compile/entrances.test.ts`
 - Modify: `syntax/ast.ts`, `compile/elements.ts`, `compile/properties.ts` (`trim` on a text), `timeline/recipe.ts` (`dBlur`, `wipeIn`, `wipeOut`, `film`), `packages/engine/src/{raster,letters}.ts` (`trim` on letters), the layer shader and what feeds it (edges), `board.ts` and `packages/engine/src/board-sheet.ts` (one caption line), `fmt.ts`, `explain.ts`
 
 **Interfaces:**
@@ -197,9 +197,9 @@ Design, section 4, "Ready-made moves".
 - The last unit of an `out` is gone at the element's end. An entrance is as long as from its start to the end of its last unit, and an exit the same: `fitEnds` shortens both, staggers and `at` included, when they do not fit.
 - An element has one `in` and one `out`. A second of either is `E305` and names the line of the first.
 - A second line that wants other units than the first is `E110` and names the first.
-- `type`: a letter takes `D`, and so do a space and a line break; default `2f`. The cursor is a rect `ID/cursor` in the text's colour, `bar` by default (0.07 of the size wide, never under 2 px), and stands from the text's start; it is steady while letters come and then on for 0.3 s and off for 0.2 s.
-- `decode`: default `24f stagger 2f`. Each letter has a `film` that changes every 33 ms, from the text's start until the letter lands: another capital for a capital, a small letter for a small one, a figure for a figure, and for anything else one of its kind from the same text; never the same twice in a row, never the right one, in the middle of the letter's place. Spaces stay.
-- `count`: default `48f arrive`. The text's `film` has an entry for each frame on which the words change. `{}` keeps the decimals that the last value is written with; `{,}` adds commas. No `{}` is `E216`. Below zero it has the true minus sign, U+2212, or a hyphen in a font without one.
+- `type` (`typed`, `cursorBox`, `blink`): a letter takes `D`, and so do a space and a new line, also one that comes of wrapping; default `2f`. The cursor is a rect `ID/cursor` in the text's colour, `bar` by default (0.07 of the size wide, never under 2 px), and stands from the text's start; it is steady while letters come and then on for 0.3 s and off for 0.2 s.
+- `decode` (`kindred`, `looking`): default `24f stagger 2f`. Each letter has a `film` that changes every 33 ms, from the text's start until the letter lands: another capital for a capital, a small letter for a small one, a figure for a figure, in Latin, Greek and Cyrillic, and for anything else one of its kind from the same text; never the same twice in a row, never the right one, in the middle of the letter's place. Spaces stay.
+- `count` (`hasPlace`, `counted`, `counting`): default `48f arrive`. The text's `film` has an entry for each frame on which the words change. `{}` keeps the decimals that the last value is written with; `{,}` adds commas. No `{}` is `E216`. Below zero it has the true minus sign, U+2212, or a hyphen in a font without one.
   - `wrap` and `fit` are worked out for the last words and stay: the type does not change its size while it counts.
   - A counted number has `figures tabular`, whatever the text says. Every font has them: where a font has none of its own, each figure stands in the middle of a place as wide as the widest (`fonts/book.ts`), and nothing is kerned to a figure, so a number that changes moves nothing around it.
   - A text in several pieces (`text "*{}* of 12"` with `em:`), or with units by word or line, has a film for each, and the place of each entry in it: `film: { f; shape; words; x; y }[]`, `x` and `y` from the slot to the middle of its box, 0 for a text in one piece. Units by letter are `E212`: the letters of a number come and go.
@@ -239,7 +239,7 @@ it("lets every letter come from a side of its own", () => {
 it("types a letter at a time, and takes a beat for a space", () => {
   const tl = text("ab c", "type 2f");
   expect(units(tl).map((l) => l.start)).toEqual([0, 2, 6]);
-  expect([0, 2, 4, 6].map((f) => positionOf(tl, "t/cursor", f)[0])).toEqual([-60, 0, 60, 120].map((x) => x + CURSOR_GAP));
+  expect([0, 2, 4, 6].map((f) => positionOf(tl, "t/cursor", f)[0])).toEqual([-60, 0, 60, 120]);          // where the next letter would begin; the bar stands 4 px further
   expect(units(text("abcd", "type over 8f")).map((l) => l.start)).toEqual([0, 2, 4, 6]);
 });
 it("looks for a letter among its own kind and lands on it", () => {
