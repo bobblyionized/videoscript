@@ -83,7 +83,10 @@ function serve(files: Record<string, Served>) {
   return { requests, made, shut, open: () => open() };
 }
 
-const pool = () => new AssetPool({ urlFor: (id) => `/media/${id}` });
+const pool = (maxBytes?: number) => new AssetPool({ urlFor: (id) => `/media/${id}`, ...(maxBytes === undefined ? {} : { maxBytes }) });
+
+/** Lets everything that was put off until the frame is drawn happen. */
+const drawn = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -173,6 +176,143 @@ describe("AssetPool", () => {
     const originals = server.made.filter((b) => (b.from as { size?: unknown }).size !== undefined);
     expect(originals.filter((b) => b.closed)).toHaveLength(3);
     expect(assets.image("exact")).toBe(originals.find((b) => !b.closed));
+  });
+
+  describe("a budget", () => {
+    /** Ten images of 100x100, 40,000 bytes each. */
+    const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`/media/${i}`, { size: [100, 100] as [number, number] }]));
+    const showing = (...ids: number[]) => recipeOf(...ids.map((id) => layerOf(`l${id}`, String(id))));
+
+    test("what was used longest ago is closed, and loaded again when a frame needs it", async () => {
+      const server = serve(ten);
+      const assets = pool(3 * 40_000);
+      for (const id of [0, 1, 2, 0, 3]) {
+        await assets.prepare(showing(id));
+        expect(assets.image(String(id)), `image ${id}`).not.toBeNull();
+        await drawn();
+      }
+      // 1 has not been used for the longest time; 0 was, just before 3.
+      expect(server.made.map((b) => b.closed)).toEqual([false, true, false, false]);
+      expect(assets.image("1")).toBeNull();
+      expect(assets.missing("1")).toBe(false);
+      await assets.prepare(showing(1));
+      expect(assets.image("1")).not.toBeNull();
+      expect(server.requests.filter((url) => url === "/media/1")).toHaveLength(2);
+    });
+
+    test("a frame has all its images, however many they are, and so has the next one that shows the same", async () => {
+      const server = serve(ten);
+      const assets = pool(2 * 40_000);
+      for (let frame = 0; frame < 5; frame++) {
+        await assets.prepare(showing(0, 1, 2, 3, 4));
+        for (let id = 0; id < 5; id++) expect(assets.image(String(id)), `image ${id}`).not.toBeNull();
+        await drawn();
+      }
+      // A collage larger than the budget is decoded once, not for every frame it is in.
+      expect(server.requests).toHaveLength(5);
+      // Once another frame is drawn, the budget holds again.
+      await assets.prepare(showing(5));
+      await drawn();
+      expect(server.made.filter((b) => !b.closed)).toHaveLength(2);
+      expect(assets.image("5")).not.toBeNull();
+    });
+
+    test("each of those who draw keeps the images of its own last frame", async () => {
+      const server = serve(ten);
+      const assets = pool(40_000);
+      // A storyboard is drawn beside a preview that stands still on a frame of two images.
+      await assets.prepare(showing(0, 1), "preview");
+      for (const id of [2, 3, 4, 5]) {
+        await assets.prepare(showing(id), "board");
+        await drawn();
+      }
+      expect([0, 1, 5].map((id) => assets.image(String(id)) !== null)).toEqual([true, true, true]);
+      expect(server.made.filter((b) => !b.closed)).toHaveLength(3);
+    });
+
+    test("what is expected next is loaded, in place of what was used longest ago", async () => {
+      const server = serve(ten);
+      const assets = pool(3 * 40_000);
+      for (const id of [0, 1, 2]) {
+        await assets.prepare(showing(id));
+        await drawn();
+      }
+      assets.expect(["2", "3"]);
+      await drawn();
+      expect(assets.image("3")).not.toBeNull();
+      expect(assets.image("0")).toBeNull();
+      const asked = server.requests.length;
+      await assets.prepare(showing(3));
+      assets.expect(["3"]);
+      assets.expect(["missing:x"]);
+      await drawn();
+      expect(server.requests).toHaveLength(asked);
+    });
+
+    test("expecting more than fits does not go round in circles", async () => {
+      const server = serve(ten);
+      const assets = pool(2 * 40_000);
+      const all = Array.from({ length: 10 }, (_, i) => String(i));
+      for (let frame = 0; frame < 20; frame++) {
+        await assets.prepare(showing(0));
+        assets.expect(all);
+        await drawn();
+      }
+      // What comes first is there, and the rest was not loaded over and over for nothing.
+      expect([assets.image("0"), assets.image("1")]).not.toContain(null);
+      expect(server.requests.length).toBeLessThanOrEqual(12);
+    });
+
+    test("two who prepare at the same time do not take each other's images", async () => {
+      serve(ten);
+      const assets = pool(40_000);
+      const looks: boolean[] = [];
+      const draw = async (...ids: number[]) => {
+        await assets.prepare(showing(...ids));
+        looks.push(ids.every((id) => assets.image(String(id)) !== null));
+      };
+      await Promise.all([draw(0, 1), draw(2, 3), draw(4), draw(1, 5)]);
+      expect(looks).toEqual([true, true, true, true]);
+    });
+
+    test("an image that alone is larger than the budget is still drawn", async () => {
+      serve(ten);
+      const assets = pool(10);
+      await assets.prepare(showing(7));
+      expect(assets.image("7")).not.toBeNull();
+    });
+
+    test("loading ahead stops at the budget, and keeps what comes first", async () => {
+      const server = serve(ten);
+      const assets = pool(4 * 40_000);
+      await assets.warm(Array.from({ length: 10 }, (_, i) => String(i)));
+      await drawn();
+      const kept = Array.from({ length: 10 }, (_, i) => assets.image(String(i)) !== null);
+      expect(kept).toEqual([true, true, true, true, false, false, false, false, false, false]);
+      expect(server.made.filter((b) => !b.closed)).toHaveLength(4);
+      // What was not loaded ahead is not given up on.
+      expect(assets.missing("9")).toBe(false);
+      await assets.prepare(showing(9));
+      expect(assets.image("9")).not.toBeNull();
+    });
+
+    test("loading ahead never closes what a frame has loaded", async () => {
+      serve(ten);
+      const assets = pool(2 * 40_000);
+      await assets.prepare(showing(8, 9));
+      await assets.warm(["0", "1", "2"]);
+      await drawn();
+      expect([assets.image("8"), assets.image("9")]).not.toContain(null);
+      expect(assets.image("0")).toBeNull();
+    });
+  });
+
+  test("it says which images were tried and cannot be had", async () => {
+    serve({ "/media/a": { size: [4, 4] }, "/media/gone": { status: 404 } });
+    const assets = pool();
+    expect(assets.missing("gone")).toBe(false);
+    await assets.prepare(recipeOf(layerOf("1", "a"), layerOf("2", "gone"), layerOf("3", "missing:x")));
+    expect([assets.missing("a"), assets.missing("gone"), assets.missing("missing:x"), assets.missing("never asked for")]).toEqual([false, true, true, false]);
   });
 
   test("dispose closes every bitmap, twice is harmless, and the pool then refuses to be used", async () => {

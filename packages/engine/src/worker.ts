@@ -2,6 +2,7 @@ import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang"
 import { AssetPool, MISSING_PREFIX } from "./assets.js";
 import { EncoderFailure, runExport } from "./exporter.js";
 import { loadFonts } from "./fonts.js";
+import { gpuProblem } from "./gl/context.js";
 import { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
 import { QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer } from "./renderer.js";
@@ -51,6 +52,9 @@ function mostAhead({ mode, timeline: { width, height } }: ExportJob): number {
   return mode === "raw" ? Math.max(1, Math.min(RAW_FRAMES_AHEAD, Math.floor(RAW_BYTES_AHEAD / (width * height * 1.5)))) : SEGMENTS_AHEAD;
 }
 
+/** How far ahead of the playhead, in seconds, images are loaded while the piece plays. */
+const LOOK_AHEAD = 1;
+
 /** The budget for the textures of a storyboard. They are kept for the next one: after a small edit most are still right. */
 const BOARD_TEXTURE_BYTES = 128 * 1024 * 1024;
 
@@ -83,6 +87,12 @@ interface Exporting {
 }
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The image sources of the layers that are on at some time between two frames, in the order they come. */
+function imagesBetween(tl: Timeline, from: number, to: number): Set<string> {
+  const layers = tl.layers.filter((layer) => layer.kind === "image" && layer.source !== null && layer.start < to && layer.end > from);
+  return new Set(layers.sort((a, b) => a.start - b.start).map((layer) => layer.source!));
+}
 
 /** Whether this module is running as a Worker's own script. */
 function inWorker(): boolean {
@@ -188,29 +198,23 @@ function run(scope: Scope): void {
   function noteFailures(from: AssetPool, sources: Iterable<string | null>): void {
     if (from !== pool) return;
     for (const id of sources) {
-      if (id !== null && !id.startsWith(MISSING_PREFIX) && from.image(id) === null) poolFailed = true;
+      if (id !== null && !id.startsWith(MISSING_PREFIX) && from.missing(id)) poolFailed = true;
     }
   }
 
   /**
-   * Starts loading every image of the piece, so that playback does not stop
-   * at the first frame that shows one. Nothing waits for this; a frame that
-   * needs an image still on its way waits for that image alone.
+   * Starts loading the images of the piece, as many as there is room for, so
+   * that playback does not stop at the first frame that shows one. Nothing
+   * waits for this; a frame that needs an image still on its way waits for that
+   * image alone.
    */
   async function warm(tl: Timeline, into: AssetPool): Promise<void> {
     try {
-      const sources = new Set<string>();
-      const loads: Promise<void>[] = [];
-      for (const layer of tl.layers) {
-        if (layer.kind !== "image" || layer.source === null || sources.has(layer.source)) continue;
-        sources.add(layer.source);
-        // The frame the layer first shows in: its recipe names the image, and whatever else is on with it.
-        loads.push(into.prepare(frameRecipe(tl, layer.start)));
-      }
-      await Promise.all(loads);
+      const sources = imagesBetween(tl, 0, tl.duration);
+      await into.warm(sources);
       noteFailures(into, sources);
     } catch {
-      // A timeline no recipe can be made of, or a pool that was replaced meanwhile: the frame that is asked for will say.
+      // A timeline that cannot be read: the frame that is asked for will say.
     }
   }
 
@@ -241,7 +245,7 @@ function run(scope: Scope): void {
     const frame = clampFrame(seek.frame, tl.duration);
     const recipe: FrameRecipe = frameRecipe(tl, frame);
     const from = images();
-    await from.prepare(recipe);
+    await from.prepare(recipe, "preview");
     // While the images loaded, messages were handled. A new timeline: this picture is of the old one, and the
     // seek is taken again with the new. A newer seek: this frame is no longer the one wanted.
     if (drawingRevision !== revision) {
@@ -256,7 +260,15 @@ function run(scope: Scope): void {
     renderer.render(recipe, cache.lookupFor(recipe, quality, (id) => from.image(id)), quality);
     settle(renderer.gl);
     noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
+    const problem = gpuProblem(renderer.gl);
+    if (problem) {
+      // A texture there was no room for is kept as an empty one. All of them go, so that the next frame starts over with room.
+      cache.dispose();
+      stage.cache = new RasterCache(renderer.gl);
+      throw new Error(`the GPU ${problem}, so frame ${frame} may lack something: close what else uses it (games, other videos), then move the playhead`);
+    }
     post({ t: "frame", frame, ms: performance.now() - began });
+    if (seek.quality === "play") from.expect(imagesBetween(tl, frame, frame + LOOK_AHEAD * tl.fps));
   }
 
   /** Draws the wanted seek, and whichever is wanted by the time that is done, until none is. */
@@ -283,13 +295,16 @@ function run(scope: Scope): void {
     }
   }
 
+  /** Lets go of what storyboards are drawn with. The next one makes it anew. */
+  function dropBoardStage(): void {
+    boardStage?.cache.dispose();
+    boardStage?.renderer.dispose();
+    boardStage = null;
+  }
+
   /** The storyboard's own canvas and what draws on it. A context the browser has taken back is replaced. */
   function stageForBoard(): BoardStage {
-    if (boardStage?.renderer.gl.isContextLost()) {
-      boardStage.cache.dispose();
-      boardStage.renderer.dispose();
-      boardStage = null;
-    }
+    if (boardStage?.renderer.gl.isContextLost()) dropBoardStage();
     if (!boardStage) {
       const canvas = new OffscreenCanvas(1, 1);
       const renderer = new Renderer(canvas);
@@ -311,13 +326,18 @@ function run(scope: Scope): void {
         if (board !== message) return;
         const recipe = frameRecipe(tl, clampFrame(panel.frame, tl.duration));
         const from = images();
-        await from.prepare(recipe);
+        await from.prepare(recipe, "board");
         if (board !== message) return;
 
         const { canvas, renderer, cache } = stageForBoard();
         renderer.render(recipe, cache.lookupFor(recipe, QUALITY_BOARD, (id) => from.image(id)), QUALITY_BOARD);
         settle(renderer.gl);
         if (renderer.gl.isContextLost()) throw new Error("the WebGL context of the storyboard was lost (the GPU was reset, or the browser took the context back): ask for it again");
+        const problem = gpuProblem(renderer.gl);
+        if (problem) {
+          dropBoardStage();
+          throw new Error(`the GPU ${problem} while the storyboard was being drawn: close what else uses it (games, other videos), then ask for it again`);
+        }
         noteFailures(from, recipe.layers.map((layer) => (layer.kind === "image" ? layer.source : null)));
         // The picture leaves the canvas whole; nothing is copied.
         const bitmap = canvas.transferToImageBitmap();

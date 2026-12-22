@@ -646,6 +646,19 @@ test("an encoder that stops answering is not waited for without end", async ({ p
   expect((outcome as { ms: number }).ms).toBeLessThan(15_000);
 });
 
+test("a GPU that has no room for a layer fails the export: no segment is kept without it", async ({ page }) => {
+  await serve();
+  // The first four are the ones it draws into. The sixth is a layer's, in the first segment.
+  await open(page, "full=6");
+  const { outcome } = await run(page);
+  expect(outcome).toMatchObject({ ok: false, name: "Error", encoder: false });
+  expect((outcome as { message: string }).message).toMatch(/graphics memory/);
+  expect((outcome as { message: string }).message).toMatch(/again/);
+  expect(stored()).toEqual([]);
+  // The next one finds room, and has every segment still to draw.
+  expect(made((await run(page)).outcome)).toMatchObject({ rendered: 3, reused: 0, frames: 180 });
+});
+
 test("a server that goes away ends the export, and says so", async ({ page }) => {
   await serve();
   await open(page);

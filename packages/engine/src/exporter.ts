@@ -3,6 +3,7 @@ import { BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat,
 import { AssetPool, MISSING_PREFIX } from "./assets.js";
 import { encoderConfig, encoderProblem, sizeProblem } from "./encoder.js";
 import { loadFonts } from "./fonts.js";
+import { gpuProblem } from "./gl/context.js";
 import { NV12_COLOUR, Nv12Reader, packedNv12 } from "./gl/nv12.js";
 import { sourceUrl, type ExportJob, type FromWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
@@ -175,6 +176,9 @@ class FrameDrawer {
     const bytes = this.reader.read();
     // Asked last: whatever came of a context that was lost on the way is not the picture.
     if (renderer.gl.isContextLost()) throw new Error(`The GPU was reset while the video was being drawn. ${AGAIN}`);
+    // A layer the GPU had no room for is missing from the picture, and nothing else says so.
+    const problem = gpuProblem(renderer.gl);
+    if (problem) throw new Error(`The GPU ${problem} while the video was being drawn. Close what else uses it (games, other videos). ${AGAIN}`);
     if (canvas.width !== tl.width || canvas.height !== tl.height) throw new Error(`This GPU cannot draw a picture of ${tl.width}x${tl.height}. Make the piece smaller in the project line and export again.`);
     return bytes;
   }

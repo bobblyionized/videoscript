@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { isSoftwareRenderer } from "./context.js";
+import { describe, expect, test } from "vitest";
+import { gpuProblem, isSoftwareRenderer } from "./context.js";
 
 test("software renderers are recognised by name", () => {
   for (const name of [
@@ -24,4 +24,34 @@ test("real GPUs are not", () => {
   ]) {
     expect(isSoftwareRenderer(name), name).toBe(false);
   }
+});
+
+describe("gpuProblem", () => {
+  /** A context that has these errors waiting, one for each time it is asked. */
+  const context = (...errors: number[]) => ({ asked: 0, getError() { this.asked++; return errors.shift() ?? 0; } });
+
+  test("nothing went wrong", () => {
+    const gl = context();
+    expect(gpuProblem(gl)).toBeNull();
+    expect(gl.asked).toBe(1);
+  });
+
+  test("names what did, and has then forgotten it", () => {
+    const gl = context(0x0502);
+    expect(gpuProblem(gl)).toBe("refused to draw something (INVALID_OPERATION)");
+    expect(gpuProblem(gl)).toBeNull();
+    expect(gpuProblem(context(0x0b0b))).toBe("refused to draw something (error 2827)");
+  });
+
+  test("a lack of memory is what it says, whatever followed from it", () => {
+    expect(gpuProblem(context(0x0505))).toBe("ran out of graphics memory");
+    expect(gpuProblem(context(0x0506, 0x0505, 0x0502))).toBe("ran out of graphics memory");
+  });
+
+  test("a lost context is asked for elsewhere, and one that never stops is not asked for ever", () => {
+    expect(gpuProblem(context(0x9242, 0x9242))).toBeNull();
+    const stuck = { asked: 0, getError() { this.asked++; return 0x0502; } };
+    expect(gpuProblem(stuck)).toMatch(/INVALID_OPERATION/);
+    expect(stuck.asked).toBeLessThan(20);
+  });
 });

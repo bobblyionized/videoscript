@@ -5,6 +5,8 @@
 //             real one does: it closes, and its error comes out of band
 //   #hang=N   from the N-th frame on the encoder takes frames and never answers again
 //   #hurry=1  waits of ten seconds and more take a hundredth of the time
+//   #full=N   the GPU has no room for the N-th texture of an export, once: it keeps nothing of
+//             it and draws on, and says so only to who asks for its errors, as a real one does
 //
 // What it has counted so far it says on the BroadcastChannel "vs-export-stats" to whoever
 // posts "?" there.
@@ -28,6 +30,7 @@ export interface ExportStats {
 const flags = new URLSearchParams(self.location.hash.slice(1));
 const failAt = Number(flags.get("fail") ?? Number.POSITIVE_INFINITY);
 const hangAt = Number(flags.get("hang") ?? Number.POSITIVE_INFINITY);
+const fullAt = Number(flags.get("full") ?? Number.POSITIVE_INFINITY);
 
 const stats: ExportStats = { encoders: 0, encodersOpen: 0, encoded: 0, mostQueued: 0, framesOpen: 0, mostFramesOpen: 0, contexts: 0, contextsLost: 0 };
 const channel = new BroadcastChannel("vs-export-stats");
@@ -102,12 +105,32 @@ self.VideoFrame = class extends RealFrame {
   }
 } as unknown as typeof RealFrame;
 
+/** The textures given to exports so far. */
+let textures = 0;
+
+function runOutOfRoom(gl: WebGL2RenderingContext): void {
+  const texImage2D = gl.texImage2D.bind(gl) as (...args: unknown[]) => void;
+  const getError = gl.getError.bind(gl);
+  let full = false;
+  gl.texImage2D = ((...args: unknown[]) => {
+    if (++textures === fullAt) full = true;
+    else texImage2D(...args);
+  }) as typeof gl.texImage2D;
+  gl.getError = () => {
+    if (!full) return getError();
+    full = false;
+    return gl.OUT_OF_MEMORY;
+  };
+}
+
 const getContext = OffscreenCanvas.prototype.getContext;
 OffscreenCanvas.prototype.getContext = function (this: OffscreenCanvas, ...args: unknown[]) {
   const context = (getContext as (...a: unknown[]) => unknown).apply(this, args);
   if (args[0] === "webgl2" && context) {
     stats.contexts++;
     this.addEventListener("webglcontextlost", () => stats.contextsLost++);
+    // The first context of the Worker is the preview's.
+    if (stats.contexts > 1) runOutOfRoom(context as WebGL2RenderingContext);
   }
   return context;
 } as typeof getContext;
