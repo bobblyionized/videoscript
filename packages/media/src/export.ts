@@ -155,14 +155,14 @@ interface Ran {
  *
  * @throws VsError `X001` when the program cannot be started.
  */
-export function run(name: "ffmpeg" | "ffprobe", program: string, args: string[], options: { signal: AbortSignal; timeout: number; input?: string }): Promise<Ran> {
-  const { signal, timeout, input = "" } = options;
+export function run(name: "ffmpeg" | "ffprobe", program: string, args: string[], options: { signal: AbortSignal; timeout: number; input?: string; cwd?: string }): Promise<Ran> {
+  const { signal, timeout, input = "", cwd } = options;
   return new Promise((done, fail) => {
     signal.throwIfAborted();
     const unstarted = (error: NodeJS.ErrnoException) => fail(new VsError("X001", `toolchain missing: run setup again: ${name} cannot be started (${error.code ?? "unknown error"})`));
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(program, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      child = spawn(program, args, { cwd, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (error) {
       // A file that is no program, or half of one, is refused by the call itself and not later.
       return unstarted(error as NodeJS.ErrnoException);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `vs` command: check, fmt, explain, compile, board, render and serve.
+ * The `vs` command: check, fmt, explain, compile, board, render, sheet and serve.
  *
  * `main` takes the arguments and a function that receives each line of output,
  * and returns the exit code. It never ends the process and never prints any
@@ -13,7 +13,7 @@
  *      drawn
  *   2  the command could not be run, or not to its end: a wrong command line, a
  *      file that cannot be read or written, a toolchain that is not there, a
- *      render that was stopped
+ *      render that was stopped, no video to take a sheet from
  *   3  there is no browser or no GPU to draw with (`board`, `render`)
  *
  * Diagnostics are printed one to a line as `CODE file:line:col message`, where
@@ -30,12 +30,14 @@ import {
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
+import { exportFileName } from "./export.js";
 import { BROWSERS, type BrowserName } from "./browser.js";
 import { discard, patiently, sameFile, temporaryIn, writeThrough } from "./disk.js";
 import { assetFolders } from "./folders.js";
 import { startServer } from "./server.js";
 import { renderProject, type RenderProgress } from "./render.js";
 import { Session, fileProblem, unreadable } from "./session.js";
+import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt, type Video } from "./sheet.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 type Out = (line: string) => void;
@@ -58,6 +60,13 @@ const USAGE: readonly string[] = [
   "                                     path that ends in .mp4; its path is the last line printed. Parts that an earlier render or",
   "                                     the editor has drawn are used again. A CPU instead of a GPU is refused unless",
   "                                     --allow-software; --raw has FFmpeg encode in place of the browser; Ctrl+C stops it",
+  "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
+  "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
+  "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
+  "                                     NAME-sheet.png in .videoscript/out beside the file, or PNG. --every N takes every Nth",
+  "                                     frame, --from and --to a part, --at one frame at full size. More than 60 frames go on more",
+  "                                     sheets, -01, -02, …; their paths are the last lines printed. A TIME is written as for",
+  "                                     vs explain, and for an .mp4 as 12f or 1.5s",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
@@ -80,6 +89,10 @@ const OPTIONS = {
   browser: { type: "string" },
   "allow-software": { type: "boolean" },
   raw: { type: "boolean" },
+  every: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+  at: { type: "string" },
   port: { type: "string" },
   "no-watch": { type: "boolean" },
   data: { type: "string" },
@@ -272,7 +285,7 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X003",
-    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.',
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or "vs sheet" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. It is also refused when something would be lost by it: when the output is the script or a file the script uses, when a sheet would replace a picture that this tool did not make, and when a script that was to be rewritten is being changed by another program all the time. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.',
   ],
   [
     "X004",
@@ -321,6 +334,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X206",
     "X206 the piece cannot be rendered. Something in it cannot be drawn into a video, however often it is tried: a picture that is damaged or of a kind the browser cannot decode, which shows only when it is decoded and not when the file is checked, or a frame larger than this graphics card can draw. The message names it. Change it in the project and render again; the parts that were already drawn are kept.",
+  ],
+  [
+    "X301",
+    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.',
   ],
 ]);
 
@@ -656,6 +673,92 @@ function aborted(signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A time in a video that has no script: frames, seconds or milliseconds from its start. */
+const VIDEO_TIME = new RegExp(`^@?(${NUMBER})(f|s|ms)$`);
+
+/** The frame on screen at a time of a video. */
+function frameIn(video: Video, written: string): number {
+  const m = VIDEO_TIME.exec(written.replace(/\s+/g, ""));
+  if (m === null) throw new TimeProblem(`"${written}" is not a time of a video: write 12f or 1.5s (the marks, scenes and beats of a piece are in its .vs file: name that)`);
+  const value = Number(m[1]);
+  return Math.floor(tidy(m[2] === "f" ? value : (value * video.fps) / (m[2] === "s" ? 1 : 1000)));
+}
+
+/** The video of a `.vs` file: the one a render without -o makes. Says so when it is older than what it is made of. */
+async function videoOf(session: Session, timeline: Timeline, out: Out): Promise<string> {
+  const path = join(dirname(session.cacheDir), "out", exportFileName(timeline.name));
+  const made = await stat(path).catch(() => null);
+  if (made === null) throw new VsError("X301", `no video to take frames from: "${basename(session.entry)}" has not been rendered to .videoscript/out/${basename(path)}: run "vs render" first, or name the .mp4`);
+  const script = await stat(session.entry).catch(() => null);
+  const newer = script !== null && script.mtimeMs > made.mtimeMs
+    ? "the script"
+    : Object.entries(timeline.sources).find(([id]) => (session.sourceFile(id)?.mtimeMs ?? 0) > made.mtimeMs)?.[1].path;
+  if (newer !== undefined) out(`the video is older than ${newer}: "vs render" makes it anew`);
+  return path;
+}
+
+const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/** About how many frames a sheet shows when nobody says how many. */
+const USUAL_TILES = 40;
+
+async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
+  const { every, from, to, at } = flags;
+  if (at !== undefined && (every ?? from ?? to) !== undefined) throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--from" or "--to"');
+  if (every !== undefined && !/^0*[1-9]\d{0,8}$/.test(every)) throw new UsageError(`"--every" takes a whole number from 1, not "${every}"`);
+  if (flags.out !== undefined && extname(flags.out).toLowerCase() !== ".png") throw new UsageError(`a sheet is a PNG: "-o" takes a path that ends in .png, not "${flags.out}"`);
+  const target = flags.out === undefined ? undefined : resolve(flags.out);
+  const file = args[0]!;
+  const tc = toolchain(flags);
+
+  return interruptible(run.signal, async (signal) => {
+    let path = resolve(file);
+    let timeline: Timeline | null = null;
+    if (extname(file).toLowerCase() !== ".mp4") {
+      const session = await Session.open(file, tc);
+      const state = session.state();
+      timeline = state.timeline;
+      if (timeline === null) {
+        printDiagnostics(state.diagnostics, out);
+        return 1;
+      }
+      path = await videoOf(session, timeline, out);
+    }
+    const video = await lookAt(tc, path, signal);
+    const last = video.frames - 1;
+    /** The end of the video counts as its last frame, as the end of a piece is where nothing comes after it. */
+    const frameOf = (written: string): number => {
+      const frame = timeline === null ? frameIn(video, written) : frameAt(timeline, written);
+      if (frame === video.frames) return last;
+      if (frame < 0 || frame > last) throw new TimeProblem(`"${written}" is frame ${frame}, and the video has the frames 0 to ${last}`);
+      return frame;
+    };
+
+    try {
+      if (at !== undefined) {
+        const frame = frameOf(at);
+        const picture = await drawFrame(tc, video, frame, target, signal);
+        out(`frame ${frame}`);
+        out(picture);
+        return 0;
+      }
+      const shown = { from: from === undefined ? 0 : frameOf(from), to: to === undefined ? last : frameOf(to), every: 1 };
+      if (shown.to < shown.from) throw new TimeProblem(`"--from" is frame ${shown.from} and "--to" frame ${shown.to}: the part has to begin before it ends`);
+      shown.every = every === undefined ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Number(every);
+      const count = countOf(shown);
+      if (count > MAX_SHOWN) throw new TimeProblem(`that is ${count} frames, and ${MAX_SHEETS} sheets have room for ${MAX_SHOWN}: take fewer with --every, --from or --to`);
+      const sheets = await drawSheets(tc, video, shown, target, signal);
+      out(`every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame, ${shown.from} to ${shown.to}`);
+      for (const path of sheets) out(path);
+      return 0;
+    } catch (error) {
+      if (!(error instanceof TimeProblem) && !signal.aborted) throw error;
+      out(error instanceof TimeProblem ? error.message : "stopped: no sheet was written");
+      return 2;
+    }
+  });
+}
+
 async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
   let port: number | undefined;
   if (flags.port !== undefined) {
@@ -687,10 +790,14 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   render: { options: ["out", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
+  sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 
 /** What the user typed, sorted into arguments and options. An option is kept as it was typed, for messages. */
+type ValueOption = { [K in OptionName]: (typeof OPTIONS)[K]["type"] extends "string" ? K : never }[OptionName];
+const takesValue = (name: OptionName): name is ValueOption => OPTIONS[name].type === "string";
+
 function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<OptionName, string> } {
   const { tokens } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const args: string[] = [];
@@ -702,7 +809,7 @@ function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<Op
     if (!Object.hasOwn(OPTIONS, token.name)) throw new UsageError(`unknown option "${token.rawName}"`);
     const name = token.name as OptionName;
     typed.set(name, token.rawName);
-    if (name === "out" || name === "data" || name === "port" || name === "browser") {
+    if (takesValue(name)) {
       // "--data --fix" is a value that was left out, not a directory called "--fix"; "--data=-x" says otherwise.
       if (typeof token.value !== "string" || (!token.inlineValue && token.value.startsWith("-"))) throw new UsageError(`"${token.rawName}" needs a value`);
       flags[name] = token.value;
