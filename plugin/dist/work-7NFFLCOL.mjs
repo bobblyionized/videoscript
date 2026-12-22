@@ -30,7 +30,7 @@ import {
   unless,
   unreadable,
   writeText
-} from "./chunk-UNP7FDLG.mjs";
+} from "./chunk-GVDJFVQU.mjs";
 import {
   TOOLS
 } from "./chunk-RUUU775K.mjs";
@@ -348,7 +348,7 @@ function lengthInWords(tl) {
   const size = `${tl.width}x${tl.height} at ${tl.fps} fps`;
   if (tl.scenes.length === 0)
     return `${size}; no scenes yet`;
-  const scenes = tl.scenes.slice(0, MOST_SCENES).map(({ name, start, end }) => `${name} ${at(tl, start)} to ${at(tl, end)}`);
+  const scenes = tl.scenes.slice(0, MOST_SCENES).map(({ name, start, end, transition }) => `${name} ${at(tl, start)} to ${at(tl, end)}${transition === null ? "" : ` (${transition.kind})`}`);
   const left = tl.scenes.length - scenes.length;
   return `${at(tl, tl.duration)} (${counted(tl.duration, "frame")}), ${size}; scene${tl.scenes.length === 1 ? "" : "s"} ${scenes.join(", ")}${left > 0 ? ` and ${left} more` : ""}`;
 }
@@ -392,10 +392,10 @@ function linesMoved(moved) {
 function boardInWords(panels, all) {
   const out = [];
   let scene = null;
-  for (const { caption, scene: name, index, frame, label, camera, changes, arrows, turns, also } of panels) {
+  for (const { caption, scene: name, index, frame, label, notes, transition, camera, changes, arrows, turns, also } of panels) {
     if (name !== scene) {
       scene = name;
-      out.push(`${caption.title}, ${caption.time.replace("\u2013", "to")}${caption.intent === null ? "" : `: ${caption.intent}`}`);
+      out.push(`${caption.title}, ${caption.time.replace("\u2013", "to")}${transition === null ? "" : `, by transition ${transition.name} ${transition.time}`}${caption.intent === null ? "" : `: ${caption.intent}`}`);
       if (all)
         out.push(...caption.notes.map((note) => `  note: ${note}`));
       if (caption.texts.length > 0)
@@ -409,7 +409,7 @@ function boardInWords(panels, all) {
     const told = changes.slice(0, all ? void 0 : MOST_NAMES);
     const others = changes.length - told.length;
     const comings = [...told, ...others === 0 ? [] : [`${others} more ${others === 1 ? "comes or goes" : "come or go"}`]];
-    out.push(`  ${index + 1} ${label} ${frame}f: ${[...camera, ...moves === "" ? [] : [moves], ...comings].join("; ") || "nothing moves"}`);
+    out.push(`  ${index + 1} ${label} ${frame}f${(notes ?? []).map((note) => ` ${JSON.stringify(note)}`).join("")}: ${[...camera, ...moves === "" ? [] : [moves], ...comings].join("; ") || "nothing moves"}`);
   }
   return out;
 }

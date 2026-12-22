@@ -3832,7 +3832,7 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/engine/dist/version.js
-var ENGINE_VERSION = "0.0.8";
+var ENGINE_VERSION = "0.0.10";
 
 // packages/lang/dist/timeline/mat.js
 var RAD = Math.PI / 180;
@@ -3880,6 +3880,17 @@ function transformPoint(m, p) {
     m[2] * x + m[6] * y + m[10] * z + m[14]
   ];
 }
+function inverse(m) {
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m;
+  const det = a * (e * i - f * h) + b * (f * g - d * i) + c * (d * h - e * g);
+  if (!(Math.abs(det) > 1e-12))
+    return null;
+  const across3 = [(e * i - h * f) / det, (h * c - b * i) / det, (b * f - e * c) / det];
+  const down = [(g * f - d * i) / det, (a * i - g * c) / det, (d * c - a * f) / det];
+  const ahead = [(d * h - g * e) / det, (g * b - a * h) / det, (a * e - d * b) / det];
+  const back = (axis) => -(across3[axis] * x + down[axis] * y + ahead[axis] * z);
+  return [...across3, 0, ...down, 0, ...ahead, 0, back(0), back(1), back(2), 1];
+}
 var sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 var dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 var cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -3910,9 +3921,9 @@ function lookAt(eye, target, up) {
     1
   ];
 }
-function perspective(f, width, height, near, far) {
-  const a = (far + near) / (far - near);
-  const b = -2 * far * near / (far - near);
+function perspective(f, width, height, near, far2) {
+  const a = (far2 + near) / (far2 - near);
+  const b = -2 * far2 * near / (far2 - near);
   return [2 * f / width, 0, 0, 0, 0, -2 * f / height, 0, 0, 0, 0, a, 1, 0, 0, b, 0];
 }
 
@@ -4055,14 +4066,14 @@ function evalTrack(track, f, fallback) {
 }
 var tracksOfEffects = (effects) => effects.flatMap(({ tracks, colorTracks }) => [...Object.values(tracks), ...Object.values(colorTracks)]);
 var tracksOfLayer = ({ tracks, colors, effects }) => [...Object.values(tracks), ...Object.values(colors), ...tracksOfEffects(effects)];
-function restValue(track, from, to, fallback) {
+function restValue(track, from2, to, fallback) {
   const { keys = [], curve } = track ?? {};
   const last = keys[keys.length - 1];
   if (last === void 0)
     return fallback;
   const stands = /* @__PURE__ */ new Map();
   const stand = (v, start, end) => {
-    const time3 = Math.min(end, to) - Math.max(start, from);
+    const time3 = Math.min(end, to) - Math.max(start, from2);
     if (time3 > 0)
       stands.set(v, (stands.get(v) ?? 0) + time3);
   };
@@ -4089,8 +4100,8 @@ function finished(track, value3, f) {
       v += offset(move2, f);
   return v;
 }
-function offset({ kind, amount, period, from, seed }, f) {
-  const turns = Math.max(0, f - from) / period;
+function offset({ kind, amount, period, from: from2, seed }, f) {
+  const turns = Math.max(0, f - from2) / period;
   return amount * (kind === "sway" ? Math.sin(2 * Math.PI * turns) : wander(seed, turns));
 }
 function along(at, v, p) {
@@ -4131,7 +4142,7 @@ function along(at, v, p) {
 function valueOf(keys, f) {
   const first2 = keys[0];
   const last = keys[keys.length - 1];
-  if (f <= first2.f)
+  if (f < first2.f)
     return first2.v;
   if (f >= last.f)
     return last.v;
@@ -4152,6 +4163,18 @@ function nextKey(keys, f) {
   }
   return hi;
 }
+function keysUntil(keys, f) {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (keys[mid].f <= f)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
 function wayBetween(a, b, f) {
   if (b.ease?.kind === "hold")
     return 0;
@@ -4164,32 +4187,27 @@ function evalTrackFrom(track, t, frame, fallback) {
     return evalTrack(track, t, fallback);
   const isStep = (i) => {
     const k = keys[i];
-    const before2 = keys[i - 1];
-    return k.f === before2.f || k.ease?.kind === "hold" && k.v !== before2.v;
+    const before3 = keys[i - 1];
+    return k.f === before3.f || k.ease?.kind === "hold" && k.v !== before3.v;
   };
   const inSteps = (i) => keys[i].ease?.kind === "steps";
+  const next = keysUntil(keys, frame);
   if (t < frame) {
-    for (let i = keys.length - 1; i >= 1; i--) {
-      const f = keys[i].f;
-      if (f <= t)
-        break;
-      if (f > frame) {
-        const from = keys[i - 1];
-        if (inSteps(i) && from.f <= frame) {
-          const here2 = valueOf(keys, frame);
-          if (from.f <= t || here2 !== from.v)
-            return finished(track, here2, t);
-        }
-      } else if (isStep(i) || inSteps(i))
-        return evalTrack(track, f, fallback);
+    if (next > 0 && next < keys.length && inSteps(next)) {
+      const [from2, here2] = [keys[next - 1], valueOf(keys, frame)];
+      if (from2.f <= t || here2 !== from2.v)
+        return finished(track, here2, t);
     }
+    for (let i = next - 1; i >= 1 && keys[i].f > t; i--)
+      if (isStep(i) || inSteps(i))
+        return evalTrack(track, keys[i].f, fallback);
     return evalTrack(track, t, fallback);
   }
-  for (let i = 1; i < keys.length; i++) {
+  for (let i = Math.max(1, next); i < keys.length; i++) {
     const f = keys[i].f;
-    const from = keys[i - 1];
-    if (inSteps(i) && f > frame && from.f < t)
-      return finished(track, from.f <= frame ? valueOf(keys, frame) : from.v, t);
+    const from2 = keys[i - 1];
+    if (inSteps(i) && f > frame && from2.f < t)
+      return finished(track, from2.f <= frame ? valueOf(keys, frame) : from2.v, t);
     if (f > t)
       break;
     if (f > frame && isStep(i))
@@ -4205,13 +4223,25 @@ var MAX_ZOOM = 1e3;
 var MAX_PITCH = 89;
 var NEAR = 1;
 var FAR = 1e6;
-var sceneAt = (tl, frame) => tl.scenes.find((s) => frame >= s.start && frame < s.end) ?? null;
+var SHUTTER = 0.25;
+function scenesAt({ scenes }, frame) {
+  const i = scenes.findIndex((s) => frame >= s.start && frame < s.end);
+  const [scene, next] = i < 0 ? [] : [scenes[i], scenes[i + 1]];
+  if (scene === void 0)
+    return [];
+  return next !== void 0 && next.transition !== null && frame >= next.start ? [scene, next] : [scene];
+}
+var takesOver = ({ start, transition: transition2 }) => transition2 === null ? start : start + transition2.length / 2 - 0.5;
+function sceneAt(tl, frame) {
+  const [scene = null, next] = scenesAt(tl, frame);
+  return next !== void 0 && frame >= takesOver(next) ? next : scene;
+}
 var cameraTracks = (tl, scene) => scene === null ? tl.camera.tracks : { ...tl.camera.tracks, ...scene.camera };
 var finishTracks = (tl, scene) => scene === null ? tl.finish : { ...tl.finish, ...scene.finish };
 var clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 var focalOf = (tl) => tl.camera.lens * tl.width / 36;
-function poseOf(tl, t, at, from) {
-  const value3 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
+function poseOf(tl, t, at, from2) {
+  const value3 = (track, fallback) => evalTrackFrom(track, at, from2, fallback);
   const look2 = [value3(t.lookX, tl.width / 2), value3(t.lookY, tl.height / 2), value3(t.lookZ, 0)];
   const zoom = clamp(value3(t.zoom, 1), MIN_ZOOM, MAX_ZOOM);
   const yaw = value3(t.yaw, 0) * RAD2;
@@ -4233,10 +4263,106 @@ function poseOf(tl, t, at, from) {
   const view = lookAt(eye, look2, up);
   return { eye, look: look2, distance: d, yaw: yaw / RAD2, pitch: pitch / RAD2, roll: roll / RAD2, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
 }
-function cameraPose(tl, at, from = at, scene = sceneAt(tl, from)) {
-  return poseOf(tl, cameraTracks(tl, scene), at, from);
+function cameraPose(tl, at, from2 = at, scene = sceneAt(tl, from2)) {
+  return poseOf(tl, cameraTracks(tl, scene), at, from2);
 }
 var cameraAtRest = (tl) => poseOf(tl, {}, 0, 0);
+
+// packages/lang/dist/timeline/color.js
+var toLight = (v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+var fromLight = (v) => v <= 31308e-7 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+var clamp2 = (v) => Math.min(1, Math.max(0, v));
+var colourKey = ([r4, g, b]) => `${r4} ${g} ${b}`;
+var coloursOf = (paint3) => paint3.kind === "solid" ? [paint3.color] : "colors" in paint3 ? paint3.colors : paint3.stops.map(({ color }) => color);
+function toLab([r4, g, b]) {
+  const l = Math.cbrt(0.4122214708 * r4 + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r4 + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r4 + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+  ];
+}
+function fromLab([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
+  ];
+}
+function mixColor(a, b, t) {
+  if (t === 0)
+    return a;
+  if (t === 1)
+    return b;
+  if (a.every((v, i) => v === b[i]))
+    return a;
+  const alpha2 = clamp2(a[3] + (b[3] - a[3]) * t);
+  const [from2, to] = [(1 - t) * a[3], t * b[3]];
+  const sum = from2 + to;
+  const share3 = sum > 1e-6 && from2 >= 0 && to >= 0 ? to / sum : t;
+  const [x, y] = [a, b].map((c) => toLab([toLight(c[0]), toLight(c[1]), toLight(c[2])]));
+  const [red, green, blue] = fromLab([0, 1, 2].map((i) => x[i] + (y[i] - x[i]) * share3)).map((v) => clamp2(fromLight(Math.max(0, v))));
+  return [red, green, blue, alpha2];
+}
+var namesIn = (json) => [...json.matchAll(/"name":("(?:[^"\\]|\\.)*")/g)].map((match2) => JSON.parse(match2[1]));
+function meaningAt(tl, scene, frame) {
+  const known2 = /* @__PURE__ */ new Map();
+  const named2 = (name2) => {
+    let c = known2.get(name2);
+    if (c === void 0) {
+      const own2 = scene !== null && Object.hasOwn(scene.colors, name2) ? scene.colors[name2] : void 0;
+      c = own2 === void 0 ? tl.palette[name2] : colorAlong(own2, frame, UNSEEN, meaning);
+      known2.set(name2, c);
+    }
+    return c;
+  };
+  const meaning = (color) => {
+    if (Array.isArray(color))
+      return color;
+    const c = "name" in color ? named2(color.name) : mixColor(meaning(color.mix[0]), meaning(color.mix[1]), color.t);
+    return color.alpha === 1 ? c : [c[0], c[1], c[2], c[3] * color.alpha];
+  };
+  return meaning;
+}
+function sameColor(a, b) {
+  if (Array.isArray(a) || Array.isArray(b))
+    return Array.isArray(a) && Array.isArray(b) && a.every((v, i) => v === b[i]);
+  if (a.alpha !== b.alpha)
+    return false;
+  if ("name" in a || "name" in b)
+    return "name" in a && "name" in b && a.name === b.name;
+  return a.t === b.t && sameColor(a.mix[0], b.mix[0]) && sameColor(a.mix[1], b.mix[1]);
+}
+function isMove(from2, to) {
+  if (from2 === void 0 || !(to.f > from2.f) || to.ease?.kind === "hold")
+    return false;
+  if ("c" in to)
+    return "c" in from2 && !sameColor(from2.c, to.c);
+  return "v" in from2 && from2.v !== to.v && !Object.is(from2.v, to.v);
+}
+var UNSEEN = [0, 0, 0, 0];
+function colorAlong(track, frame, fallback, meaning) {
+  const keys = track?.keys;
+  if (keys === void 0 || keys.length === 0)
+    return meaning(fallback);
+  const [first2, last] = [keys[0], keys[keys.length - 1]];
+  if (frame < first2.f)
+    return meaning(first2.c);
+  if (frame >= last.f)
+    return meaning(last.c);
+  const next = nextKey(keys, frame);
+  const [a, b] = [keys[next - 1], keys[next]];
+  const t = wayBetween(a, b, frame);
+  return t === 0 ? meaning(a.c) : mixColor(meaning(a.c), meaning(b.c), t);
+}
+function resolveColor(tl, scene, color, frame) {
+  return meaningAt(tl, scene, frame)(color);
+}
 
 // packages/lang/dist/timeline/echo.js
 function olderOf(a, b) {
@@ -4275,14 +4401,14 @@ function echoesOf(layers, byId) {
   const lag = (layer, depth = 0) => {
     if (!some3 || depth >= MAX_PARENT_DEPTH)
       return 0;
-    let known = lags.get(layer);
-    if (known !== void 0)
-      return known;
+    let known2 = lags.get(layer);
+    if (known2 !== void 0)
+      return known2;
     const around5 = goesWith(layer, byId);
     const holders = [...around5 === void 0 ? [] : [around5], ...masked.filter(({ mask }) => mask.layer === layer.id)];
-    known = (layer.echo === null ? 0 : layer.echo.count * layer.echo.every) + Math.max(0, ...holders.map((one) => lag(one, depth + 1)));
-    lags.set(layer, known);
-    return known;
+    known2 = (layer.echo === null ? 0 : layer.echo.count * layer.echo.every) + Math.max(0, ...holders.map((one) => lag(one, depth + 1)));
+    lags.set(layer, known2);
+    return known2;
   };
   return {
     lag: (layer) => lag(layer),
@@ -4329,13 +4455,331 @@ function alike(a, b, but) {
 }
 function apart(copy, thing) {
   const corners = [[0, 0], [copy.width, 0], [copy.width, copy.height], [0, copy.height]];
-  const far = Math.max(...corners.map(([x, y]) => {
+  const far2 = Math.max(...corners.map(([x, y]) => {
     const [a, b] = [transformPoint(copy.model, [x, y, 0]), transformPoint(thing.model, [x, y, 0])];
     return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   }));
-  if (!(far < 1))
+  if (!(far2 < 1))
     return 1;
-  return alike(copy, thing, NOT_ITS_LOOK) ? far : 1;
+  return alike(copy, thing, NOT_ITS_LOOK) ? far2 : 1;
+}
+
+// packages/lang/dist/timeline/path.js
+var NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+var SEPARATOR = /\s*,?\s*/y;
+var ARGS = /* @__PURE__ */ new Map([["M", 2], ["L", 2], ["H", 1], ["V", 1], ["C", 6], ["S", 4], ["Q", 4], ["T", 2], ["A", 7], ["Z", 0]]);
+var MAX_NUMBER = 1e9;
+function arcToCubics(x0, y0, rxIn, ryIn, rotDeg, large, sweep, x, y) {
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  if (rx === 0 || ry === 0 || x0 === x && y0 === y)
+    return [{ kind: "L", x, y }];
+  const phi = rotDeg * Math.PI / 180;
+  const cos = Math.cos(phi);
+  const sin = Math.sin(phi);
+  const dx = (x0 - x) / 2;
+  const dy = (y0 - y) / 2;
+  const x1p = cos * dx + sin * dy;
+  const y1p = -sin * dx + cos * dy;
+  const lambda = Math.hypot(x1p / rx, y1p / ry);
+  if (lambda > 1) {
+    rx *= lambda;
+    ry *= lambda;
+  }
+  const num3 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+  const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+  const coef = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, num3 / den));
+  const cxp = coef * rx * y1p / ry;
+  const cyp = -coef * ry * x1p / rx;
+  const cx = cos * cxp - sin * cyp + (x0 + x) / 2;
+  const cy = sin * cxp + cos * cyp + (y0 + y) / 2;
+  const angle2 = (ux, uy, vx, vy) => {
+    const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    return a;
+  };
+  const theta1 = angle2(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let delta = angle2((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!sweep && delta > 0)
+    delta -= 2 * Math.PI;
+  if (sweep && delta < 0)
+    delta += 2 * Math.PI;
+  const pieces2 = Math.max(1, Math.ceil(Math.abs(delta) / (Math.PI / 2) - 1e-9));
+  const step5 = delta / pieces2;
+  const k = 4 / 3 * Math.tan(step5 / 4);
+  const out = [];
+  const point = (t) => {
+    const ct = Math.cos(t);
+    const st = Math.sin(t);
+    return [cx + rx * ct * cos - ry * st * sin, cy + rx * ct * sin + ry * st * cos, -rx * st * cos - ry * ct * sin, -rx * st * sin + ry * ct * cos];
+  };
+  for (let i = 0; i < pieces2; i++) {
+    const a = theta1 + i * step5;
+    const b = a + step5;
+    const [ax, ay, adx, ady] = point(a);
+    const [bx, by, bdx, bdy] = point(b);
+    const seg = { x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by };
+    if (!Object.values(seg).every(Number.isFinite))
+      return [{ kind: "L", x, y }];
+    out.push({ kind: "C", ...seg });
+  }
+  return out;
+}
+function readPath(d) {
+  const out = [];
+  let pos = 0;
+  const stop = (at, why) => ({ segs: out, problem: { at, why } });
+  const take = (pattern) => {
+    pattern.lastIndex = pos;
+    const text2 = pattern.exec(d)?.[0] ?? "";
+    pos += text2.length;
+    return text2;
+  };
+  let cmd = "";
+  let written3 = "";
+  let cx = 0;
+  let cy = 0;
+  let startX = 0;
+  let startY = 0;
+  let lastCtrlX = 0;
+  let lastCtrlY = 0;
+  let lastKind = "";
+  if (d.trim() === "")
+    return stop(0, "there is no path data");
+  take(/\s*/y);
+  if (d[pos] !== "M" && d[pos] !== "m")
+    return stop(pos, 'path data starts with "M"');
+  for (; ; ) {
+    take(SEPARATOR);
+    if (pos === d.length)
+      return { segs: out, problem: null };
+    const next = String.fromCodePoint(d.codePointAt(pos));
+    if (ARGS.has(next.toUpperCase())) {
+      cmd = written3 = next;
+      pos++;
+    } else if (!/[-+.\d]/.test(next))
+      return stop(pos, `"${next}" is not a command`);
+    else if (cmd === "")
+      return stop(pos, "a command is missing before this number");
+    const upper = cmd.toUpperCase();
+    const count = ARGS.get(upper);
+    const rel = cmd !== upper;
+    if (count === 0) {
+      out.push({ kind: "Z" });
+      cx = startX;
+      cy = startY;
+      lastKind = "Z";
+      cmd = "";
+      continue;
+    }
+    const a = [];
+    while (a.length < count) {
+      take(SEPARATOR);
+      const at = pos;
+      const flag = upper === "A" && (a.length === 3 || a.length === 4);
+      const text2 = take(flag ? /[01]/y : NUMBER);
+      if (text2 === "") {
+        if (flag && at < d.length)
+          return stop(at, `an arc's fourth and fifth values are flags, "0" or "1"`);
+        return stop(at, count === 1 ? `"${written3}" takes a number, and it is missing here` : `"${written3}" takes ${count} numbers at a time, and one is missing here`);
+      }
+      const n = Number(text2);
+      if (Math.abs(n) > MAX_NUMBER)
+        return stop(at, "this number is too large");
+      a.push(n);
+    }
+    const ox = rel ? cx : 0;
+    const oy = rel ? cy : 0;
+    switch (upper) {
+      case "M":
+        cx = a[0] + ox;
+        cy = a[1] + oy;
+        startX = cx;
+        startY = cy;
+        out.push({ kind: "M", x: cx, y: cy });
+        cmd = rel ? "l" : "L";
+        break;
+      case "L":
+        cx = a[0] + ox;
+        cy = a[1] + oy;
+        out.push({ kind: "L", x: cx, y: cy });
+        break;
+      case "H":
+        cx = a[0] + ox;
+        out.push({ kind: "L", x: cx, y: cy });
+        break;
+      case "V":
+        cy = a[0] + oy;
+        out.push({ kind: "L", x: cx, y: cy });
+        break;
+      case "C":
+        lastCtrlX = a[2] + ox;
+        lastCtrlY = a[3] + oy;
+        out.push({ kind: "C", x1: a[0] + ox, y1: a[1] + oy, x2: lastCtrlX, y2: lastCtrlY, x: a[4] + ox, y: a[5] + oy });
+        cx = a[4] + ox;
+        cy = a[5] + oy;
+        break;
+      case "S": {
+        const x1 = lastKind === "C" ? 2 * cx - lastCtrlX : cx;
+        const y1 = lastKind === "C" ? 2 * cy - lastCtrlY : cy;
+        lastCtrlX = a[0] + ox;
+        lastCtrlY = a[1] + oy;
+        out.push({ kind: "C", x1, y1, x2: lastCtrlX, y2: lastCtrlY, x: a[2] + ox, y: a[3] + oy });
+        cx = a[2] + ox;
+        cy = a[3] + oy;
+        break;
+      }
+      case "Q":
+      case "T": {
+        let qx;
+        let qy;
+        let ex;
+        let ey;
+        if (upper === "Q") {
+          qx = a[0] + ox;
+          qy = a[1] + oy;
+          ex = a[2] + ox;
+          ey = a[3] + oy;
+        } else {
+          qx = lastKind === "Q" ? 2 * cx - lastCtrlX : cx;
+          qy = lastKind === "Q" ? 2 * cy - lastCtrlY : cy;
+          ex = a[0] + ox;
+          ey = a[1] + oy;
+        }
+        out.push({
+          kind: "C",
+          x1: cx + 2 / 3 * (qx - cx),
+          y1: cy + 2 / 3 * (qy - cy),
+          x2: ex + 2 / 3 * (qx - ex),
+          y2: ey + 2 / 3 * (qy - ey),
+          x: ex,
+          y: ey
+        });
+        lastCtrlX = qx;
+        lastCtrlY = qy;
+        cx = ex;
+        cy = ey;
+        break;
+      }
+      case "A": {
+        const ex = a[5] + ox;
+        const ey = a[6] + oy;
+        out.push(...arcToCubics(cx, cy, a[0], a[1], a[2], a[3] !== 0, a[4] !== 0, ex, ey));
+        cx = ex;
+        cy = ey;
+        break;
+      }
+    }
+    lastKind = upper === "S" ? "C" : upper === "T" ? "Q" : upper;
+  }
+}
+var parsePath = (d) => readPath(d).segs;
+function cubicExtent(p0, p1, p2, p3) {
+  let lo = Math.min(p0, p3);
+  let hi = Math.max(p0, p3);
+  const a = -p0 + 3 * p1 - 3 * p2 + p3;
+  const b = 2 * (p0 - 2 * p1 + p2);
+  const c = p1 - p0;
+  const at = (t) => {
+    const m = 1 - t;
+    return m * m * m * p0 + 3 * m * m * t * p1 + 3 * m * t * t * p2 + t * t * t * p3;
+  };
+  const s = Math.sqrt(b * b - 4 * a * c);
+  const q = -(b + (b < 0 ? -s : s)) / 2;
+  for (const t of [q / a, c / q]) {
+    if (t > 0 && t < 1) {
+      const v = at(t);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
+  return [lo, hi];
+}
+function pathBounds(d) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  const add2 = (x, y) => {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  };
+  for (const s of parsePath(d)) {
+    if (s.kind === "M") {
+      add2(s.x, s.y);
+      cx = sx = s.x;
+      cy = sy = s.y;
+    } else if (s.kind === "L") {
+      add2(s.x, s.y);
+      cx = s.x;
+      cy = s.y;
+    } else if (s.kind === "C") {
+      const [x0, x1] = cubicExtent(cx, s.x1, s.x2, s.x);
+      const [y0, y1] = cubicExtent(cy, s.y1, s.y2, s.y);
+      add2(x0, y0);
+      add2(x1, y1);
+      cx = s.x;
+      cy = s.y;
+    } else {
+      cx = sx;
+      cy = sy;
+    }
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite))
+    return { x: 0, y: 0, w: 0, h: 0 };
+  const r4 = (n) => Math.round(n * 1e6) / 1e6;
+  return { x: r4(minX), y: r4(minY), w: r4(maxX - minX), h: r4(maxY - minY) };
+}
+function flattenPath(d, tolerance = 0.25) {
+  const lines = [];
+  let current = null;
+  let cx = 0;
+  let cy = 0;
+  const push = (x, y) => {
+    if (!current) {
+      current = { points: [[cx, cy]], closed: false };
+      lines.push(current);
+    }
+    const last = current.points[current.points.length - 1];
+    if (last[0] !== x || last[1] !== y)
+      current.points.push([x, y]);
+  };
+  for (const s of parsePath(d)) {
+    if (s.kind === "M") {
+      current = { points: [[s.x, s.y]], closed: false };
+      lines.push(current);
+      cx = s.x;
+      cy = s.y;
+    } else if (s.kind === "L") {
+      push(s.x, s.y);
+      cx = s.x;
+      cy = s.y;
+    } else if (s.kind === "C") {
+      const len = Math.hypot(s.x1 - cx, s.y1 - cy) + Math.hypot(s.x2 - s.x1, s.y2 - s.y1) + Math.hypot(s.x - s.x2, s.y - s.y2);
+      const steps = Math.min(256, Math.max(2, Math.ceil(Math.sqrt(len / Math.max(tolerance, 0.01)) * 1.2)));
+      const x0 = cx;
+      const y0 = cy;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const m = 1 - t;
+        push(m * m * m * x0 + 3 * m * m * t * s.x1 + 3 * m * t * t * s.x2 + t * t * t * s.x, m * m * m * y0 + 3 * m * m * t * s.y1 + 3 * m * t * t * s.y2 + t * t * t * s.y);
+      }
+      cx = s.x;
+      cy = s.y;
+    } else if (current) {
+      const cur = current;
+      cur.closed = true;
+      cx = cur.points[0][0];
+      cy = cur.points[0][1];
+      current = null;
+    }
+  }
+  return lines.filter((l) => l.points.length > 1);
 }
 
 // packages/lang/dist/compile/effects.js
@@ -4611,8 +5055,8 @@ function planeSeen(world, view, turn3, focal) {
   const turned4 = [...world];
   turned4[12] = turned4[13] = turned4[14] = 0;
   const back = multiply(turnedBack, translation(-at[0], -at[1], -at[2]));
-  const from = (i) => -(view[4 * i] * view[12] + view[4 * i + 1] * view[13] + view[4 * i + 2] * view[14]);
-  const eye = transformPoint(back, [from(0), from(1), from(2)]);
+  const from2 = (i) => -(view[4 * i] * view[12] + view[4 * i + 1] * view[13] + view[4 * i + 2] * view[14]);
+  const eye = transformPoint(back, [from2(0), from2(1), from2(2)]);
   return { plane, back, eye: [eye[0], eye[1]], inside: multiply(turnedBack, turned4).map(clean) };
 }
 var THIN = 1e-6;
@@ -4697,9 +5141,9 @@ function onto(viewProj, plane, { width, height, camera }) {
   const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
   const u = [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det];
   const v = [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det];
-  const far = [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det];
+  const far2 = [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det];
   const distance = camera.viewProj[15];
-  const column = (k) => [distance * (2 * u[k] / width - far[k]), distance * (far[k] - 2 * v[k] / height), 0, distance * far[k]];
+  const column = (k) => [distance * (2 * u[k] / width - far2[k]), distance * (far2[k] - 2 * v[k] / height), 0, distance * far2[k]];
   const out = [...column(0), ...column(1), 0, 0, distance / i, 0, ...column(2)];
   return i > 0 && out.every(Number.isFinite) ? out : null;
 }
@@ -4714,8 +5158,8 @@ function settle(picture, asSeen) {
       const things = [...allOf(inner)];
       if (things.every(liesInPlane)) {
         const { width, height } = inner;
-        const still = cameraBefore({ x: width / 2, y: height / 2, distance: inner.camera.viewProj[15] }, width, height);
-        inner.camera = { viewProj: still, open: still, close: still, rest: still };
+        const still2 = cameraBefore({ x: width / 2, y: height / 2, distance: inner.camera.viewProj[15] }, width, height);
+        inner.camera = { viewProj: still2, open: still2, close: still2, rest: still2 };
         for (const thing of things)
           [thing.model, thing.open, thing.close] = [flattened(thing.model), flattened(thing.open), flattened(thing.close)];
       }
@@ -4765,474 +5209,8 @@ function coveredBy(items, { x, y, distance }, whole) {
   return { x: left, y: top, w: right - left, h: bottom - top, radius: 0 };
 }
 
-// packages/lang/dist/timeline/path.js
-var NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
-var SEPARATOR = /\s*,?\s*/y;
-var ARGS = /* @__PURE__ */ new Map([["M", 2], ["L", 2], ["H", 1], ["V", 1], ["C", 6], ["S", 4], ["Q", 4], ["T", 2], ["A", 7], ["Z", 0]]);
-var MAX_NUMBER = 1e9;
-function arcToCubics(x0, y0, rxIn, ryIn, rotDeg, large, sweep, x, y) {
-  let rx = Math.abs(rxIn);
-  let ry = Math.abs(ryIn);
-  if (rx === 0 || ry === 0 || x0 === x && y0 === y)
-    return [{ kind: "L", x, y }];
-  const phi = rotDeg * Math.PI / 180;
-  const cos = Math.cos(phi);
-  const sin = Math.sin(phi);
-  const dx = (x0 - x) / 2;
-  const dy = (y0 - y) / 2;
-  const x1p = cos * dx + sin * dy;
-  const y1p = -sin * dx + cos * dy;
-  const lambda = Math.hypot(x1p / rx, y1p / ry);
-  if (lambda > 1) {
-    rx *= lambda;
-    ry *= lambda;
-  }
-  const num3 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
-  const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
-  const coef = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, num3 / den));
-  const cxp = coef * rx * y1p / ry;
-  const cyp = -coef * ry * x1p / rx;
-  const cx = cos * cxp - sin * cyp + (x0 + x) / 2;
-  const cy = sin * cxp + cos * cyp + (y0 + y) / 2;
-  const angle2 = (ux, uy, vx, vy) => {
-    const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-    return a;
-  };
-  const theta1 = angle2(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
-  let delta = angle2((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
-  if (!sweep && delta > 0)
-    delta -= 2 * Math.PI;
-  if (sweep && delta < 0)
-    delta += 2 * Math.PI;
-  const pieces2 = Math.max(1, Math.ceil(Math.abs(delta) / (Math.PI / 2) - 1e-9));
-  const step4 = delta / pieces2;
-  const k = 4 / 3 * Math.tan(step4 / 4);
-  const out = [];
-  const point = (t) => {
-    const ct = Math.cos(t);
-    const st = Math.sin(t);
-    return [cx + rx * ct * cos - ry * st * sin, cy + rx * ct * sin + ry * st * cos, -rx * st * cos - ry * ct * sin, -rx * st * sin + ry * ct * cos];
-  };
-  for (let i = 0; i < pieces2; i++) {
-    const a = theta1 + i * step4;
-    const b = a + step4;
-    const [ax, ay, adx, ady] = point(a);
-    const [bx, by, bdx, bdy] = point(b);
-    const seg = { x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by };
-    if (!Object.values(seg).every(Number.isFinite))
-      return [{ kind: "L", x, y }];
-    out.push({ kind: "C", ...seg });
-  }
-  return out;
-}
-function readPath(d) {
-  const out = [];
-  let pos = 0;
-  const stop = (at, why) => ({ segs: out, problem: { at, why } });
-  const take = (pattern) => {
-    pattern.lastIndex = pos;
-    const text2 = pattern.exec(d)?.[0] ?? "";
-    pos += text2.length;
-    return text2;
-  };
-  let cmd = "";
-  let written2 = "";
-  let cx = 0;
-  let cy = 0;
-  let startX = 0;
-  let startY = 0;
-  let lastCtrlX = 0;
-  let lastCtrlY = 0;
-  let lastKind = "";
-  if (d.trim() === "")
-    return stop(0, "there is no path data");
-  take(/\s*/y);
-  if (d[pos] !== "M" && d[pos] !== "m")
-    return stop(pos, 'path data starts with "M"');
-  for (; ; ) {
-    take(SEPARATOR);
-    if (pos === d.length)
-      return { segs: out, problem: null };
-    const next = String.fromCodePoint(d.codePointAt(pos));
-    if (ARGS.has(next.toUpperCase())) {
-      cmd = written2 = next;
-      pos++;
-    } else if (!/[-+.\d]/.test(next))
-      return stop(pos, `"${next}" is not a command`);
-    else if (cmd === "")
-      return stop(pos, "a command is missing before this number");
-    const upper = cmd.toUpperCase();
-    const count = ARGS.get(upper);
-    const rel = cmd !== upper;
-    if (count === 0) {
-      out.push({ kind: "Z" });
-      cx = startX;
-      cy = startY;
-      lastKind = "Z";
-      cmd = "";
-      continue;
-    }
-    const a = [];
-    while (a.length < count) {
-      take(SEPARATOR);
-      const at = pos;
-      const flag = upper === "A" && (a.length === 3 || a.length === 4);
-      const text2 = take(flag ? /[01]/y : NUMBER);
-      if (text2 === "") {
-        if (flag && at < d.length)
-          return stop(at, `an arc's fourth and fifth values are flags, "0" or "1"`);
-        return stop(at, count === 1 ? `"${written2}" takes a number, and it is missing here` : `"${written2}" takes ${count} numbers at a time, and one is missing here`);
-      }
-      const n = Number(text2);
-      if (Math.abs(n) > MAX_NUMBER)
-        return stop(at, "this number is too large");
-      a.push(n);
-    }
-    const ox = rel ? cx : 0;
-    const oy = rel ? cy : 0;
-    switch (upper) {
-      case "M":
-        cx = a[0] + ox;
-        cy = a[1] + oy;
-        startX = cx;
-        startY = cy;
-        out.push({ kind: "M", x: cx, y: cy });
-        cmd = rel ? "l" : "L";
-        break;
-      case "L":
-        cx = a[0] + ox;
-        cy = a[1] + oy;
-        out.push({ kind: "L", x: cx, y: cy });
-        break;
-      case "H":
-        cx = a[0] + ox;
-        out.push({ kind: "L", x: cx, y: cy });
-        break;
-      case "V":
-        cy = a[0] + oy;
-        out.push({ kind: "L", x: cx, y: cy });
-        break;
-      case "C":
-        lastCtrlX = a[2] + ox;
-        lastCtrlY = a[3] + oy;
-        out.push({ kind: "C", x1: a[0] + ox, y1: a[1] + oy, x2: lastCtrlX, y2: lastCtrlY, x: a[4] + ox, y: a[5] + oy });
-        cx = a[4] + ox;
-        cy = a[5] + oy;
-        break;
-      case "S": {
-        const x1 = lastKind === "C" ? 2 * cx - lastCtrlX : cx;
-        const y1 = lastKind === "C" ? 2 * cy - lastCtrlY : cy;
-        lastCtrlX = a[0] + ox;
-        lastCtrlY = a[1] + oy;
-        out.push({ kind: "C", x1, y1, x2: lastCtrlX, y2: lastCtrlY, x: a[2] + ox, y: a[3] + oy });
-        cx = a[2] + ox;
-        cy = a[3] + oy;
-        break;
-      }
-      case "Q":
-      case "T": {
-        let qx;
-        let qy;
-        let ex;
-        let ey;
-        if (upper === "Q") {
-          qx = a[0] + ox;
-          qy = a[1] + oy;
-          ex = a[2] + ox;
-          ey = a[3] + oy;
-        } else {
-          qx = lastKind === "Q" ? 2 * cx - lastCtrlX : cx;
-          qy = lastKind === "Q" ? 2 * cy - lastCtrlY : cy;
-          ex = a[0] + ox;
-          ey = a[1] + oy;
-        }
-        out.push({
-          kind: "C",
-          x1: cx + 2 / 3 * (qx - cx),
-          y1: cy + 2 / 3 * (qy - cy),
-          x2: ex + 2 / 3 * (qx - ex),
-          y2: ey + 2 / 3 * (qy - ey),
-          x: ex,
-          y: ey
-        });
-        lastCtrlX = qx;
-        lastCtrlY = qy;
-        cx = ex;
-        cy = ey;
-        break;
-      }
-      case "A": {
-        const ex = a[5] + ox;
-        const ey = a[6] + oy;
-        out.push(...arcToCubics(cx, cy, a[0], a[1], a[2], a[3] !== 0, a[4] !== 0, ex, ey));
-        cx = ex;
-        cy = ey;
-        break;
-      }
-    }
-    lastKind = upper === "S" ? "C" : upper === "T" ? "Q" : upper;
-  }
-}
-var parsePath = (d) => readPath(d).segs;
-function cubicExtent(p0, p1, p2, p3) {
-  let lo = Math.min(p0, p3);
-  let hi = Math.max(p0, p3);
-  const a = -p0 + 3 * p1 - 3 * p2 + p3;
-  const b = 2 * (p0 - 2 * p1 + p2);
-  const c = p1 - p0;
-  const at = (t) => {
-    const m = 1 - t;
-    return m * m * m * p0 + 3 * m * m * t * p1 + 3 * m * t * t * p2 + t * t * t * p3;
-  };
-  const s = Math.sqrt(b * b - 4 * a * c);
-  const q = -(b + (b < 0 ? -s : s)) / 2;
-  for (const t of [q / a, c / q]) {
-    if (t > 0 && t < 1) {
-      const v = at(t);
-      lo = Math.min(lo, v);
-      hi = Math.max(hi, v);
-    }
-  }
-  return [lo, hi];
-}
-function pathBounds(d) {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let cx = 0;
-  let cy = 0;
-  let sx = 0;
-  let sy = 0;
-  const add2 = (x, y) => {
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-  };
-  for (const s of parsePath(d)) {
-    if (s.kind === "M") {
-      add2(s.x, s.y);
-      cx = sx = s.x;
-      cy = sy = s.y;
-    } else if (s.kind === "L") {
-      add2(s.x, s.y);
-      cx = s.x;
-      cy = s.y;
-    } else if (s.kind === "C") {
-      const [x0, x1] = cubicExtent(cx, s.x1, s.x2, s.x);
-      const [y0, y1] = cubicExtent(cy, s.y1, s.y2, s.y);
-      add2(x0, y0);
-      add2(x1, y1);
-      cx = s.x;
-      cy = s.y;
-    } else {
-      cx = sx;
-      cy = sy;
-    }
-  }
-  if (![minX, minY, maxX, maxY].every(Number.isFinite))
-    return { x: 0, y: 0, w: 0, h: 0 };
-  const r4 = (n) => Math.round(n * 1e6) / 1e6;
-  return { x: r4(minX), y: r4(minY), w: r4(maxX - minX), h: r4(maxY - minY) };
-}
-function flattenPath(d, tolerance = 0.25) {
-  const lines = [];
-  let current = null;
-  let cx = 0;
-  let cy = 0;
-  const push = (x, y) => {
-    if (!current) {
-      current = { points: [[cx, cy]], closed: false };
-      lines.push(current);
-    }
-    const last = current.points[current.points.length - 1];
-    if (last[0] !== x || last[1] !== y)
-      current.points.push([x, y]);
-  };
-  for (const s of parsePath(d)) {
-    if (s.kind === "M") {
-      current = { points: [[s.x, s.y]], closed: false };
-      lines.push(current);
-      cx = s.x;
-      cy = s.y;
-    } else if (s.kind === "L") {
-      push(s.x, s.y);
-      cx = s.x;
-      cy = s.y;
-    } else if (s.kind === "C") {
-      const len = Math.hypot(s.x1 - cx, s.y1 - cy) + Math.hypot(s.x2 - s.x1, s.y2 - s.y1) + Math.hypot(s.x - s.x2, s.y - s.y2);
-      const steps = Math.min(256, Math.max(2, Math.ceil(Math.sqrt(len / Math.max(tolerance, 0.01)) * 1.2)));
-      const x0 = cx;
-      const y0 = cy;
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        const m = 1 - t;
-        push(m * m * m * x0 + 3 * m * m * t * s.x1 + 3 * m * t * t * s.x2 + t * t * t * s.x, m * m * m * y0 + 3 * m * m * t * s.y1 + 3 * m * t * t * s.y2 + t * t * t * s.y);
-      }
-      cx = s.x;
-      cy = s.y;
-    } else if (current) {
-      const cur = current;
-      cur.closed = true;
-      cx = cur.points[0][0];
-      cy = cur.points[0][1];
-      current = null;
-    }
-  }
-  return lines.filter((l) => l.points.length > 1);
-}
-
-// packages/lang/dist/timeline/bend.js
-var DRAWINGS = 8;
-function bendsAt({ amount, size: size2, every: every2, seed }, frames3) {
-  if (!(every2 > 0))
-    return { amount, size: size2, seed };
-  const turn3 = Math.floor(frames3 / every2 + 1e-6) % DRAWINGS;
-  return { amount, size: size2, seed: Math.floor(2 ** 31 * chance(seed, (turn3 + DRAWINGS) % DRAWINGS)) };
-}
-
-// packages/lang/dist/timeline/color.js
-var toLight = (v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-var fromLight = (v) => v <= 31308e-7 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
-var clamp2 = (v) => Math.min(1, Math.max(0, v));
-var colourKey = ([r4, g, b]) => `${r4} ${g} ${b}`;
-var coloursOf = (paint3) => paint3.kind === "solid" ? [paint3.color] : "colors" in paint3 ? paint3.colors : paint3.stops.map(({ color }) => color);
-function toLab([r4, g, b]) {
-  const l = Math.cbrt(0.4122214708 * r4 + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r4 + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r4 + 0.2817188376 * g + 0.6299787005 * b);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
-  ];
-}
-function fromLab([L, a, b]) {
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  return [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
-  ];
-}
-function mixColor(a, b, t) {
-  if (t === 0)
-    return a;
-  if (t === 1)
-    return b;
-  if (a.every((v, i) => v === b[i]))
-    return a;
-  const alpha2 = clamp2(a[3] + (b[3] - a[3]) * t);
-  const [from, to] = [(1 - t) * a[3], t * b[3]];
-  const sum = from + to;
-  const share3 = sum > 1e-6 && from >= 0 && to >= 0 ? to / sum : t;
-  const [x, y] = [a, b].map((c) => toLab([toLight(c[0]), toLight(c[1]), toLight(c[2])]));
-  const [red, green, blue] = fromLab([0, 1, 2].map((i) => x[i] + (y[i] - x[i]) * share3)).map((v) => clamp2(fromLight(Math.max(0, v))));
-  return [red, green, blue, alpha2];
-}
-function meaningAt(tl, scene, frame) {
-  const known = /* @__PURE__ */ new Map();
-  const named2 = (name2) => {
-    let c = known.get(name2);
-    if (c === void 0) {
-      const own2 = scene !== null && Object.hasOwn(scene.colors, name2) ? scene.colors[name2] : void 0;
-      c = own2 === void 0 ? tl.palette[name2] : colorAlong(own2, frame, UNSEEN, meaning);
-      known.set(name2, c);
-    }
-    return c;
-  };
-  const meaning = (color) => {
-    if (Array.isArray(color))
-      return color;
-    const c = "name" in color ? named2(color.name) : mixColor(meaning(color.mix[0]), meaning(color.mix[1]), color.t);
-    return color.alpha === 1 ? c : [c[0], c[1], c[2], c[3] * color.alpha];
-  };
-  return meaning;
-}
-function sameColor(a, b) {
-  if (Array.isArray(a) || Array.isArray(b))
-    return Array.isArray(a) && Array.isArray(b) && a.every((v, i) => v === b[i]);
-  if (a.alpha !== b.alpha)
-    return false;
-  if ("name" in a || "name" in b)
-    return "name" in a && "name" in b && a.name === b.name;
-  return a.t === b.t && sameColor(a.mix[0], b.mix[0]) && sameColor(a.mix[1], b.mix[1]);
-}
-function isMove(from, to) {
-  if (from === void 0 || !(to.f > from.f) || to.ease?.kind === "hold")
-    return false;
-  if ("c" in to)
-    return "c" in from && !sameColor(from.c, to.c);
-  return "v" in from && from.v !== to.v && !Object.is(from.v, to.v);
-}
-var UNSEEN = [0, 0, 0, 0];
-function colorAlong(track, frame, fallback, meaning) {
-  const keys = track?.keys;
-  if (keys === void 0 || keys.length === 0)
-    return meaning(fallback);
-  const [first2, last] = [keys[0], keys[keys.length - 1]];
-  if (frame <= first2.f)
-    return meaning(first2.c);
-  if (frame >= last.f)
-    return meaning(last.c);
-  const next = nextKey(keys, frame);
-  const [a, b] = [keys[next - 1], keys[next]];
-  const t = wayBetween(a, b, frame);
-  return t === 0 ? meaning(a.c) : mixColor(meaning(a.c), meaning(b.c), t);
-}
-function resolveColor(tl, scene, color, frame) {
-  return meaningAt(tl, scene, frame)(color);
-}
-
-// packages/lang/dist/timeline/edges.js
-var RAD3 = Math.PI / 180;
-var clean2 = (v) => Math.round(v * 1e9) / 1e9 + 0;
-function across({ x, y, w, h }, [cos, sin], reach) {
-  const at = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px3, py]) => px3 * cos + py * sin);
-  return [Math.min(...at) - reach, Math.max(...at) + reach];
-}
-function edgesAt(wipe2, into, out, box, reach = 0) {
-  if (into <= 0 || out >= 1)
-    return "nothing";
-  const edges = [];
-  const line = (degrees, p, side3) => {
-    const way = [Math.cos(degrees * RAD3), Math.sin(degrees * RAD3)];
-    const [lo, hi] = across(box, way, reach);
-    const d = lo + p * (hi - lo);
-    edges.push({ x: clean2(side3 * way[0]), y: clean2(side3 * way[1]), d: clean2(side3 * d) });
-    return d;
-  };
-  const first2 = into < 1 ? line(wipe2.in, into, 1) : null;
-  const second = out > 0 ? line(wipe2.out, out, -1) : null;
-  if (first2 !== null && second !== null && wipe2.in === wipe2.out && second >= first2)
-    return "nothing";
-  return edges.length === 0 ? null : edges;
-}
-function edgesOn(edges, to, { x, y, distance }) {
-  const seen = (px3, py) => {
-    const p = transformPoint(to, [px3, py, 0]);
-    const near = distance / (distance + p[2]);
-    return [x + (p[0] - x) * near, y + (p[1] - y) * near];
-  };
-  return edges.map((edge) => {
-    const [ax, ay] = [edge.x * edge.d, edge.y * edge.d];
-    const [a, b, c] = [seen(ax, ay), seen(ax - 100 * edge.y, ay + 100 * edge.x), seen(ax - edge.x, ay - edge.y)];
-    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-    const long = Math.hypot(dx, dy);
-    if (!(long > 0) || !Number.isFinite(long))
-      return edge;
-    let [nx, ny] = [dy / long, -dx / long];
-    if ((c[0] - a[0]) * nx + (c[1] - a[1]) * ny > 0)
-      [nx, ny] = [-nx, -ny];
-    return { x: clean2(nx), y: clean2(ny), d: clean2(nx * a[0] + ny * a[1]) };
-  });
-}
-
 // packages/lang/dist/timeline/placement.js
-var RAD4 = Math.PI / 180;
+var RAD3 = Math.PI / 180;
 var MAX_PARENT_DEPTH3 = 64;
 var clamp3 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function shapeBox(shape) {
@@ -5245,8 +5223,8 @@ function shapeBox(shape) {
     case "star":
       return { w: 2 * shape.r, h: 2 * shape.r };
     case "burst": {
-      const far = 2 * Math.max(shape.inner, shape.outer);
-      return { w: far, h: far };
+      const far2 = 2 * Math.max(shape.inner, shape.outer);
+      return { w: far2, h: far2 };
     }
     case "cells":
       return { w: shape.cols * shape.size, h: shape.rows * shape.size };
@@ -5259,8 +5237,8 @@ function shapeBox(shape) {
   }
 }
 var NO_PANEL = { width: 0, height: 0 };
-function resolveBox(tl, layer, at, from, panel) {
-  const value3 = (track, fallback) => evalTrackFrom(track, at, from, fallback);
+function resolveBox(tl, layer, at, from2, panel) {
+  const value3 = (track, fallback) => evalTrackFrom(track, at, from2, fallback);
   const { w, h, wShare, hShare } = layer.tracks;
   const wide = (fallback) => value3(w, fallback) + (wShare === void 0 ? 0 : value3(wShare, 0) * panel.width);
   const high = (fallback) => value3(h, fallback) + (hShare === void 0 ? 0 : value3(hShare, 0) * panel.height);
@@ -5295,8 +5273,8 @@ function restPosition(layer, width, height) {
     return [0, 0];
   const { shape } = layer;
   if (shape?.kind === "line") {
-    const between5 = (a, b, anchor) => Math.min(a, b) + anchor * Math.abs(b - a);
-    return [between5(shape.x1, shape.x2, layer.anchorX), between5(shape.y1, shape.y2, layer.anchorY)];
+    const between6 = (a, b, anchor) => Math.min(a, b) + anchor * Math.abs(b - a);
+    return [between6(shape.x1, shape.x2, layer.anchorX), between6(shape.y1, shape.y2, layer.anchorY)];
   }
   return layer.parent === null ? [width / 2, height / 2] : [0, 0];
 }
@@ -5382,8 +5360,8 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     return whole === null ? NO_PANEL : box(whole, t, depth + 1);
   };
   const own2 = (layer, t) => {
-    const [at, from] = [clock(layer, t), clock(layer, frame)];
-    const value3 = (track, fallback) => track === void 0 ? fallback : evalTrackFrom(track, at, from, fallback);
+    const [at, from2] = [clock(layer, t), clock(layer, frame)];
+    const value3 = (track, fallback) => track === void 0 ? fallback : evalTrackFrom(track, at, from2, fallback);
     return placement(layer, restPosition(layer, tl.width, tl.height), value3, panel(layer, t));
   };
   const spotOf = (slot, parent, t) => {
@@ -5392,7 +5370,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     const ring2 = (name2) => parent === void 0 ? 0 : evalTrackFrom(parent.tracks[name2], clock(parent, t), clock(parent, frame), 0);
     const angle2 = slot.ring + ring2("turn");
     const radius = ring2("radius");
-    return { point: [radius * Math.cos(angle2 * RAD4), radius * Math.sin(angle2 * RAD4), 0], turned: slot.face === "out" ? angle2 + 90 : 0 };
+    return { point: [radius * Math.cos(angle2 * RAD3), radius * Math.sin(angle2 * RAD3), 0], turned: slot.face === "out" ? angle2 + 90 : 0 };
   };
   const inSpot = (layer, t) => {
     const { slot } = layer;
@@ -5426,25 +5404,25 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     const { width, height } = box(picture, frame);
     return [picture.anchorX * width, picture.anchorY * height];
   };
-  const middleOf3 = (group, t) => {
+  const middleOf4 = (group, t) => {
     if (!isPanel(group) || group.anchorX === 0.5 && group.anchorY === 0.5)
       return [0, 0];
     const { width, height } = box(group, t);
     return [(0.5 - group.anchorX) * width, (0.5 - group.anchorY) * height];
   };
-  const before2 = (picture, t) => {
+  const before3 = (picture, t) => {
     const now = nowOf(picture);
     if (now !== null)
       return now.now.before(picture, t + now.late);
     const [px3, py] = pointOf(picture);
-    const [dx, dy] = pictureKind(picture, masks) === "seen" ? seen(picture, t).eye : middleOf3(picture, t);
+    const [dx, dy] = pictureKind(picture, masks) === "seen" ? seen(picture, t).eye : middleOf4(picture, t);
     return { x: px3 + dx, y: py + dy, distance: focal };
   };
   const back = (picture, t) => {
     const now = nowOf(picture);
     return now === null ? seen(picture, t).back : now.now.back(picture, t + now.late);
   };
-  const viewIn = (picture, layer, t) => picture === null ? sceneView(layer, t) : viewBefore(before2(picture, t));
+  const viewIn = (picture, layer, t) => picture === null ? sceneView(layer, t) : viewBefore(before3(picture, t));
   const facing = (slot, parent, around5, view, t) => {
     const size2 = Math.hypot(around5[0], around5[1], around5[2]);
     const [x, y, z] = transformPoint(around5, spotOf(slot, parent, t).point);
@@ -5467,11 +5445,11 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
       1
     ];
   };
-  const known = /* @__PURE__ */ new Map();
-  const within3 = (picture, layer, t, depth = 0) => {
-    let times = known.get(picture);
+  const known2 = /* @__PURE__ */ new Map();
+  const within4 = (picture, layer, t, depth = 0) => {
+    let times = known2.get(picture);
     if (times === void 0)
-      known.set(picture, times = /* @__PURE__ */ new Map());
+      known2.set(picture, times = /* @__PURE__ */ new Map());
     let placed2 = times.get(t);
     if (placed2 === void 0)
       times.set(t, placed2 = /* @__PURE__ */ new Map());
@@ -5482,10 +5460,10 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     if (parent === void 0)
       m = local(layer, t);
     else {
-      const [dx, dy] = middleOf3(parent, t);
+      const [dx, dy] = middleOf4(parent, t);
       let around5;
       if (parent !== picture)
-        around5 = within3(picture, parent, t, depth + 1);
+        around5 = within4(picture, parent, t, depth + 1);
       else {
         const [px3, py] = pointOf(parent);
         around5 = translation(px3, py, 0);
@@ -5507,7 +5485,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     return m;
   };
   const placedIn = (picture, layer, t) => {
-    const m = within3(picture, layer, t);
+    const m = within4(picture, layer, t);
     const o = picture !== null || layer.scene === null || layer.fixed ? void 0 : origins.get(layer.scene);
     return o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? multiply(translation(o[0], o[1], o[2]), m) : m;
   };
@@ -5551,7 +5529,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     world,
     inPicture,
     pointOf,
-    before: before2,
+    before: before3,
     back,
     view: sceneView,
     stepped: (layer) => beatOf(layer) !== void 0,
@@ -5559,89 +5537,38 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
   };
 }
 
-// packages/lang/dist/timeline/film.js
-function entryAt(film, now) {
-  let [lo, hi] = [0, film.length - 1];
-  while (lo < hi) {
-    const mid = lo + hi + 1 >> 1;
-    if (film[mid].f <= now + 1e-6)
-      lo = mid;
-    else
-      hi = mid - 1;
-  }
-  return film[lo];
-}
-var shareOf = (past, size2) => size2 > 0 ? 0.5 - past / size2 : 0.5;
-function shownAt(layer, now) {
-  const entry2 = entryAt(layer.film ?? [], now);
-  if (entry2 === void 0 || layer.shape === null)
-    return null;
-  const { shape, x, y } = entry2;
-  const [own2, { w, h }] = [shapeBox(layer.shape), shapeBox(shape)];
-  const [left, top] = [x - w / 2, y - h / 2];
-  const over2 = layer.paintBox ?? { x: 0, y: 0, w: own2.w, h: own2.h };
-  const isWhole2 = own2.w === w && own2.h === h && left === -layer.anchorX * own2.w && top === -layer.anchorY * own2.h;
+// packages/lang/dist/timeline/finish.js
+var PLAIN = { exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0, flash: 0, flashColor: [1, 1, 1], seed: 0 };
+var STEPS = ["rgbsplit", "exposure", "temperature", "contrast", "saturation", "vignette"];
+function finishAt(f, frame) {
+  const value3 = (name2) => evalTrack(f[name2], frame, PLAIN[name2]);
+  const flash = value3("flash");
   return {
-    shape,
-    width: w,
-    height: h,
-    ax: shareOf(x, w),
-    ay: shareOf(y, h),
-    paintBox: isWhole2 || layer.fill === null || layer.fill.kind === "solid" ? layer.paintBox : { x: over2.x - layer.anchorX * own2.w - left, y: over2.y - layer.anchorY * own2.h - top, w: over2.w, h: over2.h }
+    exposure: value3("exposure"),
+    contrast: value3("contrast"),
+    saturation: value3("saturation"),
+    temperature: value3("temperature"),
+    vignette: value3("vignette"),
+    grain: value3("grain"),
+    rgbsplit: value3("rgbsplit"),
+    flash,
+    flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
+    seed: frame
   };
 }
-
-// packages/lang/dist/compile/patterns.js
-var MOST = 1e6;
-var value = (kind, usual, least2, most2) => ({ kind, default: usual, range: [least2, most2] });
-var every = (usual) => value("length", usual, 1, MOST);
-var share = (usual, most2 = 1) => value("percent", usual, 0, most2);
-var angle = (usual) => ({ ...value("angle", usual, -MOST, MOST), period: 360 });
-var PHASE = { ...value("number", 0, -MOST, MOST), period: 1 };
-var CENTER = { x: value("percent", 0.5, -100, 100), y: value("percent", 0.5, -100, 100) };
-var PATTERNS = {
-  rings: { colors: 2, values: { gap: every(60), width: share(0.5), phase: PHASE, ...CENTER } },
-  burst: { colors: 2, values: { rays: { ...value("number", 24, 1, 720), whole: true }, turn: angle(0), ...CENTER } },
-  // From about 141% on the dots cover everything.
-  dots: { colors: 2, values: { gap: every(40), size: share(0.5, 1.5), angle: angle(0), fade: share(0) } },
-  stripes: { colors: 2, values: { gap: every(40), width: share(0.5), angle: angle(45), phase: PHASE } },
-  grid: { colors: 2, values: { gap: every(60), width: value("length", 2, 0, MOST) } },
-  checker: { colors: 2, values: { size: every(60) } },
-  paper: { colors: 1, values: { amount: share(0.4) }, random: true, onBoard: "shade" },
-  noise: { colors: 2, values: { size: every(80), phase: PHASE }, random: true, onBoard: "shade" }
-};
-var PATTERN_KINDS = Object.keys(PATTERNS);
-var isPattern = (name2) => Object.hasOwn(PATTERNS, name2);
-function patternExample(kind) {
-  const { colors, values } = PATTERNS[kind];
-  const [name2, { kind: unit, default: usual }] = Object.entries(values)[0];
-  const shown = unit === "percent" ? `${usual * 100}%` : unit === "length" ? `${usual}px` : unit === "angle" ? `${usual}deg` : `${usual}`;
-  return `${kind}(${colors === 1 ? "white" : "white, black"}, ${name2}=${shown})`;
+var stepsApart = (a, b) => STEPS.reduce((last, name2, i) => a[name2] === b[name2] ? last : i + 1, 0);
+function only(steps, of) {
+  const out = { ...PLAIN };
+  for (const name2 of steps)
+    out[name2] = of(name2);
+  return out;
 }
-
-// packages/lang/dist/timeline/look.js
-function lookOf(layer, now, meaning) {
-  const { tracks, colors, fill, stroke } = layer;
-  const color = (name2, still) => colorAlong(colors[name2], now, still, meaning);
-  const number3 = (name2, still) => evalTrack(tracks[name2], now, still);
-  const paint3 = (p) => {
-    if (p.kind === "solid")
-      return { kind: "solid", color: color("fill", p.color) };
-    const values = {};
-    for (const name2 in p.values)
-      values[name2] = number3(`fill.${name2}`, p.values[name2]);
-    if ("colors" in p) {
-      for (const [name2, { range: [least2, most2], whole }] of Object.entries(PATTERNS[p.kind].values)) {
-        const within3 = Math.min(most2, Math.max(least2, values[name2]));
-        values[name2] = whole === true ? Math.round(within3) : within3;
-      }
-      return { kind: p.kind, colors: p.colors.map((c, i) => color(`fill.${i}`, c)), values };
-    }
-    return { kind: p.kind, stops: p.stops.map((s, i) => ({ at: number3(`fill.at.${i}`, s.at), color: color(`fill.${i}`, s.color) })), values };
-  };
+var between = (a, b, share3) => a + (b - a) * share3;
+function sharedFinish(a, b, own2, share3) {
+  const [first2, rest] = [STEPS.slice(0, own2), STEPS.slice(own2)];
   return {
-    fill: fill && paint3(fill),
-    stroke: stroke && { ...stroke, color: color("stroke", stroke.color), width: number3("strokeWidth", stroke.width) }
+    apart: own2 === 0 ? null : { picture: only(first2, (name2) => a[name2]), next: only(first2, (name2) => b[name2]), over: only(first2, (name2) => between(a[name2], b[name2], share3)) },
+    finish: { ...only(rest, (name2) => b[name2]), flash: b.flash, flashColor: b.flashColor, grain: between(a.grain, b.grain, share3), seed: b.seed }
   };
 }
 
@@ -5783,7 +5710,7 @@ function byPlanes(flats) {
   if (first2.normal && bySource.every((i) => classify(first2, flats[i]) === ON_PLANE))
     return bySource;
   const base = flats.map((_, i) => i).sort((i, j) => farToNear(flats[i], flats[j]));
-  const after = Array.from({ length: n }, () => []);
+  const after2 = Array.from({ length: n }, () => []);
   const waiting = new Int32Array(n);
   for (let x = 0; x < n; x++) {
     for (let y = x + 1; y < n; y++) {
@@ -5793,22 +5720,22 @@ function byPlanes(flats) {
         continue;
       const rel = olderOf(flats[i].copies, flats[j].copies) || relation(flats[i], flats[j]);
       if (rel > 0) {
-        after[i].push(j);
+        after2[i].push(j);
         waiting[j] = waiting[j] + 1;
       } else if (rel < 0) {
-        after[j].push(i);
+        after2[j].push(i);
         waiting[i] = waiting[i] + 1;
       }
     }
   }
   const out = [];
   const done = new Uint8Array(n);
-  let from = 0;
+  let from2 = 0;
   while (out.length < n) {
-    while (done[base[from]])
-      from++;
+    while (done[base[from2]])
+      from2++;
     let pick = -1;
-    for (let k = from; k < n; k++) {
+    for (let k = from2; k < n; k++) {
       const i = base[k];
       if (!done[i] && waiting[i] === 0) {
         pick = i;
@@ -5816,10 +5743,10 @@ function byPlanes(flats) {
       }
     }
     if (pick < 0)
-      pick = base[from];
+      pick = base[from2];
     done[pick] = 1;
     out.push(pick);
-    for (const j of after[pick])
+    for (const j of after2[pick])
       waiting[j] = waiting[j] - 1;
   }
   return out;
@@ -5859,17 +5786,18 @@ function higher(a, b) {
   }
   return 0;
 }
+var byLevel = (a, b) => higher(a.z, b.z) || Number(a.fixed) - Number(b.fixed);
 function drawOrder(items, view, rest = view) {
   const bySource = items.map((_, i) => i).sort((i, j) => items[i].order - items[j].order);
-  const level = (i, j) => higher(items[i].z, items[j].z) || Number(items[i].fixed) - Number(items[j].fixed);
+  const level = (i, j) => byLevel(items[i], items[j]);
   const out = [];
   const all = [...bySource].sort(level);
-  for (let from = 0; from < all.length; ) {
-    let to = from + 1;
-    while (to < all.length && level(all[from], all[to]) === 0)
+  for (let from2 = 0; from2 < all.length; ) {
+    let to = from2 + 1;
+    while (to < all.length && level(all[from2], all[to]) === 0)
       to++;
-    out.push(...onOneLevel(items, all.slice(from, to), items[all[from]].fixed ? rest : view));
-    from = to;
+    out.push(...onOneLevel(items, all.slice(from2, to), items[all[from2]].fixed ? rest : view));
+    from2 = to;
   }
   return out;
 }
@@ -5880,8 +5808,8 @@ var BLUR_REACH = 2;
 var clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function effectsAt(effects, now, meaning, since, height = null) {
   const out = [];
-  for (const { kind, values, tracks, colors: written2, colorTracks, every: every2, seed, from } of effects) {
-    if (now < from)
+  for (const { kind, values, tracks, colors: written3, colorTracks, every: every2, seed, from: from2 } of effects) {
+    if (now < from2)
       continue;
     const numbers = values.map((v, i) => {
       const slot = slotOf(kind, i);
@@ -5893,7 +5821,7 @@ function effectsAt(effects, now, meaning, since, height = null) {
     if (slotOf(kind, 0)?.kind === "map")
       for (let i = 1; i < numbers.length; i++)
         numbers[i] = Math.max(numbers[i - 1], numbers[i]);
-    const colors = written2.map((color, i) => colorAlong(colorTracks[i], now, color, meaning));
+    const colors = written3.map((color, i) => colorAlong(colorTracks[i], now, color, meaning));
     if (EFFECTS[kind].idle(numbers, colors))
       continue;
     out.push({ kind, values: numbers, colors, seed: every2 > 0 ? Math.floor(chance(seed, Math.floor((now - since) / every2 + 1e-9)) * 4294967296) : seed });
@@ -5933,8 +5861,528 @@ function defocusInside({ strength: strength2, focus }, plane) {
   return { strength: strength2 * deep / size2, focus: focus / deep };
 }
 
+// packages/lang/dist/timeline/shared.js
+var framesOf = ({ start, transition: transition2 }) => Array.from({ length: transition2.length }, (_, i) => start + i);
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function oneCamera(tl, old, next) {
+  const [a, b] = [cameraTracks(tl, old), cameraTracks(tl, next)];
+  if (Object.keys(old.camera).length === 0 && Object.keys(next.camera).length === 0)
+    return true;
+  const focused = focusOf(tl, old) === focusOf(tl, next);
+  return framesOf(next).every((frame) => {
+    const soft = [a, b].map(({ dof }) => evalTrack(dof, frame, 0));
+    if (soft[0] !== soft[1] || soft[0] !== 0 && !focused)
+      return false;
+    return [frame, frame - SHUTTER, frame + SHUTTER].every((t) => same(cameraPose(tl, t, frame, old).viewProj, cameraPose(tl, t, frame, next).viewProj));
+  });
+}
+function otherColors(tl, old, next) {
+  const names = /* @__PURE__ */ new Set([...Object.keys(old.colors), ...Object.keys(next.colors)]);
+  const differ = /* @__PURE__ */ new Set();
+  for (const frame of framesOf(next)) {
+    const [a, b] = [old, next].map((scene) => meaningAt(tl, scene, frame));
+    for (const name2 of names)
+      if (!same(a({ name: name2, alpha: 1 }), b({ name: name2, alpha: 1 })))
+        differ.add(name2);
+  }
+  return differ;
+}
+function sameDone(tl, old, next, own2) {
+  const scenes = [old, next];
+  const blurs = scenes.map((scene) => finishTracks(tl, scene));
+  return framesOf(next).every((frame) => {
+    const [a, b] = scenes.map((scene, i) => [effectsAt(scene.effects, frame, meaningAt(tl, scene, frame), scene.start, tl.height), frameBlurAt(blurs[i], frame)]);
+    return own2 === 0 ? same(a, b) : [a, b].every(([effects, blur]) => effects.length === 0 && blur === 0);
+  });
+}
+function overBoth(tl, old, next, index, own2) {
+  const none = /* @__PURE__ */ new Set();
+  const [from2, to] = [next.start, next.start + next.transition.length];
+  const topOf = (layer) => {
+    const home2 = index.home(layer);
+    return home2 === null ? layer : topOf(home2);
+  };
+  const drawn2 = (layer) => layer.kind !== "backdrop" && (layer.kind !== "group" || pictureKind(layer, index.masks) !== null) && !index.masks.has(layer.id);
+  const there = (layer) => layer.start < to && layer.end + index.echoes.lag(layer) > from2;
+  const above = tl.layers.filter((layer) => there(layer) && index.home(layer) === null && drawn2(layer) && byLevel(layer, GROUND) > 0);
+  if (!above.some(({ scene }) => scene === null) || !sameDone(tl, old, next, own2))
+    return none;
+  const [one, other] = [oneCamera(tl, old, next), otherColors(tl, old, next)];
+  const tinted = new Set(other.size === 0 ? [] : tl.layers.filter((layer) => layer.scene === null && namesIn(JSON.stringify([layer.fill, layer.stroke, layer.shape, layer.colors, layer.effects, layer.film])).some((name2) => other.has(name2))).map(topOf));
+  const fits2 = (layer) => layer.scene === null && (layer.fixed || one) && (layer.blend === "normal" || own2 === 0) && !tinted.has(layer);
+  const tops = /* @__PURE__ */ new Set();
+  above.sort((a, b) => byLevel(b, a));
+  for (let i = 0; i < above.length; ) {
+    let end = i + 1;
+    while (end < above.length && byLevel(above[i], above[end]) === 0)
+      end++;
+    const level = above.slice(i, end);
+    if (!level.every(fits2))
+      break;
+    level.forEach((layer) => tops.add(layer));
+    i = end;
+  }
+  return tops.size === 0 ? none : new Set(tl.layers.filter((layer) => layer.scene === null && tops.has(topOf(layer))));
+}
+var GROUND = { z: [], fixed: false };
+var known = /* @__PURE__ */ new WeakMap();
+function sharedBy(tl, old, next, index) {
+  let scenes = known.get(index);
+  if (scenes === void 0)
+    known.set(index, scenes = /* @__PURE__ */ new Map());
+  let shared2 = scenes.get(next);
+  if (shared2 === void 0) {
+    const [a, b] = [old, next].map((scene) => finishTracks(tl, scene));
+    const own2 = Math.max(...framesOf(next).map((frame) => stepsApart(finishAt(a, frame), finishAt(b, frame))));
+    scenes.set(next, shared2 = { over: overBoth(tl, old, next, index, own2), own: own2 });
+  }
+  return shared2;
+}
+
+// packages/lang/dist/timeline/differ.js
+var Words = class {
+  known = /* @__PURE__ */ new Map();
+  numberOf(text2) {
+    let number3 = this.known.get(text2);
+    if (number3 === void 0)
+      this.known.set(text2, number3 = this.known.size);
+    return number3;
+  }
+};
+var NONE2 = -1;
+var GONE = -2;
+var MAX_PARENT_DEPTH4 = 64;
+var Version = class {
+  tl;
+  cuts;
+  words;
+  index;
+  byId;
+  masks;
+  scenes;
+  known = /* @__PURE__ */ new Map();
+  /** The layers there are on each stretch, in source order. */
+  there;
+  /** The longest that something shows a time that has gone, in frames. */
+  late;
+  /** As much of that as is by the copies of an echo: they also show what has gone. */
+  trail;
+  /** All that holds for every frame. */
+  whole;
+  constructor(tl, cuts, words) {
+    this.tl = tl;
+    this.cuts = cuts;
+    this.words = words;
+    const { name: _, duration: _d, tempo: _t, palette: _p, sources: _s, layers, glyphs: _g, camera: { tracks: _c, focus: _f, ...lens }, finish: _i, audio: _a, marks: _m, scenes, statements: _l, ...rest } = tl;
+    this.whole = JSON.stringify([rest, lens]);
+    this.index = layerIndex(tl);
+    this.byId = this.index.byId;
+    this.masks = this.index.masks;
+    this.scenes = new Map(scenes.map((scene) => [scene.name, scene]));
+    const { lag } = this.index.echoes;
+    this.trail = layers.reduce((most2, layer) => Math.max(most2, lag(layer)), 0);
+    this.late = layers.reduce((most2, { step: step5 }) => Math.max(most2, step5 ?? 0), 0) + this.trail;
+    const place4 = new Map(cuts.map((frame, i) => [frame, i]));
+    this.there = cuts.map(() => []);
+    const lives = /* @__PURE__ */ new Map();
+    const lifeOf2 = (layer, depth = 0) => {
+      let life = lives.get(layer);
+      if (life !== void 0)
+        return life;
+      const parent = layer.parent === null || depth >= MAX_PARENT_DEPTH4 ? void 0 : this.byId.get(layer.parent);
+      const around5 = parent === void 0 ? { from: -Infinity, to: Infinity } : lifeOf2(parent, depth + 1);
+      life = { from: Math.max(layer.start, around5.from), to: Math.min(layer.end, around5.to) };
+      lives.set(layer, life);
+      return life;
+    };
+    for (const layer of layers) {
+      const { from: from2, to } = lifeOf2(layer);
+      if (!(from2 < to))
+        continue;
+      const [first2, end] = [place4.get(from2) ?? 0, place4.get(to) ?? cuts.length];
+      for (let i = first2; i < end; i++)
+        this.there[i].push(layer);
+    }
+  }
+  part(still2, moving2) {
+    return { still: this.words.numberOf(JSON.stringify(still2)), moving: moving2, moves: moving2.length === 0 ? NONE2 : this.words.numberOf(JSON.stringify(moving2)) };
+  }
+  /** What is done to a layer or to a scene, that began at `since`: what of it stays, and what moves. */
+  effectsOf(effects, since) {
+    return {
+      still: effects.map(({ tracks, colorTracks, ...effect3 }) => [effect3, Object.keys(tracks), Object.keys(colorTracks), effect3.every > 0 ? since : null]),
+      moving: effects.flatMap(({ tracks, colorTracks }) => [...Object.values(tracks), ...Object.values(colorTracks)])
+    };
+  }
+  /** What the names of colours stand for in a scene, with all those that they are made from: a colour that stays, or how it changes. */
+  colorsOf(names, scene) {
+    const found = /* @__PURE__ */ new Map();
+    const look2 = (name2) => {
+      if (found.has(name2))
+        return;
+      const own2 = scene !== null && Object.hasOwn(scene.colors, name2) ? scene.colors[name2] : void 0;
+      const is = own2 ?? (Object.hasOwn(this.tl.palette, name2) ? this.tl.palette[name2] : void 0);
+      if (is === void 0)
+        return;
+      found.set(name2, is);
+      if (own2 !== void 0)
+        namesIn(JSON.stringify(own2)).forEach(look2);
+    };
+    names.forEach(look2);
+    const all = [...found].sort(([a], [b]) => a < b ? -1 : 1);
+    return {
+      still: all.map(([name2, is]) => [name2, Array.isArray(is) ? is : null]),
+      moving: all.flatMap(([, is]) => Array.isArray(is) ? [] : [is])
+    };
+  }
+  /** A layer by itself. `free` are the names of colours in one that has those of whatever scene is on. */
+  layer(layer) {
+    let known2 = this.known.get(layer);
+    if (known2 !== void 0)
+      return known2;
+    const { id, parent: _p, scene: inScene, of: _o, words: _w, start, end, mask, tracks, colors, effects, ...rest } = layer;
+    const timed = [layer.step, layer.wipe, layer.film, layer.echo].some((it) => it !== null);
+    const scene = inScene === null ? void 0 : this.scenes.get(inScene);
+    const source = layer.source === null ? void 0 : this.tl.sources[layer.source];
+    const names = [...new Set(namesIn(JSON.stringify([rest, colors, effects])))];
+    const own2 = scene === void 0 ? null : this.colorsOf(names, scene);
+    const [moved, tinted] = [Object.keys(tracks).sort(), Object.keys(colors).sort()];
+    const since = scene?.start ?? 0;
+    const done = this.effectsOf(effects, since);
+    const still2 = [
+      rest,
+      timed ? [start, end] : null,
+      (layer.wobble?.every ?? 0) > 0 ? since : null,
+      mask === null ? null : mask.invert,
+      this.masks.has(id),
+      moved,
+      tinted,
+      done.still,
+      scene?.origin,
+      source && [source.width, source.height],
+      own2?.still
+    ];
+    const moving2 = [...moved.map((name2) => tracks[name2]), ...tinted.map((name2) => colors[name2]), ...done.moving, ...own2?.moving ?? []];
+    known2 = { part: this.part(still2, moving2), free: own2 === null ? names : [] };
+    this.known.set(layer, known2);
+    return known2;
+  }
+  /** What is there from one cut to the next. */
+  stretch(i) {
+    const { tl } = this;
+    const frame = this.cuts[i];
+    const parts = [];
+    const ties = [];
+    const on = scenesAt(tl, frame);
+    const [old, next] = on;
+    for (const s of on) {
+      const { name: _n, intent: _i, notes: _o, moments: _m, start, end: _e, camera: _c, finish: _f, colors: _p, focus: _u, effects, transition: transition2, ...rest } = s;
+      const comes = s === next ? transition2 : null;
+      const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([comes, effects])), s), this.effectsOf(effects, start)];
+      parts.push(this.part([rest, comes === null ? null : [comes, start], done.still, colors.still], [...done.moving, ...colors.moving]));
+    }
+    ties.push(on.length);
+    const seen = on.length === 0 ? [null] : on;
+    for (const scene of seen) {
+      for (const tracks of [cameraTracks(tl, scene), finishTracks(tl, scene)]) {
+        const names = Object.keys(tracks).sort();
+        parts.push(this.part(names, names.map((name2) => tracks[name2])));
+      }
+      for (const { of, weight } of focusOf(tl, scene)) {
+        parts.push(this.part(null, [weight]));
+        let cur = of === null ? void 0 : this.byId.get(of);
+        for (let depth = 0; cur !== void 0 && depth < MAX_PARENT_DEPTH4; depth++) {
+          parts.push(this.layer(cur).part);
+          cur = cur.parent === null ? void 0 : this.byId.get(cur.parent);
+        }
+        ties.push(parts.length);
+      }
+    }
+    const shared2 = next === void 0 ? null : sharedBy(tl, old, next, this.index);
+    if (shared2 !== null)
+      ties.push(shared2.own);
+    const layers = this.there[i];
+    const places = new Map(layers.map((layer, k) => [layer.id, k]));
+    const pieces2 = /* @__PURE__ */ new Map();
+    const placeOf = (id) => id === null ? NONE2 : places.get(id) ?? GONE;
+    const free = /* @__PURE__ */ new Set();
+    layers.forEach((layer, k) => {
+      const { part, free: names } = this.layer(layer);
+      parts.push(part);
+      names.forEach((name2) => free.add(name2));
+      if (layer.of !== null && !pieces2.has(layer.of))
+        pieces2.set(layer.of, k);
+      ties.push(placeOf(layer.parent), placeOf(layer.mask?.layer ?? null), layer.of === null ? NONE2 : pieces2.get(layer.of), on.findIndex((s) => s.name === layer.scene));
+      if (shared2 !== null)
+        ties.push(Number(shared2.over.has(layer)));
+    });
+    if (free.size > 0) {
+      for (const scene of seen) {
+        const colors = this.colorsOf([...free], scene);
+        parts.push(this.part(colors.still, colors.moving));
+      }
+    }
+    return { parts, ties };
+  }
+};
+function apart3(a, b) {
+  const [{ curve: curveA, moves: movesA = [] }, { curve: curveB, moves: movesB = [] }] = [a, b];
+  if (JSON.stringify(curveA) !== JSON.stringify(curveB))
+    return [-Infinity, Infinity];
+  let [first2, last] = [Infinity, -Infinity];
+  for (let i = 0; i < Math.max(movesA.length, movesB.length); i++) {
+    const [one, other] = [movesA[i], movesB[i]];
+    if (JSON.stringify(one) !== JSON.stringify(other))
+      [first2, last] = [Math.min(first2, one?.from ?? Infinity, other?.from ?? Infinity), Infinity];
+  }
+  const [m, n] = [a.keys.length, b.keys.length];
+  const same5 = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+  let head2 = 0;
+  while (head2 < m && head2 < n && same5(a.keys[head2], b.keys[head2]))
+    head2++;
+  if (head2 < m || head2 < n) {
+    let tail = 0;
+    while (tail < Math.min(m, n) - head2 && same5(a.keys[m - 1 - tail], b.keys[n - 1 - tail]))
+      tail++;
+    const [one, other] = [a.keys[head2], b.keys[head2]];
+    const jump2 = one?.ease?.kind === "hold" && other?.ease?.kind === "hold" && one.f === other.f;
+    first2 = Math.min(first2, head2 === 0 ? -Infinity : jump2 ? one.f : a.keys[head2 - 1].f);
+    const [lastOne, lastOther] = [a.keys[m - 1 - tail], b.keys[n - 1 - tail]];
+    const isLevel = lastOne !== void 0 && lastOther !== void 0 && same5({ ...lastOne, f: 0, ease: void 0 }, { ...lastOther, f: 0, ease: void 0 });
+    if (tail === 0)
+      last = isLevel ? Math.max(last, lastOne.f, lastOther.f) : Infinity;
+    else
+      last = Math.max(last, isLevel && lastOne.f === lastOther.f && m - tail > head2 && n - tail > head2 ? lastOne.f : a.keys[m - tail].f);
+  }
+  return first2 <= last ? [first2, last] : null;
+}
+function mayDiffer(before3, after2) {
+  const { duration } = after2;
+  const runs = [];
+  const add2 = (from2, to) => {
+    const last = runs.at(-1);
+    if (!(from2 < to))
+      return;
+    if (last !== void 0 && from2 <= last.to)
+      last.to = Math.max(last.to, to);
+    else
+      runs.push({ from: from2, to });
+  };
+  const starts = [before3, after2].flatMap((tl) => [...tl.layers, ...tl.scenes].flatMap(({ start, end }) => [start, end]));
+  const cuts = [.../* @__PURE__ */ new Set([0, before3.duration, ...starts])].filter((frame) => frame >= 0 && frame < duration).sort((a, b) => a - b);
+  const words = new Words();
+  const [was, is] = [new Version(before3, cuts, words), new Version(after2, cuts, words)];
+  if (was.whole !== is.whole) {
+    add2(0, duration);
+    return runs;
+  }
+  const [late, trail] = [Math.max(was.late, is.late), Math.max(was.trail, is.trail)];
+  const parted = /* @__PURE__ */ new Map();
+  const timesOf = (a, b) => {
+    const key = `${a.moves} ${b.moves}`;
+    let times = parted.get(key);
+    if (times === void 0)
+      parted.set(key, times = a.moving.flatMap((moving2, i) => {
+        const time3 = apart3(moving2, b.moving[i]);
+        return time3 === null ? [] : [time3];
+      }));
+    return times;
+  };
+  cuts.forEach((from2, i) => {
+    const to = Math.min(cuts[i + 1] ?? duration, duration);
+    if (from2 >= before3.duration)
+      return add2(from2, to);
+    const [a, b] = [was.stretch(i), is.stretch(i)];
+    const still2 = a.parts.length === b.parts.length && a.parts.every((part, k) => part.still === b.parts[k].still) && a.ties.length === b.ties.length && a.ties.every((tie, k) => tie === b.ties[k]);
+    const end = Math.min(duration, to + trail);
+    if (!still2)
+      return add2(from2, end);
+    const times = a.parts.flatMap((part, k) => part.moves === b.parts[k].moves ? [] : timesOf(part, b.parts[k]));
+    const frames3 = times.map(([first2, last]) => ({ from: Math.max(from2, Math.ceil(first2 - SHUTTER)), to: Math.min(end, Math.floor(last + SHUTTER + late) + 1) }));
+    for (const run3 of frames3.sort((x, y) => x.from - y.from))
+      add2(run3.from, run3.to);
+  });
+  return runs;
+}
+
+// packages/lang/dist/timeline/bend.js
+var DRAWINGS = 8;
+function bendsAt({ amount, size: size2, every: every2, seed }, frames3) {
+  if (!(every2 > 0))
+    return { amount, size: size2, seed };
+  const turn3 = Math.floor(frames3 / every2 + 1e-6) % DRAWINGS;
+  return { amount, size: size2, seed: Math.floor(2 ** 31 * chance(seed, (turn3 + DRAWINGS) % DRAWINGS)) };
+}
+
+// packages/lang/dist/timeline/edges.js
+var RAD4 = Math.PI / 180;
+var clean2 = (v) => Math.round(v * 1e9) / 1e9 + 0;
+function across({ x, y, w, h }, [cos, sin], reach) {
+  const at = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px3, py]) => px3 * cos + py * sin);
+  return [Math.min(...at) - reach, Math.max(...at) + reach];
+}
+function edgesAt(wipe2, into, out, box, reach = 0) {
+  if (into <= 0 || out >= 1)
+    return "nothing";
+  const edges = [];
+  const line = (degrees, p, side3) => {
+    const way = [Math.cos(degrees * RAD4), Math.sin(degrees * RAD4)];
+    const [lo, hi] = across(box, way, reach);
+    const d = lo + p * (hi - lo);
+    edges.push({ x: clean2(side3 * way[0]), y: clean2(side3 * way[1]), d: clean2(side3 * d) });
+    return d;
+  };
+  const first2 = into < 1 ? line(wipe2.in, into, 1) : null;
+  const second = out > 0 ? line(wipe2.out, out, -1) : null;
+  if (first2 !== null && second !== null && wipe2.in === wipe2.out && second >= first2)
+    return "nothing";
+  return edges.length === 0 ? null : edges;
+}
+function edgesOn(edges, to, { x, y, distance }) {
+  const seen = (px3, py) => {
+    const p = transformPoint(to, [px3, py, 0]);
+    const near = distance / (distance + p[2]);
+    return [x + (p[0] - x) * near, y + (p[1] - y) * near];
+  };
+  return edges.map((edge) => {
+    const [ax, ay] = [edge.x * edge.d, edge.y * edge.d];
+    const [a, b, c] = [seen(ax, ay), seen(ax - 100 * edge.y, ay + 100 * edge.x), seen(ax - edge.x, ay - edge.y)];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const long = Math.hypot(dx, dy);
+    if (!(long > 0) || !Number.isFinite(long))
+      return edge;
+    let [nx, ny] = [dy / long, -dx / long];
+    if ((c[0] - a[0]) * nx + (c[1] - a[1]) * ny > 0)
+      [nx, ny] = [-nx, -ny];
+    return { x: clean2(nx), y: clean2(ny), d: clean2(nx * a[0] + ny * a[1]) };
+  });
+}
+
+// packages/lang/dist/timeline/film.js
+function entryAt(film, now) {
+  let [lo, hi] = [0, film.length - 1];
+  while (lo < hi) {
+    const mid = lo + hi + 1 >> 1;
+    if (film[mid].f <= now + 1e-6)
+      lo = mid;
+    else
+      hi = mid - 1;
+  }
+  return film[lo];
+}
+var shareOf = (past, size2) => size2 > 0 ? 0.5 - past / size2 : 0.5;
+function shownAt(layer, now) {
+  const entry2 = entryAt(layer.film ?? [], now);
+  if (entry2 === void 0 || layer.shape === null)
+    return null;
+  const { shape, x, y } = entry2;
+  const [own2, { w, h }] = [shapeBox(layer.shape), shapeBox(shape)];
+  const [left, top] = [x - w / 2, y - h / 2];
+  const over2 = layer.paintBox ?? { x: 0, y: 0, w: own2.w, h: own2.h };
+  const isWhole2 = own2.w === w && own2.h === h && left === -layer.anchorX * own2.w && top === -layer.anchorY * own2.h;
+  return {
+    shape,
+    width: w,
+    height: h,
+    ax: shareOf(x, w),
+    ay: shareOf(y, h),
+    paintBox: isWhole2 || layer.fill === null || layer.fill.kind === "solid" ? layer.paintBox : { x: over2.x - layer.anchorX * own2.w - left, y: over2.y - layer.anchorY * own2.h - top, w: over2.w, h: over2.h }
+  };
+}
+
+// packages/lang/dist/compile/patterns.js
+var MOST = 1e6;
+var value = (kind, usual, least2, most2) => ({ kind, default: usual, range: [least2, most2] });
+var every = (usual) => value("length", usual, 1, MOST);
+var share = (usual, most2 = 1) => value("percent", usual, 0, most2);
+var angle = (usual) => ({ ...value("angle", usual, -MOST, MOST), period: 360 });
+var PHASE = { ...value("number", 0, -MOST, MOST), period: 1 };
+var CENTER = { x: value("percent", 0.5, -100, 100), y: value("percent", 0.5, -100, 100) };
+var PATTERNS = {
+  rings: { colors: 2, values: { gap: every(60), width: share(0.5), phase: PHASE, ...CENTER } },
+  burst: { colors: 2, values: { rays: { ...value("number", 24, 1, 720), whole: true }, turn: angle(0), ...CENTER } },
+  // From about 141% on the dots cover everything.
+  dots: { colors: 2, values: { gap: every(40), size: share(0.5, 1.5), angle: angle(0), fade: share(0) } },
+  stripes: { colors: 2, values: { gap: every(40), width: share(0.5), angle: angle(45), phase: PHASE } },
+  grid: { colors: 2, values: { gap: every(60), width: value("length", 2, 0, MOST) } },
+  checker: { colors: 2, values: { size: every(60) } },
+  paper: { colors: 1, values: { amount: share(0.4) }, random: true, onBoard: "shade" },
+  noise: { colors: 2, values: { size: every(80), phase: PHASE }, random: true, onBoard: "shade" }
+};
+var PATTERN_KINDS = Object.keys(PATTERNS);
+var isPattern = (name2) => Object.hasOwn(PATTERNS, name2);
+function patternExample(kind) {
+  const { colors, values } = PATTERNS[kind];
+  const [name2, { kind: unit, default: usual }] = Object.entries(values)[0];
+  const shown = unit === "percent" ? `${usual * 100}%` : unit === "length" ? `${usual}px` : unit === "angle" ? `${usual}deg` : `${usual}`;
+  return `${kind}(${colors === 1 ? "white" : "white, black"}, ${name2}=${shown})`;
+}
+
+// packages/lang/dist/timeline/look.js
+function lookOf(layer, now, meaning) {
+  const { tracks, colors, fill, stroke } = layer;
+  const color = (name2, still2) => colorAlong(colors[name2], now, still2, meaning);
+  const number3 = (name2, still2) => evalTrack(tracks[name2], now, still2);
+  const paint3 = (p) => {
+    if (p.kind === "solid")
+      return { kind: "solid", color: color("fill", p.color) };
+    const values = {};
+    for (const name2 in p.values)
+      values[name2] = number3(`fill.${name2}`, p.values[name2]);
+    if ("colors" in p) {
+      for (const [name2, { range: [least2, most2], whole }] of Object.entries(PATTERNS[p.kind].values)) {
+        const within4 = Math.min(most2, Math.max(least2, values[name2]));
+        values[name2] = whole === true ? Math.round(within4) : within4;
+      }
+      return { kind: p.kind, colors: p.colors.map((c, i) => color(`fill.${i}`, c)), values };
+    }
+    return { kind: p.kind, stops: p.stops.map((s, i) => ({ at: number3(`fill.at.${i}`, s.at), color: color(`fill.${i}`, s.color) })), values };
+  };
+  return {
+    fill: fill && paint3(fill),
+    stroke: stroke && { ...stroke, color: color("stroke", stroke.color), width: number3("strokeWidth", stroke.width) }
+  };
+}
+
+// packages/lang/dist/compile/transitions.js
+var TRANSITION_NAMES = ["fade", "blur", "wipe", "zoom", "glow", "scramble", "blocks"];
+var TRANSITIONS = {
+  fade: { takes: null, seconds: 12 / 60, ease: "soft" },
+  blur: { takes: "length", seconds: 16 / 60, ease: "linear", value: 40 },
+  wipe: { takes: "angle", seconds: 12 / 60, ease: "pro", value: 0 },
+  zoom: { takes: null, seconds: 16 / 60, ease: "pro" },
+  glow: { takes: "color", seconds: 6 / 60, ease: "linear" },
+  scramble: { takes: null, seconds: 32 / 60, ease: "linear", step: 4 / 60, value: 8 },
+  blocks: { takes: "colors", seconds: 14 / 60, ease: "linear", step: 2 / 60 }
+};
+var transitionOf = (name2) => Object.hasOwn(TRANSITIONS, name2) ? TRANSITIONS[name2] : void 0;
+var MOST_COLORS = 8;
+var MOST_ROWS = 100;
+
+// packages/lang/dist/timeline/transition.js
+function transitionAt(tl, scene, frame) {
+  const { transition: transition2, start } = scene;
+  if (transition2 === null || frame < start || frame >= start + transition2.length)
+    return null;
+  const { kind, length, ease, values, colors, seed } = transition2;
+  const wayAt2 = (t) => kind !== "blocks" ? evalEase(ease, t) : t < 0.5 ? evalEase(ease, 2 * t) / 2 : 0.5 + evalEase(ease, 2 * t - 1) / 2;
+  const progress = (frame - start + 0.5) / length;
+  const half = 0.5 / length;
+  const { step: step5 } = TRANSITIONS[kind];
+  return {
+    kind,
+    progress,
+    eased: wayAt2(progress),
+    pace: (wayAt2(progress + half) - wayAt2(progress - half)) * tl.fps,
+    // Two at least, and none that has no frame.
+    steps: step5 === void 0 ? 0 : Math.min(length, Math.max(2, Math.round(length / (step5 * tl.fps)))),
+    values,
+    colors: colors.map(meaningAt(tl, scene, frame)),
+    seed
+  };
+}
+
 // packages/lang/dist/timeline/recipe.js
-var SHUTTER = 0.25;
 var BACKDROP_DEPTH = 1e9;
 var clamp5 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function shownAs(shape, opacity) {
@@ -5980,7 +6428,26 @@ function holderOf(home2, moment) {
   return { holder, left };
 }
 function frameRecipe(tl, frame, index = layerIndex(tl)) {
-  const scene = sceneAt(tl, frame);
+  const [scene = null, next] = scenesAt(tl, frame);
+  const recipe = { frame, width: tl.width, height: tl.height, glyphs: tl.glyphs };
+  const finishOf = (of) => finishAt(finishTracks(tl, of), frame);
+  if (scene === null || next === void 0) {
+    return { ...recipe, picture: pictureOf(tl, frame, index, scene, () => true), next: null, transition: null, over: null, apart: null, finish: finishOf(scene) };
+  }
+  const { over: over2, own: own2 } = sharedBy(tl, scene, next, index);
+  const [old, coming] = [scene, next].map((one) => pictureOf(tl, frame, index, one, (layer) => (layer.scene === null || layer.scene === one.name) && !over2.has(layer)));
+  let above = null;
+  if (over2.size > 0) {
+    above = { ...pictureOf(tl, frame, index, next, ({ scene: scene2 }) => scene2 === null, over2), effects: coming.effects, blur: coming.blur };
+    for (const picture of [old, coming])
+      [picture.effects, picture.blur] = [[], 0];
+    if (above.layers.length === 0 && above.effects.length === 0 && above.blur === 0)
+      above = null;
+  }
+  const transition2 = transitionAt(tl, next, frame);
+  return { ...recipe, picture: old, next: { picture: coming }, transition: transition2, over: above, ...sharedFinish(finishOf(scene), finishOf(next), own2, clamp5(transition2.eased, 0, 1)) };
+}
+function pictureOf(tl, frame, index, scene, seen, only3 = null) {
   const places = layersAt(tl, frame, index, scene);
   const cam = cameraPose(tl, frame, frame, scene);
   const rest = cameraAtRest(tl);
@@ -5994,11 +6461,11 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
       mark: copy === null ? "" : `${copy.from.mark}~${copy.back}`,
       byId: /* @__PURE__ */ new Map(),
       inside: /* @__PURE__ */ new Map(),
-      // What is outside every scene has the palette of the one that is on.
+      // What is outside every scene has the palette of the one whose picture it is in, or for a copy from before that of the one that was on.
       meaningIn: (name2) => {
         let meaning = meanings.get(name2);
         if (meaning === void 0)
-          meanings.set(name2, meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name2) ?? (copy === null ? scene : sceneAt(tl, time3)), time3));
+          meanings.set(name2, meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name2) ?? (scene !== null && time3 >= scene.start ? scene : sceneAt(tl, time3)), time3));
         return meaning;
       }
     };
@@ -6022,8 +6489,8 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
   };
   const place4 = (layer, moment) => {
     const { frame: frame2, meaningIn, mark } = moment;
-    const { alive, opacity, stepped, clock, box: boxOf2, inPicture, pointOf, before: before2 } = moment.places;
-    if (layer.kind === "group" && pictureKind(layer, index.masks) === null || !alive(layer))
+    const { alive, opacity, stepped, clock, box: boxOf2, inPicture, pointOf, before: before3 } = moment.places;
+    if (layer.kind === "group" && pictureKind(layer, index.masks) === null || !seen(layer) || !alive(layer))
       return;
     const home2 = index.home(layer);
     const { holder, left } = holderOf(home2, moment);
@@ -6032,6 +6499,8 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
     const meaning = meaningIn(layer.scene);
     const look2 = lookOf(layer, now, meaning);
     if (layer.kind === "backdrop") {
+      if (only3 !== null)
+        return;
       const m = identity();
       backdrops.push({
         id: layer.id,
@@ -6091,7 +6560,7 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
     const model = withAnchor(frame2);
     const { z, of } = layer;
     const fixed = layer.fixed && home2 === null;
-    const view = home2 === null ? fixed ? rest.view : cam.view : viewBefore(before2(home2, frame2));
+    const view = home2 === null ? fixed ? rest.view : cam.view : viewBefore(before3(home2, frame2));
     const depth = transformPoint(multiply(view, inPicture(layer, frame2)), [0, 0, 0])[2];
     const blurred = layer.motionBlur && !stepped(layer);
     const shown = opacity(layer, true) * (index.masks.has(layer.id) ? 1 : left);
@@ -6135,12 +6604,12 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
         const at = of2(frame2);
         return { at, open: blurred ? of2(frame2 - SHUTTER) : at, close: blurred ? of2(frame2 + SHUTTER) : at };
       };
-      draw2.picture = pictureWith(layer, look2, box, over2((t) => before2(layer, t)), isPanel(layer) ? over2((t) => boxOn(layer, t, moment.places)) : null);
+      draw2.picture = pictureWith(layer, look2, box, over2((t) => before3(layer, t)), isPanel(layer) ? over2((t) => boxOn(layer, t, moment.places)) : null);
       if (pictureKind(layer, index.masks) === "seen")
         asSeen.add(draw2.picture);
     }
     moment.byId.set(layer.id, placed2);
-    if (index.masks.has(layer.id))
+    if (index.masks.has(layer.id) || only3 !== null && home2 === null && !only3.has(layer))
       return;
     const others = holder.inside.get(home2);
     if (others === void 0)
@@ -6148,17 +6617,17 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
     else
       others.push(placed2);
   };
-  const copyOf = (layer, { count, every: every2, fade }, back, from) => {
+  const copyOf = (layer, { count, every: every2, fade }, back, from2) => {
     const late = back * every2;
-    const time3 = from.frame - late;
-    if (time3 < layer.start || !from.places.alive(layer))
+    const time3 = from2.frame - late;
+    if (time3 < layer.start || !from2.places.alive(layer))
       return null;
     const layers = index.echoes.cast(layer);
-    const at = layersAt(tl, time3, index, scene, { late, now: from.places, layers });
+    const at = layersAt(tl, time3, index, scene, { late, now: from2.places, layers });
     const there = [layer, ...coversOf(layer, index.byId)];
-    const [then, still] = [at, from.places].map((places2) => Math.max(...there.map((one) => places2.alive(one) ? places2.opacity(one, true) : 0)));
-    const share3 = then > 0 ? (1 - fade * back / count) * Math.min(1, still / then) : 0;
-    return share3 > 0 ? momentAt(time3, at, { of: layer, back, layers, share: share3, from }) : null;
+    const [then, still2] = [at, from2.places].map((places2) => Math.max(...there.map((one) => places2.alive(one) ? places2.opacity(one, true) : 0)));
+    const share3 = then > 0 ? (1 - fade * back / count) * Math.min(1, still2 / then) : 0;
+    return share3 > 0 ? momentAt(time3, at, { of: layer, back, layers, share: share3, from: from2 }) : null;
   };
   const placeAll = (layers, moment) => {
     for (const layer of layers) {
@@ -6233,9 +6702,9 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
     draw2.opacity *= apart(draw2, thing.draw);
     return draw2.opacity > 0;
   };
-  const inOrder = (picture2, moment, view, still = view) => {
+  const inOrder = (picture2, moment, view, still2 = view) => {
     const placed2 = (moment.inside.get(picture2) ?? []).filter((p) => finish(p) && trails(p));
-    return drawOrder(placed2.map(({ item }) => item), view, still).map((i) => placed2[i].draw);
+    return drawOrder(placed2.map(({ item }) => item), view, still2).map((i) => placed2[i].draw);
   };
   const f = finishTracks(tl, scene);
   const picture = {
@@ -6255,279 +6724,7 @@ function frameRecipe(tl, frame, index = layerIndex(tl)) {
     holdsMotion: false
   };
   settle(picture, asSeen);
-  const flash = evalTrack(f.flash, frame, 0);
-  return {
-    frame,
-    width: tl.width,
-    height: tl.height,
-    glyphs: tl.glyphs,
-    picture,
-    next: null,
-    transition: null,
-    finish: {
-      exposure: evalTrack(f.exposure, frame, 0),
-      contrast: evalTrack(f.contrast, frame, 1),
-      saturation: evalTrack(f.saturation, frame, 1),
-      temperature: evalTrack(f.temperature, frame, 0),
-      vignette: evalTrack(f.vignette, frame, 0),
-      grain: evalTrack(f.grain, frame, 0),
-      rgbsplit: evalTrack(f.rgbsplit, frame, 0),
-      flash,
-      flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
-      seed: frame
-    }
-  };
-}
-
-// packages/lang/dist/timeline/differ.js
-var Words = class {
-  known = /* @__PURE__ */ new Map();
-  numberOf(text2) {
-    let number3 = this.known.get(text2);
-    if (number3 === void 0)
-      this.known.set(text2, number3 = this.known.size);
-    return number3;
-  }
-};
-var NONE2 = -1;
-var GONE = -2;
-var MAX_PARENT_DEPTH4 = 64;
-var namesIn = (json) => [...json.matchAll(/"name":("(?:[^"\\]|\\.)*")/g)].map((match2) => JSON.parse(match2[1]));
-var Version = class {
-  tl;
-  cuts;
-  words;
-  byId;
-  masks;
-  scenes;
-  known = /* @__PURE__ */ new Map();
-  /** The layers there are on each stretch, in source order. */
-  there;
-  /** The longest that something shows a time that has gone, in frames. */
-  late;
-  /** As much of that as is by the copies of an echo: they also show what has gone. */
-  trail;
-  /** All that holds for every frame. */
-  whole;
-  constructor(tl, cuts, words) {
-    this.tl = tl;
-    this.cuts = cuts;
-    this.words = words;
-    const { name: _, duration: _d, tempo: _t, palette: _p, sources: _s, layers, glyphs: _g, camera: { tracks: _c, focus: _f, ...lens }, finish: _i, audio: _a, marks: _m, scenes, statements: _l, ...rest } = tl;
-    this.whole = JSON.stringify([rest, lens]);
-    this.byId = new Map(layers.map((layer) => [layer.id, layer]));
-    this.masks = masksOf(layers);
-    this.scenes = new Map(scenes.map((scene) => [scene.name, scene]));
-    const { lag } = echoesOf(layers, this.byId);
-    this.trail = layers.reduce((most2, layer) => Math.max(most2, lag(layer)), 0);
-    this.late = layers.reduce((most2, { step: step4 }) => Math.max(most2, step4 ?? 0), 0) + this.trail;
-    const place4 = new Map(cuts.map((frame, i) => [frame, i]));
-    this.there = cuts.map(() => []);
-    const lives = /* @__PURE__ */ new Map();
-    const lifeOf2 = (layer, depth = 0) => {
-      let life = lives.get(layer);
-      if (life !== void 0)
-        return life;
-      const parent = layer.parent === null || depth >= MAX_PARENT_DEPTH4 ? void 0 : this.byId.get(layer.parent);
-      const around5 = parent === void 0 ? { from: -Infinity, to: Infinity } : lifeOf2(parent, depth + 1);
-      life = { from: Math.max(layer.start, around5.from), to: Math.min(layer.end, around5.to) };
-      lives.set(layer, life);
-      return life;
-    };
-    for (const layer of layers) {
-      const { from, to } = lifeOf2(layer);
-      if (!(from < to))
-        continue;
-      const [first2, end] = [place4.get(from) ?? 0, place4.get(to) ?? cuts.length];
-      for (let i = first2; i < end; i++)
-        this.there[i].push(layer);
-    }
-  }
-  part(still, moving2) {
-    return { still: this.words.numberOf(JSON.stringify(still)), moving: moving2, moves: moving2.length === 0 ? NONE2 : this.words.numberOf(JSON.stringify(moving2)) };
-  }
-  /** What is done to a layer or to a scene, that began at `since`: what of it stays, and what moves. */
-  effectsOf(effects, since) {
-    return {
-      still: effects.map(({ tracks, colorTracks, ...effect3 }) => [effect3, Object.keys(tracks), Object.keys(colorTracks), effect3.every > 0 ? since : null]),
-      moving: effects.flatMap(({ tracks, colorTracks }) => [...Object.values(tracks), ...Object.values(colorTracks)])
-    };
-  }
-  /** What the names of colours stand for in a scene, with all those that they are made from: a colour that stays, or how it changes. */
-  colorsOf(names, scene) {
-    const found = /* @__PURE__ */ new Map();
-    const look2 = (name2) => {
-      if (found.has(name2))
-        return;
-      const own2 = scene !== null && Object.hasOwn(scene.colors, name2) ? scene.colors[name2] : void 0;
-      const is = own2 ?? (Object.hasOwn(this.tl.palette, name2) ? this.tl.palette[name2] : void 0);
-      if (is === void 0)
-        return;
-      found.set(name2, is);
-      if (own2 !== void 0)
-        namesIn(JSON.stringify(own2)).forEach(look2);
-    };
-    names.forEach(look2);
-    const all = [...found].sort(([a], [b]) => a < b ? -1 : 1);
-    return {
-      still: all.map(([name2, is]) => [name2, Array.isArray(is) ? is : null]),
-      moving: all.flatMap(([, is]) => Array.isArray(is) ? [] : [is])
-    };
-  }
-  /** A layer by itself. `free` are the names of colours in one that has those of whatever scene is on. */
-  layer(layer) {
-    let known = this.known.get(layer);
-    if (known !== void 0)
-      return known;
-    const { id, parent: _p, scene: inScene, of: _o, words: _w, start, end, mask, tracks, colors, effects, ...rest } = layer;
-    const timed = [layer.step, layer.wipe, layer.film, layer.echo].some((it) => it !== null);
-    const scene = inScene === null ? void 0 : this.scenes.get(inScene);
-    const source = layer.source === null ? void 0 : this.tl.sources[layer.source];
-    const names = [...new Set(namesIn(JSON.stringify([rest, colors, effects])))];
-    const own2 = scene === void 0 ? null : this.colorsOf(names, scene);
-    const [moved, tinted] = [Object.keys(tracks).sort(), Object.keys(colors).sort()];
-    const since = scene?.start ?? 0;
-    const done = this.effectsOf(effects, since);
-    const still = [
-      rest,
-      timed ? [start, end] : null,
-      (layer.wobble?.every ?? 0) > 0 ? since : null,
-      mask === null ? null : mask.invert,
-      this.masks.has(id),
-      moved,
-      tinted,
-      done.still,
-      scene?.origin,
-      source && [source.width, source.height],
-      own2?.still
-    ];
-    const moving2 = [...moved.map((name2) => tracks[name2]), ...tinted.map((name2) => colors[name2]), ...done.moving, ...own2?.moving ?? []];
-    known = { part: this.part(still, moving2), free: own2 === null ? names : [] };
-    this.known.set(layer, known);
-    return known;
-  }
-  /** What is there from one cut to the next. */
-  stretch(i) {
-    const { tl } = this;
-    const frame = this.cuts[i];
-    const scene = sceneAt(tl, frame);
-    const parts = [];
-    const ties = [];
-    const on = tl.scenes.filter((s) => s.start <= frame && frame < s.end);
-    for (const s of on) {
-      const { name: _n, intent: _i, notes: _o, start, end, camera: _c, finish: _f, colors: _p, focus: _u, effects, ...rest } = s;
-      const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([rest, effects])), s), this.effectsOf(effects, start)];
-      parts.push(this.part([rest, rest.transition === null ? null : [start, end], done.still, colors.still], [...done.moving, ...colors.moving]));
-    }
-    ties.push(on.length);
-    for (const tracks of [cameraTracks(tl, scene), finishTracks(tl, scene)]) {
-      const names = Object.keys(tracks).sort();
-      parts.push(this.part(names, names.map((name2) => tracks[name2])));
-    }
-    for (const { of, weight } of focusOf(tl, scene)) {
-      parts.push(this.part(null, [weight]));
-      let cur = of === null ? void 0 : this.byId.get(of);
-      for (let depth = 0; cur !== void 0 && depth < MAX_PARENT_DEPTH4; depth++) {
-        parts.push(this.layer(cur).part);
-        cur = cur.parent === null ? void 0 : this.byId.get(cur.parent);
-      }
-      ties.push(parts.length);
-    }
-    const layers = this.there[i];
-    const places = new Map(layers.map((layer, k) => [layer.id, k]));
-    const pieces2 = /* @__PURE__ */ new Map();
-    const placeOf = (id) => id === null ? NONE2 : places.get(id) ?? GONE;
-    const free = /* @__PURE__ */ new Set();
-    layers.forEach((layer, k) => {
-      const { part, free: names } = this.layer(layer);
-      parts.push(part);
-      names.forEach((name2) => free.add(name2));
-      if (layer.of !== null && !pieces2.has(layer.of))
-        pieces2.set(layer.of, k);
-      ties.push(placeOf(layer.parent), placeOf(layer.mask?.layer ?? null), layer.of === null ? NONE2 : pieces2.get(layer.of), on.findIndex((s) => s.name === layer.scene));
-    });
-    if (free.size > 0) {
-      const colors = this.colorsOf([...free], scene);
-      parts.push(this.part(colors.still, colors.moving));
-    }
-    return { parts, ties };
-  }
-};
-function apart3(a, b) {
-  const [{ curve: curveA, moves: movesA = [] }, { curve: curveB, moves: movesB = [] }] = [a, b];
-  if (JSON.stringify(curveA) !== JSON.stringify(curveB))
-    return [-Infinity, Infinity];
-  let [first2, last] = [Infinity, -Infinity];
-  for (let i = 0; i < Math.max(movesA.length, movesB.length); i++) {
-    const [one, other] = [movesA[i], movesB[i]];
-    if (JSON.stringify(one) !== JSON.stringify(other))
-      [first2, last] = [Math.min(first2, one?.from ?? Infinity, other?.from ?? Infinity), Infinity];
-  }
-  const [m, n] = [a.keys.length, b.keys.length];
-  const same4 = (one, other) => JSON.stringify(one) === JSON.stringify(other);
-  let head2 = 0;
-  while (head2 < m && head2 < n && same4(a.keys[head2], b.keys[head2]))
-    head2++;
-  if (head2 < m || head2 < n) {
-    let tail = 0;
-    while (tail < Math.min(m, n) - head2 && same4(a.keys[m - 1 - tail], b.keys[n - 1 - tail]))
-      tail++;
-    const [one, other] = [a.keys[head2], b.keys[head2]];
-    const jump2 = one?.ease?.kind === "hold" && other?.ease?.kind === "hold" && one.f === other.f;
-    first2 = Math.min(first2, head2 === 0 ? -Infinity : jump2 ? one.f : a.keys[head2 - 1].f);
-    const [lastOne, lastOther] = [a.keys[m - 1 - tail], b.keys[n - 1 - tail]];
-    const reached = m - tail > head2 && n - tail > head2 && same4({ ...lastOne, ease: void 0 }, { ...lastOther, ease: void 0 });
-    last = Math.max(last, reached ? lastOne.f : tail === 0 ? Infinity : a.keys[m - tail].f);
-  }
-  return first2 <= last ? [first2, last] : null;
-}
-function mayDiffer(before2, after) {
-  const { duration } = after;
-  const runs = [];
-  const add2 = (from, to) => {
-    const last = runs.at(-1);
-    if (!(from < to))
-      return;
-    if (last !== void 0 && from <= last.to)
-      last.to = Math.max(last.to, to);
-    else
-      runs.push({ from, to });
-  };
-  const starts = [before2, after].flatMap((tl) => [...tl.layers, ...tl.scenes].flatMap(({ start, end }) => [start, end]));
-  const cuts = [.../* @__PURE__ */ new Set([0, before2.duration, ...starts])].filter((frame) => frame >= 0 && frame < duration).sort((a, b) => a - b);
-  const words = new Words();
-  const [was, is] = [new Version(before2, cuts, words), new Version(after, cuts, words)];
-  if (was.whole !== is.whole) {
-    add2(0, duration);
-    return runs;
-  }
-  const [late, trail] = [Math.max(was.late, is.late), Math.max(was.trail, is.trail)];
-  const parted = /* @__PURE__ */ new Map();
-  const timesOf = (a, b) => {
-    const key = `${a.moves} ${b.moves}`;
-    let times = parted.get(key);
-    if (times === void 0)
-      parted.set(key, times = a.moving.flatMap((moving2, i) => {
-        const time3 = apart3(moving2, b.moving[i]);
-        return time3 === null ? [] : [time3];
-      }));
-    return times;
-  };
-  cuts.forEach((from, i) => {
-    const to = Math.min(cuts[i + 1] ?? duration, duration);
-    if (from >= before2.duration)
-      return add2(from, to);
-    const [a, b] = [was.stretch(i), is.stretch(i)];
-    const still = a.parts.length === b.parts.length && a.parts.every((part, k) => part.still === b.parts[k].still) && a.ties.length === b.ties.length && a.ties.every((tie, k) => tie === b.ties[k]);
-    const end = Math.min(duration, to + trail);
-    if (!still)
-      return add2(from, end);
-    const times = a.parts.flatMap((part, k) => part.moves === b.parts[k].moves ? [] : timesOf(part, b.parts[k]));
-    const frames3 = times.map(([first2, last]) => ({ from: Math.max(from, Math.ceil(first2 - SHUTTER)), to: Math.min(end, Math.floor(last + SHUTTER + late) + 1) }));
-    for (const run3 of frames3.sort((x, y) => x.from - y.from))
-      add2(run3.from, run3.to);
-  });
-  return runs;
+  return picture;
 }
 
 // packages/lang/dist/timeline/changes.js
@@ -6585,79 +6782,79 @@ var later = (tl, by) => ({
   finish: tracksLater(tl.finish, by),
   camera: { ...tl.camera, tracks: tracksLater(tl.camera.tracks, by), ...tl.camera.focus && { focus: tl.camera.focus.map((focus) => ({ ...focus, weight: trackLater(focus.weight, by) })) } }
 });
-function whatWas(before2, after) {
-  const named2 = new Map(before2.scenes.map((scene) => [scene.name, scene]));
-  const names = new Set(after.scenes.map((scene) => scene.name));
-  const [gone, fresh] = [before2.scenes.filter((scene) => !names.has(scene.name)), after.scenes.filter((scene) => !named2.has(scene.name))];
+function whatWas(before3, after2) {
+  const named2 = new Map(before3.scenes.map((scene) => [scene.name, scene]));
+  const names = new Set(after2.scenes.map((scene) => scene.name));
+  const [gone, fresh] = [before3.scenes.filter((scene) => !names.has(scene.name)), after2.scenes.filter((scene) => !named2.has(scene.name))];
   if (gone.length === fresh.length)
     fresh.forEach((scene, i) => named2.set(scene.name, gone[i]));
-  return new Map(after.scenes.flatMap((scene) => {
+  return new Map(after2.scenes.flatMap((scene) => {
     const was = named2.get(scene.name);
     return was === void 0 ? [] : [[scene, was]];
   }));
 }
-function movedScenes(before2, after) {
-  return [...whatWas(before2, after)].flatMap(([{ name: name2, start, end }, was]) => start === was.start ? [] : [{ scene: name2, from: start, to: end, by: start - was.start }]);
+function movedScenes(before3, after2) {
+  return [...whatWas(before3, after2)].flatMap(([{ name: name2, start, end }, was]) => start === was.start ? [] : [{ scene: name2, from: start, to: end, by: start - was.start }]);
 }
-var bare = (tl, only) => ({ ...tl, layers: [], scenes: [], finish: {}, camera: { lens: tl.camera.lens, tracks: {} }, ...only });
-function movedAlong(before2, after, by, on) {
-  const [moved, stayed] = [later(before2, by), by === 0 ? null : later(before2, 0)];
-  const { from, to } = on;
-  const apart5 = (a, b) => mayDiffer(bare(after, a), bare(after, b)).reduce((sum, run3) => sum + Math.max(0, Math.min(to, run3.to) - Math.max(from, run3.from)), 0);
+var bare = (tl, only3) => ({ ...tl, layers: [], scenes: [], finish: {}, camera: { lens: tl.camera.lens, tracks: {} }, ...only3 });
+function movedAlong(before3, after2, by, on) {
+  const [moved, stayed] = [later(before3, by), by === 0 ? null : later(before3, 0)];
+  const { from: from2, to } = on;
+  const apart5 = (a, b) => mayDiffer(bare(after2, a), bare(after2, b)).reduce((sum, run3) => sum + Math.max(0, Math.min(to, run3.to) - Math.max(from2, run3.from)), 0);
   const nearer = (one, other, is, as) => other === void 0 || is === void 0 || apart5(as(one), as(is)) <= apart5(as(other), as(is)) ? one : other;
-  const now = new Map(after.layers.map((layer) => [layer.id, layer]));
+  const now = new Map(after2.layers.map((layer) => [layer.id, layer]));
   const asLong = (layer, is, toTheEnd) => layer && {
     ...layer,
-    start: Math.max(layer.start, is.start) <= from ? is.start : layer.start,
+    start: Math.max(layer.start, is.start) <= from2 ? is.start : layer.start,
     end: toTheEnd || Math.min(layer.end, is.end) >= to ? is.end : layer.end
   };
   const layers = moved.layers.map((layer, i) => {
     const is = layer.scene === null ? now.get(layer.id) : void 0;
     if (is === void 0)
       return layer;
-    const toTheEnd = before2.layers[i].end === before2.duration && is.end === after.duration;
+    const toTheEnd = before3.layers[i].end === before3.duration && is.end === after2.duration;
     return nearer(asLong(layer, is, toTheEnd), asLong(stayed?.layers[i], is, toTheEnd), is, (it) => ({ layers: [it] }));
   });
-  const tracks = (of, as) => Object.fromEntries(Object.entries(of(moved)).map(([name2, track]) => [name2, nearer(track, stayed === null ? void 0 : of(stayed)[name2], of(after)[name2], (it) => as({ [name2]: it }))]));
+  const tracks = (of, as) => Object.fromEntries(Object.entries(of(moved)).map(([name2, track]) => [name2, nearer(track, stayed === null ? void 0 : of(stayed)[name2], of(after2)[name2], (it) => as({ [name2]: it }))]));
   return {
     ...moved,
-    duration: after.duration,
+    duration: after2.duration,
     layers,
-    camera: { ...moved.camera, tracks: tracks((tl) => tl.camera.tracks, (camera) => ({ camera: { lens: after.camera.lens, tracks: camera } })) },
+    camera: { ...moved.camera, tracks: tracks((tl) => tl.camera.tracks, (camera) => ({ camera: { lens: after2.camera.lens, tracks: camera } })) },
     finish: tracks((tl) => tl.finish, (finish) => ({ finish }))
   };
 }
-function compared(before2, after) {
-  const were = whatWas(before2, after);
-  const cuts = [.../* @__PURE__ */ new Set([0, ...after.scenes.flatMap(({ start, end }) => [start, end])])].filter((frame) => frame < after.duration).sort((a, b) => a - b);
-  const places = cuts.map((from, i) => {
-    const scene = sceneAt(after, from);
-    const was = scene === null ? void 0 : were.get(scene);
-    return { from, to: cuts[i + 1] ?? after.duration, by: scene === null || was === void 0 ? 0 : scene.start - was.start };
+function compared(before3, after2) {
+  const were = whatWas(before3, after2);
+  const cuts = [.../* @__PURE__ */ new Set([0, ...after2.scenes.flatMap(({ start, end }) => [start, end])])].filter((frame) => frame < after2.duration).sort((a, b) => a - b);
+  const places = cuts.map((from2, i) => {
+    const scene = scenesAt(after2, from2).at(-1);
+    const was = scene && were.get(scene);
+    return { from: from2, to: cuts[i + 1] ?? after2.duration, by: scene === void 0 || was === void 0 ? 0 : scene.start - was.start };
   });
   const pieces2 = /* @__PURE__ */ new Map();
-  return places.map(({ from, to, by }) => {
+  return places.map(({ from: from2, to, by }) => {
     let was = pieces2.get(by);
     if (was === void 0) {
       const all = places.filter((place4) => place4.by === by);
-      pieces2.set(by, was = movedAlong(before2, after, by, { from: all[0].from, to: all.at(-1).to }));
+      pieces2.set(by, was = movedAlong(before3, after2, by, { from: all[0].from, to: all.at(-1).to }));
     }
-    return { from, to, was };
+    return { from: from2, to, was };
   });
 }
-function changedFrames(before2, after) {
-  const { duration } = after;
+function changedFrames(before3, after2) {
+  const { duration } = after2;
   if (duration === 0)
     return [];
-  if (before2.width !== after.width || before2.height !== after.height || before2.fps !== after.fps)
+  if (before3.width !== after2.width || before3.height !== after2.height || before3.fps !== after2.fps)
     return [{ from: 0, to: duration }];
-  const is = later(after, 0);
+  const is = later(after2, 0);
   const index = layerIndex(is);
-  const stretches = compared(before2, is);
-  const known = new Map(stretches.map(({ was }) => [was, { may: new Uint8Array(duration), index: layerIndex(was) }]));
-  for (const [was, { may }] of known)
-    for (const { from, to } of mayDiffer(was, is))
-      may.fill(1, from, to);
+  const stretches = compared(before3, is);
+  const known2 = new Map(stretches.map(({ was }) => [was, { may: new Uint8Array(duration), index: layerIndex(was) }]));
+  for (const [was, { may }] of known2)
+    for (const { from: from2, to } of mayDiffer(was, is))
+      may.fill(1, from2, to);
   let at = 0;
   const changed = (frame) => {
     while (frame >= stretches[at].to)
@@ -6665,19 +6862,19 @@ function changedFrames(before2, after) {
     while (frame < stretches[at].from)
       at--;
     const { was } = stretches[at];
-    const { may, index: wasIndex } = known.get(was);
+    const { may, index: wasIndex } = known2.get(was);
     return may[frame] === 1 && !looksSame(frameRecipe(was, frame, wasIndex), frameRecipe(is, frame, index));
   };
   const out = [];
   for (let frame = 0; frame < duration; ) {
     const last = out.at(-1);
     if (last !== void 0 && frame - last.to < APART) {
-      let far = Math.min(last.to + APART, duration) - 1;
-      while (far >= frame && !changed(far))
-        far--;
-      if (far >= frame)
-        last.to = far + 1;
-      frame = far >= frame ? far + 1 : last.to + APART;
+      let far2 = Math.min(last.to + APART, duration) - 1;
+      while (far2 >= frame && !changed(far2))
+        far2--;
+      if (far2 >= frame)
+        last.to = far2 + 1;
+      frame = far2 >= frame ? far2 + 1 : last.to + APART;
     } else {
       if (changed(frame))
         out.push({ from: frame, to: frame + 1 });
@@ -6857,10 +7054,10 @@ function quoted(text2) {
   const MOST5 = 40;
   return quoteString(text2.length > MOST5 ? `${text2.slice(0, MOST5 - 3)}...` : text2);
 }
-var place = (line, from, to, file) => file === void 0 ? { line, col: from + 1, endLine: line, endCol: to + 1 } : { line, col: from + 1, endLine: line, endCol: to + 1, file };
-function lexLine(line, from, lineNo, report, out, file) {
+var place = (line, from2, to, file) => file === void 0 ? { line, col: from2 + 1, endLine: line, endCol: to + 1 } : { line, col: from2 + 1, endLine: line, endCol: to + 1, file };
+function lexLine(line, from2, lineNo, report, out, file) {
   const len = line.length;
-  let i = from;
+  let i = from2;
   let start = i;
   const span = (end) => place(lineNo, start, end, file);
   const stop = (code, end, message) => {
@@ -7095,7 +7292,7 @@ function lex(text2, report, file) {
     while (end > i && isSpace(line[end - 1]))
       end--;
     lastEnd = end;
-    const at = (from, to) => place(lineNo, from, to, file);
+    const at = (from2, to) => place(lineNo, from2, to, file);
     const newline = { kind: "newline", text: "", span: at(end, end + 1) };
     if (i === line.length) {
       waiting.push({ width: null, line: lineNo, tokens: [{ kind: "blank", text: "", span: at(0, line.length) }, newline] });
@@ -7338,15 +7535,164 @@ function differInKind(word, candidate) {
 function suggest(word, candidates) {
   const names = [...new Set(candidates)];
   const lower = word.toLowerCase();
-  const same4 = names.filter((name2) => name2.toLowerCase() === lower);
-  if (same4.length > 0)
-    return { suggestion: same4[0], safe: same4.length === 1 };
+  const same5 = names.filter((name2) => name2.toLowerCase() === lower);
+  if (same5.length > 0)
+    return { suggestion: same5[0], safe: same5.length === 1 };
   const suggestion = nearest(word, names);
   if (suggestion === void 0)
     return void 0;
   const slips = names.filter((name2) => Math.abs(name2.length - word.length) <= 1 && (swapped(word, name2) || editDistance(word, name2) === 1));
   return { suggestion, safe: slips.length === 1 && slips[0] === suggestion && !differInKind(word, suggestion) };
 }
+
+// packages/lang/dist/compile/properties.js
+var SHAPE_KINDS = ["rect", "ellipse", "poly", "star", "line", "burst", "path"];
+var LAYOUT_KINDS = ["row", "stack", "grid", "ring"];
+var LINED = [...SHAPE_KINDS, "svg", "text"];
+var GROUPS = ["group", ...LAYOUT_KINDS];
+var BOXED = ["panel", ...SHAPE_KINDS, "pixels", "svg", "text", "image"];
+var ELEMENT_KINDS = [...GROUPS, ...BOXED];
+var PIN_POINTS = {
+  center: [0, 0],
+  top: [0, -1],
+  bottom: [0, 1],
+  left: [-1, 0],
+  right: [1, 0]
+};
+var BLEND_MODES = ["normal", "add", "screen", "multiply"];
+var ALIGNMENTS = ["left", "center", "right"];
+var FIGURES = ["normal", "tabular"];
+var CAPS = ["round", "butt", "square"];
+var JOINS = ["round", "miter"];
+var EM_PROPERTIES = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
+var UNIT_PROPERTIES = ["pos", "scale", "rotate", "tilt", "opacity", "color", "blur", "trim"];
+var PATH_PROPERTIES = ["pos", "scale", "rotate", "tilt", "opacity", "fill", "stroke", "trim", "blur"];
+var NOT_NEGATIVE2 = { range: [0, Infinity], rangeText: "zero or more" };
+var MORE_THAN_ZERO = { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" };
+var WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" };
+var SOFT = { range: [0, 200], rangeText: "between 0px and 200px" };
+var SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" };
+function element(name2, elements, usage, slots, extra = {}) {
+  return { name: name2, scope: "element", elements, usage, slots, min: slots.length, tracks: null, ...extra };
+}
+function effect(kind) {
+  const { usage, slots } = EFFECTS[kind];
+  return element(kind, ELEMENT_KINDS, usage, slots.map((slot) => slot.kind), { min: slots.filter((slot) => slot.rest === void 0 && slot.free !== true).length, tracks: effectTracks(kind) });
+}
+function piece(scope, name2, usage, slots, tracks, extra = {}) {
+  return { name: name2, scope, elements: [], usage, slots, min: slots.length, tracks, ...extra };
+}
+var PROPERTIES = [
+  element("pos", ELEMENT_KINDS, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
+  element("pin", ELEMENT_KINDS, "POINT [DX [DY]]", ["word", "lengthX", "lengthY"], { min: 1, tracks: ["pinX", "pinY"], shares: ["pinXShare", "pinYShare"], words: Object.keys(PIN_POINTS) }),
+  element("scale", ELEMENT_KINDS, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
+  element("rotate", ELEMENT_KINDS, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
+  element("tilt", ELEMENT_KINDS, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
+  element("opacity", ELEMENT_KINDS, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
+  element("anchor", BOXED, "X Y", ["percent", "percent"]),
+  element("blend", ELEMENT_KINDS, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
+  element("blur", ELEMENT_KINDS, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
+  element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
+  element("fill", ["panel", ...SHAPE_KINDS, "pixels", "svg"], "PAINT", ["paint"], { painted: true }),
+  element("stroke", ["panel", ...SHAPE_KINDS, "svg", "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE2 }),
+  element("cap", LINED, "round, butt or square", ["word"], { words: CAPS }),
+  element("join", LINED, "round or miter", ["word"], { words: JOINS }),
+  element("dash", LINED, "ON OFF", ["length", "length"], NOT_NEGATIVE2),
+  element("taper", LINED, "START END", ["percent", "percent"], { min: 1, ...WHOLE }),
+  element("wobble", LINED, "AMOUNT [SIZE] [every D]", ["length", "length"], { min: 1, ...NOT_NEGATIVE2 }),
+  element("trim", LINED, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
+  element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE2 }),
+  element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
+  element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE2 }),
+  element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
+  ...EFFECT_KINDS.map(effect),
+  element("echo", ELEMENT_KINDS, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
+  element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
+  element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
+  element("fixed", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),
+  element("zindex", ELEMENT_KINDS, "NUMBER", ["number"]),
+  element("mask", ELEMENT_KINDS, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
+  element("step", ELEMENT_KINDS, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
+  element("font", ["text"], '"FAMILY"', ["string"]),
+  element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1e3], rangeText: "a whole number from 1 to 1000" }),
+  element("color", ["text"], "PAINT", ["paint"], { painted: true }),
+  element("align", ["text"], "left, center or right", ["word"], { words: ALIGNMENTS }),
+  element("tracking", ["text"], "PIXELS", ["length"]),
+  element("leading", ["text"], "PERCENT", ["percent"], MORE_THAN_ZERO),
+  element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
+  element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
+  element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
+  element("count", ["text"], "NUMBER", ["number"], { tracks: ["count"], pace: { seconds: 0.8, ease: "arrive" } }),
+  piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
+  piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE2 }),
+  piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),
+  piece("camera", "roll", "DEGREES", ["angle"], ["roll"], { defaults: [0] }),
+  piece("camera", "dof", "R [focus NAME]", ["length", "word", "element"], ["dof"], { min: 1, defaults: [0], words: ["focus"], ...SOFT }),
+  piece("finish", "blur", "PIXELS", ["length"], ["blur"], { defaults: [0], ...SOFT }),
+  piece("finish", "exposure", "STOPS", ["number"], ["exposure"], { defaults: [0] }),
+  piece("finish", "contrast", "PERCENT", ["percent"], ["contrast"], { defaults: [1], ...NOT_NEGATIVE2 }),
+  piece("finish", "saturation", "PERCENT", ["percent"], ["saturation"], { defaults: [1], ...NOT_NEGATIVE2 }),
+  piece("finish", "temperature", "a number from -1 to 1", ["number"], ["temperature"], { defaults: [0], range: [-1, 1], rangeText: "between -1 and 1" }),
+  piece("finish", "vignette", "PERCENT", ["percent"], ["vignette"], { defaults: [0], ...WHOLE }),
+  piece("finish", "grain", "PERCENT", ["percent"], ["grain"], { defaults: [0], ...WHOLE }),
+  piece("finish", "rgbsplit", "PIXELS", ["length"], ["rgbsplit"], { defaults: [0] })
+];
+var SHARE_TRACKS = new Set(PROPERTIES.flatMap(({ shares: shares2 }) => shares2 ?? []));
+var PROPERTY_NAMES = [...new Set(PROPERTIES.map((p) => p.name))];
+function isOldSwitch(name2, values) {
+  const [value3] = values;
+  return name2 === "blur" && values.length === 1 && value3?.kind === "ident" && (value3.name === "on" || value3.name === "off");
+}
+function findProperty(name2, place4) {
+  let effect3;
+  let known2 = false;
+  for (const spec of PROPERTIES) {
+    if (spec.name !== name2)
+      continue;
+    known2 = true;
+    if (place4 === "scene" ? spec.scope !== "element" : spec.scope === "element" && spec.elements.includes(place4))
+      return spec;
+    if (place4 === "scene" && isEffect(name2) && EFFECTS[name2].notInScene === void 0)
+      effect3 = spec;
+  }
+  return effect3 ?? (known2 ? "misplaced" : "unknown");
+}
+function propertiesOf(place4) {
+  return PROPERTY_NAMES.filter((name2) => typeof findProperty(name2, place4) !== "string");
+}
+var PLACE_TRACKS = ["posX", "posY", "posZ", "posXShare", "posYShare"];
+var LAYER_TRACKS = [
+  ...PLACE_TRACKS,
+  "pinX",
+  "pinY",
+  "pinXShare",
+  "pinYShare",
+  "scaleX",
+  "scaleY",
+  "rotate",
+  "tiltX",
+  "tiltY",
+  "opacity",
+  "blur",
+  "w",
+  "h",
+  "wShare",
+  "hShare",
+  "radius",
+  "turn",
+  "trimStart",
+  "trimEnd",
+  "count"
+];
+var CAMERA_TRACKS = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
+var FINISH_TRACKS = ["blur", "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
+var place2 = { kind: "percent", default: 0.5, range: [-100, 100] };
+var PAINT_NUMBERS = {
+  linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity], period: 360 } },
+  radial: { x: place2, y: place2, r: { ...place2, range: [0, 100] } },
+  map: {},
+  ...Object.fromEntries(PATTERN_KINDS.map((kind) => [kind, PATTERNS[kind].values]))
+};
 
 // packages/lang/dist/syntax/parse/expressions.js
 var RESERVED = /* @__PURE__ */ new Set(["at", "for", "over", "ease"]);
@@ -7362,6 +7708,7 @@ var num = (t) => ({ kind: "num", value: t.value, unit: t.unit, span: t.span });
 var unsigned = (t) => ({ kind: "num", value: Math.abs(t.value), unit: t.unit, span: { ...t.span, col: t.span.col + 1 } });
 var isOperator = (t) => t.kind === "punct" && OPERATORS.has(t.text);
 var isValue = (node2) => "kind" in node2 && node2.kind !== "var";
+var NAMING = /* @__PURE__ */ new Set([...ELEMENT_KINDS, "repeat", "each", "use"]);
 var Expressions = class extends Cursor {
   /** Whether something in the file has to be worked out before it can be compiled. */
   live = false;
@@ -7555,31 +7902,67 @@ var Expressions = class extends Cursor {
    * a sign goes on with it too: in a time it does, and in a row of values it is
    * the next one.
    */
-  noOperator(from, signed = false) {
+  noOperator(from2, signed = false) {
     const t = this.tok;
     if (!isOperator(t) && !(signed && t.kind === "num" && t.sign !== ""))
       return;
     this.newLine(t);
     if (this.nesting === 0)
-      this.freeOperator(from, signed);
+      this.freeOperator(from2, signed);
   }
   /** The same, when the cursor is known to be on the operator. */
-  freeOperator(from, signed = false) {
+  freeOperator(from2, signed = false) {
     const at = this.tok;
     const shown = at.kind === "num" ? at.sign : at.text;
-    const end = this.calculationEnd(from, signed);
+    if (!signed)
+      this.noCalculation(from2);
+    const end = this.calculationEnd(from2, signed);
     const message = `"${shown}" is read inside brackets only`;
     if (end === null)
       return this.fail(at.span, `${message}: put them around the whole calculation, as in (2 * 3px)`);
-    const text2 = `(${this.written(from, end)})`;
-    const [first2, last] = [this.tokens[from].span, this.tokens[end - 1].span];
+    const text2 = `(${this.written(from2, end)})`;
+    const [first2, last] = [this.tokens[from2].span, this.tokens[end - 1].span];
     return this.fail(at.span, text2.length > 60 ? `${message}: put them around the whole calculation` : `${message}: write ${text2}`, "E110", {
       fix: { line: first2.line, col: first2.col, endLine: last.endLine, endCol: last.endCol, text: text2 }
     });
   }
+  /** Reports what looks like a calculation and is something else that is written without one: a corner, or how far a place is from an element. */
+  noCalculation(from2) {
+    const [first2, sign, next] = this.tokens.slice(from2, from2 + 3);
+    if (first2.kind !== "ident" || next === void 0 || !(isPunct(sign, "-") || isPunct(sign, "+")))
+      return;
+    const instead = (message, last, text3) => this.fail(sign.span, `${message}: ${text3}`, "E110", { fix: { line: first2.span.line, col: first2.span.col, endLine: last.span.endLine, endCol: last.span.endCol, text: text3 } });
+    if (next.kind === "ident" && Object.hasOwn(PIN_POINTS, first2.name) && Object.hasOwn(PIN_POINTS, next.name))
+      instead("a corner is written in two words", next, `${first2.name} ${next.name}`);
+    if (next.kind !== "num" || !this.namesElement(first2.name))
+      return;
+    let text2 = first2.name;
+    let i = from2 + 1;
+    for (; ; i++) {
+      const [t, after2] = [this.tokens[i], this.tokens[i + 1]];
+      if (t.kind === "num")
+        text2 += ` ${t.text}`;
+      else if ((isPunct(t, "+") || isPunct(t, "-")) && after2?.kind === "num" && after2.sign === "") {
+        text2 += ` ${t.text}${after2.text}`;
+        i++;
+      } else
+        break;
+    }
+    instead(`how far from "${first2.name}" is written in numbers behind it, each with its sign right in front`, this.tokens[i - 1], text2);
+  }
+  /** Whether an element of the file has this ID; also for one of its copies, words or parts, as in "card.2". Only what is wrong anyway asks for it. */
+  namesElement(name2) {
+    let first2;
+    const id = name2.replace(/\.\d+$/, "");
+    return this.tokens.some((t, i) => {
+      if (t.kind === "ident" && first2?.span.line !== t.span.line)
+        first2 = t;
+      return t.kind === "hash" && (t.name === name2 || t.name === id) && this.endsLine(i + 1 - this.pos) && first2?.span.line === t.span.line && NAMING.has(first2.text);
+    });
+  }
   /** The token after the calculation that begins at token `from`; null when it is not complete. */
-  calculationEnd(from, signed) {
-    let i = from;
+  calculationEnd(from2, signed) {
+    let i = from2;
     for (; ; ) {
       while (isPunct(this.tokens[i], "-"))
         i++;
@@ -7620,12 +8003,12 @@ var Expressions = class extends Cursor {
     }
   }
   /** Tokens as `vs fmt` would write them in brackets, or near enough: it is run over the line later, and this has to mean the same. */
-  written(from, end) {
+  written(from2, end) {
     let out = "";
-    for (let i = from; i < end; i++) {
+    for (let i = from2; i < end; i++) {
       const t = this.tokens[i];
-      const before2 = this.tokens[i - 1];
-      const operand = i > from && before2 !== void 0 && (before2.kind !== "punct" || before2.text === ")");
+      const before3 = this.tokens[i - 1];
+      const operand = i > from2 && before3 !== void 0 && (before3.kind !== "punct" || before3.text === ")");
       if (operand && isOperator(t))
         out += ` ${t.text} `;
       else if (operand && t.kind === "num" && t.sign !== "")
@@ -7637,6 +8020,10 @@ var Expressions = class extends Cursor {
   }
   /** A `#word` read as a colour. */
   hexColor(t) {
+    if (!isHexColor(t.name) && this.namesElement(t.name)) {
+      const { line, col } = t.span;
+      this.fail(t.span, `"${t.text}" is an ID, and has its "#" only at the end of its own element's line: write ${t.name}`, "E110", { fix: { line, col, endLine: line, endCol: col + 1, text: "" } });
+    }
     if (!isHexColor(t.name))
       this.fail(t.span, `"${t.text}" is not a colour: write #rgb, #rrggbb or #rrggbbaa`);
     this.pos++;
@@ -7680,7 +8067,10 @@ var Values = class extends Expressions {
       }
       if (!this.startsValue(t))
         break;
-      values.push(this.value(what2));
+      const value3 = this.value(what2);
+      if (values.length === 1 && values[0].kind === "ident" && value3.kind === "num" && t.kind === "num" && t.sign === "+")
+        value3.plus = true;
+      values.push(value3);
     }
     if (values.length === 0)
       this.expected(what2);
@@ -7705,9 +8095,9 @@ var Values = class extends Expressions {
     }
   }
   value(what2) {
-    const from = this.pos;
+    const from2 = this.pos;
     const value3 = this.plainValue(what2);
-    this.noOperator(from);
+    this.noOperator(from2);
     return value3;
   }
   plainValue(what2) {
@@ -7798,7 +8188,7 @@ var Values = class extends Expressions {
   }
   /** One of the colours of a pattern, which stand before everything that has a name. */
   colorOfPattern(value3, paint3) {
-    const from = this.pos;
+    const from2 = this.pos;
     if (value3.values !== void 0)
       this.fail(this.tok.span, `the colours of ${paint3}() come before what has a name`);
     const v = this.inBrackets("a colour");
@@ -7807,7 +8197,7 @@ var Values = class extends Expressions {
     if (v.kind === "paint")
       this.fail(v.span, `${paint3}() takes colours, not ${isPattern(v.paint) ? "a pattern" : "a gradient"}`, "E204");
     if (v.kind !== "color" && v.kind !== "ident" && v.kind !== "expr") {
-      this.pos = from;
+      this.pos = from2;
       this.expected("a colour");
     }
     value3.stops.push(v);
@@ -7817,7 +8207,7 @@ var Values = class extends Expressions {
   /** A colour and where it is; or the angle, which is the last thing in a `linear`. Neither needs brackets of its own when it is worked out. */
   stop(value3, places) {
     const { paint: paint3 } = value3;
-    const from = this.pos;
+    const from2 = this.pos;
     if (value3.values !== void 0)
       this.fail(this.tok.span, `the colours of ${paint3}() come before what has a name`);
     const v = this.inBrackets("a colour");
@@ -7835,7 +8225,7 @@ var Values = class extends Expressions {
     if (v.kind === "paint")
       this.fail(v.span, `a stop of ${paint3}() is a colour, not ${isPattern(v.paint) ? "a pattern" : "a gradient"}`, "E204");
     if (v.kind !== "color" && v.kind !== "ident" && v.kind !== "expr") {
-      this.pos = from;
+      this.pos = from2;
       this.expected("a colour");
     }
     value3.stops.push(v);
@@ -7897,9 +8287,9 @@ var Values = class extends Expressions {
   }
   /** A number, or something that stands for one: a name or a calculation. */
   scalar(what2) {
-    const from = this.pos;
+    const from2 = this.pos;
     const value3 = this.plainScalar(what2);
-    this.noOperator(from);
+    this.noOperator(from2);
     return value3;
   }
   plainScalar(what2) {
@@ -7929,14 +8319,14 @@ var Values = class extends Expressions {
   }
   /** A string, or something that stands for one: a name or a calculation. */
   words(what2) {
-    const from = this.pos;
+    const from2 = this.pos;
     const t = this.tok;
     if (this.computes()) {
       const v = this.computed(what2);
       return v.kind === "str" || v.kind === "ident" ? v : asExpr(v);
     }
     const value3 = t.kind === "str" ? this.string(what2) : this.nameValue(what2);
-    this.noOperator(from);
+    this.noOperator(from2);
     return value3;
   }
   /** A name being declared: one word, no dots (a dot reads as `scene.start`), not a clause keyword. */
@@ -7961,7 +8351,7 @@ var Values = class extends Expressions {
   }
   /** A point in time: a time, a position, a name, a calculation, `<` or `>`, then an optional `+DUR` or `-DUR`. */
   time(what2) {
-    const from = this.pos;
+    const from2 = this.pos;
     const t = this.tok;
     let base;
     if (this.computes()) {
@@ -7988,7 +8378,7 @@ var Values = class extends Expressions {
       this.pos++;
       expr.offsets.push({ sign: op.text, value: this.plainScalar(`a duration after "${op.text}"`) });
     }
-    this.noOperator(from, true);
+    this.noOperator(from2, true);
     expr.span = join(t.span, this.prevSpan());
     return expr;
   }
@@ -8014,7 +8404,7 @@ var ELEMENTS = new Map([
   ["image", ["the name of an image"]],
   ["svg", ["the name of a drawing"]]
 ].map(([kind, args]) => [kind, { kind, args }]));
-var PROPERTIES = /* @__PURE__ */ new Set([
+var PROPERTIES2 = /* @__PURE__ */ new Set([
   "pos",
   "pin",
   "scale",
@@ -8199,16 +8589,16 @@ var Elements = class extends Values {
   prop(first2) {
     this.pos++;
     this.noHyphen(first2);
-    const from = this.pos;
+    const from2 = this.pos;
     const own2 = OWN_WORDS.get(first2.name);
     const stmt = { kind: "prop", name: first2.name, nameSpan: first2.span, chain: { start: [], steps: [] }, span: first2.span };
     const row = first2.name === "gradientmap" ? (_, ends2) => [this.map(ends2)] : (what2, ends2) => this.tuple(what2, ends2, LAST_COLORS.get(first2.name));
     const ends = own2?.has("fade") ? AFTER_ECHO : AFTER_OWN;
     stmt.chain = own2 === void 0 ? this.steps(`a value for "${first2.name}"`, row) : this.steps(`a value for "${first2.name}"`, (what2) => row(what2, ends), () => this.ownWord(stmt, own2));
     if (first2.name === "count")
-      this.keepZeros(stmt.chain, from);
-    if (isPunct(this.tok, ",") && !PROPERTIES.has(first2.name) && suggest(first2.name, [...PROPERTIES])?.suggestion === "gradientmap") {
-      this.fail(first2.span, `unknown property "${first2.name}"`, "E202", correction(first2.span, suggest(first2.name, [...PROPERTIES])));
+      this.keepZeros(stmt.chain, from2);
+    if (isPunct(this.tok, ",") && !PROPERTIES2.has(first2.name) && suggest(first2.name, [...PROPERTIES2])?.suggestion === "gradientmap") {
+      this.fail(first2.span, `unknown property "${first2.name}"`, "E202", correction(first2.span, suggest(first2.name, [...PROPERTIES2])));
     }
     if (first2.name === "echo" && stmt.every === void 0)
       this.expected('"every" and how long each copy is behind the next one, as in: echo 6 every 2f');
@@ -8228,9 +8618,9 @@ var Elements = class extends Values {
     }
     if (words.length === 1)
       return;
-    const joined2 = words.join("");
-    const part = words.filter((word) => PROPERTIES.has(word)).at(-1);
-    const found = suggest(joined2, [...PROPERTIES]) ?? (part === void 0 ? void 0 : { suggestion: part, safe: false });
+    const joined3 = words.join("");
+    const part = words.filter((word) => PROPERTIES2.has(word)).at(-1);
+    const found = suggest(joined3, [...PROPERTIES2]) ?? (part === void 0 ? void 0 : { suggestion: part, safe: false });
     const span = join(first2.span, end);
     this.fail(span, `unknown property "${words.join("-")}": none has a "-" in its name`, "E202", correction(span, found));
   }
@@ -8271,10 +8661,10 @@ var Elements = class extends Values {
     return chain2;
   }
   /** Notes with how many decimals the numbers of a chain are written that end in zeros. `from` is where the chain begins. */
-  keepZeros(chain2, from) {
-    const written2 = new Map(this.tokens.slice(from, this.pos).map((t) => [t.span.col, "text" in t ? t.text : ""]));
-    for (const v of [...chain2.start, ...chain2.steps.flatMap((step4) => "hold" in step4 ? [] : step4.values)]) {
-      const decimals = v.kind === "num" ? /\.(\d*0)(?!\d)/.exec(written2.get(v.span.col) ?? "")?.[1] : void 0;
+  keepZeros(chain2, from2) {
+    const written3 = new Map(this.tokens.slice(from2, this.pos).map((t) => [t.span.col, "text" in t ? t.text : ""]));
+    for (const v of [...chain2.start, ...chain2.steps.flatMap((step5) => "hold" in step5 ? [] : step5.values)]) {
+      const decimals = v.kind === "num" ? /\.(\d*0)(?!\d)/.exec(written3.get(v.span.col) ?? "")?.[1] : void 0;
       if (decimals !== void 0)
         v.digits = decimals.length;
     }
@@ -8301,17 +8691,17 @@ var Elements = class extends Values {
         this.fail(t.span, `nothing changes in a "hold", so it has no "${t.text}": write how long it is, as in "hold 20f"`);
       return { hold: hold2, span: join(arrow.span, this.prevSpan()) };
     }
-    const step4 = { values: row('a value after "->"', AFTER_VALUES), span: arrow.span };
+    const step5 = { values: row('a value after "->"', AFTER_VALUES), span: arrow.span };
     for (; ; ) {
       const t = this.tok;
       if (isWord(t, "ease")) {
-        this.once(t, step4.ease);
+        this.once(t, step5.ease);
         this.pos++;
-        this.easing(step4);
+        this.easing(step5);
       } else if (isWord(t, "over")) {
-        this.once(t, step4.over);
+        this.once(t, step5.over);
         this.pos++;
-        step4.over = this.scalar('a duration after "over"');
+        step5.over = this.scalar('a duration after "over"');
       } else if (isWord(t, "smooth")) {
         this.once(t, chain2.smooth);
         this.pos++;
@@ -8319,10 +8709,10 @@ var Elements = class extends Values {
       } else
         break;
     }
-    step4.span = join(arrow.span, this.prevSpan());
+    step5.span = join(arrow.span, this.prevSpan());
     if (chain2.smooth)
       this.oneMove(chain2);
-    return step4;
+    return step5;
   }
   /** Whether the word "hold" before this is a step, and not the name of a value. */
   isHold(next) {
@@ -8330,21 +8720,21 @@ var Elements = class extends Values {
   }
   /** The steps before the last one of a `smooth` chain are only places it goes through. */
   oneMove(chain2) {
-    for (const step4 of chain2.steps) {
-      if ("hold" in step4)
-        this.fail(step4.span, 'a "smooth" move goes through all its values without a stop, so it has no "hold" in it');
-      if (step4.ease !== void 0 || step4.over !== void 0) {
-        this.fail(step4.span, 'with "smooth" all the steps are one move, which has one easing and one duration: write them at the end, after "smooth"');
+    for (const step5 of chain2.steps) {
+      if ("hold" in step5)
+        this.fail(step5.span, 'a "smooth" move goes through all its values without a stop, so it has no "hold" in it');
+      if (step5.ease !== void 0 || step5.over !== void 0) {
+        this.fail(step5.span, 'with "smooth" all the steps are one move, which has one easing and one duration: write them at the end, after "smooth"');
       }
     }
   }
   /** What follows "ease": a name, and in brackets right behind it what it is given. */
-  easing(step4) {
+  easing(step5) {
     const name2 = this.tok;
     if (name2.kind !== "ident" || RESERVED.has(name2.name))
       return this.expected('the name of an easing after "ease"');
-    step4.ease = name2.name;
-    step4.easeSpan = name2.span;
+    step5.ease = name2.name;
+    step5.easeSpan = name2.span;
     this.pos++;
     const bracket = this.tok;
     if (!isPunct(bracket, "("))
@@ -8353,10 +8743,10 @@ var Elements = class extends Values {
       this.fail(bracket.span, `the bracket of an easing touches its name: write "${name2.name}("`, "E110", { fix: { ...name2.span, col: name2.span.endCol, endCol: bracket.span.col, text: "" } });
     }
     this.pos++;
-    step4.easeArgs = [];
+    step5.easeArgs = [];
     if (!isPunct(this.tok, ")")) {
       for (; ; ) {
-        step4.easeArgs.push(this.scalarInBrackets(`a number for "${name2.name}"`));
+        step5.easeArgs.push(this.scalarInBrackets(`a number for "${name2.name}"`));
         if (!isPunct(this.tok, ","))
           break;
         this.pos++;
@@ -8465,9 +8855,9 @@ function inkOf(key, d) {
   }
   return ink;
 }
-function inkIn({ letters, sizes: sizes2 }, from, to) {
+function inkIn({ letters, sizes: sizes2 }, from2, to) {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = from; i < to; i++) {
+  for (let i = from2; i < to; i++) {
     const { run: run3, glyphs } = letters[i];
     const k = sizes2[run3] / 1e3;
     for (const { key, d, x, y } of glyphs) {
@@ -8495,8 +8885,8 @@ function unitsOf(layout, by, marked2 = []) {
     else
       group.to = i + 1;
   });
-  return [...groups.values()].map(({ from, to }, index) => {
-    const own2 = letters.slice(from, to);
+  return [...groups.values()].map(({ from: from2, to }, index) => {
+    const own2 = letters.slice(from2, to);
     const [first2, last] = [own2[0], own2.at(-1)];
     const line = lines[first2.line];
     const [left, right] = [Math.min(...own2.map((l) => l.x)), Math.max(...own2.map((l) => l.x + l.width))];
@@ -8505,10 +8895,10 @@ function unitsOf(layout, by, marked2 = []) {
     return {
       index,
       words: text2.slice(first2.at, last.at + last.text.length),
-      from,
+      from: from2,
       to,
       box: { x: r(left), y: r(line.top), w: r(right - left), h: r(height / lines.length) },
-      ink: inkIn(layout, from, to),
+      ink: inkIn(layout, from2, to),
       marked: judged.every((l) => marked2[l.run] === true)
     };
   });
@@ -8524,16 +8914,16 @@ function pressTexts(layers, masks) {
 
 // packages/lang/dist/expand/stagger.js
 var STAGGER_FROM = ["start", "end", "center", "edges", "random"];
-function delays(n, spec, from, random) {
-  const turns = order(n, from, random);
+function delays(n, spec, from2, random) {
+  const turns = order(n, from2, random);
   const last = Math.max(0, ...turns);
-  const step4 = "each" in spec ? spec.each : last > 0 ? spec.total / last : 0;
-  return turns.map((turn3) => turn3 * step4);
+  const step5 = "each" in spec ? spec.each : last > 0 ? spec.total / last : 0;
+  return turns.map((turn3) => turn3 * step5);
 }
-function order(n, from, random) {
+function order(n, from2, random) {
   const row = Array.from({ length: n }, (_, i) => i);
   const out = row.map((i) => Math.abs(i - (n - 1) / 2) - (n - 1) % 2 / 2);
-  switch (from) {
+  switch (from2) {
     case "start":
       return row;
     case "end":
@@ -8683,11 +9073,11 @@ var Parts = class extends Elements {
    * goes on with a list. In those there are no loops, so there every one is. Elsewhere it is only one when it goes on as
    * such a line does.
    */
-  takesApart(within3) {
+  takesApart(within4) {
     const [name2, next] = [this.peek(1), this.peek(2)];
     if (isWord(next, "in") || isPunct(next, ","))
       return false;
-    return within3 || [...UNIT_KINDS, "path"].some((by) => isWord(name2, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2));
+    return within4 || [...UNIT_KINDS, "path"].some((by) => isWord(name2, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2));
   }
   /** What a text or a drawing is taken apart by, one of `kinds`. */
   unitKind(kinds, what2) {
@@ -8703,10 +9093,10 @@ var Parts = class extends Elements {
     return by;
   }
   /** `within` is what the line stands in; null where that is not known, as in a style. */
-  units(first2, within3) {
+  units(first2, within4) {
     this.pos++;
     this.live = true;
-    const by = within3 === "svg" ? this.unitKind(["path"], '"path" after "each", as in: each path stagger 2f:') : this.unitKind(within3 === "text" ? UNIT_KINDS : [...UNIT_KINDS, "path"], '"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
+    const by = within4 === "svg" ? this.unitKind(["path"], '"path" after "each", as in: each path stagger 2f:') : this.unitKind(within4 === "text" ? UNIT_KINDS : [...UNIT_KINDS, "path"], '"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
     const stmt = { kind: "units", by, body: [], span: first2.span };
     for (; ; ) {
       const word = this.tok;
@@ -8812,6 +9202,7 @@ var Layouts = class extends Parts {
 // packages/lang/dist/syntax/parse/moves.js
 var TAKES = /* @__PURE__ */ new Map([["cover", "color"], ["uncover", "color"], ["wipe", "angle"]]);
 var AFTER_ARGS = /* @__PURE__ */ new Set(["by", "stagger", "spread"]);
+var AFTER_TRANSITION = /* @__PURE__ */ new Set(["rows", "bars", "origin", "intent", "transition"]);
 var Moves = class extends Layouts {
   move(first2, way) {
     this.pos++;
@@ -8888,6 +9279,53 @@ var Moves = class extends Layouts {
     }
     return this.finish(stmt, first2);
   }
+  /** `transition NAME …`, a part of the header of a scene. What comes after it there is for the scene again. */
+  transition(first2) {
+    this.pos++;
+    const name2 = this.nameValue('the name of a transition after "transition", as in: transition fade 12f');
+    const clause2 = { name: name2, args: [], span: first2.span };
+    const { takes = null } = transitionOf(name2.name) ?? {};
+    const isColor2 = takes === "color" || takes === "colors";
+    while (this.startsValue(this.tok) && !(this.tok.kind === "ident" && AFTER_TRANSITION.has(this.tok.name) && !this.computes())) {
+      const t = this.tok;
+      if (t.kind === "hash" && !(isColor2 && clause2.args.length === 0 && isHexColor(t.name)))
+        break;
+      clause2.args.push(this.listed(() => this.value('a colour after ","')));
+    }
+    for (; ; ) {
+      const word = this.tok;
+      if (isWord(word, "over"))
+        this.fail(word.span, `how long a transition takes stands right behind its name: transition ${name2.name} ${isColor2 ? "white " : ""}12f`);
+      if ((isWord(word, "rows") || isWord(word, "bars")) && transitionOf(name2.name) !== void 0 && name2.name !== "scramble") {
+        this.fail(word.span, `"${word.text}" goes with "scramble", which cuts both pictures into rows: a "${name2.name}" has none`);
+      }
+      if (isWord(word, "rows")) {
+        this.once(word, clause2.rows);
+        this.pos++;
+        clause2.rows = this.scalar('a number after "rows"');
+      } else if (isWord(word, "bars")) {
+        this.once(word, clause2.bars);
+        this.pos++;
+        clause2.bars = this.listed(() => this.color('a colour after "bars"'));
+      } else if (isWord(word, "ease")) {
+        this.once(word, clause2.ease);
+        this.pos++;
+        this.easing(clause2);
+      } else
+        break;
+    }
+    clause2.span = join(first2.span, this.prevSpan());
+    return clause2;
+  }
+  /** One value or more, with commas between them. */
+  listed(value3) {
+    const values = [value3()];
+    while (isPunct(this.tok, ",")) {
+      this.pos++;
+      values.push(value3());
+    }
+    return values;
+  }
   /** Whether what comes next is the ID at the end of the line, and not a colour that is still to come. */
   isId(color) {
     const t = this.tok;
@@ -8921,7 +9359,7 @@ var KEYWORDS = [
   "sway",
   "key",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
-  ...PROPERTIES
+  ...PROPERTIES2
 ];
 var BOUNDS = {
   palette: { op: "<=", what: "how many colours there may be", say: "5" },
@@ -9029,6 +9467,8 @@ var Statements = class extends Moves {
         if (context !== "pixels" && !lost2)
           this.fail(t.span, '"key" says what the letters in the rows of a "pixels" stand for, and goes under one', "E212");
         return this.key(t);
+      case "transition":
+        return this.fail(t.span, "a transition stands in the header of the scene that it leads to, as in: scene a for 2s transition fade 4f");
       case "expect":
         this.only(t, inSceneOrTop, "at the top level, for the piece, or directly inside a scene, for that scene");
         return this.expect(t);
@@ -9055,7 +9495,7 @@ var Statements = class extends Moves {
       this.holdsElements(t, context);
       return isLayout(element2.kind) ? this.layout(t, element2.kind) : this.element(t, element2.kind, element2.args);
     }
-    if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
+    if (!PROPERTIES2.has(t.name) && (context === "top" || this.opensBlock())) {
       return this.fail(t.span, `unknown statement "${t.name}"`, "E111", correction(t.span, suggest(t.name, KEYWORDS)));
     }
     return this.prop(t);
@@ -9314,9 +9754,15 @@ var Statements = class extends Moves {
     for (; ; ) {
       const t = this.tok;
       if (isWord(t, "for")) {
+        if (stmt.duration !== void 0 && stmt.transition !== void 0) {
+          this.fail(t.span, `"for" is how long the scene is, and that is said already. How long a transition takes stands right behind its name: transition ${stmt.transition.name.name} 4f`);
+        }
         this.once(t, stmt.duration);
         this.pos++;
         stmt.duration = this.scalar('a duration after "for"');
+      } else if (isWord(t, "transition")) {
+        this.once(t, stmt.transition);
+        stmt.transition = this.transition(t);
       } else if (isWord(t, "origin")) {
         this.once(t, stmt.origin);
         this.pos++;
@@ -9333,7 +9779,12 @@ var Statements = class extends Moves {
   }
   note(first2) {
     this.pos++;
-    return this.finish({ kind: "note", text: this.string("the note in quotes"), span: first2.span }, first2);
+    const stmt = { kind: "note", text: this.string("the note in quotes"), span: first2.span };
+    if (isWord(this.tok, "at")) {
+      this.pos++;
+      stmt.at = this.time('a time after "at"');
+    }
+    return this.finish(stmt, first2);
   }
 };
 
@@ -9461,158 +9912,6 @@ function parse(text2, file, included = false) {
   const ast = parser.file();
   return { ast, diagnostics: parser.diagnostics };
 }
-
-// packages/lang/dist/compile/properties.js
-var SHAPE_KINDS = ["rect", "ellipse", "poly", "star", "line", "burst", "path"];
-var LAYOUT_KINDS = ["row", "stack", "grid", "ring"];
-var LINED = [...SHAPE_KINDS, "svg", "text"];
-var GROUPS = ["group", ...LAYOUT_KINDS];
-var BOXED = ["panel", ...SHAPE_KINDS, "pixels", "svg", "text", "image"];
-var EVERY = [...GROUPS, ...BOXED];
-var PIN_POINTS = {
-  center: [0, 0],
-  top: [0, -1],
-  bottom: [0, 1],
-  left: [-1, 0],
-  right: [1, 0]
-};
-var BLEND_MODES = ["normal", "add", "screen", "multiply"];
-var ALIGNMENTS = ["left", "center", "right"];
-var FIGURES = ["normal", "tabular"];
-var CAPS = ["round", "butt", "square"];
-var JOINS = ["round", "miter"];
-var EM_PROPERTIES = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
-var UNIT_PROPERTIES = ["pos", "scale", "rotate", "tilt", "opacity", "color", "blur", "trim"];
-var PATH_PROPERTIES = ["pos", "scale", "rotate", "tilt", "opacity", "fill", "stroke", "trim", "blur"];
-var NOT_NEGATIVE2 = { range: [0, Infinity], rangeText: "zero or more" };
-var MORE_THAN_ZERO = { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" };
-var WHOLE = { range: [0, 1], rangeText: "between 0% and 100%" };
-var SOFT = { range: [0, 200], rangeText: "between 0px and 200px" };
-var SCALE = { range: [-1e6, 1e6], rangeText: "between -100000000% and 100000000%" };
-function element(name2, elements, usage, slots, extra = {}) {
-  return { name: name2, scope: "element", elements, usage, slots, min: slots.length, tracks: null, ...extra };
-}
-function effect(kind) {
-  const { usage, slots } = EFFECTS[kind];
-  return element(kind, EVERY, usage, slots.map((slot) => slot.kind), { min: slots.filter((slot) => slot.rest === void 0 && slot.free !== true).length, tracks: effectTracks(kind) });
-}
-function piece(scope, name2, usage, slots, tracks, extra = {}) {
-  return { name: name2, scope, elements: [], usage, slots, min: slots.length, tracks, ...extra };
-}
-var PROPERTIES2 = [
-  element("pos", EVERY, "X Y [Z]", ["lengthX", "lengthY", "length"], { min: 2, tracks: ["posX", "posY", "posZ"], shares: ["posXShare", "posYShare"] }),
-  element("pin", EVERY, "POINT [DX [DY]]", ["word", "lengthX", "lengthY"], { min: 1, tracks: ["pinX", "pinY"], shares: ["pinXShare", "pinYShare"], words: Object.keys(PIN_POINTS) }),
-  element("scale", EVERY, "S or SX SY", ["percent", "percent"], { min: 1, tracks: ["scaleX", "scaleY"], defaults: [1, 1], ...SCALE }),
-  element("rotate", EVERY, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
-  element("tilt", EVERY, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
-  element("opacity", EVERY, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
-  element("anchor", BOXED, "X Y", ["percent", "percent"]),
-  element("blend", EVERY, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
-  element("blur", EVERY, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
-  element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fill", ["panel", ...SHAPE_KINDS, "pixels", "svg"], "PAINT", ["paint"], { painted: true }),
-  element("stroke", ["panel", ...SHAPE_KINDS, "svg", "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE2 }),
-  element("cap", LINED, "round, butt or square", ["word"], { words: CAPS }),
-  element("join", LINED, "round or miter", ["word"], { words: JOINS }),
-  element("dash", LINED, "ON OFF", ["length", "length"], NOT_NEGATIVE2),
-  element("taper", LINED, "START END", ["percent", "percent"], { min: 1, ...WHOLE }),
-  element("wobble", LINED, "AMOUNT [SIZE] [every D]", ["length", "length"], { min: 1, ...NOT_NEGATIVE2 }),
-  element("trim", LINED, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
-  element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE2 }),
-  element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
-  element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE2 }),
-  element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
-  ...EFFECT_KINDS.map(effect),
-  element("echo", EVERY, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
-  element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
-  element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fixed", EVERY, "on or off", ["word"], { words: ["on", "off"] }),
-  element("zindex", EVERY, "NUMBER", ["number"]),
-  element("mask", EVERY, "NAME [invert]", ["element", "word"], { min: 1, words: ["invert"] }),
-  element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
-  element("font", ["text"], '"FAMILY"', ["string"]),
-  element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1e3], rangeText: "a whole number from 1 to 1000" }),
-  element("color", ["text"], "PAINT", ["paint"], { painted: true }),
-  element("align", ["text"], "left, center or right", ["word"], { words: ALIGNMENTS }),
-  element("tracking", ["text"], "PIXELS", ["length"]),
-  element("leading", ["text"], "PERCENT", ["percent"], MORE_THAN_ZERO),
-  element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
-  element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
-  element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
-  element("count", ["text"], "NUMBER", ["number"], { tracks: ["count"], pace: { seconds: 0.8, ease: "arrive" } }),
-  piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
-  piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE2 }),
-  piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),
-  piece("camera", "roll", "DEGREES", ["angle"], ["roll"], { defaults: [0] }),
-  piece("camera", "dof", "R [focus NAME]", ["length", "word", "element"], ["dof"], { min: 1, defaults: [0], words: ["focus"], ...SOFT }),
-  piece("finish", "blur", "PIXELS", ["length"], ["blur"], { defaults: [0], ...SOFT }),
-  piece("finish", "exposure", "STOPS", ["number"], ["exposure"], { defaults: [0] }),
-  piece("finish", "contrast", "PERCENT", ["percent"], ["contrast"], { defaults: [1], ...NOT_NEGATIVE2 }),
-  piece("finish", "saturation", "PERCENT", ["percent"], ["saturation"], { defaults: [1], ...NOT_NEGATIVE2 }),
-  piece("finish", "temperature", "a number from -1 to 1", ["number"], ["temperature"], { defaults: [0], range: [-1, 1], rangeText: "between -1 and 1" }),
-  piece("finish", "vignette", "PERCENT", ["percent"], ["vignette"], { defaults: [0], ...WHOLE }),
-  piece("finish", "grain", "PERCENT", ["percent"], ["grain"], { defaults: [0], ...WHOLE }),
-  piece("finish", "rgbsplit", "PIXELS", ["length"], ["rgbsplit"], { defaults: [0] })
-];
-var SHARE_TRACKS = new Set(PROPERTIES2.flatMap(({ shares: shares2 }) => shares2 ?? []));
-var PROPERTY_NAMES = [...new Set(PROPERTIES2.map((p) => p.name))];
-function isOldSwitch(name2, values) {
-  const [value3] = values;
-  return name2 === "blur" && values.length === 1 && value3?.kind === "ident" && (value3.name === "on" || value3.name === "off");
-}
-function findProperty(name2, place4) {
-  let effect3;
-  let known = false;
-  for (const spec of PROPERTIES2) {
-    if (spec.name !== name2)
-      continue;
-    known = true;
-    if (place4 === "scene" ? spec.scope !== "element" : spec.scope === "element" && spec.elements.includes(place4))
-      return spec;
-    if (place4 === "scene" && isEffect(name2) && EFFECTS[name2].notInScene === void 0)
-      effect3 = spec;
-  }
-  return effect3 ?? (known ? "misplaced" : "unknown");
-}
-function propertiesOf(place4) {
-  return PROPERTY_NAMES.filter((name2) => typeof findProperty(name2, place4) !== "string");
-}
-var LAYER_TRACKS = [
-  "posX",
-  "posY",
-  "posZ",
-  "posXShare",
-  "posYShare",
-  "pinX",
-  "pinY",
-  "pinXShare",
-  "pinYShare",
-  "scaleX",
-  "scaleY",
-  "rotate",
-  "tiltX",
-  "tiltY",
-  "opacity",
-  "blur",
-  "w",
-  "h",
-  "wShare",
-  "hShare",
-  "radius",
-  "turn",
-  "trimStart",
-  "trimEnd",
-  "count"
-];
-var CAMERA_TRACKS = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
-var FINISH_TRACKS = ["blur", "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
-var place2 = { kind: "percent", default: 0.5, range: [-100, 100] };
-var PAINT_NUMBERS = {
-  linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity], period: 360 } },
-  radial: { x: place2, y: place2, r: { ...place2, range: [0, 100] } },
-  map: {},
-  ...Object.fromEntries(PATTERN_KINDS.map((kind) => [kind, PATTERNS[kind].values]))
-};
 
 // packages/lang/dist/compile/units.js
 var BEATS_PER_BAR = 4;
@@ -9812,12 +10111,17 @@ function settlePaint(n) {
   else if (n.kind === "paint") {
     for (const place4 of n.places ?? [])
       settle2(place4 ?? void 0, "percent");
-    const known = PAINT_NUMBERS[n.paint];
+    const known2 = PAINT_NUMBERS[n.paint];
     for (const { name: name2, value: value3 } of n.values ?? [])
-      settle2(value3, Object.hasOwn(known, name2) ? known[name2].kind : void 0);
+      settle2(value3, Object.hasOwn(known2, name2) ? known2[name2].kind : void 0);
   }
 }
-var tuplesOf = (c) => [c.start, ...c.steps.flatMap((step4) => "hold" in step4 ? [] : [step4.values])];
+function settleTransition({ name: name2, args }) {
+  const takes = transitionOf(name2.name)?.takes;
+  if (takes === "angle" || takes === "length")
+    settle2(args[0]?.[0], takes);
+}
+var tuplesOf = (c) => [c.start, ...c.steps.flatMap((step5) => "hold" in step5 ? [] : [step5.values])];
 function slotsOf(name2, place4) {
   if (name2 === "pin")
     return Array.from({ length: 4 }, () => "lengthX");
@@ -9827,7 +10131,7 @@ function slotsOf(name2, place4) {
   const slots = [];
   if (found === "unknown")
     return slots;
-  for (const spec of PROPERTIES2) {
+  for (const spec of PROPERTIES) {
     if (spec.name !== name2)
       continue;
     spec.slots.forEach((kind, i) => {
@@ -9849,7 +10153,8 @@ function settleUnits(file) {
             s.name = "motionblur";
           const slots = slotsOf(s.name, block.place);
           for (const tuple2 of tuplesOf(s.chain)) {
-            tuple2.forEach((v, i) => settle2(v, slots[i]));
+            const name2 = (s.name === "pos" || s.name === "look") && tuple2[0]?.kind === "ident" && tuple2.length > slots.length ? 1 : 0;
+            tuple2.forEach((v, i) => settle2(v, slots[i - name2]));
             tuple2.forEach(settlePaint);
           }
           settle2(s.fade, "percent");
@@ -9880,6 +10185,8 @@ function settleUnits(file) {
         case "scene":
           if (s.origin !== void 0)
             ["lengthX", "lengthY", "length"].forEach((kind, i) => settle2(s.origin[i], kind));
+          if (s.transition !== void 0)
+            settleTransition(s.transition);
           stack.push({ body: s.body, place: "scene" });
           break;
         case "element":
@@ -9915,7 +10222,7 @@ function withZeros(text2, digits) {
   return `${whole}.${fraction.padEnd(digits, "0")}`;
 }
 function num2(v) {
-  const first2 = withZeros(plainNumber(v.value), v.digits) + v.unit;
+  const first2 = (v.plus ? "+" : "") + withZeros(plainNumber(v.value), v.digits) + v.unit;
   return v.more === void 0 ? first2 : `(${first2}${v.more.map((p) => ` ${p.value < 0 ? "-" : "+"} ${plainNumber(Math.abs(p.value))}${p.unit}`).join("")})`;
 }
 var mpos = (v) => `@${plainNumber(v.bar)}:${plainNumber(v.beat)}${v.sixteenth === void 0 ? "" : `.${plainNumber(v.sixteenth)}`}`;
@@ -10001,11 +10308,13 @@ var moving = (m) => eased(m) + clause("over", m.over);
 var colours = (entries) => entries.map((e) => `${e.name} ${value2(e.color)}`).join(", ");
 function chain({ start, steps, smooth, every: every2, loop, times, at }, own2 = "") {
   let out = tuple(start);
-  steps.forEach((step4, i) => {
-    out += "hold" in step4 ? ` -> hold ${value2(step4.hold)}` : ` -> ${tuple(step4.values)}${smooth && i === steps.length - 1 ? " smooth" : ""}${moving(step4)}`;
+  steps.forEach((step5, i) => {
+    out += "hold" in step5 ? ` -> hold ${value2(step5.hold)}` : ` -> ${tuple(step5.values)}${smooth && i === steps.length - 1 ? " smooth" : ""}${moving(step5)}`;
   });
   return out + own2 + clause("every", every2) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
 }
+var listed = (values) => values.map(value2).join(", ");
+var transition = (t) => `transition ${[value2(t.name), ...t.args.map(listed)].join(" ")}${clause("rows", t.rows)}${t.bars === void 0 ? "" : ` bars ${listed(t.bars)}`}${eased(t)}`;
 function head(s) {
   switch (s.kind) {
     case "project":
@@ -10048,10 +10357,12 @@ function head(s) {
         out += ` origin ${s.origin.map(value2).join(" ")}`;
       if (s.intent !== void 0)
         out += ` intent ${quoteString(s.intent.value)}`;
+      if (s.transition !== void 0)
+        out += ` ${transition(s.transition)}`;
       return out;
     }
     case "note":
-      return `note ${quoteString(s.text.value)}`;
+      return `note ${quoteString(s.text.value)}${timeClause("at", s.at)}`;
     case "element": {
       let out = s.element;
       if (s.by !== void 0)
@@ -10108,6 +10419,11 @@ function written(s, place4) {
     settle2(args[0], "angle");
     return head({ ...s, args });
   }
+  if (s.kind === "scene" && s.transition !== void 0) {
+    const own2 = { ...s.transition, args: s.transition.args.map((values) => values.map((v) => ({ ...v }))) };
+    settleTransition(own2);
+    return head({ ...s, transition: own2 });
+  }
   if (s.kind !== "prop" && s.kind !== "moveProp" && s.kind !== "bg")
     return head(s);
   const slots = s.kind === "bg" ? [] : slotsOf(s.name, place4);
@@ -10128,7 +10444,7 @@ function written(s, place4) {
   const { start, steps } = s.chain;
   const fade = s.kind === "prop" && s.fade !== void 0 ? { ...s.fade } : void 0;
   settle2(fade, "percent");
-  return head({ ...s, ...fade && { fade }, chain: { ...s.chain, start: settled(start), steps: steps.map((step4) => "hold" in step4 ? step4 : { ...step4, values: settled(step4.values) }) } });
+  return head({ ...s, ...fade && { fade }, chain: { ...s.chain, start: settled(start), steps: steps.map((step5) => "hold" in step5 ? step5 : { ...step5, values: settled(step5.values) }) } });
 }
 var hasBlock = (s) => isHeader(s) && s.body.length > 0;
 function print(file) {
@@ -10167,19 +10483,19 @@ function print(file) {
   return lines;
 }
 var POSITIONS = /* @__PURE__ */ new Set(["span", "idSpan", "nameSpan", "nameSpans", "asSpan", "easeSpan", "bySpan"]);
-function same(a, b) {
+function same2(a, b) {
   if (a === b)
     return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null)
     return false;
   if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => same(item, b[i]));
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => same2(item, b[i]));
   }
   const x = a;
   const y = b;
   const said = (o) => Object.keys(o).filter((k) => !POSITIONS.has(k) && k !== "body" && o[k] !== void 0);
   const keys = said(x);
-  return keys.length === said(y).length && keys.every((k) => Object.hasOwn(y, k) && same(x[k], y[k]));
+  return keys.length === said(y).length && keys.every((k) => Object.hasOwn(y, k) && same2(x[k], y[k]));
 }
 function sameTree(a, b) {
   const lines = (body) => body.filter((s) => s.kind !== "blank");
@@ -10191,7 +10507,7 @@ function sameTree(a, b) {
     for (let i = 0; i < x.length; i++) {
       const s = x[i];
       const t = y[i];
-      if (!same(s, t))
+      if (!same2(s, t))
         return false;
       if (isHeader(s) && isHeader(t))
         stack.push([lines(s.body), lines(t.body)]);
@@ -10272,7 +10588,7 @@ function applyFixes(text2, diagnostics) {
 function list(items) {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
-var propertiesOf2 = (scope) => [...new Set(PROPERTIES2.filter((p) => p.scope === scope).map((p) => p.name))];
+var propertiesOf2 = (scope) => [...new Set(PROPERTIES.filter((p) => p.scope === scope).map((p) => p.name))];
 var EXPLANATIONS = new Map([
   [
     "E101",
@@ -10302,7 +10618,7 @@ var EXPLANATIONS = new Map([
   [
     "E201",
     "unknown name",
-    `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; what "around", "under", "mask" and "focus" name is an element, by the #name at the end of its line, and after the first two also a word of a text by its number, as in "title.2", which has to have so many; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`
+    `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; what "pos", "look", "around", "under", "mask" and "focus" name is an element, by the #name at the end of its line, and after the first four also a word of a text by its number, as in "title.2", which has to have so many; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`
   ],
   [
     "E202",
@@ -10422,7 +10738,7 @@ var EXPLANATIONS = new Map([
   [
     "E309",
     "a place that cannot be reached by name",
-    'Where "pos" and "look" take numbers they also take the name of an element or of a word, and what is named here has no place that could be worked out. Either it belongs to another scene, and each scene has a space of its own: an element is reached from within its scene, or from everywhere when it stands at the top level. Or the names go round in a ring, one element standing where another does and that one where the first does, so that none of them has a place to begin with. Name something in the same scene, or write one of the places in numbers. An element that is not there yet, or not any more, is no mistake: it counts where it begins, or where it ended.'
+    'Where "pos" and "look" take numbers they also take the name of an element or of a word, and what is named here has no place that could be worked out. Either it belongs to another scene, and each scene has a space of its own: an element is reached from within its scene, or from everywhere when it stands at the top level. Or one of the two has "fixed on" and the other has not: what is fixed ignores the camera, so the two have no space in common, and the camera cannot look at it either. Or the names go round in a ring, one element standing where another does and that one where the first does, so that none of them has a place to begin with; one that stands in a group goes where that goes, and cannot be what the group goes to. Name something in the same scene, or write one of the places in numbers. An element that is not there yet, or not any more, is no mistake: it counts where it begins, or where it ended.'
   ],
   [
     "E310",
@@ -10537,10 +10853,10 @@ function namesIn2(color, changing) {
     return Object.hasOwn(changing, color.name) ? [color.name] : [];
   return color.mix.flatMap((c) => namesIn2(c, changing));
 }
-function partsAt(track, still, frame) {
+function partsAt(track, still2, frame) {
   const keys = track?.keys ?? [];
   if (keys.length === 0)
-    return [still];
+    return [still2];
   if (frame <= keys[0].f)
     return [keys[0].c];
   if (frame >= keys[keys.length - 1].f)
@@ -10563,14 +10879,25 @@ function movingUntil(track, frame) {
   }
   return null;
 }
-function entry(text2, tracks, frame, follows = []) {
+var tripsOf = (tl, id) => (Object.hasOwn(tl.statements, id) ? tl.statements[id].goes : void 0) ?? [];
+var looksOf = (tl, scene) => tripsOf(tl, scene?.camera.lookX === void 0 ? "/look" : `${scene.name}/look`);
+function headed(trips, frame) {
+  const i = trips.findIndex(({ start, end: end2 }) => start <= frame && frame < end2);
+  const { at, to, end } = trips[i] ?? {};
+  if (at === void 0 || to === void 0 && at.of === void 0)
+    return null;
+  const said = ({ of, by }) => of === void 0 ? by : by === void 0 ? name(of) : `${name(of)} ${by}`;
+  const until = i < trips.length - 1 ? ` until frame ${show(end)}` : "";
+  return to === void 0 ? `on ${said(at)}${until}` : `on the way from ${said(at)} to ${said(to)}${until}`;
+}
+function entry(text2, tracks, frame, follows = [], heading = null) {
   let until = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until))
       until = end;
   }
-  const notes = until === null ? [] : [`moving until frame ${show(until)}`];
+  const notes = heading !== null ? [heading] : until === null ? [] : [`moving until frame ${show(until)}`];
   for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]])
     if (tracks.some((track) => track !== void 0 && "moves" in track && track.moves?.some((m) => m.kind === kind)))
       notes.push(does);
@@ -10695,7 +11022,7 @@ function placement2(tl, layer, frame, now, drawnOpacity, panel) {
     const z = t.posZ ? ` ${px(at(t.posZ, 0))}` : "";
     const corner = cornerOf(tl, layer);
     const [x, y] = [at(t.posX, rest[0]) + at(t.posXShare, 0) * panel.width - corner[0], at(t.posY, rest[1]) + at(t.posYShare, 0) * panel.height - corner[1]];
-    out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame));
+    out.push(entry(`pos ${px(x)} ${px(y)}${z}${shared([t.posXShare, t.posYShare], [t.posX, t.posY], now)}`, [t.posX, t.posY, t.posZ, t.posXShare, t.posYShare], frame, [], headed(tripsOf(tl, layer.id), frame)));
   }
   if (t.scaleX || t.scaleY) {
     const x = at(t.scaleX, 1);
@@ -10727,7 +11054,7 @@ function placement2(tl, layer, frame, now, drawnOpacity, panel) {
     out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
   return out;
 }
-var paintedAt = (frame, changing) => (what2, colors, numbers = []) => entry(what2, [...numbers, ...colors.map(([track]) => track)], frame, colors.flatMap(([track, still]) => partsAt(track, still, frame)).flatMap((c) => namesIn2(c, changing)));
+var paintedAt = (frame, changing) => (what2, colors, numbers = []) => entry(what2, [...numbers, ...colors.map(([track]) => track)], frame, colors.flatMap(([track, still2]) => partsAt(track, still2, frame)).flatMap((c) => namesIn2(c, changing)));
 var FEW = 6;
 function fewOf(all) {
   const each3 = [...new Set(all)];
@@ -10739,8 +11066,8 @@ function filled(as, { fill, tracks, colors }, now, painted) {
     return painted(what2, []);
   if (fill.kind === "solid")
     return painted(what2, [[colors.fill, fill.color]]);
-  const still = coloursOf(fill);
-  return painted(what2, still.map((color, i) => [colors[`fill.${i}`], color]), [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...still.map((_, i) => tracks[`fill.at.${i}`])]);
+  const still2 = coloursOf(fill);
+  return painted(what2, still2.map((color, i) => [colors[`fill.${i}`], color]), [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...still2.map((_, i) => tracks[`fill.at.${i}`])]);
 }
 function edged({ kind, stroke, tracks, colors }, now, painted) {
   const rest = kind === "text" ? { cap: "round", join: "round" } : { cap: "butt", join: "miter" };
@@ -10769,7 +11096,7 @@ function effect2(effects, { kind, values, colors }, painted) {
   const own2 = effects.find((other) => other.kind === kind);
   if (own2 !== void 0 && own2.every > 0)
     parts.push(`every ${show(own2.every)}f`);
-  return painted([kind, ...parts].filter((part) => part !== "").join(" "), (own2?.colors ?? []).map((still, i) => [own2.colorTracks[i], still]), Object.values(own2?.tracks ?? {}));
+  return painted([kind, ...parts].filter((part) => part !== "").join(" "), (own2?.colors ?? []).map((still2, i) => [own2.colorTracks[i], still2]), Object.values(own2?.tracks ?? {}));
 }
 function lettering(layer, draw2, painted) {
   if (draw2.shape?.kind !== "glyphs")
@@ -10823,9 +11150,9 @@ function followed(tl, units, frame) {
     return [];
   const starts = units.map((u) => u.start);
   const steps = new Set(starts.slice(1).map((start, i) => start - starts[i]));
-  const [step4] = steps;
+  const [step5] = steps;
   const there = units.filter((u) => frame >= u.start && frame < u.end).length;
-  const how = others.length === 0 ? `from frame ${show(starts[0])}` : steps.size === 1 && step4 > 0 ? `each ${step4 === 1 ? "a frame" : `${show(step4)} frames`} after the one before, from frame ${show(starts[0])}` : steps.size === 1 && step4 === 0 ? `all from frame ${show(starts[0])}` : `the first from frame ${show(Math.min(...starts))} and the last from frame ${show(Math.max(...starts))}`;
+  const how = others.length === 0 ? `from frame ${show(starts[0])}` : steps.size === 1 && step5 > 0 ? `each ${step5 === 1 ? "a frame" : `${show(step5)} frames`} after the one before, from frame ${show(starts[0])}` : steps.size === 1 && step5 === 0 ? `all from frame ${show(starts[0])}` : `the first from frame ${show(Math.min(...starts))} and the last from frame ${show(Math.max(...starts))}`;
   const out = [`${units.length === 1 ? "one part that does" : `${units.length} parts that do`} something by ${units.length === 1 ? "itself" : "themselves"}, ${how}${there < units.length ? `; ${there} of them ${there === 1 ? "is" : "are"} there` : ""}`];
   if (became !== void 0)
     out.push(`${unitName(first2)} came to: ${became}`);
@@ -10847,13 +11174,13 @@ function followed(tl, units, frame) {
 }
 function reading(text2, pieces2, seen, now) {
   const words = text2.words ?? "";
-  let [said, from] = ["", 0];
+  let [said, from2] = ["", 0];
   for (const piece2 of pieces2) {
     const own2 = piece2.words ?? "";
-    const at = Math.max(from, words.indexOf(own2, from));
+    const at = Math.max(from2, words.indexOf(own2, from2));
     if (seen.has(piece2))
-      said += words.slice(from, at) + (entryAt(piece2.film ?? [], now)?.words ?? own2);
-    from = at + own2.length;
+      said += words.slice(from2, at) + (entryAt(piece2.film ?? [], now)?.words ?? own2);
+    from2 = at + own2.length;
   }
   return said.trim() === words.trim() ? [] : [`it reads ${quoted(said.trim())} now`];
 }
@@ -10912,6 +11239,66 @@ function appearance(layer, draw2, frame, now, painted) {
   }
   return out;
 }
+function written2({ kind, values, colors }) {
+  const painted = colors.map(hexOf).join(", ");
+  const said = {
+    fade: "",
+    zoom: "",
+    blur: ` ${px(values[0])}`,
+    wipe: ` ${deg(values[0])}`,
+    glow: ` ${painted}`,
+    blocks: ` ${painted}`,
+    scramble: ` rows ${values[0]}${painted === "" ? "" : ` bars ${painted}`}`
+  };
+  return `${kind}${said[kind]}`;
+}
+function sceneLook(tl, scene, frame, { effects, blur }) {
+  const lines = [];
+  if (scene !== null && Object.keys(scene.colors).length > 0) {
+    const meaning = meaningAt(tl, scene, frame);
+    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) => entry(`${color} ${hexOf(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn2(c, scene.colors)))).join(", ")}`);
+  }
+  const cam = cameraTracks(tl, scene);
+  const at = (track, fallback) => evalTrack(track, frame, fallback);
+  const focus = () => {
+    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
+    const names = things.map(({ of }) => of === null ? "the point it looks at" : name(of));
+    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
+  };
+  lines.push(`camera: ${[
+    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame, [], headed(looksOf(tl, scene), frame)),
+    entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
+    entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
+    entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
+    ...at(cam.dof, 0) === 0 ? [] : [focus()]
+  ].join(", ")}`);
+  const ft = finishTracks(tl, scene);
+  const fin = finishAt(ft, frame);
+  const finish = [];
+  if (blur !== 0)
+    finish.push(entry(`blur ${px(blur)}`, [ft.blur], frame));
+  if (fin.exposure !== 0)
+    finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
+  if (fin.contrast !== 1)
+    finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));
+  if (fin.saturation !== 1)
+    finish.push(entry(`saturation ${percent(fin.saturation)}`, [ft.saturation], frame));
+  if (fin.temperature !== 0)
+    finish.push(entry(`temperature ${show(fin.temperature)}`, [ft.temperature], frame));
+  if (fin.vignette !== 0)
+    finish.push(entry(`vignette ${percent(fin.vignette)}`, [ft.vignette], frame));
+  if (fin.grain !== 0)
+    finish.push(entry(`grain ${percent(fin.grain)}`, [ft.grain], frame));
+  if (fin.rgbsplit !== 0)
+    finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
+  if (fin.flash !== 0)
+    finish.push(`flash ${percent(fin.flash)} ${hexOf([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
+  lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
+  if (scene !== null && effects.length > 0) {
+    lines.push(`effects on the scene: ${effects.map((e) => effect2(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
+  }
+  return lines;
+}
 var explainAt = (tl, frame) => describedAt(tl, frame).text;
 function describedAt(tl, frame, part = null) {
   const lines = [];
@@ -10933,67 +11320,38 @@ function describedAt(tl, frame, part = null) {
     return done();
   }
   lines.push(`frame ${show(frame)} of ${show(tl.duration)} (${seconds3(frame)} of ${seconds3(tl.duration)}), ${show(tl.width)}x${show(tl.height)} at ${show(tl.fps)} fps`);
-  const scene = sceneAt(tl, frame);
-  if (scene === null)
-    lines.push("no scene covers this frame");
-  else {
-    lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
-    if (scene.intent !== null)
-      lines.push(`  intent: ${scene.intent}`);
-    for (const note of scene.notes)
-      lines.push(`  note: ${note}`);
+  const [first2 = null, next] = scenesAt(tl, frame);
+  const recipe = frameRecipe(tl, frame);
+  const { transition: transition2 } = recipe;
+  if (next !== void 0 && transition2 !== null) {
+    const { length } = next.transition;
+    const step5 = transition2.steps === 0 ? "" : `, step ${Math.min(transition2.steps, Math.floor(transition2.eased * transition2.steps) + 1)} of ${transition2.steps}`;
+    lines.push(`transition ${written2(transition2)} from scene ${first2.name} to scene ${next.name}: frame ${show(Math.floor(frame - next.start) + 1)} of ${show(length)}${step5}, ${show(Math.round(transition2.eased * 100))}% of the way`);
   }
+  let scene = first2;
+  const heading = () => {
+    if (scene === null)
+      lines.push("no scene covers this frame");
+    else {
+      lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
+      if (scene.intent !== null)
+        lines.push(`  intent: ${scene.intent}`);
+      for (const note of scene.notes)
+        lines.push(`  note: ${note}`);
+      for (const { frame: at, note } of scene.moments ?? [])
+        lines.push(`  note of frame ${show(at)}: ${note}`);
+    }
+  };
+  if (transition2 === null)
+    heading();
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]) === Math.floor(frame));
   if (marks.length > 0)
     lines.push(`marks on this frame: ${marks.join(", ")}`);
-  if (scene !== null && Object.keys(scene.colors).length > 0) {
-    const meaning = meaningAt(tl, scene, frame);
-    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) => entry(`${color} ${hexOf(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn2(c, scene.colors)))).join(", ")}`);
-  }
-  const cam = cameraTracks(tl, scene);
-  const at = (track, fallback) => evalTrack(track, frame, fallback);
-  const focus = () => {
-    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
-    const names = things.map(({ of: of2 }) => of2 === null ? "the point it looks at" : name(of2));
-    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
-  };
-  lines.push(`camera: ${[
-    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame),
-    entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
-    entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
-    entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
-    ...at(cam.dof, 0) === 0 ? [] : [focus()]
-  ].join(", ")}`);
-  const recipe = frameRecipe(tl, frame);
-  const fin = recipe.finish;
-  const ft = finishTracks(tl, scene);
-  const finish = [];
-  if (recipe.picture.blur !== 0)
-    finish.push(entry(`blur ${px(recipe.picture.blur)}`, [ft.blur], frame));
-  if (fin.exposure !== 0)
-    finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
-  if (fin.contrast !== 1)
-    finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));
-  if (fin.saturation !== 1)
-    finish.push(entry(`saturation ${percent(fin.saturation)}`, [ft.saturation], frame));
-  if (fin.temperature !== 0)
-    finish.push(entry(`temperature ${show(fin.temperature)}`, [ft.temperature], frame));
-  if (fin.vignette !== 0)
-    finish.push(entry(`vignette ${percent(fin.vignette)}`, [ft.vignette], frame));
-  if (fin.grain !== 0)
-    finish.push(entry(`grain ${percent(fin.grain)}`, [ft.grain], frame));
-  if (fin.rgbsplit !== 0)
-    finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
-  if (fin.flash !== 0)
-    finish.push(`flash ${percent(fin.flash)} ${hexOf([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
-  lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
-  if (scene !== null && recipe.picture.effects.length > 0) {
-    lines.push(`effects on the scene: ${recipe.picture.effects.map((e) => effect2(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
-  }
   const byId = new Map(tl.layers.map((l) => [l.id, l]));
-  const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);
+  const { clock, panel } = layersAt(tl, frame, layerIndex(tl));
   const paints = (layer) => paintedAt(frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
   const shown = /* @__PURE__ */ new Set();
+  const before3 = /* @__PURE__ */ new Map();
   const over2 = /* @__PURE__ */ new Map();
   const drawnOf = /* @__PURE__ */ new Map();
   const gather2 = (layers) => {
@@ -11008,13 +11366,20 @@ function describedAt(tl, frame, part = null) {
         gather2([draw2.mask.layer]);
     }
   };
-  gather2(recipe.picture.layers);
   const describe3 = (layer, kind, values, more = []) => {
     shown.add(layer.id);
     const head2 = [name(layer.id), kind, home(tl, layer), where(tl, layer.id)].filter((p) => p !== "").join("  ");
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id].became : void 0;
     const all = [...more, ...ways(tl, layer, frame), ...laidOver(over2.get(layer.id) ?? [])];
-    of.set(layer.id, { head: head2, became, values, more: all });
+    const known2 = of.get(layer.id);
+    const told3 = { head: head2, became, values, more: all };
+    if (known2 === void 0 || scene === sceneAt(tl, frame))
+      of.set(layer.id, told3);
+    if (known2 !== void 0 && JSON.stringify(known2) === JSON.stringify(told3)) {
+      lines.push(`  ${name(layer.id)}  as in scene ${before3.get(layer.id)}`);
+      return;
+    }
+    before3.set(layer.id, scene?.name ?? "");
     lines.push(`  ${head2}`);
     if (became !== void 0)
       lines.push(`    came to: ${became}`);
@@ -11025,11 +11390,11 @@ function describedAt(tl, frame, part = null) {
   };
   const pieceNow = (piece2) => {
     const { blur, dBlur, trimStart, trimEnd } = piece2.tracks;
-    const at2 = clock(piece2, frame);
-    const soft = evalTrack(blur, at2, 0) + evalTrack(dBlur, at2, 0);
+    const at = clock(piece2, frame);
+    const soft = evalTrack(blur, at, 0) + evalTrack(dBlur, at, 0);
     return [
-      ...placement2(tl, piece2, frame, at2, null, panel(piece2, frame)),
-      ...trimStart || trimEnd ? [entry(`trim ${percent(evalTrack(trimStart, at2, 0))} ${percent(evalTrack(trimEnd, at2, 1))}`, [trimStart, trimEnd], frame)] : [],
+      ...placement2(tl, piece2, frame, at, null, panel(piece2, frame)),
+      ...trimStart || trimEnd ? [entry(`trim ${percent(evalTrack(trimStart, at, 0))} ${percent(evalTrack(trimEnd, at, 1))}`, [trimStart, trimEnd], frame)] : [],
       ...blur || soft !== 0 ? [entry(`blur ${px(soft)}`, [blur, dBlur], frame)] : []
     ];
   };
@@ -11065,7 +11430,7 @@ function describedAt(tl, frame, part = null) {
     const one = drawn2[0].draw;
     const now = clock(text2, frame);
     const seen = new Set(drawn2.filter(({ draw: draw2 }) => draw2.opacity > 0).map(({ piece: piece2 }) => piece2));
-    const changes = tl.statements[text2.id]?.moves?.some(({ line }) => line === "type" || line === "decode") || text2.tracks.count !== void 0;
+    const changes2 = tl.statements[text2.id]?.moves?.some(({ line }) => line === "type" || line === "decode") || text2.tracks.count !== void 0;
     describe3(text2, what(tl, text2, { ...one, ...around2(pieces2) }), [
       ...placement2(tl, text2, frame, now, seenOf2(whole, drawn2), panel(text2, frame)),
       ...looks.size === 1 ? looks.keys() : [],
@@ -11073,7 +11438,7 @@ function describedAt(tl, frame, part = null) {
     ], [
       ...looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look2, words]) => `${words.join(", ")}: ${look2}`),
       ...looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : [],
-      ...changes ? reading(text2, pieces2.filter((piece2) => piece2.shape !== null), seen, now) : [],
+      ...changes2 ? reading(text2, pieces2.filter((piece2) => piece2.shape !== null), seen, now) : [],
       ...byThemselves(units)
     ]);
   };
@@ -11082,8 +11447,8 @@ function describedAt(tl, frame, part = null) {
     const drawn2 = pieces2.flatMap((piece2) => among.filter((l) => l.id === piece2.id).map((draw2) => ({ piece: piece2, draw: draw2 })));
     const one = drawn2[0].draw;
     const now = clock(whole, frame);
-    const [own2, first2] = [whole, pieces2[0]].map(({ id }) => tl.statements[id]);
-    const units = one.shape?.kind === "path" && (own2?.line !== first2?.line || own2?.file !== first2?.file) ? pieces2 : [];
+    const [own2, first3] = [whole, pieces2[0]].map(({ id }) => tl.statements[id]);
+    const units = one.shape?.kind === "path" && (own2?.line !== first3?.line || own2?.file !== first3?.file) ? pieces2 : [];
     const colors = one.shape?.kind === "cells" ? drawn2.map(({ piece: piece2, draw: draw2 }, i) => filled("fill", piece2, draw2.fill, paints(piece2)).replace(/^fill/, i === 0 ? "fill" : "key")) : [
       ...one.trim === null || units.length > 0 ? [] : [entry(`trim ${percent(one.trim[0])} ${percent(one.trim[1])}`, [drawn2[0].piece.tracks.trimStart, drawn2[0].piece.tracks.trimEnd], frame)],
       ...fewOf(drawn2.flatMap(({ piece: piece2, draw: draw2 }) => draw2.fill === null ? [] : [filled("fill", piece2, draw2.fill, paints(piece2))])),
@@ -11100,6 +11465,8 @@ function describedAt(tl, frame, part = null) {
   const describePart = (one) => {
     const { whole, number: number3, count } = partOf(tl, one);
     const pieces2 = one.shape === null ? tl.layers.filter((l) => l.parent === one.id) : [one];
+    if (of.has(one.id) && !pieces2.some(({ id }) => drawnOf.has(id)))
+      return;
     const looks = new Set(pieces2.flatMap((piece2) => {
       const draw2 = drawnOf.get(piece2.id);
       if (draw2 === void 0)
@@ -11149,17 +11516,33 @@ function describedAt(tl, frame, part = null) {
         tell(draw2.picture.layers.filter((child) => child.id !== draw2.id));
     }
   };
-  if (recipe.picture.layers.length === 0)
-    lines.push("drawn: nothing");
-  else
-    lines.push("drawn, back to front:");
-  tell(recipe.picture.layers);
-  if (part !== null)
-    describePart(part);
-  if (masks.size > 0)
-    lines.push("masks, which are not drawn themselves:");
-  for (const mask of masks.values())
-    tell([mask]);
+  const tellAll = ({ layers }, title) => {
+    for (const held2 of [shown, over2, drawnOf, masks])
+      held2.clear();
+    gather2(layers);
+    lines.push(`${title}${layers.length === 0 ? ": nothing" : ", back to front:"}`);
+    tell(layers);
+    if (part !== null)
+      describePart(part);
+    if (masks.size > 0)
+      lines.push("masks, which are not drawn themselves:");
+    for (const mask of masks.values())
+      tell([mask]);
+  };
+  if (transition2 === null) {
+    lines.push(...sceneLook(tl, scene, frame, recipe.picture));
+    tellAll(recipe.picture, "drawn");
+  } else {
+    const treated = (picture) => recipe.over !== null && picture.effects.length === 0 && picture.blur === 0 ? recipe.over : picture;
+    for (const [one, picture] of [[first2, recipe.picture], [next, recipe.next.picture]]) {
+      scene = one;
+      heading();
+      lines.push(...sceneLook(tl, one, frame, treated(picture)));
+      tellAll(picture, "drawn");
+    }
+    if (recipe.over !== null && recipe.over.layers.length > 0)
+      tellAll(recipe.over, "over both scenes");
+  }
   const alive = (layer) => {
     let cur = layer;
     for (let i = 0; cur !== void 0 && i < 64; i++) {
@@ -11169,14 +11552,14 @@ function describedAt(tl, frame, part = null) {
     }
     return true;
   };
-  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !shown.has(l.id));
+  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !of.has(l.id));
   if (groups.length > 0)
     lines.push("groups:");
   for (const group of groups)
     describe3(group, undrawn(tl, group), placement2(tl, group, frame, clock(group, frame), null, panel(group, frame)));
   const named2 = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id];
-    return !byId.has(id) && frame >= s.start && frame < s.end;
+    return isGiven(id) && !byId.has(id) && frame >= s.start && frame < s.end;
   });
   if (named2.length > 0)
     lines.push("named statements in effect:");
@@ -11196,6 +11579,11 @@ function wholeFrames(start, end) {
   const last = Math.ceil(end) - 1;
   return first2 <= last ? { first: first2, last } : null;
 }
+function aloneIn({ scenes }, scene, { first: first2, last }) {
+  const next = scenes[scenes.indexOf(scene) + 1];
+  const [from2, to] = [scene.start + (scene.transition?.length ?? 0), next !== void 0 && next.transition !== null ? next.start : Infinity];
+  return wholeFrames(Math.max(first2, from2), Math.min(last + 1, to));
+}
 function once(make) {
   const made2 = /* @__PURE__ */ new Map();
   return (key) => {
@@ -11208,6 +11596,8 @@ function once(make) {
 function stageOf(tl, byId, scene, { first: first2, last }) {
   const life = /* @__PURE__ */ new Map();
   const layers = tl.layers.filter((layer) => {
+    if (layer.scene !== null && layer.scene !== scene.name)
+      return false;
     const span = { first: first2, last };
     let cur = layer;
     for (let i = 0; cur !== void 0 && i < MAX_PARENT_DEPTH5; i++) {
@@ -11220,7 +11610,7 @@ function stageOf(tl, byId, scene, { first: first2, last }) {
     life.set(layer.id, span);
     return true;
   });
-  const own2 = { ...tl, layers };
+  const own2 = { ...tl, layers, scenes: [scene] };
   const index = layerIndex(own2);
   const camera = once((frame) => cameraPose(own2, frame, frame, scene));
   const rest = cameraAtRest(own2).viewProj;
@@ -11229,6 +11619,7 @@ function stageOf(tl, byId, scene, { first: first2, last }) {
     first: first2,
     last,
     life,
+    alone: aloneIn(tl, scene, { first: first2, last }),
     parentOf: (layer) => layer.parent === null ? void 0 : index.byId.get(layer.parent),
     isMask: (layer) => index.masks.has(layer.id) || around(layer, index.byId, (group) => index.masks.has(group.id)) !== null,
     at: once((frame) => layersAt(own2, frame, index, scene)),
@@ -11288,9 +11679,9 @@ function cutTo(outline, by) {
     const inside = (p) => Math.sign(turned4) * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
     rest = rest.flatMap((q, k) => {
       const o = rest[(k + rest.length - 1) % rest.length];
-      const [from, to] = [inside(o), inside(q)];
-      const part = from / (from - to);
-      const cut = from >= 0 !== to >= 0 ? [{ u: o.u + (q.u - o.u) * part, v: o.v + (q.v - o.v) * part, x: o.x + (q.x - o.x) * part, y: o.y + (q.y - o.y) * part }] : [];
+      const [from2, to] = [inside(o), inside(q)];
+      const part = from2 / (from2 - to);
+      const cut = from2 >= 0 !== to >= 0 ? [{ u: o.u + (q.u - o.u) * part, v: o.v + (q.v - o.v) * part, x: o.x + (q.x - o.x) * part, y: o.y + (q.y - o.y) * part }] : [];
       return to >= 0 ? [...cut, q] : cut;
     });
   });
@@ -11358,45 +11749,58 @@ function movesOf(tracks) {
       const a = keys[i];
       if (isMove(a, b))
         return [{ from: Math.floor(a.f + HAIR), to: Math.ceil(b.f - HAIR) }];
-      const same4 = "v" in a && "v" in b ? a.v === b.v : JSON.stringify("c" in a && a.c) === JSON.stringify("c" in b && b.c);
-      return same4 ? [] : [{ from: Math.ceil(b.f - HAIR), to: Math.ceil(b.f - HAIR) }];
+      const same5 = "v" in a && "v" in b ? a.v === b.v : JSON.stringify("c" in a && a.c) === JSON.stringify("c" in b && b.c);
+      return same5 ? [] : [{ from: Math.ceil(b.f - HAIR), to: Math.ceil(b.f - HAIR) }];
     });
   });
 }
+function movesBy(tracks, places, trips) {
+  if (trips.length === 0)
+    return movesOf(tracks);
+  const [others, own2] = [movesOf(tracks.filter((track) => !places.includes(track))), movesOf(places)];
+  return [...others, ...trips.flatMap(({ start, end, at, to }) => {
+    const [from2, until] = [Math.floor(start + HAIR), Math.ceil(end - HAIR)];
+    if (to === void 0 && at.of === void 0 && at.by === void 0)
+      return own2.filter((m) => m.from >= from2 && m.to <= until);
+    return [{ from: to === void 0 ? Math.ceil(start - HAIR) : from2, to: to === void 0 ? Math.ceil(start - HAIR) : until }];
+  })];
+}
 function together(pieces2, named2) {
-  const written2 = /* @__PURE__ */ new Map();
+  const written3 = /* @__PURE__ */ new Map();
   for (const piece2 of pieces2) {
-    for (const { from, to } of movesOf(tracksOfLayer(piece2))) {
-      const key = `${Math.round(from - piece2.start)} ${Math.round(to - piece2.start)}`;
-      const known = written2.get(key);
-      written2.set(key, known === void 0 ? { from, to } : { from: Math.min(known.from, from), to: Math.max(known.to, to) });
+    for (const { from: from2, to } of movesOf(tracksOfLayer(piece2))) {
+      const key = `${Math.round(from2 - piece2.start)} ${Math.round(to - piece2.start)}`;
+      const known2 = written3.get(key);
+      written3.set(key, known2 === void 0 ? { from: from2, to } : { from: Math.min(known2.from, from2), to: Math.max(known2.to, to) });
     }
   }
   const all = [];
-  for (const { from, to } of [...written2.values(), ...named2].sort((a, b) => a.from - b.from)) {
+  for (const { from: from2, to } of [...written3.values(), ...named2].sort((a, b) => a.from - b.from)) {
     const last = all.at(-1);
-    if (last !== void 0 && from <= last.to)
+    if (last !== void 0 && from2 <= last.to)
       last.to = Math.max(last.to, to);
     else
-      all.push({ from, to });
+      all.push({ from: from2, to });
   }
   return all;
 }
-function whereabouts(tl, index, { drawn: drawn2 }, frame) {
-  const scene = sceneAt(tl, frame);
+var sceneOf = (tl, layer, frame) => tl.scenes.find(({ name: name2 }) => name2 === layer.scene) ?? sceneAt(tl, frame);
+var scenesOf = (tl, layer, life) => tl.scenes.filter((s) => (layer.scene === null || layer.scene === s.name) && s.start <= life.last && s.end > life.first);
+function whereabouts(tl, index, { layer: whole, drawn: drawn2 }, frame) {
+  const scene = sceneOf(tl, whole, frame);
   const places = layersAt(tl, frame, index, scene);
-  const [moving2, still] = [cameraPose(tl, frame, frame, scene).viewProj, cameraAtRest(tl).viewProj];
+  const [moving2, still2] = [cameraPose(tl, frame, frame, scene).viewProj, cameraAtRest(tl).viewProj];
   const parentOf = (layer) => layer.parent === null ? void 0 : index.byId.get(layer.parent);
   const there = drawn2.filter((layer) => layer.kind !== "backdrop" && places.alive(layer));
-  const outlines2 = (whole) => there.map((layer) => outlineOf(tl, places, parentOf, layer.fixed ? still : moving2, layer, frame, whole));
+  const outlines2 = (whole2) => there.map((layer) => outlineOf(tl, places, parentOf, layer.fixed ? still2 : moving2, layer, frame, whole2));
   const [all, seen] = [outlines2(true), outlines2(false)];
   const corners = all.flat();
   if (corners.length === 0)
     return there.length > 0 ? "behind the camera" : drawn2.some((l) => l.kind === "backdrop") ? "the whole frame" : "nothing of it is there";
-  const between5 = (of) => `${show(Math.floor(Math.min(...corners.map(of)) + HAIR))} to ${show(Math.ceil(Math.max(...corners.map(of)) - HAIR))}`;
+  const between6 = (of) => `${show(Math.floor(Math.min(...corners.map(of)) + HAIR))} to ${show(Math.ceil(Math.max(...corners.map(of)) - HAIR))}`;
   const area = (of) => of.reduce((sum, outline) => sum + areaOf(outline), 0);
   const part = area(all) > 0 ? area(seen) / area(all) : Number(seen.some((outline) => outline.length > 0));
-  return `x ${between5((c) => c.x)}, y ${between5((c) => c.y)}${part === 0 ? ", out of sight" : part < 0.995 ? `, ${Math.max(1, Math.round(part * 100))}% of it in sight` : ""}`;
+  return `x ${between6((c) => c.x)}, y ${between6((c) => c.y)}${part === 0 ? ", out of sight" : part < 0.995 ? `, ${Math.max(1, Math.round(part * 100))}% of it in sight` : ""}`;
 }
 var told = ({ head: head2, became, values, more }, at) => [
   `  ${head2}`,
@@ -11405,20 +11809,21 @@ var told = ({ head: head2, became, values, more }, at) => [
 function onFrame(tl, index, element2, frame) {
   const { layer, part, groups } = element2;
   const life = lifeOf(element2);
-  const scene = sceneAt(tl, frame);
+  const scene = sceneOf(tl, layer, frame);
+  const [old, next] = scenesAt(tl, frame);
   if (life === null || frame < life.first || frame > life.last)
     return [`${name(layer.id)} is not there on frame ${show(frame)}${life === null ? ", nor on any other" : `: it is there on ${frames(life.first, life.last + 1)}`}`];
   const { of } = describedAt(tl, frame, part);
   const others = (title, layers, place4) => {
     const lines = layers.flatMap((l) => {
-      const known = of.get(l.id);
-      return known === void 0 ? [] : told(known, place4?.(l.id));
+      const known2 = of.get(l.id);
+      return known2 === void 0 ? [] : told(known2, place4?.(l.id));
     });
     return lines.length === 0 ? [] : [title, ...lines];
   };
   const own2 = of.get(layer.id);
   return [
-    `frame ${show(frame)} (${seconds(tl, frame)})${scene === null ? "" : `, in scene ${scene.name}`}`,
+    `frame ${show(frame)} (${seconds(tl, frame)})${scene === null ? "" : `, in scene ${scene.name}`}${next === void 0 ? "" : `, during transition ${next.transition.kind} from ${old.name} to ${next.name}`}`,
     ...own2 === void 0 ? [`  ${name(layer.id)}`] : told(own2),
     `it is at ${whereabouts(tl, index, element2, frame)}`,
     ...others("it is in:", groups),
@@ -11432,28 +11837,29 @@ function overLife(tl, index, element2) {
     return [`${name(layer.id)} is not there on any frame`];
   const named2 = (Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id].moves : void 0) ?? [];
   const byLine = named2.map(({ start, end }) => ({ from: Math.floor(start + HAIR), to: Math.ceil(end - HAIR) }));
-  const moves = /* @__PURE__ */ new Map([["", [...movesOf(tracksOfLayer(layer)), ...together(pieces2, byLine)]]]);
+  const placed2 = ({ id, tracks: { posX, posY, posZ, posXShare, posYShare } }, all) => movesBy(all, [posX, posY, posZ, posXShare, posYShare], tripsOf(tl, id));
+  const moves = /* @__PURE__ */ new Map([["", [...placed2(layer, tracksOfLayer(layer)), ...together(pieces2, byLine)]]]);
   for (const group of groups)
-    moves.set(name(group.id), movesOf(Object.values(group.tracks)));
+    moves.set(name(group.id), placed2(group, Object.values(group.tracks)));
   if (drawn2.some((l) => !l.fixed && l.kind !== "backdrop")) {
-    const views = new Set(tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => cameraTracks(tl, s)));
-    moves.set("the camera", [...views].flatMap(({ lookX, lookY, lookZ, zoom, yaw, pitch, roll }) => movesOf([lookX, lookY, lookZ, zoom, yaw, pitch, roll])));
+    const views = new Map(scenesOf(tl, layer, life).map((s) => [cameraTracks(tl, s), s]));
+    moves.set("the camera", [...views].flatMap(([{ lookX, lookY, lookZ, zoom, yaw, pitch, roll }, s]) => movesBy([lookX, lookY, lookZ, zoom, yaw, pitch, roll], [lookX, lookY, lookZ], looksOf(tl, s))));
   }
   const inLife = (frame) => frame >= life.first && frame <= life.last;
-  const stops = [.../* @__PURE__ */ new Set([life.first, ...[...moves.values()].flat().flatMap(({ from, to }) => [from, to]).filter(inLife), life.last])].sort((a, b) => a - b);
+  const stops = [.../* @__PURE__ */ new Set([life.first, ...[...moves.values()].flat().flatMap(({ from: from2, to }) => [from2, to]).filter(inLife), life.last])].sort((a, b) => a - b);
   const others = (frame) => [...moves].flatMap(([who, all]) => {
-    const until = Math.max(...all.filter(({ from, to }) => to > from && (from === frame || frame === life.first && from < frame && to > frame)).map(({ to }) => to));
+    const until = Math.max(...all.filter(({ from: from2, to }) => to > from2 && (from2 === frame || frame === life.first && from2 < frame && to > frame)).map(({ to }) => to));
     return who === "" || !(until > frame) ? [] : [`${who} moves until frame ${show(until)}`];
   });
   const lines = [];
-  let before2 = null;
+  let before3 = null;
   for (const frame of stops) {
     const described = describedAt(tl, frame, part).of.get(layer.id);
     const at = whereabouts(tl, index, element2, frame);
     const { head: head2 = name(layer.id), values = [], more = [] } = described ?? {};
-    if (before2 === null) {
+    if (before3 === null) {
       lines.push(head2, ...described?.became === void 0 ? [] : [`  came to: ${described.became}`]);
-      const scenes = tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => s.name);
+      const scenes = scenesOf(tl, layer, life).map((s) => s.name);
       lines.push(`there on ${frames(life.first, life.last + 1)} (${seconds(tl, life.first)} to ${seconds(tl, life.last)})${scenes.length === 0 ? "" : `, in ${scenes.length === 1 ? "scene" : "the scenes"} ${scenes.join(", ")}`}`);
       const holds = childrenOf(tl, layer).map((l) => name(l.id));
       if (holds.length > 0)
@@ -11461,13 +11867,13 @@ function overLife(tl, index, element2) {
       if (index.masks.has(layer.id))
         lines.push("it is a mask, and not drawn itself");
     }
-    const [fresh, news] = [values.filter((v) => !before2?.values.includes(v)), more.filter((m) => !before2?.more.includes(m))];
+    const [fresh, news] = [values.filter((v) => !before3?.values.includes(v)), more.filter((m) => !before3?.more.includes(m))];
     const moving2 = others(frame);
-    lines.push(`  frame ${show(frame)} (${seconds(tl, frame)}): ${[before2?.at === at ? "the same place" : at, ...moving2].join("; ")}`);
+    lines.push(`  frame ${show(frame)} (${seconds(tl, frame)}): ${[before3?.at === at ? "the same place" : at, ...moving2].join("; ")}`);
     if (fresh.length > 0)
       lines.push(`    ${fresh.join(", ")}`);
     lines.push(...news.map((line) => `    ${line}`));
-    before2 = { at, values, more };
+    before3 = { at, values, more };
   }
   return lines;
 }
@@ -11479,9 +11885,9 @@ function wordsOf2({ byId }, bare3) {
 }
 function unknownElement(tl, id) {
   const { byId } = layerIndex(tl);
-  const counted2 = wordsOf2(layerIndex(tl), bareOf(id));
-  if (counted2 !== null)
-    return `nothing is called ${name(bareOf(id))}: ${name(counted2.text.id)} has ${counted2.words.length === 1 ? "one word" : `${counted2.words.length} words`}`;
+  const counted3 = wordsOf2(layerIndex(tl), bareOf(id));
+  if (counted3 !== null)
+    return `nothing is called ${name(bareOf(id))}: ${name(counted3.text.id)} has ${counted3.words.length === 1 ? "one word" : `${counted3.words.length} words`}`;
   const names = [.../* @__PURE__ */ new Set([...tl.layers.map((l) => l.id), ...Object.keys(tl.statements)])].filter((one) => isGiven(one) && (byId.get(one)?.of ?? null) === null);
   const near = nearest(bareOf(id), names);
   return `nothing is called ${name(bareOf(id))}${near === void 0 ? "" : ` \u2192 did you mean ${name(near)}?`}: ${names.length === 0 ? "no line of the file has an ID" : `the IDs are ${some(names.map(name))}`}`;
@@ -11495,11 +11901,11 @@ function explainElement(tl, id, frame = null) {
     lines = frame === null ? overLife(tl, index, element2) : onFrame(tl, index, element2, frame);
   else {
     const s = Object.hasOwn(tl.statements, bare3) ? tl.statements[bare3] : void 0;
-    const counted2 = wordsOf2(index, bare3);
-    const word = counted2?.words[counted2.number - 1];
+    const counted3 = wordsOf2(index, bare3);
+    const word = counted3?.words[counted3.number - 1];
     if (s === void 0 && word !== void 0)
-      return `${name(bare3)} is the word ${quoted(word)} in ${name(counted2.text.id)}, and does nothing by itself
-${explainElement(tl, counted2.text.id, frame)}`;
+      return `${name(bare3)} is the word ${quoted(word)} in ${name(counted3.text.id)}, and does nothing by itself
+${explainElement(tl, counted3.text.id, frame)}`;
     if (s === void 0)
       return null;
     lines = [`${name(bare3)}  ${s.file}:${s.line}`, `on from ${frames(s.start, s.end)} (${seconds(tl, s.start)} to ${seconds(tl, s.end - 1)})`, ...s.became === void 0 ? [] : [`  came to: ${s.became}`]];
@@ -11513,7 +11919,7 @@ var NOTICED = 0.018;
 var MOST_WORDS = 2;
 var RAD5 = Math.PI / 180;
 var dot2 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-var between = (a, b) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+var between2 = (a, b) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
 function axes(a, b) {
   const row = (i) => {
     const sum = [a.view[i] + b.view[i], a.view[4 + i] + b.view[4 + i], a.view[8 + i] + b.view[8 + i]];
@@ -11524,8 +11930,8 @@ function axes(a, b) {
 }
 function cameraWords(a, b, focal, width, height) {
   const [right, down, ahead] = axes(a, b);
-  const look2 = between(a.look, b.look);
-  const eye = between(a.eye, b.eye);
+  const look2 = between2(a.look, b.look);
+  const eye = between2(a.eye, b.eye);
   const distance = Math.sqrt(a.distance * b.distance);
   const pan = dot2(look2, right) * focal / distance / width;
   const tilt = dot2(look2, down) * focal / distance / height;
@@ -11602,7 +12008,7 @@ function nameOf(tl, { layer, kids }) {
   return names.size === 1 ? [...names][0] : null;
 }
 var isApart = ({ layer, kids }) => layer.kind === "group" && layer.words !== null && kids.some((kid) => kid.layer.of === layer.id && !kid.layer.id.includes(":", layer.id.length));
-function partsBetween(stage, from, to) {
+function partsBetween(stage, from2, to) {
   const inside = /* @__PURE__ */ new Map();
   for (const layer of stage.tl.layers) {
     if (layer.kind === "backdrop" || isOver(layer) || stage.isMask(layer))
@@ -11626,7 +12032,7 @@ function partsBetween(stage, from, to) {
       return part.kids.length > 0 ? part : null;
     }
     const life = stage.life.get(layer.id);
-    let [first2, last] = [Math.max(from, life.first), Math.min(to, life.last)];
+    let [first2, last] = [Math.max(from2, life.first), Math.min(to, life.last)];
     const seen = (frame) => stage.at(frame).opacity(layer) >= VISIBLE;
     while (first2 <= last && !seen(first2))
       first2++;
@@ -11683,49 +12089,49 @@ function movesIn(tl, kind, part, taken = /* @__PURE__ */ new Set()) {
   }
   if (isApart(part)) {
     const ways2 = inside.map((one) => plus(all, one));
-    const far = ways2.reduce((a, b) => size(b) > size(a) ? b : a);
-    if (size(far) < kind.least)
+    const far2 = ways2.reduce((a, b) => size(b) > size(a) ? b : a);
+    if (size(far2) < kind.least)
       return [];
-    const move2 = { part, leaves, name: nameOf(tl, part), given: givenName(part.layer) !== null, way: far };
+    const move2 = { part, leaves, name: nameOf(tl, part), given: givenName(part.layer) !== null, way: far2 };
     const together2 = size(way) >= TOGETHER * (ways2.reduce((sum, one) => sum + size(one), 0) / ways2.length);
     return [kind.asOne && together2 ? move2 : { ...move2, apart: true }];
   }
-  const still = all.map(() => 0);
-  const along3 = size(all) >= kind.least ? leaves.filter((_, i) => alike2(inside[i], still, all)) : [];
-  const rest = /* @__PURE__ */ new Set([...taken, ...along3]);
-  const found = along3.length > 0 ? [{ part, leaves: along3, name: givenName(part.layer), given: givenName(part.layer) !== null, way: all }] : [];
+  const still2 = all.map(() => 0);
+  const along4 = size(all) >= kind.least ? leaves.filter((_, i) => alike2(inside[i], still2, all)) : [];
+  const rest = /* @__PURE__ */ new Set([...taken, ...along4]);
+  const found = along4.length > 0 ? [{ part, leaves: along4, name: givenName(part.layer), given: givenName(part.layer) !== null, way: all }] : [];
   for (const move2 of part.kids.flatMap((kid) => movesIn(tl, kind, kid, rest))) {
-    const same4 = move2.given ? void 0 : found.find((f) => !f.given && f.leaves !== along3 && alike2(f.way, move2.way, f.way));
-    if (same4 === void 0) {
+    const same5 = move2.given ? void 0 : found.find((f) => !f.given && f.leaves !== along4 && alike2(f.way, move2.way, f.way));
+    if (same5 === void 0) {
       found.push(move2);
       continue;
     }
-    same4.way = plus(same4.way.map((n) => n * same4.leaves.length), move2.way.map((n) => n * move2.leaves.length)).map((n) => n / (same4.leaves.length + move2.leaves.length));
-    same4.name = same4.name === move2.name ? same4.name : null;
-    same4.part = part;
-    same4.leaves = [...same4.leaves, ...move2.leaves];
+    same5.way = plus(same5.way.map((n) => n * same5.leaves.length), move2.way.map((n) => n * move2.leaves.length)).map((n) => n / (same5.leaves.length + move2.leaves.length));
+    same5.name = same5.name === move2.name ? same5.name : null;
+    same5.part = part;
+    same5.leaves = [...same5.leaves, ...move2.leaves];
   }
   return found;
 }
-function crosses(tl, from, to) {
+function crosses(tl, from2, to) {
   let [enters, leaves] = [0, 1];
   for (const [i, end] of [[0, tl.width], [1, tl.height]]) {
-    const by = to[i] - from[i];
+    const by = to[i] - from2[i];
     if (by === 0) {
-      if (from[i] < 0 || from[i] > end)
+      if (from2[i] < 0 || from2[i] > end)
         return false;
       continue;
     }
-    const [a, b] = [-from[i] / by, (end - from[i]) / by];
+    const [a, b] = [-from2[i] / by, (end - from2[i]) / by];
     enters = Math.max(enters, Math.min(a, b));
     leaves = Math.min(leaves, Math.max(a, b));
   }
   return enters < leaves;
 }
-function movesBetween(stage, from, to) {
+function movesBetween(stage, from2, to, panel = from2) {
   const { tl } = stage;
   const diagonal = Math.hypot(tl.width, tl.height);
-  const see = (part, p) => seenAt(tl, stage.viewOf(part, from), p);
+  const see = (part, p) => seenAt(tl, stage.viewOf(part, panel), p);
   const boxMiddle = (layer, frame) => {
     const box = boxOf(stage, layer, frame);
     return [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, 0];
@@ -11777,7 +12183,7 @@ function movesBetween(stage, from, to) {
     const [a, b] = [first3, last].map((f) => worldOf(part.parent, f, part.fixed));
     return scaleOf2(b) > 4 * scaleOf2(a) ? b : a;
   };
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   const travel = {
     least: MIN_TRAVEL * diagonal,
     nearly: NEARLY,
@@ -11786,9 +12192,9 @@ function movesBetween(stage, from, to) {
     own: (part, first3, last) => {
       if (part.sheet)
         return [0, 0];
-      let ways2 = known.get(part);
+      let ways2 = known2.get(part);
       if (ways2 === void 0)
-        known.set(part, ways2 = /* @__PURE__ */ new Map());
+        known2.set(part, ways2 = /* @__PURE__ */ new Map());
       const key = first3 * 1e6 + last;
       let way = ways2.get(key);
       if (way !== void 0)
@@ -11842,8 +12248,8 @@ function movesBetween(stage, from, to) {
     } else
       bounds = contentOf(part, new Set(leaves));
     if (turned(part.layer, part.first, part.last) !== 0) {
-      const far = Math.max(...bounds.flatMap(([x, y]) => [Math.abs(x), Math.abs(y)]));
-      bounds = [[-far, -far, 0], [far, far, 0]];
+      const far2 = Math.max(...bounds.flatMap(([x, y]) => [Math.abs(x), Math.abs(y)]));
+      bounds = [[-far2, -far2, 0], [far2, far2, 0]];
     }
     const middle2 = middleOf(bounds);
     const at = see(part, transformPoint(world, middle2));
@@ -11876,21 +12282,21 @@ function movesBetween(stage, from, to) {
       return;
     }
     const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= SAME_PLACE * diagonal;
-    const same4 = marks.find((m) => close(m.from, at) && (to2 === null ? m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees) : m.to !== null && close(m.to, to2)));
+    const same5 = marks.find((m) => close(m.from, at) && (to2 === null ? m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees) : m.to !== null && close(m.to, to2)));
     const names = move2.given ? [move2.name] : [];
-    if (same4 === void 0) {
+    if (same5 === void 0) {
       if (inPicture || isSeen3(move2))
         marks.push({ names, label: move2.name, line, copies: 1, part: move2.part, weight, order: marks.length, shown: inPicture, from: at, to: to2, degrees, reach });
       return;
     }
-    if (same4.names.length === 0 && (names.length > 0 || same4.label === null))
-      Object.assign(same4, { label: move2.name, part: move2.part, from: at, to: to2 });
-    same4.reach = Math.max(same4.reach, reach);
-    same4.names = [.../* @__PURE__ */ new Set([...same4.names, ...names])];
-    same4.weight = Math.max(same4.weight, weight);
+    if (same5.names.length === 0 && (names.length > 0 || same5.label === null))
+      Object.assign(same5, { label: move2.name, part: move2.part, from: at, to: to2 });
+    same5.reach = Math.max(same5.reach, reach);
+    same5.names = [.../* @__PURE__ */ new Set([...same5.names, ...names])];
+    same5.weight = Math.max(same5.weight, weight);
   };
   const apart5 = /* @__PURE__ */ new Set();
-  const parts = partsBetween(stage, from, to);
+  const parts = partsBetween(stage, from2, to);
   const lost2 = new Set(parts.flatMap((part) => part.leaves).filter((leaf) => !inAll(travel, leaf).every(Number.isFinite)));
   for (const move2 of parts.flatMap((part) => movesIn(tl, travel, part, lost2))) {
     if (move2.apart) {
@@ -11950,10 +12356,10 @@ function movesBetween(stage, from, to) {
 
 // packages/lang/dist/board/changes.js
 var kindOf = (layer) => layer.kind === "group" ? isPanel(layer) ? "panel" : "group" : layer.shape?.kind ?? layer.kind;
-function changesBetween(stage, from, to) {
+function changesBetween(stage, from2, to) {
   const { tl } = stage;
   const said = /* @__PURE__ */ new Map();
-  const found = tl.layers.flatMap((layer) => Object.hasOwn(tl.statements, layer.id) ? (tl.statements[layer.id].moves ?? []).map((move2) => ({ layer, move: move2 })) : []).filter(({ layer, move: move2 }) => move2.start >= from && move2.start < to && !stage.isMask(layer));
+  const found = tl.layers.flatMap((layer) => Object.hasOwn(tl.statements, layer.id) ? (tl.statements[layer.id].moves ?? []).map((move2) => ({ layer, move: move2 })) : []).filter(({ layer, move: move2 }) => move2.start >= from2 && move2.start < to && !stage.isMask(layer));
   found.sort((a, b) => a.move.start - b.move.start);
   for (const { layer, move: move2 } of found) {
     const name2 = nameOfLayer(tl, layer) ?? kindOf(layer);
@@ -11984,7 +12390,7 @@ var GRADE = ["exposure", "contrast", "saturation", "temperature"];
 function busyFrames(stage) {
   const { tl, first: first2, last } = stage;
   const busy = new Array(last - first2 + 1).fill(0);
-  const counted2 = new Array(busy.length).fill(-1);
+  const counted3 = new Array(busy.length).fill(-1);
   const ways2 = /* @__PURE__ */ new Map();
   const wayOf = (ease) => {
     const name2 = JSON.stringify(ease) ?? "";
@@ -11993,33 +12399,33 @@ function busyFrames(stage) {
       ways2.set(name2, way = onTheWay(ease));
     return way;
   };
-  const step4 = (a, b) => b === void 0 || !isMove(a, b) ? 0 : "v" in a && "v" in b ? b.v - a.v : NaN;
+  const step5 = (a, b) => b === void 0 || !isMove(a, b) ? 0 : "v" in a && "v" in b ? b.v - a.v : NaN;
   let thing = 0;
-  const mark = (start, end, from, to) => {
-    for (let f = Math.max(from, Math.floor(start) + 1); f <= to && f < end; f++) {
-      if (counted2[f - first2] === thing)
+  const mark = (start, end, from2, to) => {
+    for (let f = Math.max(from2, Math.floor(start) + 1); f <= to && f < end; f++) {
+      if (counted3[f - first2] === thing)
         continue;
-      counted2[f - first2] = thing;
+      counted3[f - first2] = thing;
       busy[f - first2]++;
     }
   };
-  const count = (tracks, from, to) => {
+  const count = (tracks, from2, to) => {
     for (const track of tracks) {
       const keys = track?.keys ?? [];
       for (let i = 1; i < keys.length; i++) {
         const [a, b] = [keys[i - 1], keys[i]];
-        if (b.f <= from || a.f >= to || step4(a, b) === 0)
+        if (b.f <= from2 || a.f >= to || step5(a, b) === 0)
           continue;
         const [leaves, arrives] = wayOf(b.ease);
         let start = a.f + leaves * (b.f - a.f);
         let end = a.f + arrives * (b.f - a.f);
         if (b.ease === void 0 || b.ease.kind === "bezier" && b.ease.p[0] === b.ease.p[1] && b.ease.p[2] === b.ease.p[3]) {
-          if (step4(keys[i - 2], a) * step4(a, b) > 0)
+          if (step5(keys[i - 2], a) * step5(a, b) > 0)
             start = a.f - 0.5;
-          if (step4(b, keys[i + 1]) * step4(a, b) > 0)
+          if (step5(b, keys[i + 1]) * step5(a, b) > 0)
             end = b.f + 0.5;
         }
-        mark(start, end, from, to);
+        mark(start, end, from2, to);
       }
     }
   };
@@ -12047,20 +12453,20 @@ function busyFrames(stage) {
   }
   return busy;
 }
-function calmFrames({ first: first2, last }, busy, from, to, count) {
-  const stretch = (to - from) / count;
+function calmFrames({ first: first2, last }, busy, from2, to, count) {
+  const stretch = (to - from2) / count;
   const end = Math.min(last, to - 1);
   const calm = [];
   for (let i = 0; i < count; i++) {
-    const start = from + i * stretch;
+    const start = from2 + i * stretch;
     const middle2 = Math.min(end, Math.round(start + POSE * stretch));
     let best2 = middle2;
     const better = (f) => {
       const [now, then] = [busy[f - first2], busy[best2 - first2]];
       if (now !== then)
         return now < then;
-      const [near, far] = [Math.abs(f - middle2), Math.abs(best2 - middle2)];
-      return near !== far ? near < far : f > best2;
+      const [near, far2] = [Math.abs(f - middle2), Math.abs(best2 - middle2)];
+      return near !== far2 ? near < far2 : f > best2;
     };
     const until = Math.min(end, Math.floor(start + MIDDLE[1] * stretch));
     for (let f = Math.ceil(start + MIDDLE[0] * stretch); f <= until; f++)
@@ -12071,10 +12477,16 @@ function calmFrames({ first: first2, last }, busy, from, to, count) {
   }
   return calm;
 }
-function poseFrames(stage) {
-  const { tl, first: first2, last } = stage;
-  const count = Math.min(MOST_POSES, Math.max(1, Math.round((last + 1 - first2) / tl.fps / SECONDS_A_POSE)));
-  return calmFrames(stage, busyFrames(stage), first2, last + 1, count);
+function poseFrames(stage, { first: first2, last }, moments = []) {
+  const busy = busyFrames(stage);
+  const stretches = (from2, to) => (to - from2) / stage.tl.fps / SECONDS_A_POSE;
+  const inside = moments.filter((f) => f >= first2 && f <= last);
+  const stops = [first2, ...inside, last + 1];
+  return stops.slice(1).flatMap((to, i) => {
+    const from2 = stops[i];
+    const count = Math.min(MOST_POSES, inside.length === 0 ? Math.max(1, Math.round(stretches(from2, to))) : Math.floor(stretches(from2, to)));
+    return count === 0 ? [] : calmFrames(stage, busy, from2, to, count);
+  });
 }
 var SAME_PLACE2 = 2e-3;
 var SAME_SHADE = 0.03;
@@ -12140,7 +12552,7 @@ function samePicture(a, b, least2) {
   });
   const [inA, inB] = [shown(a), shown(b)];
   const [allA, allB] = [new Map(all(a).map((l) => [l.id, l])), new Map(all(b).map((l) => [l.id, l]))];
-  const keeps = (from, to, others) => from.every(({ draw: draw2, outline }) => {
+  const keeps = (from2, to, others) => from2.every(({ draw: draw2, outline }) => {
     const other = others.get(draw2.id);
     if (other === void 0 || differs(draw2.opacity, other.opacity, SAME_SHADE))
       return false;
@@ -12229,23 +12641,47 @@ function textsDuring(stage) {
 var keyFrames = (tracks) => tracks.flatMap((track) => track.keys.length > 1 ? track.keys.map((k) => k.f) : []);
 var seconds2 = (tl, frame) => `${(frame / tl.fps).toFixed(2)}s`;
 var captionOf = (tl, scene, texts) => ({ title: scene.name, time: `${seconds2(tl, scene.start)} \u2013 ${seconds2(tl, scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] });
-function shotsOf(stage) {
-  const { first: first2, last } = stage;
-  const poses = poseFrames(stage).map((frame) => ({ label: "pose", frame }));
-  const start = { label: "start", frame: first2, recipe: recipeAt(stage, first2) };
-  const shots = poses[0].frame > first2 ? [start] : [];
-  for (const shot of [...poses, ...poses[poses.length - 1].frame < last ? [{ label: "end", frame: last }] : []]) {
+function clearest({ first: first2, last }, { transition: transition2 }) {
+  const comes = transition2?.length ?? 0;
+  return 2 * comes >= last + 1 - first2 ? Math.min(last, first2 + comes - 1) : first2 + comes;
+}
+function momentsOf(scene) {
+  const shots = [];
+  for (const { frame, note } of scene.moments ?? []) {
+    const same5 = shots.find((shot) => shot.frame === frame);
+    if (same5 !== void 0)
+      same5.notes.push(note);
+    else
+      shots.push({ label: "pose", frame, notes: [note] });
+  }
+  return shots.sort((a, b) => a.frame - b.frame);
+}
+function shotsOf(stage, scene) {
+  const moments = momentsOf(scene);
+  if (stage.alone === null)
+    return moments.length > 0 ? moments : [{ label: "pose", frame: clearest(stage, scene) }];
+  const { first: first2, last } = stage.alone;
+  const wanted = [...moments, ...poseFrames(stage, stage.alone, moments.map(({ frame }) => frame)).map((frame) => ({ label: "pose", frame }))];
+  for (const [label, frame] of [["start", first2], ["end", last]])
+    if (!wanted.some((shot) => shot.frame === frame))
+      wanted.push({ label, frame });
+  const shots = [];
+  for (const shot of wanted.sort((a, b) => a.frame - b.frame)) {
     const recipe = recipeAt(stage, shot.frame);
-    const before2 = shots[shots.length - 1];
-    if (before2 !== void 0 && looksTheSame(stage, before2.recipe, recipe)) {
-      const { arrows, turns } = movesBetween(stage, before2.frame, shot.frame);
-      if (before2.label !== "start" || arrows.length + turns.length > 0)
-        continue;
-      shots.pop();
+    const before3 = shots[shots.length - 1];
+    if (before3 !== void 0 && before3.frame >= first2 === shot.frame >= first2 && before3.frame <= last === shot.frame <= last && looksTheSame(stage, before3.recipe, recipe)) {
+      const { arrows, turns } = movesBetween(stage, before3.frame, shot.frame);
+      const isStill2 = arrows.length + turns.length === 0;
+      if (shot.notes === void 0) {
+        if (before3.label !== "start" || !isStill2)
+          continue;
+        shots.pop();
+      } else if (before3.notes === void 0 && isStill2)
+        shots.pop();
     }
     shots.push({ ...shot, recipe });
   }
-  return shots.map(({ label, frame }) => ({ label, frame }));
+  return shots.map(({ recipe: _, ...shot }) => shot);
 }
 function boardPanels(tl) {
   if (![tl.width, tl.height, tl.fps].every((n) => Number.isFinite(n) && n > 0))
@@ -12259,11 +12695,12 @@ function boardPanels(tl) {
       continue;
     const stage = stageOf(tl, byId, scene, span);
     const texts = textsDuring(stage);
-    const shots = shotsOf(stage);
-    shots.forEach(({ label, frame }, i) => {
+    const shots = shotsOf(stage, scene);
+    const { transition: transition2 } = scene;
+    shots.forEach(({ label, frame, notes }, i) => {
       const next = shots[i + 1]?.frame ?? span.last;
-      const changes = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
-      const { arrows, turns, also } = movesBetween(stage, frame, next);
+      const changes2 = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
+      const { arrows, turns, also } = movesBetween(stage, i === 0 && transition2 !== null ? span.first : frame, next, frame);
       panels.push({
         scene: scene.name,
         index: panels.length,
@@ -12271,11 +12708,13 @@ function boardPanels(tl) {
         time: seconds2(tl, frame),
         label,
         caption: captionOf(tl, scene, texts),
+        ...notes !== void 0 && { notes },
+        transition: i === 0 && transition2 !== null ? { name: transition2.kind, time: seconds2(tl, transition2.length) } : null,
         camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
-        changes,
+        changes: changes2,
         arrows,
         turns,
-        also: { ...also, names: also.names.filter((name2) => !changes.some((change) => change.startsWith(`${name2}: `))) }
+        also: { ...also, names: also.names.filter((name2) => !changes2.some((change) => change.startsWith(`${name2}: `))) }
       });
     });
   }
@@ -12285,15 +12724,15 @@ function boardPanels(tl) {
 // packages/lang/dist/board/telling.js
 var A_SECOND = 3;
 function cutAtScenes(tl, runs) {
-  const cuts = [...new Set(tl.scenes.flatMap(({ start, end }) => [Math.ceil(start), Math.ceil(end)]))].sort((a, b) => a - b);
-  return runs.flatMap(({ from, to }) => {
-    const ends = [...cuts.filter((cut) => cut > from && cut < to), to];
-    return ends.map((end, i) => ({ from: ends[i - 1] ?? from, to: end })).filter((part) => part.to > part.from);
+  const cuts = [...new Set(tl.scenes.flatMap(({ start, end, transition: transition2 }) => [Math.ceil(start), Math.ceil(start) + (transition2?.length ?? 0), Math.ceil(end)]))].sort((a, b) => a - b);
+  return runs.flatMap(({ from: from2, to }) => {
+    const ends = [...cuts.filter((cut) => cut > from2 && cut < to), to];
+    return ends.map((end, i) => ({ from: ends[i - 1] ?? from2, to: end })).filter((part) => part.to > part.from);
   });
 }
 function shares(parts, fps, most2) {
   const counts = parts.map(() => 1);
-  const lengths = parts.map(({ from, to }) => to - from);
+  const lengths = parts.map(({ from: from2, to }) => to - from2);
   const wishes = lengths.map((length) => Math.min(length, 1 + Math.floor(A_SECOND * length / fps)));
   for (let left = most2 - parts.length; left > 0; left--) {
     let next = -1;
@@ -12312,7 +12751,7 @@ function tellingFrames(tl, runs, most2) {
   const shown = parts.length <= most2 ? parts : Array.from({ length: Math.max(0, most2) }, (_, i) => parts[Math.floor((i + 0.5) * parts.length / most2)]);
   const counts = shares(shown, tl.fps, most2);
   const byId = new Map(tl.layers.map((layer) => [layer.id, layer]));
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   const look2 = (scene) => {
     const span = wholeFrames(scene.start, Math.min(scene.end, tl.duration));
     if (span === null)
@@ -12322,37 +12761,38 @@ function tellingFrames(tl, runs, most2) {
   };
   const index = layerIndex(tl);
   const out = [];
-  let before2 = null;
-  for (const [i, { from, to }] of shown.entries()) {
-    const scene = sceneAt(tl, from);
-    if (scene !== null && !known.has(scene))
-      known.set(scene, look2(scene));
-    const of = scene === null ? null : known.get(scene);
-    for (const frame of of === null ? evenFrames(from, to, counts[i]) : calmFrames(of.stage, of.busy, from, to, counts[i])) {
+  let before3 = null;
+  for (const [i, { from: from2, to }] of shown.entries()) {
+    const [scene, next] = scenesAt(tl, from2);
+    const isAlone = scene !== void 0 && next === void 0;
+    if (isAlone && !known2.has(scene))
+      known2.set(scene, look2(scene));
+    const of = isAlone ? known2.get(scene) : null;
+    for (const frame of of === null ? evenFrames(from2, to, counts[i]) : calmFrames(of.stage, of.busy, from2, to, counts[i])) {
       const recipe = frameRecipe(tl, frame, index);
-      if (before2 !== null && looksSame(before2, recipe, PASSING))
+      if (before3 !== null && looksSame(before3, recipe, PASSING))
         continue;
       out.push(frame);
-      before2 = recipe;
+      before3 = recipe;
     }
   }
   return out;
 }
-function evenFrames(from, to, count) {
-  const last = to - 1 - from;
+function evenFrames(from2, to, count) {
+  const last = to - 1 - from2;
   if (last < 0 || count < 1)
     return [];
   if (count === 1)
-    return [from + Math.floor(last / 2)];
+    return [from2 + Math.floor(last / 2)];
   if (count > last)
-    return Array.from({ length: last + 1 }, (_, i) => from + i);
-  return Array.from({ length: count }, (_, i) => from + Math.round(i * last / (count - 1)));
+    return Array.from({ length: last + 1 }, (_, i) => from2 + i);
+  return Array.from({ length: count }, (_, i) => from2 + Math.round(i * last / (count - 1)));
 }
 
 // packages/lang/dist/timeline/outline.js
 var MAX_VERTICES = 512;
 var SAME_POINT = 1e-9;
-var same2 = (a, b) => Math.abs(a[0] - b[0]) <= SAME_POINT && Math.abs(a[1] - b[1]) <= SAME_POINT;
+var same3 = (a, b) => Math.abs(a[0] - b[0]) <= SAME_POINT && Math.abs(a[1] - b[1]) <= SAME_POINT;
 var finite = (...values) => values.every(Number.isFinite);
 function cellsOutline({ size: size2, runs, cols, rows }) {
   if (!finite(size2, cols, rows))
@@ -12381,7 +12821,7 @@ function cellsOutline({ size: size2, runs, cols, rows }) {
     if (!has(x - 1, y))
       add2(x, y + 1, 3);
   }
-  const step4 = [1, width, -1, -width];
+  const step5 = [1, width, -1, -width];
   const lines = [];
   for (const start of edges.keys()) {
     for (; ; ) {
@@ -12389,18 +12829,18 @@ function cellsOutline({ size: size2, runs, cols, rows }) {
       if (first2 < 0)
         break;
       const points = [];
-      let [at, way, before2] = [start, first2, -1];
+      let [at, way, before3] = [start, first2, -1];
       while (way >= 0) {
         edges.get(at)[way] = false;
-        if (way !== before2)
+        if (way !== before3)
           points.push([at % width * size2, Math.floor(at / width) * size2]);
-        before2 = way;
-        at += step4[way];
+        before3 = way;
+        at += step5[way];
         const on = edges.get(at);
-        const right = (before2 + 1) % 4;
-        way = at === start && right === first2 ? -1 : [right, before2, (before2 + 3) % 4].find((next) => on[next]) ?? -1;
+        const right = (before3 + 1) % 4;
+        way = at === start && right === first2 ? -1 : [right, before3, (before3 + 3) % 4].find((next) => on[next]) ?? -1;
       }
-      if (before2 === first2)
+      if (before3 === first2)
         points.shift();
       lines.push({ points, closed: true });
     }
@@ -12416,8 +12856,8 @@ function ring(count, r4, radius) {
   return { points, closed: true };
 }
 function tidy3(line) {
-  const points = line.points.filter((p, i) => i === 0 || !same2(p, line.points[i - 1]));
-  if (line.closed && points.length > 2 && same2(points[0], points[points.length - 1]))
+  const points = line.points.filter((p, i) => i === 0 || !same3(p, line.points[i - 1]));
+  if (line.closed && points.length > 2 && same3(points[0], points[points.length - 1]))
     points.pop();
   return { points, closed: line.closed };
 }
@@ -12462,7 +12902,7 @@ function shapeOutline(shape, tolerance = 0.25, glyphs = {}) {
       const middle2 = Math.max(inner, outer);
       return Array.from({ length: count }, (_, i) => {
         const way = -Math.PI / 2 + i * 2 * Math.PI / count;
-        const at = (far) => [middle2 + far * Math.cos(way), middle2 + far * Math.sin(way)];
+        const at = (far2) => [middle2 + far2 * Math.cos(way), middle2 + far2 * Math.sin(way)];
         return { points: [at(inner), at(outer)], closed: false };
       });
     }
@@ -12502,15 +12942,15 @@ var forms = /* @__PURE__ */ new Map();
 var MAX_NAMES = 40;
 var MAX_FORMS = 1e3;
 function formOf(names) {
-  const written2 = () => names.sort().map((name2) => [name2, `${JSON.stringify(name2)}:`]);
+  const written3 = () => names.sort().map((name2) => [name2, `${JSON.stringify(name2)}:`]);
   if (names.length > MAX_NAMES)
-    return written2();
+    return written3();
   const by = JSON.stringify(names);
   let form = forms.get(by);
   if (form === void 0) {
     if (forms.size >= MAX_FORMS)
       forms.clear();
-    forms.set(by, form = written2());
+    forms.set(by, form = written3());
   }
   return form;
 }
@@ -12565,10 +13005,10 @@ function videoSize({ width, height }, scale2) {
   const even = (side3) => 2 * Math.max(1, Math.round(side3 * scale2 / 2));
   return { width: even(width), height: even(height) };
 }
-function segmentRanges(tl, from = 0, to = tl.duration) {
+function segmentRanges(tl, from2 = 0, to = tl.duration) {
   const size2 = Math.max(1, Math.round(SEGMENT_SECONDS * tl.fps));
   const out = [];
-  for (let start = from; start < to; ) {
+  for (let start = from2; start < to; ) {
     const index = Math.floor(start / size2);
     const end = Math.min(to, (index + 1) * size2);
     out.push({ index, start, end });
@@ -12576,7 +13016,7 @@ function segmentRanges(tl, from = 0, to = tl.duration) {
   }
   return out;
 }
-var recipeWithoutIds = (recipe, nameOf3) => ({ ...recipe, glyphs: void 0, picture: pictureWithoutIds(recipe.picture, nameOf3), next: recipe.next && pictureWithoutIds(recipe.next, nameOf3) });
+var recipeWithoutIds = (recipe, nameOf3) => ({ ...recipe, glyphs: void 0, picture: pictureWithoutIds(recipe.picture, nameOf3), next: recipe.next && { picture: pictureWithoutIds(recipe.next.picture, nameOf3) }, over: recipe.over && pictureWithoutIds(recipe.over, nameOf3) });
 var pictureWithoutIds = (picture, nameOf3) => ({ ...picture, layers: picture.layers.map((layer) => layerWithoutId(layer, nameOf3)) });
 var layerWithoutId = (layer, nameOf3) => ({
   ...layer,
@@ -12660,8 +13100,8 @@ function which(path, copies) {
   const use = copies[path];
   return use === void 0 ? `in ${path}` : `as used on ${lineOf2(use.span)}`;
 }
-function lineOf2(span, from) {
-  return `line ${span.line}${span.file === from?.file ? "" : ` of ${span.file ?? "the main file"}`}`;
+function lineOf2(span, from2) {
+  return `line ${span.line}${span.file === from2?.file ? "" : ` of ${span.file ?? "the main file"}`}`;
 }
 
 // packages/lang/dist/check/behind.js
@@ -12709,13 +13149,13 @@ function pointOn({ kind, model, fixed }, { width, height, camera }, [x, y]) {
     const on = (c2) => view[i] * model[c2] + view[4 + i] * model[c2 + 1] + view[8 + i] * model[c2 + 2] + view[12 + i] * model[c2 + 3];
     return [on(0), on(4), on(12)];
   };
-  const [across3, down, far] = [row(0), row(1), row(3)];
+  const [across3, down, far2] = [row(0), row(1), row(3)];
   const [px3, py] = [2 * x / width - 1, 1 - 2 * y / height];
-  const [a, b, c] = [across3[0] - px3 * far[0], across3[1] - px3 * far[1], px3 * far[2] - across3[2]];
-  const [d, e, f] = [down[0] - py * far[0], down[1] - py * far[1], py * far[2] - down[2]];
+  const [a, b, c] = [across3[0] - px3 * far2[0], across3[1] - px3 * far2[1], px3 * far2[2] - across3[2]];
+  const [d, e, f] = [down[0] - py * far2[0], down[1] - py * far2[1], py * far2[2] - down[2]];
   const det = a * e - b * d;
   const [u, v] = [(c * e - b * f) / det, (a * f - c * d) / det];
-  return Number.isFinite(u) && Number.isFinite(v) && far[0] * u + far[1] * v + far[2] > 0 ? [u, v] : null;
+  return Number.isFinite(u) && Number.isFinite(v) && far2[0] * u + far2[1] * v + far2[2] > 0 ? [u, v] : null;
 }
 function shownBy(layer, picture, at, glyphs) {
   if (layer.opacity <= 0)
@@ -12771,18 +13211,18 @@ function paintAt(paint3, { x, y, w, h }, p) {
   if (paint3.kind !== "linear" && paint3.kind !== "radial")
     return { color: [0.5, 0.5, 0.5, 1], sure: false };
   const { stops, values } = paint3;
-  let along3;
+  let along4;
   if (paint3.kind === "linear") {
     const angle2 = (values.angle ?? 0) * Math.PI / 180;
     const [dx, dy] = [Math.cos(angle2), Math.sin(angle2)];
     const length = Math.abs(w * dx) + Math.abs(h * dy);
-    along3 = length > 0 ? ((p[0] - x - w / 2) * dx + (p[1] - y - h / 2) * dy) / length + 0.5 : 0;
+    along4 = length > 0 ? ((p[0] - x - w / 2) * dx + (p[1] - y - h / 2) * dy) / length + 0.5 : 0;
   } else
-    along3 = Math.hypot((p[0] - x) / w - (values.x ?? 0.5), (p[1] - y) / h - (values.y ?? 0.5)) / Math.max(1e-6, values.r ?? 0.5);
-  const next = stops.findIndex((stop) => stop.at > along3);
-  const [from, to] = [stops[next === -1 ? stops.length - 1 : Math.max(0, next - 1)], stops[next === -1 ? stops.length - 1 : next]];
-  const share3 = to.at > from.at ? Math.max(0, (along3 - from.at) / (to.at - from.at)) : 0;
-  const mixed = (i) => from.color[i] + (to.color[i] - from.color[i]) * share3;
+    along4 = Math.hypot((p[0] - x) / w - (values.x ?? 0.5), (p[1] - y) / h - (values.y ?? 0.5)) / Math.max(1e-6, values.r ?? 0.5);
+  const next = stops.findIndex((stop) => stop.at > along4);
+  const [from2, to] = [stops[next === -1 ? stops.length - 1 : Math.max(0, next - 1)], stops[next === -1 ? stops.length - 1 : next]];
+  const share3 = to.at > from2.at ? Math.max(0, (along4 - from2.at) / (to.at - from2.at)) : 0;
+  const mixed = (i) => from2.color[i] + (to.color[i] - from2.color[i]) * share3;
   return { color: [mixed(0), mixed(1), mixed(2), mixed(3)], sure: true };
 }
 
@@ -12790,7 +13230,7 @@ function paintAt(paint3, { x, y, w, h }, p) {
 var ALIKE = 0.04;
 var DEEP = 16;
 var builtIn = new Map(Object.entries(COLOR_NAMES).map(([name2, color]) => [colourKey(color), name2]));
-function coloursSeen(tl, { written: written2, mixed }, only) {
+function coloursSeen(tl, { written: written3, mixed }, only3) {
   const names = /* @__PURE__ */ new Map();
   for (const [name2, color] of Object.entries(tl.palette))
     if (!names.has(colourKey(color)))
@@ -12816,18 +13256,18 @@ function coloursSeen(tl, { written: written2, mixed }, only) {
         return;
       if ("mix" in color)
         return color.mix.forEach((part, i) => (i === 0 ? color.t < 1 : color.t > 0) && add2(part, scenes, depth + 1));
-      const changes = scenes.flatMap((scene) => Object.hasOwn(scene.colors, color.name) ? [scene.colors[color.name]] : []);
-      for (const { keys } of changes)
+      const changes2 = scenes.flatMap((scene) => Object.hasOwn(scene.colors, color.name) ? [scene.colors[color.name]] : []);
+      for (const { keys } of changes2)
         for (const { c } of keys)
           add2(c, scenes, depth + 1);
-      if (changes.length < Math.max(1, scenes.length))
+      if (changes2.length < Math.max(1, scenes.length))
         add2(tl.palette[color.name], scenes, depth + 1);
       return;
     }
     if (color[3] <= 0)
       return;
     const key = colourKey(color);
-    const parts = names.has(key) || written2.has(key) ? void 0 : mixed.get(key);
+    const parts = names.has(key) || written3.has(key) ? void 0 : mixed.get(key);
     if (parts !== void 0)
       for (const part of parts)
         add2(part, scenes, depth + 1);
@@ -12838,34 +13278,37 @@ function coloursSeen(tl, { written: written2, mixed }, only) {
   const addEffects = (effects, scenes) => {
     for (const { kind, colors, colorTracks } of effects) {
       if (kind !== "shadow")
-        colors.forEach((still, i) => (colorTracks[i]?.keys.map(({ c }) => c) ?? [still]).forEach((color) => add2(color, scenes)));
+        colors.forEach((still2, i) => (colorTracks[i]?.keys.map(({ c }) => c) ?? [still2]).forEach((color) => add2(color, scenes)));
       if (EFFECTS[kind].recolours === true && colors.length === 0)
         for (const color of [COLOR_NAMES.black, COLOR_NAMES.white])
           add2(color, scenes);
     }
   };
   for (const layer of tl.layers) {
-    if (only !== null && (layer.scene === null ? !(layer.start < only.end && layer.end > only.start) : layer.scene !== only.name) || !isSeen3(layer))
+    if (only3 !== null && (layer.scene === null ? !(layer.start < only3.end && layer.end > only3.start) : layer.scene !== only3.name) || !isSeen3(layer))
       continue;
-    const scenes = only !== null ? [only] : tl.scenes.filter((s) => layer.scene === null ? layer.start < s.end && layer.end > s.start : layer.scene === s.name);
+    const scenes = only3 !== null ? [only3] : tl.scenes.filter((s) => layer.scene === null ? layer.start < s.end && layer.end > s.start : layer.scene === s.name);
     if (scenes.length > 0 && scenes.every((scene) => recolouredBy(scene.effects, Math.max(scene.start, layer.start)) >= 0))
       continue;
     const { fill, stroke, colors, tracks, effects } = layer;
     const last = recolouredBy(effects, layer.start);
     if (last < 0) {
       const hasLine = stroke !== null && (stroke.width > 0 || (tracks.strokeWidth?.keys.some(({ v }) => v > 0) ?? false));
-      for (const [name2, still] of [...fill === null ? [] : painted(fill), ...hasLine ? [["stroke", stroke.color]] : []]) {
-        for (const color of colors[name2]?.keys.map(({ c }) => c) ?? [still])
+      for (const [name2, still2] of [...fill === null ? [] : painted(fill), ...hasLine ? [["stroke", stroke.color]] : []]) {
+        for (const color of colors[name2]?.keys.map(({ c }) => c) ?? [still2])
           add2(color, scenes);
       }
     }
     addEffects(effects.slice(Math.max(0, last)), scenes);
   }
-  for (const scene of only !== null ? [only] : tl.scenes)
+  for (const scene of only3 !== null ? [only3] : tl.scenes) {
     addEffects(scene.effects.slice(Math.max(0, recolouredBy(scene.effects, scene.start))), [scene]);
+    for (const color of scene.transition?.colors ?? [])
+      add2(color, [scene]);
+  }
   const all = [...found].map(([key, color]) => {
     const [r4, g, b] = color;
-    const at = written2.get(key);
+    const at = written3.get(key);
     return { lab: toLab([toLight(r4), toLight(g), toLight(b)]), own: names.get(key), name: names.get(key) ?? builtIn.get(key) ?? hexOf([r4, g, b, 1]), at };
   });
   const apart5 = [];
@@ -12877,8 +13320,8 @@ function coloursSeen(tl, { written: written2, mixed }, only) {
 }
 function recolouredBy(effects, start) {
   let last = -1;
-  effects.forEach(({ kind, values, tracks, colors, from }, i) => {
-    if (EFFECTS[kind].recolours !== true || from > start)
+  effects.forEach(({ kind, values, tracks, colors, from: from2 }, i) => {
+    if (EFFECTS[kind].recolours !== true || from2 > start)
       return;
     const least2 = values.map((v, k) => Math.min(...tracks[k]?.keys.map((key) => key.v) ?? [v]));
     if (!EFFECTS[kind].idle(least2, colors.map(() => COLOR_NAMES.black)))
@@ -13029,35 +13472,40 @@ var Reading = class {
     const { tl } = this;
     const { layer, parts, around: around5, words } = text2;
     const needs = Math.max(AT_LEAST, A_WORD * words.trim().split(/\s+/).length) * tl.fps;
-    let [from, to] = [0, tl.duration];
+    let [from2, to] = [0, tl.duration];
     for (const { start, end } of [layer, ...parts, ...around5])
-      [from, to] = [Math.max(from, start), Math.min(to, end)];
+      [from2, to] = [Math.max(from2, start), Math.min(to, end)];
     for (const { id } of [layer, ...around5]) {
       for (const { way, start, end } of Object.hasOwn(tl.statements, id) && tl.statements[id].moves || []) {
         if (way === "in")
-          from = Math.max(from, end);
+          from2 = Math.max(from2, end);
         else
           to = Math.min(to, start);
       }
     }
-    [from, to] = [Math.ceil(from - EPS), Math.ceil(to - EPS)];
-    if (from >= to)
-      return { from, frames: 0, needs, rest: null, outside: false };
+    [from2, to] = [Math.ceil(from2 - EPS), Math.ceil(to - EPS)];
+    if (from2 >= to)
+      return { from: from2, frames: 0, needs, rest: null, outside: false };
     const faders = [.../* @__PURE__ */ new Set([layer, ...around5, ...parts])].filter((l) => varies(l.tracks.opacity)).map((l) => ({ track: l.tracks.opacity, half: mostOf(l) / 2 }));
-    const isThere = (f) => faders.every(({ track, half }) => evalTrack(track, f, 1) >= half - EPS);
-    const camera = cameraTracks(tl, sceneAt(tl, from));
+    const shared2 = tl.scenes.flatMap(({ start, transition: transition2 }, i) => transition2 !== null && start < to && start + transition2.length > from2 ? [{ i, from: start, to: start + transition2.length }] : []);
+    const hidden = shared2.filter(({ i }) => {
+      const [old, next] = [tl.scenes[i - 1], tl.scenes[i]];
+      return layer.scene === null ? !text2.leaves.every((leaf) => sharedBy(tl, old, next, this.index).over.has(leaf)) : layer.scene === old.name || layer.scene === next.name;
+    });
+    const isThere = (f) => hidden.every((one) => f < one.from || f >= one.to) && faders.every(({ track, half }) => evalTrack(track, f, 1) >= half - EPS);
+    const camera = cameraTracks(tl, this.sceneOf(text2, from2));
     const moving2 = (tracks) => tracks.filter((track) => track !== void 0 && varies(track));
     const [own2, cameras] = [moving2([layer, ...around5].flatMap(({ tracks }) => PLACES.map((name2) => tracks[name2]))), moving2(CAMERA.map((name2) => camera[name2]))];
     const goes = own2.length + cameras.length > 0;
-    const middle2 = Math.floor((from + to - 1) / 2);
+    const middle2 = Math.floor((from2 + to - 1) / 2);
     if (!goes && !this.isInFrame(text2, middle2))
-      return { from, frames: 0, needs, rest: null, outside: true };
-    let best2 = { from, frames: 0 };
+      return { from: from2, frames: 0, needs, rest: null, outside: true };
+    let best2 = { from: from2, frames: 0 };
     let outside = goes;
-    if (faders.length === 0 && !goes)
-      best2 = { from, frames: to - from };
+    if (faders.length + hidden.length === 0 && !goes)
+      best2 = { from: from2, frames: to - from2 };
     else {
-      for (let f = from, start = from; f < to && best2.frames < needs - EPS; f++) {
+      for (let f = from2, start = from2; f < to && best2.frames < needs - EPS; f++) {
         const isInside3 = !goes || this.isInFrame(text2, f);
         if (isInside3)
           outside = false;
@@ -13071,7 +13519,7 @@ var Reading = class {
       return { ...best2, needs, rest: null, outside };
     const isSeen3 = (f) => isThere(f) && (!goes || this.isInFrame(text2, f));
     own2.push(...faders.map(({ track }) => track));
-    const rest = this.restIn(restsOf([...own2, ...cameras], from, to), isSeen3) ?? this.restIn(restsOf(own2, from, to), isSeen3);
+    const rest = this.restIn(restsOf([...own2, ...cameras], shared2, from2, to), isSeen3) ?? this.restIn(restsOf(own2, shared2, from2, to), isSeen3);
     return { ...best2, needs, rest: rest ?? Math.floor(best2.from + (best2.frames - 1) / 2), outside };
   }
   /**
@@ -13079,10 +13527,10 @@ var Reading = class {
    * is not near an end: the texts of a scene are judged on one frame then, and that has to be worked out once.
    */
   restIn(times, isSeen3) {
-    for (const { from, to } of times) {
-      const quarter = (to - from) / 4;
-      const middle2 = Math.floor(from + (to - from - 1) / 2);
-      for (const f of this.judged >= from + quarter && this.judged < to - quarter ? [this.judged, middle2] : [middle2])
+    for (const { from: from2, to } of times) {
+      const quarter = (to - from2) / 4;
+      const middle2 = Math.floor(from2 + (to - from2 - 1) / 2);
+      for (const f of this.judged >= from2 + quarter && this.judged < to - quarter ? [this.judged, middle2] : [middle2])
         if (isSeen3(f))
           return this.judged = f;
     }
@@ -13094,14 +13542,16 @@ var Reading = class {
       this.last = { frame, at: layersAt(this.tl, frame, this.index) };
     return this.last.at;
   }
+  /** The scene that a text is in, or for one that is in none the one that is on at a frame. */
+  sceneOf = ({ layer }, frame) => this.tl.scenes.find(({ name: name2 }) => name2 === layer.scene) ?? sceneAt(this.tl, frame);
   /** The camera that sees a text: that of its scene, or for what ignores it the one at rest. */
-  viewOf({ layer, around: around5 }, frame) {
-    return [layer, ...around5].some((l) => l.fixed) ? cameraAtRest(this.tl).viewProj : cameraPose(this.tl, frame).viewProj;
+  viewOf(text2, frame) {
+    return [text2.layer, ...text2.around].some((l) => l.fixed) ? cameraAtRest(this.tl).viewProj : cameraPose(this.tl, frame, frame, this.sceneOf(text2, frame)).viewProj;
   }
   /** Where in the frame the middle of a text is, or of one layer of it; null when that is behind the camera. */
-  middleOf(text2, frame, only) {
+  middleOf(text2, frame, only3) {
     const at = this.at(frame);
-    const { leaf, x, y } = only === void 0 ? this.heartOf(text2) : { leaf: only, x: 0.5, y: 0.5 };
+    const { leaf, x, y } = only3 === void 0 ? this.heartOf(text2) : { leaf: only3, x: 0.5, y: 0.5 };
     const { width, height } = at.box(leaf);
     return seenAt(this.tl, this.viewOf(text2, frame), transformPoint(at.world(leaf, frame), [(x - leaf.anchorX) * width, (y - leaf.anchorY) * height, 0]));
   }
@@ -13115,14 +13565,14 @@ var Reading = class {
     if (heart !== void 0)
       return heart;
     const boxes2 = text2.leaves.flatMap((leaf) => leaf.shape?.kind === "glyphs" ? [{ leaf, x: leaf.shape.at?.x ?? 0, y: leaf.shape.at?.y ?? 0, w: leaf.shape.w, h: leaf.shape.h }] : []);
-    const middle2 = (from, size2) => (Math.min(...boxes2.map((b) => b[from])) + Math.max(...boxes2.map((b) => b[from] + b[size2]))) / 2;
+    const middle2 = (from2, size2) => (Math.min(...boxes2.map((b) => b[from2])) + Math.max(...boxes2.map((b) => b[from2] + b[size2]))) / 2;
     const [x, y] = [middle2("x", "w"), middle2("y", "h")];
     heart = { leaf: text2.leaves[0], x: 0.5, y: 0.5 };
     let least2 = Infinity;
     for (const { leaf, x: left, y: top, w, h } of boxes2) {
-      const far = Math.hypot(x - left - w / 2, y - top - h / 2);
-      if (far < least2 && w > 0 && h > 0)
-        [least2, heart] = [far, { leaf, x: (x - left) / w, y: (y - top) / h }];
+      const far2 = Math.hypot(x - left - w / 2, y - top - h / 2);
+      if (far2 < least2 && w > 0 && h > 0)
+        [least2, heart] = [far2, { leaf, x: (x - left) / w, y: (y - top) / h }];
     }
     this.hearts.set(text2, heart);
     return heart;
@@ -13199,10 +13649,13 @@ function mostOf({ tracks: { opacity } }) {
     return 1;
   return Math.max(...opacity.curve?.v ?? opacity.keys.map(({ v }) => v));
 }
-function restsOf(tracks, from, to) {
-  const ways2 = tracks.flatMap(({ keys }) => keys.flatMap((key, i) => isMove(keys[i - 1], key) ? [[keys[i - 1].f, key.f]] : [])).sort((a, b) => a[0] - b[0]);
+function restsOf(tracks, without, from2, to) {
+  const ways2 = [
+    ...tracks.flatMap(({ keys }) => keys.flatMap((key, i) => isMove(keys[i - 1], key) ? [[keys[i - 1].f, key.f]] : [])),
+    ...without.map((one) => [one.from, one.to])
+  ].sort((a, b) => a[0] - b[0]);
   const rests = [];
-  let at = from;
+  let at = from2;
   for (const [start, end] of [...ways2, [to, to]]) {
     if (Math.min(to, start) > at)
       rests.push({ from: at, to: Math.min(to, start) });
@@ -13225,10 +13678,10 @@ var Stills = class {
     this.changes = changesOf(tl);
   }
   /** The runs of more than `most` frames between two frames in which nothing moves, the longest first. */
-  longer(most2, { from, to }) {
+  longer(most2, { from: from2, to }) {
     const runs = [];
     const need = Math.max(1, Math.floor(most2 + 1e-6));
-    let start = from;
+    let start = from2;
     while (start + need < to) {
       let g = start + need - 1;
       while (g >= start && this.isSame(g))
@@ -13250,13 +13703,13 @@ var Stills = class {
     if (this.changes[frame] !== PERHAPS)
       return this.changes[frame] === SAME;
     const [a, b] = [this.recipe(frame), this.recipe(frame + 1)];
-    return isEqual(a.picture, b.picture) && isEqual(a.next, b.next) && isEqual(a.transition, b.transition) && isEqual({ ...a.finish, seed: 0 }, { ...b.finish, seed: 0 });
+    return isEqual(a.picture, b.picture) && isEqual(a.next, b.next) && isEqual(a.transition, b.transition) && isEqual(a.over, b.over) && isEqual(a.apart, b.apart) && isEqual({ ...a.finish, seed: 0 }, { ...b.finish, seed: 0 });
   }
   recipe(frame) {
     let recipe = this.recipes.get(frame);
     if (recipe === void 0) {
-      const { picture, next, ...others } = frameRecipe(this.tl, frame, this.index);
-      recipe = { ...others, picture: seenIn(picture), next: next && seenIn(next) };
+      const { picture, next, over: over2, ...others } = frameRecipe(this.tl, frame, this.index);
+      recipe = { ...others, picture: seenIn(picture), next: next && { picture: seenIn(next.picture) }, over: over2 && seenIn(over2) };
       if (this.recipes.size > 8)
         this.recipes.clear();
       this.recipes.set(frame, recipe);
@@ -13282,31 +13735,31 @@ function changesOf(tl) {
       out[f] = isOther?.(f) === true ? OTHER : PERHAPS;
     }
   };
-  const follow = (tracks, from, to, isSeen3 = null, later2 = 0, isSure = () => true) => {
+  const follow = (tracks, from2, to, isSeen3 = null, later2 = 0, isSure = () => true) => {
     for (const [name2, track] of Object.entries(tracks)) {
       if (name2 === "grain")
         continue;
-      const isOther = MOVERS.has(name2) && later2 === 0 ? (f) => f >= from && f + 1 < to && isSure(f) && isSure(f + 1) && evalTrack(track, f, 0) !== evalTrack(track, f + 1, 0) : null;
+      const isOther = MOVERS.has(name2) && later2 === 0 ? (f) => f >= from2 && f + 1 < to && isSure(f) && isSure(f + 1) && evalTrack(track, f, 0) !== evalTrack(track, f + 1, 0) : null;
       const keys = track.keys;
       keys.forEach((key, i) => {
-        const before2 = keys[i - 1];
-        if (before2 === void 0)
+        const before3 = keys[i - 1];
+        if (before3 === void 0)
           return;
-        if (isMove(before2, key))
-          mark(before2.f, key.f + later2, isSeen3, isOther);
-        else if ("v" in key ? key.v !== before2.v : JSON.stringify(key.c) !== JSON.stringify(before2.c))
+        if (isMove(before3, key))
+          mark(before3.f, key.f + later2, isSeen3, isOther);
+        else if ("v" in key ? key.v !== before3.v : JSON.stringify(key.c) !== JSON.stringify(before3.c))
           mark(key.f, key.f + later2, isSeen3);
       });
       if ("moves" in track && (track.moves?.length ?? 0) > 0)
-        mark(from, to, isSeen3, isOther);
+        mark(from2, to, isSeen3, isOther);
     }
   };
   const treat = (effects, start, end, isSeen3 = null, later2 = 0) => {
-    for (const { from, every: every2, tracks, colorTracks } of effects) {
+    for (const { from: from2, every: every2, tracks, colorTracks } of effects) {
       if (every2 > 0)
         mark(start, end + later2, isSeen3);
-      if (from > start)
-        mark(from, from + later2, isSeen3);
+      if (from2 > start)
+        mark(from2, from2 + later2, isSeen3);
       follow(tracks, start, end, isSeen3, later2);
       follow(colorTracks, start, end, isSeen3, later2);
     }
@@ -13323,8 +13776,8 @@ function changesOf(tl) {
   };
   const focus = [...tl.camera.focus ?? [], ...tl.scenes.flatMap((s) => s.focus ?? [])];
   const followed2 = new Set(focus.flatMap(({ of }) => of === null ? [] : lineOf3(byId.get(of))));
-  const step4 = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
-  let latest = step4;
+  const step5 = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
+  let latest = step5;
   const masks = masksOf(tl.layers);
   const watched = new Uint8Array(tl.duration + 2);
   const watch2 = (layer, later2) => {
@@ -13344,14 +13797,14 @@ function changesOf(tl) {
   };
   for (const layer of tl.layers) {
     const { start, end, film, wobble, effects } = layer;
-    const later2 = step4 + echoes.lag(layer);
+    const later2 = step5 + echoes.lag(layer);
     latest = Math.max(latest, later2);
     const isSeen3 = later2 > 0 || followed2.has(layer) ? null : seenBy(layer);
-    const [from, to] = followed2.has(layer) ? [0, tl.duration] : [start, end];
+    const [from2, to] = followed2.has(layer) ? [0, tl.duration] : [start, end];
     watch2(layer, later2);
     mark(start, start, isSeen3);
     mark(end, end + later2, isSeen3);
-    follow(layer.tracks, from, to, isSeen3, later2);
+    follow(layer.tracks, from2, to, isSeen3, later2);
     follow(layer.colors, start, end, isSeen3, later2);
     for (const { f } of film ?? [])
       mark(f, f + later2, isSeen3);
@@ -13359,11 +13812,11 @@ function changesOf(tl) {
       mark(start, end + later2, isSeen3);
     treat(effects, start, end, isSeen3, later2);
   }
-  const films = (tracks, from, to) => follow(tracks, from, to, (f) => watched[f] !== SAME, 0, (f) => watched[f] === OTHER);
+  const films = (tracks, from2, to) => follow(tracks, from2, to, (f) => watched[f] !== SAME, 0, (f) => watched[f] === OTHER);
   films(tl.camera.tracks, 0, tl.duration);
   follow(tl.finish, 0, tl.duration);
-  for (const { start, end, camera, finish, colors, effects, transition } of tl.scenes) {
-    mark(start, start + (transition?.length ?? 0));
+  for (const { start, end, camera, finish, colors, effects, transition: transition2 } of tl.scenes) {
+    mark(start, start + (transition2?.length ?? 0));
     mark(end, end);
     films(camera, start, end);
     follow(finish, start, end);
@@ -13409,11 +13862,11 @@ var Check = class {
   // ---- texts ----
   text(expected) {
     for (const text2 of this.texts(expected)) {
-      const { from, frames: frames3, needs, outside } = this.reading.timeOf(text2);
+      const { from: from2, frames: frames3, needs, outside } = this.reading.timeOf(text2);
       if (frames3 >= needs - 1e-6)
         continue;
       const least2 = `${two(needs / this.tl.fps)} s`;
-      const [has, since] = [`${two(Math.floor(frames3 / this.tl.fps * 100 + 1e-6) / 100)} s`, this.when(from)];
+      const [has, since] = [`${two(Math.floor(frames3 / this.tl.fps * 100 + 1e-6) / 100)} s`, this.when(from2)];
       this.about("W501", text2, frames3 > 0 ? `can be read for ${has} (from ${since}) and needs ${least2}: keep it for longer, let it come in faster, or say it in fewer words` : outside ? `cannot be read: its middle is outside the frame for all the time it is there, and it needs ${least2} in it. Move it in, or let it stop on its way` : `is never all there to be read, and needs ${least2}: some of it goes, or its time is over, before all of it has come (at ${since}). Let it come in faster, or go later`);
     }
   }
@@ -13469,7 +13922,7 @@ var Check = class {
     if (seen.length <= bound)
       return;
     const inPlace = seen.filter(({ at }) => at !== void 0).length;
-    this.say("W502", stmt.span, `${seen.length} colours are seen${scene === null ? "" : " in this scene"}, and no more than ${bound} ${bound === 1 ? "is" : "are"} expected: ${listed(seen, stmt.span)}. ${inPlace > 0 ? `Take a colour of the palette for ${inPlace === 1 ? "the one" : "those"} with a line behind ${inPlace === 1 ? "it" : "them"}, or` : "Do without one of them, or"} raise the number if all are meant`);
+    this.say("W502", stmt.span, `${seen.length} colours are seen${scene === null ? "" : " in this scene"}, and no more than ${bound} ${bound === 1 ? "is" : "are"} expected: ${listed2(seen, stmt.span)}. ${inPlace > 0 ? `Take a colour of the palette for ${inPlace === 1 ? "the one" : "those"} with a line behind ${inPlace === 1 ? "it" : "them"}, or` : "Do without one of them, or"} raise the number if all are meant`);
   }
   fonts({ stmt, bound, scene }) {
     const seen = /* @__PURE__ */ new Map();
@@ -13482,7 +13935,7 @@ var Check = class {
     }
     if (seen.size <= bound)
       return;
-    this.say("W503", stmt.span, `${seen.size} fonts are seen${scene === null ? "" : " in this scene"}, and no more than ${bound} ${bound === 1 ? "is" : "are"} expected: ${listed([...seen].map(([name2, at]) => ({ name: name2, ...at !== void 0 && { at } })), stmt.span)}, each with the first text that has it. Set the odd one in one of the others, or raise the number if all are meant`);
+    this.say("W503", stmt.span, `${seen.size} fonts are seen${scene === null ? "" : " in this scene"}, and no more than ${bound} ${bound === 1 ? "is" : "are"} expected: ${listed2([...seen].map(([name2, at]) => ({ name: name2, ...at !== void 0 && { at } })), stmt.span)}, each with the first text that has it. Set the odd one in one of the others, or raise the number if all are meant`);
   }
   // ---- what stands still ----
   still({ stmt, bound, scene }) {
@@ -13503,7 +13956,7 @@ var Check = class {
     if (longest === void 0)
       return;
     const { fps } = this.tl;
-    const said = others.slice(0, 3).sort((a, b) => a.from - b.from).map(({ from, to }) => `${this.when(from)} to ${this.when(to)}`);
+    const said = others.slice(0, 3).sort((a, b) => a.from - b.from).map(({ from: from2, to }) => `${this.when(from2)} to ${this.when(to)}`);
     const rest = others.length - said.length;
     this.say("W506", stmt.span, `nothing moves for ${two((longest.to - longest.from) / fps)} s, from ${this.when(longest.from)} to ${this.when(longest.to)}, and no more than ${two(bound / fps)} s is expected${said.length === 0 ? "" : `; too long as well: ${said.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`}. Keep something moving there, as a camera that creeps in or a "sway" does, or let what comes next begin earlier`);
   }
@@ -13527,8 +13980,8 @@ var Check = class {
     return recipe;
   }
 };
-function listed(all, from) {
-  const names = all.slice(0, MOST3).map(({ name: name2, at }) => at === void 0 ? name2 : `${name2} (${lineOf2(at, from)})`);
+function listed2(all, from2) {
+  const names = all.slice(0, MOST3).map(({ name: name2, at }) => at === void 0 ? name2 : `${name2} (${lineOf2(at, from2)})`);
   return `${names.join(", ")}${all.length > MOST3 ? ` and ${all.length - MOST3} more` : ""}`;
 }
 
@@ -13630,8 +14083,8 @@ function isStraight(segs) {
   }
   return lines.every((points) => {
     const [x, y] = points[0];
-    const [far, length] = points.reduce(([best2, most2], p) => Math.hypot(p[0] - x, p[1] - y) > most2 ? [p, Math.hypot(p[0] - x, p[1] - y)] : [best2, most2], [points[0], 0]);
-    return points.every((p) => Math.abs((p[0] - x) * (far[1] - y) - (p[1] - y) * (far[0] - x)) <= BESIDE * length * length);
+    const [far2, length] = points.reduce(([best2, most2], p) => Math.hypot(p[0] - x, p[1] - y) > most2 ? [p, Math.hypot(p[0] - x, p[1] - y)] : [best2, most2], [points[0], 0]);
+    return points.every((p) => Math.abs((p[0] - x) * (far2[1] - y) - (p[1] - y) * (far2[0] - x)) <= BESIDE * length * length);
   });
 }
 var NUMBERS = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
@@ -13668,9 +14121,9 @@ function readTransform(text2) {
   const rest = steps.pop().trim();
   if (rest !== "")
     return HERE;
-  for (const written2 of steps) {
-    const open5 = written2.indexOf("(");
-    const next = open5 < 0 ? null : step(written2.slice(0, open5).replace(/^[\s,]+|\s+$/g, ""), numbersIn2(written2.slice(open5 + 1)));
+  for (const written3 of steps) {
+    const open5 = written3.indexOf("(");
+    const next = open5 < 0 ? null : step(written3.slice(0, open5).replace(/^[\s,]+|\s+$/g, ""), numbersIn2(written3.slice(open5 + 1)));
     if (!next)
       return HERE;
     matrix = within(matrix, next);
@@ -13768,11 +14221,11 @@ var PROPERTIES3 = {
 };
 var NAMES = Object.keys(PROPERTIES3);
 var isProperty = (name2) => Object.hasOwn(PROPERTIES3, name2);
-var PLAIN = Object.fromEntries(NAMES.map((name2) => [name2, PROPERTIES3[name2][0]]));
+var PLAIN2 = Object.fromEntries(NAMES.map((name2) => [name2, PROPERTIES3[name2][0]]));
 var MAX_RULES = 4e3;
 function pieces(text2, separator) {
   const out = [];
-  let [from, depth, quote] = [0, 0, ""];
+  let [from2, depth, quote] = [0, 0, ""];
   for (let i = 0; i < text2.length; i++) {
     const c = text2[i];
     if (quote !== "") {
@@ -13785,11 +14238,11 @@ function pieces(text2, separator) {
     else if (c === ")")
       depth = Math.max(0, depth - 1);
     else if (c === separator && depth === 0) {
-      out.push(text2.slice(from, i));
-      from = i + 1;
+      out.push(text2.slice(from2, i));
+      from2 = i + 1;
     }
   }
-  out.push(text2.slice(from));
+  out.push(text2.slice(from2));
   return out;
 }
 function declarations(text2) {
@@ -13798,9 +14251,9 @@ function declarations(text2) {
     const name2 = piece2.slice(0, Math.max(0, colon)).trim().toLowerCase();
     if (!isProperty(name2))
       return [];
-    const written2 = piece2.slice(colon + 1).trim();
-    const important = /!\s*important$/i.test(written2);
-    return [{ name: name2, value: important ? written2.slice(0, written2.lastIndexOf("!")).trim() : written2, important }];
+    const written3 = piece2.slice(colon + 1).trim();
+    const important = /!\s*important$/i.test(written3);
+    return [{ name: name2, value: important ? written3.slice(0, written3.lastIndexOf("!")).trim() : written3, important }];
   });
 }
 function withoutComments(css) {
@@ -13816,9 +14269,9 @@ function withoutComments(css) {
     at = end + 2;
   }
 }
-function endOfBlock(css, from) {
+function endOfBlock(css, from2) {
   let [depth, quote] = [0, ""];
-  for (let i = from; i < css.length; i++) {
+  for (let i = from2; i < css.length; i++) {
     const c = css[i];
     if (quote !== "") {
       if (c === quote)
@@ -13866,9 +14319,9 @@ var Styles = class {
         const name2 = parts[1] === void 0 || parts[1] === "*" ? null : parts[1];
         const rule = { name: name2, ids, classes, weight: ids.length * 1e6 + classes.length * 1e3 + (name2 === null ? 0 : 1), place: place4++, own: own2 };
         const key = ids.length > 0 ? `#${ids[0]}` : classes.length > 0 ? `.${classes[0]}` : name2 ?? "*";
-        const same4 = this.rules.get(key);
-        if (same4)
-          same4.push(rule);
+        const same5 = this.rules.get(key);
+        if (same5)
+          same5.push(rule);
         else
           this.rules.set(key, [rule]);
       }
@@ -13882,7 +14335,7 @@ var Styles = class {
     const classes = new Set((element2.attributes.get("class") ?? "").split(/\s+/).filter((c) => c !== ""));
     const keys = ["*", name2, ...[...classes].map((c) => `.${c}`), ...id === void 0 ? [] : [`#${id}`]];
     const rules = keys.flatMap((key) => this.rules.get(key) ?? []).filter((r4) => (r4.name === null || r4.name === name2) && r4.ids.every((i) => i === id) && r4.classes.every((c) => classes.has(c))).sort((a, b) => a.weight - b.weight || a.place - b.place).flatMap((r4) => r4.own);
-    const style = { ...PLAIN };
+    const style = { ...PLAIN2 };
     for (const property of NAMES)
       if (PROPERTIES3[property][1])
         style[property] = around5[property];
@@ -13919,9 +14372,9 @@ function unescape(text2) {
     return code > 0 && code <= 1114111 ? String.fromCodePoint(code) : whole;
   });
 }
-function endOfDoctype(text2, from) {
+function endOfDoctype(text2, from2) {
   let inner = false;
-  for (let i = from; i < text2.length; i++) {
+  for (let i = from2; i < text2.length; i++) {
     const c = text2[i];
     if (c === '"' || c === "'") {
       i = text2.indexOf(c, i + 1);
@@ -13962,11 +14415,11 @@ function readXml(text2) {
     return { root: null, problem: "it is empty" };
   while (pos < text2.length) {
     const tag = text2.indexOf("<", pos);
-    const between5 = text2.slice(pos, tag < 0 ? text2.length : tag);
+    const between6 = text2.slice(pos, tag < 0 ? text2.length : tag);
     const inner = open5.at(-1);
     if (inner)
-      inner.text += unescape(between5);
-    else if (between5.trim() !== "")
+      inner.text += unescape(between6);
+    else if (between6.trim() !== "")
       return stop(pos, root ? "there is text after the first element has ended" : "there is text where the first element should be");
     if (tag < 0)
       break;
@@ -14111,7 +14564,7 @@ var Reader = class {
   }
   /** The drawing starts here: the outermost element, whose own frame is the drawing's. */
   root(root, view, matrix) {
-    this.inside(root, { style: PLAIN, matrix, opacity: 1, view, depth: 0, using: [] });
+    this.inside(root, { style: PLAIN2, matrix, opacity: 1, view, depth: 0, using: [] });
     if (!this.styles.complete)
       this.left.add("some of its style rules");
   }
@@ -14305,17 +14758,17 @@ var Reader = class {
     }
     if (/^currentcolor$/i.test(color))
       color = style.color;
-    const written2 = writeColor(color, share2(opacity));
-    return written2 === null || readColor(written2)[3] === 0 ? null : written2;
+    const written3 = writeColor(color, share2(opacity));
+    return written3 === null || readColor(written3)[3] === 0 ? null : written3;
   }
   /** The one colour that is nearest to a gradient: the mean of it from end to end. */
   mean(gradient, style) {
-    let from = gradient;
+    let from2 = gradient;
     const stopsOf2 = (e) => e.children.filter((c) => nameOf2(c) === "stop");
-    for (let i = 0; i < 8 && stopsOf2(from).length === 0; i++)
-      from = this.target(from)?.element ?? from;
+    for (let i = 0; i < 8 && stopsOf2(from2).length === 0; i++)
+      from2 = this.target(from2)?.element ?? from2;
     let last = 0;
-    const stops = stopsOf2(from).slice(0, 256).flatMap((element2) => {
+    const stops = stopsOf2(from2).slice(0, 256).flatMap((element2) => {
       const own2 = this.styles.of(element2, style);
       const color = readColor(/^currentcolor$/i.test(own2["stop-color"]) ? own2.color : own2["stop-color"]);
       last = Math.max(last, share2(element2.attributes.get("offset") ?? "0"));
@@ -14323,8 +14776,8 @@ var Reader = class {
     });
     const sum = [0, 0, 0, 0];
     stops.forEach(({ at, color }, i) => {
-      const [before2, after] = [stops[i - 1]?.at, stops[i + 1]?.at];
-      const width = (before2 === void 0 ? at : (at - before2) / 2) + (after === void 0 ? 1 - at : (after - at) / 2);
+      const [before3, after2] = [stops[i - 1]?.at, stops[i + 1]?.at];
+      const width = (before3 === void 0 ? at : (at - before3) / 2) + (after2 === void 0 ? 1 - at : (after2 - at) / 2);
       sum[3] += width * color[3];
       for (const c of [0, 1, 2])
         sum[c] += width * color[3] * color[c];
@@ -14363,7 +14816,7 @@ function areStacked(parts) {
     return false;
   });
 }
-var listed2 = (words) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+var listed3 = (words) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 function readSvg(text2) {
   const nothing3 = (problem2, left2 = []) => ({ width: 0, height: 0, parts: [], left: left2, showsThrough: false, problem: problem2 });
   if (text2.length > MAX_CHARACTERS)
@@ -14386,7 +14839,7 @@ function readSvg(text2) {
   }
   const left = [...reader2.left];
   if (reader2.parts.length === 0)
-    return nothing3(`nothing in it can be drawn${left.length > 0 ? `: it has only ${listed2(left)}` : ""}`, left);
+    return nothing3(`nothing in it can be drawn${left.length > 0 ? `: it has only ${listed3(left)}` : ""}`, left);
   let matrix = HERE;
   if (!size2) {
     const [x, y, x2, y2] = reader2.parts.reduce(([x0, y0, x1, y1], part) => {
@@ -14401,8 +14854,8 @@ function readSvg(text2) {
 }
 
 // packages/lang/dist/compile/paths.js
-function isNetworkPath(written2) {
-  return /^(?:[\\/]{2}|file:[\\/]{2}[^\\/])/i.test(written2);
+function isNetworkPath(written3) {
+  return /^(?:[\\/]{2}|file:[\\/]{2}[^\\/])/i.test(written3);
 }
 function isFontFile(name2) {
   return /\.(?:ttf|otf|ttc|woff2?)$/i.test(name2);
@@ -14413,8 +14866,8 @@ var KEPT = 16;
 var files = /* @__PURE__ */ new Map();
 var sizes = /* @__PURE__ */ new WeakMap();
 function drawingOf2(text2) {
-  const known = files.get(text2);
-  const drawing = known ?? readSvg(text2);
+  const known2 = files.get(text2);
+  const drawing = known2 ?? readSvg(text2);
   if (drawing.problem !== null)
     return drawing;
   files.delete(text2);
@@ -14425,10 +14878,10 @@ function drawingOf2(text2) {
 }
 var digitsFor = (size2) => Math.min(12, Math.max(2, 5 - Math.floor(Math.log10(Math.max(size2, 1e-6)))));
 function partsAt2(drawing, scale2) {
-  let known = sizes.get(drawing);
-  if (known === void 0)
-    sizes.set(drawing, known = /* @__PURE__ */ new Map());
-  let parts = known.get(scale2);
+  let known2 = sizes.get(drawing);
+  if (known2 === void 0)
+    sizes.set(drawing, known2 = /* @__PURE__ */ new Map());
+  let parts = known2.get(scale2);
   if (parts !== void 0)
     return parts;
   const digits = digitsFor(Math.max(drawing.width, drawing.height) * scale2);
@@ -14452,9 +14905,9 @@ function partsAt2(drawing, scale2) {
       opacity: part.opacity
     };
   });
-  if (known.size >= KEPT)
-    known.clear();
-  known.set(scale2, parts);
+  if (known2.size >= KEPT)
+    known2.clear();
+  known2.set(scale2, parts);
   return parts;
 }
 
@@ -14539,8 +14992,8 @@ var Declarations = class {
   }
   /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. `place` is what a property is in. */
   statement(key, stmt, start, end, place4 = "scene") {
-    const from = Math.max(0, Math.floor(tidy2(start)));
-    const info = { file: stmt.span.file ?? this.input.file, line: stmt.span.line, start: from, end: Math.max(from, Math.ceil(tidy2(end))) };
+    const from2 = Math.max(0, Math.floor(tidy2(start)));
+    const info = { file: stmt.span.file ?? this.input.file, line: stmt.span.line, start: from2, end: Math.max(from2, Math.ceil(tidy2(end))) };
     if (stmt.worked === true)
       info.became = written(stmt, place4);
     const copy = Object.hasOwn(this.copies, key) ? this.copies[key] : void 0;
@@ -14595,10 +15048,10 @@ var Declarations = class {
     if (names === void 0) {
       names = [];
       for (const copy of this.outwards(by.copy)) {
-        const before2 = copy === void 0 ? "" : `${copy}.`;
+        const before3 = copy === void 0 ? "" : `${copy}.`;
         for (const id of this.elementIds) {
-          const own2 = id.slice(before2.length);
-          if (id.startsWith(before2) && !own2.includes(".") && !names.includes(own2))
+          const own2 = id.slice(before3.length);
+          if (id.startsWith(before3) && !own2.includes(".") && !names.includes(own2))
             names.push(own2);
         }
       }
@@ -14738,7 +15191,7 @@ var Declarations = class {
     if (drawing.showsThrough)
       this.report("W410", span, `${quoteString(path)} fades a group as one, and here each part of it fades by itself: where they lie over each other the lower one shows through. Join them in the file, or give them solid colours`);
     if (drawing.left.length > 0)
-      this.report("W410", span, `${quoteString(path)} has ${listed2(drawing.left)} in it, which are left out: only outlines are drawn`);
+      this.report("W410", span, `${quoteString(path)} has ${listed3(drawing.left)} in it, which are left out: only outlines are drawn`);
     return drawing;
   }
   readProject() {
@@ -14890,11 +15343,11 @@ function add(a, b, by = 1) {
     return { ...a, value: clean3(a.value + b.value * by) };
   const parts = partsOf(a).map((p) => ({ ...p }));
   for (const p of partsOf(b)) {
-    const same4 = parts.find((q) => q.unit === p.unit);
-    if (same4 === void 0)
+    const same5 = parts.find((q) => q.unit === p.unit);
+    if (same5 === void 0)
       parts.push({ value: clean3(p.value * by), unit: p.unit });
     else
-      same4.value = clean3(same4.value + p.value * by);
+      same5.value = clean3(same5.value + p.value * by);
   }
   const left = parts.filter((p) => p.value !== 0);
   return sumOf(left.length > 0 ? left : parts.slice(0, 1), a.span);
@@ -14931,9 +15384,9 @@ function turn(i, n, span) {
   const t = n > 1 ? i / (n - 1) : 0;
   return { i, n, t, values: { $i: plain(i, span), $n: plain(n, span), $t: plain(t, span), $d: plain(0, span) } };
 }
-function delaysOf(s, n, by, from, random, report) {
+function delaysOf(s, n, by, from2, random, report) {
   const word = s.total ? "spread" : "stagger";
-  if (by.kind === "lost" || from?.kind === "lost")
+  if (by.kind === "lost" || from2?.kind === "lost")
     return null;
   if (by.kind !== "num" || !isTime(by)) {
     report("E204", s.by.span, `"${word}" is a time: write it in s, ms, f, b or bar, not as ${named(by)}`);
@@ -14943,10 +15396,10 @@ function delaysOf(s, n, by, from, random, report) {
     report("E209", s.by.span, `a copy cannot start before the loop does: "${word}" is zero or more, and "from end" turns the order round`);
     return null;
   }
-  const order2 = from === void 0 ? "start" : STAGGER_FROM.find((name2) => from.kind === "ident" && from.name === name2);
+  const order2 = from2 === void 0 ? "start" : STAGGER_FROM.find((name2) => from2.kind === "ident" && from2.name === name2);
   if (order2 === void 0) {
-    const wrong = from.kind === "ident" ? from.name : null;
-    report("E209", from.span, `"from" is one of: ${STAGGER_FROM.join(", ")}; ${named(from)} is not`, wrong === null ? void 0 : correction(from.span, suggest(wrong, STAGGER_FROM)));
+    const wrong = from2.kind === "ident" ? from2.name : null;
+    report("E209", from2.span, `"from" is one of: ${STAGGER_FROM.join(", ")}; ${named(from2)} is not`, wrong === null ? void 0 : correction(from2.span, suggest(wrong, STAGGER_FROM)));
     return null;
   }
   return delays(n, s.total ? { total: 1 } : { each: 1 }, order2, random).map((times) => scale(by, times));
@@ -15109,7 +15562,7 @@ var TABLE = {
   alpha: { usage: "alpha(COLOR, PERCENT)", min: 2, max: 2, run: alpha }
 };
 var FUNCTIONS = new Map(Object.entries(TABLE));
-function between2(a, b, share3) {
+function between3(a, b, share3) {
   const [low, high] = [number2(a, "rand"), number2(b, "rand")];
   return add(scale(low, 1 - share3), high, share3);
 }
@@ -15174,8 +15627,8 @@ var Evaluator = class {
   }
   /** A gradient or a pattern whose stops are colours, with its places and its values worked out. A let among them stays a name, as it does outside a calculation. */
   paint(p) {
-    const known = p.stops.every((s) => s.kind === "color") && (p.places ?? []).every((v) => v === null || v.kind === "num") && (p.values ?? []).every((v) => v.value.kind === "num");
-    if (known)
+    const known2 = p.stops.every((s) => s.kind === "color") && (p.places ?? []).every((v) => v === null || v.kind === "num") && (p.values ?? []).every((v) => v.value.kind === "num");
+    if (known2)
       return p;
     const out = { ...p, stops: [] };
     const places = [];
@@ -15317,9 +15770,9 @@ var Evaluator = class {
   }
   compare(op, a, b) {
     if (op === "==" || op === "!=") {
-      const same4 = sameWord(a, b);
-      if (same4 !== void 0)
-        return same4 === (op === "==");
+      const same5 = sameWord(a, b);
+      if (same5 !== void 0)
+        return same5 === (op === "==");
     }
     const [x, y] = comparable(this.number(a, `"${op}"`), this.number(b, `"${op}"`));
     switch (op) {
@@ -15353,7 +15806,7 @@ var Evaluator = class {
       const key = seed === void 0 ? void 0 : bare2(seed);
       if (seed !== void 0 && key === void 0)
         throw new Problem(`the seed of rand(A, B, SEED) is a plain number, not ${named(seed)}`);
-      return between2(low, high, key === void 0 ? drawn2 : this.random.shared(key));
+      return between3(low, high, key === void 0 ? drawn2 : this.random.shared(key));
     }
     const which2 = this.number(this.run(args[0]), `${name2}()`);
     const n = bare2(which2);
@@ -15426,7 +15879,7 @@ function attempt(at, report, work) {
     return null;
   }
 }
-var standing = (from, at) => ({ ...at, written: from === NOWHERE2 ? null : from.written === void 0 ? from : from.written });
+var standing = (from2, at) => ({ ...at, written: from2 === NOWHERE2 ? null : from2.written === void 0 ? from2 : from2.written });
 var placed = (v, at) => v.span === at ? v : { ...v, span: standing(v.span, at) };
 function evaluate(value3, scope, random, report) {
   if (value3.kind === "ident") {
@@ -15459,19 +15912,19 @@ function evaluateTime(time3, scope, random, report) {
   let { base } = time3;
   let offsets2 = time3.offsets;
   if (base.kind === "expr" || base.kind === "ident") {
-    const from = base;
+    const from2 = base;
     const given = base.kind === "ident" ? scope.given(base.name) : void 0;
-    const found = given?.kind === "expr" ? unhanded(given, base.span) : base.kind === "ident" ? given ?? base : attempt(base.span, report, () => new Evaluator(scope, random, "time").run(from));
+    const found = given?.kind === "expr" ? unhanded(given, base.span) : base.kind === "ident" ? given ?? base : attempt(base.span, report, () => new Evaluator(scope, random, "time").run(from2));
     if (found === null)
       return null;
     if (found.kind === "point") {
       base = found.base;
       const plus2 = partsOf(found.plus).filter((p) => p.value !== 0);
-      offsets2 = [...plus2.map((p) => ({ sign: p.value < 0 ? "-" : "+", value: sumOf([{ value: Math.abs(p.value), unit: p.unit }], from.span) })), ...offsets2];
+      offsets2 = [...plus2.map((p) => ({ sign: p.value < 0 ? "-" : "+", value: sumOf([{ value: Math.abs(p.value), unit: p.unit }], from2.span) })), ...offsets2];
     } else if (found.kind === "num" || found.kind === "ident" || found.kind === "mpos" || found.kind === "lost")
-      base = found.kind === "ident" && from.kind === "expr" ? found : placed(found, from.span);
+      base = found.kind === "ident" && from2.kind === "expr" ? found : placed(found, from2.span);
     else {
-      report("E204", from.span, `a time is written in s, ms, f, b or bar, and this is ${named(found)}`);
+      report("E204", from2.span, `a time is written in s, ms, f, b or bar, and this is ${named(found)}`);
       return null;
     }
   }
@@ -15507,19 +15960,19 @@ function flatten(file, main, includes, report) {
   const done = /* @__PURE__ */ new Set();
   const reading2 = [plainPath(main)];
   const put2 = (s) => {
-    const written2 = s.path.value;
-    const path = plainPath(written2);
-    if (isNetworkPath(written2)) {
-      report("E213", s.path.span, `${quoteString(written2)} is on the network, and a script names files on this machine only: copy the file into the project`);
+    const written3 = s.path.value;
+    const path = plainPath(written3);
+    if (isNetworkPath(written3)) {
+      report("E213", s.path.span, `${quoteString(written3)} is on the network, and a script names files on this machine only: copy the file into the project`);
     } else if (reading2.includes(path)) {
-      report("E307", s.path.span, reading2.at(-1) === path ? `${quoteString(written2)} is this file: it cannot be put into itself` : `${quoteString(written2)} is being read already: ${[...reading2.slice(reading2.indexOf(path)), path].join(", ")} go round in a circle`);
+      report("E307", s.path.span, reading2.at(-1) === path ? `${quoteString(written3)} is this file: it cannot be put into itself` : `${quoteString(written3)} is being read already: ${[...reading2.slice(reading2.indexOf(path)), path].join(", ")} go round in a circle`);
     } else if (!done.has(path)) {
       done.add(path);
       const found = Object.hasOwn(includes, path) ? includes[path] : void 0;
       if (found === void 0) {
         missing = true;
-        const from = s.span.file === void 0 ? "" : `: a path is counted from the folder of ${main}, also in a file that it includes`;
-        report("E307", s.path.span, `the file ${quoteString(written2)} was not found, or cannot be read${from}`);
+        const from2 = s.span.file === void 0 ? "" : `: a path is counted from the folder of ${main}, also in a file that it includes`;
+        report("E307", s.path.span, `the file ${quoteString(written3)} was not found, or cannot be read${from2}`);
         return;
       }
       reading2.push(path);
@@ -15578,11 +16031,11 @@ var Scope = class {
    * `known` says of the names that have no value what they are ("a mark"); only
    * the scope of the file has any.
    */
-  constructor(parent, values, path = parent?.path ?? "", known = {}) {
+  constructor(parent, values, path = parent?.path ?? "", known2 = {}) {
     this.parent = parent;
     this.values = values;
     this.path = path;
-    this.known = known;
+    this.known = known2;
   }
   get(name2) {
     return Object.hasOwn(this.values, name2) ? this.values[name2] : this.parent?.get(name2);
@@ -15616,21 +16069,21 @@ var Scope = class {
 // packages/lang/dist/expand/lets.js
 var lost = (span) => ({ kind: "lost", span });
 function knownNames(file) {
-  const known = { none: "no paint", end: "a point in time" };
+  const known2 = { none: "no paint", end: "a point in time" };
   for (const name2 of Object.keys(COLOR_NAMES))
-    known[name2] = "a colour";
+    known2[name2] = "a colour";
   for (const s of file.body) {
     if (s.kind === "mark")
-      put(known, s.name, "a mark");
+      put(known2, s.name, "a mark");
     else if (s.kind === "imageDecl")
-      put(known, s.name, "an image");
+      put(known2, s.name, "an image");
     else if (s.kind === "svgDecl")
-      put(known, s.name, "a drawing");
+      put(known2, s.name, "a drawing");
     else if (s.kind === "palette")
       for (const { name: name2 } of s.entries)
-        put(known, name2, "a colour");
+        put(known2, name2, "a colour");
   }
-  return known;
+  return known2;
 }
 var Lets = class extends Scope {
   lets;
@@ -15638,8 +16091,8 @@ var Lets = class extends Scope {
   report;
   done = /* @__PURE__ */ new Map();
   busy = /* @__PURE__ */ new Set();
-  constructor(lets, known, seed, report) {
-    super(null, {}, "", known);
+  constructor(lets, known2, seed, report) {
+    super(null, {}, "", known2);
     this.lets = lets;
     this.seed = seed;
     this.report = report;
@@ -15648,9 +16101,9 @@ var Lets = class extends Scope {
     const stmt = this.lets.get(name2);
     if (stmt === void 0)
       return void 0;
-    const known = this.done.get(name2);
-    if (known !== void 0)
-      return known;
+    const known2 = this.done.get(name2);
+    if (known2 !== void 0)
+      return known2;
     if (this.busy.has(name2)) {
       this.report("E201", stmt.nameSpan, `"${name2}" is defined in terms of itself`);
       this.done.set(name2, lost(stmt.value.span));
@@ -15673,12 +16126,12 @@ function fileScope(file, seed, report) {
   for (const s of file.body)
     if (s.kind === "let" && !lets.has(s.name))
       lets.set(s.name, s);
-  const known = knownNames(file);
-  const working = new Lets(lets, known, seed, report);
+  const known2 = knownNames(file);
+  const working = new Lets(lets, known2, seed, report);
   const values = {};
   for (const name2 of lets.keys())
     put(values, name2, working.get(name2));
-  return new Scope(null, values, "", known);
+  return new Scope(null, values, "", known2);
 }
 function namesIn3(node2, into) {
   let parts = 1;
@@ -15751,8 +16204,8 @@ function staggered2(s, w) {
   if (s === void 0)
     return void 0;
   const by = w.value(s.by);
-  const from = s.from && w.value(s.from);
-  return by === s.by && from === s.from ? s : { ...s, by, ...from && { from } };
+  const from2 = s.from && w.value(s.from);
+  return by === s.by && from2 === s.from ? s : { ...s, by, ...from2 && { from: from2 } };
 }
 function move(s, w) {
   const given = w.value(s.name);
@@ -15778,6 +16231,16 @@ function decoding(s, w) {
   const stagger = staggered2(s.stagger, w);
   const at = time2(s.at, w);
   return duration === s.duration && stagger === s.stagger && at === s.at ? s : { ...s, ...duration && { duration }, ...stagger && { stagger }, ...at && { at } };
+}
+function workedTransition(s, w) {
+  const all = (values) => mapped(values, (v) => w.value(v));
+  const args = mapped(s.args, all);
+  const rows = scalar(s.rows, w);
+  const bars = s.bars && all(s.bars);
+  const numbers = easeArgs(s, w);
+  if (args === s.args && rows === s.rows && bars === s.bars && numbers === s.easeArgs)
+    return s;
+  return { ...s, args, ...rows && { rows }, ...bars && { bars }, ...numbers && { easeArgs: numbers } };
 }
 function workedLine(s, w) {
   switch (s.kind) {
@@ -15837,13 +16300,13 @@ var Defs = class {
   }
   /** Whether a part draws something, itself or by the parts it uses. If not, it is a style. */
   draws(def) {
-    const known = this.drawing.get(def.name);
-    if (known !== void 0)
-      return known;
+    const known2 = this.drawing.get(def.name);
+    if (known2 !== void 0)
+      return known2;
     this.drawing.set(def.name, false);
     const draws = def.body.some((s) => {
       if (s.kind === "prop")
-        return !PROPERTIES.has(s.name) && ELEMENTS.has(suggest(s.name, [...PROPERTIES, ...ELEMENTS.keys()])?.suggestion ?? "");
+        return !PROPERTIES2.has(s.name) && ELEMENTS.has(suggest(s.name, [...PROPERTIES2, ...ELEMENTS.keys()])?.suggestion ?? "");
       if (s.kind !== "use")
         return s.kind === "element" || s.kind === "repeat" || s.kind === "each";
       const used = this.defs.get(s.name);
@@ -15860,9 +16323,9 @@ var Defs = class {
       const def = s.kind === "use" ? this.defs.get(s.name) : void 0;
       if (def == null || this.draws(def))
         return false;
-      const known = this.pinning.get(def.name);
-      if (known !== void 0)
-        return known;
+      const known2 = this.pinning.get(def.name);
+      if (known2 !== void 0)
+        return known2;
       this.pinning.set(def.name, false);
       const pins = this.pins(def.body);
       this.pinning.set(def.name, pins);
@@ -16093,9 +16556,9 @@ var Expansion = class {
             out.push(...this.part(s, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place4, elements++)));
             break;
           }
-          const from = out.length;
+          const from2 = out.length;
           out.push(...this.style(s, def, place4, `${place4.path} use ${s.name} ${nth(`use ${s.name}`)}`));
-          styles.push([from, out.length]);
+          styles.push([from2, out.length]);
           break;
         }
         case "repeat":
@@ -16185,15 +16648,15 @@ var Expansion = class {
     const kept = [...lines];
     const said = /* @__PURE__ */ new Set();
     let own2 = 0;
-    for (const [from, to] of [...styles, [lines.length, lines.length]]) {
-      for (; own2 < from; own2++)
+    for (const [from2, to] of [...styles, [lines.length, lines.length]]) {
+      for (; own2 < from2; own2++)
         said.add(subject(lines[own2]));
       own2 = to;
     }
     said.delete(null);
-    for (const [from, to] of [...styles].reverse()) {
+    for (const [from2, to] of [...styles].reverse()) {
       const here2 = /* @__PURE__ */ new Set();
-      for (let i = from; i < to; i++) {
+      for (let i = from2; i < to; i++) {
         const about2 = subject(lines[i]);
         if (about2 === null)
           continue;
@@ -16205,7 +16668,7 @@ var Expansion = class {
       for (const about2 of here2)
         said.add(about2);
     }
-    const isStyled = (i) => styles.some(([from, to]) => i >= from && i < to);
+    const isStyled = (i) => styles.some(([from2, to]) => i >= from2 && i < to);
     const marked2 = kept.flatMap((s, i) => s?.kind === "em" && isStyled(i) ? [i] : []);
     let main = kept.findIndex((s, i) => s?.kind === "em" && !isStyled(i));
     if (main < 0)
@@ -16345,8 +16808,8 @@ var Expansion = class {
   }
   /** The group a copy is. `later` is how much later than the loop, or the layout that it is in, it starts. */
   group(s, id, at, place4, body, later2) {
-    const { start: written2, ...rest } = this.times(s, at);
-    const start = later2 === void 0 ? written2 : delayed(written2, later2);
+    const { start: written3, ...rest } = this.times(s, at);
+    const start = later2 === void 0 ? written3 : delayed(written3, later2);
     return {
       kind: "element",
       element: "group",
@@ -16382,8 +16845,8 @@ var Expansion = class {
     const radius = this.optional(s.radius, at);
     const by = s.by && this.sizedBy(s.by, at);
     const layout = s.layout && this.options(s.layout, at);
-    const { start: written2, duration, until } = this.times(s, at);
-    const start = later2 === void 0 ? written2 : delayed(written2, later2);
+    const { start: written3, duration, until } = this.times(s, at);
+    const start = later2 === void 0 ? written3 : delayed(written3, later2);
     const inside = { ...place4, path, depth: place4.depth + 1, holds };
     const waits = s.stagger && this.waits(s.stagger, this.slotsIn(s.body, inside), at, inside);
     const { stagger: _, ...rest } = s;
@@ -16449,10 +16912,11 @@ var Expansion = class {
       case "scene": {
         const duration = this.optional(s.duration, at);
         const origin2 = s.origin && mapped(s.origin, (v) => this.value(v, at));
+        const transition2 = s.transition && workedTransition(s.transition, this.working(at));
         const body = this.block(s.body, { ...place4, scene: s.name });
-        if (duration === s.duration && origin2 === s.origin && body === s.body)
+        if (duration === s.duration && origin2 === s.origin && transition2 === s.transition && body === s.body)
           return s;
-        return { ...s, ...duration && { duration }, ...origin2 && { origin: origin2 }, body };
+        return { ...s, ...duration && { duration }, ...origin2 && { origin: origin2 }, ...transition2 && { transition: transition2 }, body };
       }
       case "em": {
         const body = this.block(s.body, { ...place4, holds: false, each: UNIT_PROPERTIES });
@@ -16460,10 +16924,10 @@ var Expansion = class {
       }
       case "units": {
         const by = this.optional(s.stagger?.by, at);
-        const from = s.stagger?.from && this.value(s.stagger.from, at);
+        const from2 = s.stagger?.from && this.value(s.stagger.from, at);
         const start = this.time(s.at, at);
         const body = this.block(s.body, { ...place4, holds: false, each: s.by === "path" ? PATH_PROPERTIES : UNIT_PROPERTIES });
-        return { ...s, ...s.stagger && (by !== s.stagger.by || from !== s.stagger.from) && { stagger: { ...s.stagger, by, ...from && { from } } }, ...start && { at: start }, body };
+        return { ...s, ...s.stagger && (by !== s.stagger.by || from2 !== s.stagger.from) && { stagger: { ...s.stagger, by, ...from2 && { from: from2 } } }, ...start && { at: start }, body };
       }
       case "palette": {
         const entries = this.entries(s.entries, at);
@@ -16523,9 +16987,9 @@ var Expansion = class {
         return bpm === s.bpm && offset2 === s.offset ? s : { ...s, bpm, ...offset2 && { offset: offset2 } };
       }
       case "music": {
-        const from = this.time(s.from, at);
+        const from2 = this.time(s.from, at);
         const gain = this.optional(s.gain, at);
-        return from === s.from && gain === s.gain ? s : { ...s, ...from && { from }, ...gain && { gain } };
+        return from2 === s.from && gain === s.gain ? s : { ...s, ...from2 && { from: from2 }, ...gain && { gain } };
       }
       case "project":
       case "imageDecl":
@@ -16611,7 +17075,7 @@ function arcSpline(through2) {
   const all = [mirror(first2, knots[1]), ...knots, mirror(knots[last], knots[last - 1])];
   const points = [[...first2]];
   for (let i = 0; i < last; i++) {
-    const at2 = between3(all[i], all[i + 1], all[i + 2], all[i + 3]);
+    const at2 = between4(all[i], all[i + 1], all[i + 2], all[i + 3]);
     for (let s = 1; s < SAMPLES; s++)
       points.push(at2(s / SAMPLES));
     points.push([...knots[i + 1]]);
@@ -16630,13 +17094,13 @@ function apart4(a, b) {
     sum += (a[axis] - b[axis]) ** 2;
   return Math.sqrt(sum);
 }
-function between3(a, b, c, d) {
+function between4(a, b, c, d) {
   const t1 = Math.sqrt(apart4(a, b));
   const t2 = t1 + Math.sqrt(apart4(b, c));
   const t3 = t2 + Math.sqrt(apart4(c, d));
   return (u) => {
     const t = t1 + u * (t2 - t1);
-    const mix2 = (p, q, from, to) => p + (q - p) * (t - from) / (to - from);
+    const mix2 = (p, q, from2, to) => p + (q - p) * (t - from2) / (to - from2);
     return b.map((_, axis) => {
       const bc = mix2(b[axis], c[axis], t1, t2);
       return mix2(mix2(mix2(a[axis], b[axis], 0, t1), bc, 0, t2), mix2(bc, mix2(c[axis], d[axis], t2, t3), t1, t3), t1, t2);
@@ -16726,7 +17190,7 @@ var Values2 = class extends Declarations {
     if (v === void 0)
       return void 0;
     if (v.kind === "ident") {
-      if (this.palette.has(v.name) || namedColor(v.name) !== void 0 || v.name === "none" || this.marks.has(v.name) || isPattern(v.name)) {
+      if (this.palette.has(v.name) || namedColor(v.name) !== void 0 || v.name === "none" || this.marks.has(v.name) || isPattern(v.name) || this.elementIds.has(v.name)) {
         this.report("E204", value3.span, `${what2} takes ${describeKind(kind)}, and "${v.name}" is not a number`);
       } else
         this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("num"));
@@ -16825,9 +17289,9 @@ var Values2 = class extends Declarations {
   }
   /** Remembers where a colour is first written that is no name of the palette. */
   inPlace(color, at) {
-    const { written: written2 } = this.facts.colours;
-    if (!written2.has(colourKey(color)))
-      written2.set(colourKey(color), at);
+    const { written: written3 } = this.facts.colours;
+    if (!written3.has(colourKey(color)))
+      written3.set(colourKey(color), at);
     return color;
   }
   /** The colour of a palette entry, worked out the first time it is asked for, so that entries can name each other in any order. */
@@ -16897,7 +17361,7 @@ var Values2 = class extends Declarations {
       }
       return void 0;
     }
-    const spec = PROPERTIES2.find((s) => s.name === p.name);
+    const spec = PROPERTIES.find((s) => s.name === p.name);
     let message;
     if (spec.scope !== "element") {
       message = `"${p.name}" belongs to the ${spec.scope}, not to an element: write it in the scene or at the top level`;
@@ -16905,7 +17369,7 @@ var Values2 = class extends Declarations {
       const why = isEffect(p.name) ? EFFECTS[p.name].notInScene : void 0;
       message = why === void 0 ? `"${p.name}" is a property of an element: write it indented under the element it belongs to` : `"${p.name}" is for a thing in the scene, for ${why}: write it indented under an element or a group`;
     } else {
-      const takers = [...new Set(PROPERTIES2.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
+      const takers = [...new Set(PROPERTIES.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
       message = `"${p.name}" does not apply to ${place4 === "image" || place4 === "ellipse" || place4 === "svg" ? "an" : "a"} ${place4}: it applies to ${takers.join(", ")}`;
       if (p.name === "flat" && place4 === "panel")
         message = 'a panel is always flat: its children are one picture, and "flat on" is for a group';
@@ -17033,10 +17497,10 @@ var Times = class extends Values2 {
    * Reports what starts at the end of something that has none of its own, so
    * that nothing is left of the block for it. Says whether it did.
    */
-  waitsForEver(at, t, block, { kind, before: before2 }) {
-    if (at?.base.kind !== "beside" || at.base.edge !== "end" || before2?.open === void 0 || !block.sound || round(t) < block.end)
+  waitsForEver(at, t, block, { kind, before: before3 }) {
+    if (at?.base.kind !== "beside" || at.base.edge !== "end" || before3?.open === void 0 || !block.sound || round(t) < block.end)
       return false;
-    this.report("E308", at.span, `">" is the end of the ${kind} on ${lineOf2(before2.line, at.span)}, which ${kind === "element" ? "is there" : "goes on"} until ${this.around(block, kind)} ends: give that one ${before2.open}`);
+    this.report("E308", at.span, `">" is the end of the ${kind} on ${lineOf2(before3.line, at.span)}, which ${kind === "element" ? "is there" : "goes on"} until ${this.around(block, kind)} ends: give that one ${before3.open}`);
     return true;
   }
   /** `<` or `>`: the start or the end of the statement before. */
@@ -17217,7 +17681,7 @@ var Times = class extends Values2 {
 // packages/lang/dist/compile/motion.js
 var MAX_KEYS = 1e4;
 var MAX_ALL_KEYS = 5e5;
-var same3 = (a, b) => a === b || typeof a === "object" && typeof b === "object" && sameColor(a, b);
+var same4 = (a, b) => a === b || typeof a === "object" && typeof b === "object" && sameColor(a, b);
 function copyEase(e) {
   switch (e.kind) {
     case "bezier":
@@ -17242,8 +17706,8 @@ function jump(keys, f, v) {
   for (let i = keys.length - 1; i >= 0 && keys[i].f > f; i--)
     keys[i].f = f;
   for (let last = keys[keys.length - 1]; last !== void 0 && last.f === f; last = keys[keys.length - 1]) {
-    const before2 = keys[keys.length - 2];
-    const endsMove = before2 !== void 0 && before2.f < f && last.ease?.kind !== "hold";
+    const before3 = keys[keys.length - 2];
+    const endsMove = before3 !== void 0 && before3.f < f && last.ease?.kind !== "hold";
     if (endsMove)
       break;
     keys.pop();
@@ -17255,7 +17719,7 @@ function write(keys, m, i) {
   const v = m.keys[0].v[i];
   const last = keys[keys.length - 1];
   const start = m.keys.length === 1 ? round(t0) : t0;
-  if (last !== void 0 && !same3(last.v, v)) {
+  if (last !== void 0 && !same4(last.v, v)) {
     const f = Math.min(round(t0), start);
     jump(keys, f, v);
     if (f < start)
@@ -17276,7 +17740,7 @@ function write(keys, m, i) {
 }
 function startOver(keys, t, v, goesOn) {
   const end = keys[keys.length - 1];
-  if (same3(end.v, v)) {
+  if (same4(end.v, v)) {
     if (t > end.f + EPS2)
       keys.push({ f: t, v, ease: hold() });
     return;
@@ -17294,7 +17758,7 @@ var piecesOf = (frames3) => Math.min(1e3, Math.max(16, Math.ceil(2 * frames3)));
 function straightened(m) {
   const { at, points } = m.curve;
   const curves = m.tracks.map((_2, i) => ({ keys: [], curve: { at, v: points.map((p) => p[i]) } }));
-  const pointAt = (along3) => curves.map((c) => tidy2(evalTrack({ ...c, keys: [{ f: 0, v: along3 }] }, 0, 0)));
+  const pointAt = (along4) => curves.map((c) => tidy2(evalTrack({ ...c, keys: [{ f: 0, v: along4 }] }, 0, 0)));
   const keys = [{ f: m.keys[0].f, v: pointAt(m.keys[0].v[0]), ease: void 0, again: void 0 }];
   for (let i = 1; i < m.keys.length; i++) {
     const [a, b] = [m.keys[i - 1], m.keys[i]];
@@ -17310,14 +17774,24 @@ function straightened(m) {
   const { curve: _, ...rest } = m;
   return { ...rest, keys };
 }
-function lineThrough(places, extra) {
+function lineThrough(places, extra = []) {
   const pixels = (part, parts) => extra[part - parts + extra.length] || 1;
   const { at, points } = arcSpline(places.map((place4) => place4.map((v, part) => v * pixels(part, place4.length))));
   return { at: at.map(tidy2), points: points.map((point) => point.map((v, part) => tidy2(v / pixels(part, point.length)))) };
 }
+function lean({ keys, ...rest }) {
+  const kept = [];
+  keys.forEach((key, i) => {
+    const [before3, after2] = [kept[kept.length - 1], keys[i + 1]];
+    if (before3?.v === key.v && (after2 === void 0 || after2.v === key.v && before3.f < key.f && key.f < after2.f))
+      return;
+    kept.push(key);
+  });
+  return { keys: kept, ...rest };
+}
 var isNothing = ({ keys, curve }) => curve === void 0 ? keys.every(({ v }) => v === 0) : curve.v.every((v) => v === 0);
 var isSeamless = (start, end, period) => start.every((v, i) => {
-  if (same3(v, end[i]))
+  if (same4(v, end[i]))
     return true;
   const times = (end[i] - v) / (period(i) ?? NaN);
   return Math.abs(times - Math.round(times)) < 1e-9;
@@ -17327,14 +17801,14 @@ var Motions = class extends Times {
   seed = 1;
   /** How many keys there are so far. */
   allKeys = 0;
-  ease(step4) {
-    const name2 = step4.ease ?? DEFAULT_EASE;
-    if (step4.easeArgs !== void 0)
-      return this.easeFrom(name2, step4.easeArgs, step4.easeSpan);
+  ease(step5) {
+    const name2 = step5.ease ?? DEFAULT_EASE;
+    if (step5.easeArgs !== void 0)
+      return this.easeFrom(name2, step5.easeArgs, step5.easeSpan);
     const spec = Object.hasOwn(EASINGS, name2) ? EASINGS[name2] : void 0;
     if (spec !== void 0)
       return spec;
-    const span = step4.easeSpan ?? step4.span;
+    const span = step5.easeSpan ?? step5.span;
     const message = `unknown easing "${name2}"`;
     if (name2 === "spring")
       this.report("E203", span, message, correction(span, { suggestion: "spring.default", safe: true }));
@@ -17445,10 +17919,16 @@ var Motions = class extends Times {
   /**
    * Resolves one statement of a property that can change over time: its values,
    * its easings, and when each key falls. Notes it for the animation after it.
+   * `byName` says that it is one that can go to where something is.
    */
-  motion(p, spec, block, origin2) {
+  motion(p, spec, block, origin2, byName = false) {
     const { panel } = block;
     const shares2 = panel === void 0 ? [] : spec.shares ?? [];
+    if (byName && spec.name === "pos" && this.meansPin(p))
+      return void 0;
+    const name2 = spec.name === "pos" || spec.name === "look" ? this.firstName(p) : null;
+    if (name2 !== null)
+      return this.toNames(p, spec, name2, block, origin2, shares2, byName);
     return this.animation(p, block, {
       tuple: (values) => this.tuple(spec, values, origin2, shares2.length),
       tracks: (parts) => [...spec.tracks.slice(0, parts - shares2.length), ...shares2],
@@ -17457,6 +17937,67 @@ var Motions = class extends Times {
       ...spec.pace !== void 0 && { pace: spec.pace },
       ...panel !== void 0 && shares2.length > 0 && { extra: [panel.w, panel.h] }
     });
+  }
+  /** Reports a `pos` in the words of a `pin`, as in "pos center". */
+  meansPin(p) {
+    const { start, steps, at } = p.chain;
+    const first2 = this.deref(start[0]);
+    if (first2?.kind !== "ident" || !Object.hasOwn(PIN_POINTS, first2.name) || this.find(first2, p) !== null)
+      return false;
+    const words = start.every((v) => v.kind === "ident" && Object.hasOwn(PIN_POINTS, v.name)) ? start.map((v) => v.name).join(" ") : first2.name;
+    const { line, col, endLine, endCol } = p.nameSpan;
+    this.report("E201", first2.span, `there is no element called "${first2.name}": where the ${words} of the frame is meant, or of the panel around, that is "pin ${words}"`, steps.length === 0 && at === void 0 && words.split(" ").length === start.length ? { fix: { line, col, endLine, endCol, text: "pin" } } : void 0);
+    return true;
+  }
+  /** The name in one of the places of a line, which stands for an element; null when it has none. */
+  nameIn(values, p) {
+    const [first2] = values;
+    const v = first2?.kind === "ident" ? this.deref(first2) : void 0;
+    return v?.kind === "ident" && (values.length !== 2 || v.name.includes(".") || this.find(v, p) !== null) ? v : null;
+  }
+  firstName(p) {
+    let name2 = this.nameIn(p.chain.start, p);
+    for (const step5 of p.chain.steps)
+      if ("values" in step5)
+        name2 ??= this.nameIn(step5.values, p);
+    return name2;
+  }
+  /**
+   * A `pos` or a `look` that goes to where something is. What it names may be written after it, so its places stay as they
+   * are written, and what is worked out here is when it is at each of them. All of them have three numbers.
+   */
+  toNames(p, spec, first2, block, origin2, shares2, byName) {
+    if (!byName) {
+      this.report("E204", first2.span, `"${spec.name}" takes numbers here, which say how far it goes from where it stands: only the "${spec.name}" of a whole element goes to "${first2.name}"`);
+      return void 0;
+    }
+    const spots = [];
+    const m = this.animation(p, block, {
+      tuple: (values) => {
+        const name2 = this.nameIn(values, p);
+        const rest = name2 === null ? values : values.slice(1);
+        if (name2 !== null && rest.length === 1) {
+          this.report("E110", rest[0].span, `after the name of an element come two numbers or none, for how far from its middle: "${spec.name} ${name2.name} +5px 0px"`);
+          return void 0;
+        }
+        const at2 = rest.length === 0 ? [0, 0, ...shares2.map(() => 0)] : this.tuple(spec, rest, name2 === null ? origin2 : void 0, shares2.length);
+        if (at2 === void 0)
+          return void 0;
+        const [x, y, z = null] = at2.slice(0, at2.length - shares2.length);
+        const [shareX = 0, shareY = 0] = at2.slice(at2.length - shares2.length);
+        spots.push({ name: name2, at: [x, y, z], share: [shareX, shareY] });
+        return [x, y, z ?? 0, ...at2.slice(at2.length - shares2.length)];
+      },
+      tracks: () => [...spec.tracks, ...shares2],
+      isAngle: () => false,
+      smooth: () => true
+    });
+    if (m === void 0)
+      return void 0;
+    let at = 0;
+    const places = [spots[0], ...p.chain.steps.map((step5) => spots["hold" in step5 ? at : ++at])];
+    delete m.curve;
+    return { ...m, places };
   }
   /** The same for whatever a reader can make points of. */
   animation(p, block, reader2) {
@@ -17488,8 +18029,8 @@ var Motions = class extends Times {
       return { stmt: p, name: p.name, tracks: reader2.tracks(start.length), keys: [{ f, v: start, ease: void 0, again: void 0 }], t0: f, t1: f, step: chain2.at !== void 0 };
     }
     const tuples = [start];
-    for (const step4 of chain2.steps) {
-      const t = "hold" in step4 ? tuples[tuples.length - 1] : reader2.tuple(step4.values);
+    for (const step5 of chain2.steps) {
+      const t = "hold" in step5 ? tuples[tuples.length - 1] : reader2.tuple(step5.values);
       if (t === void 0)
         return void 0;
       tuples.push(t);
@@ -17502,8 +18043,8 @@ var Motions = class extends Times {
       return void 0;
     }
     const eases = [];
-    for (const step4 of chain2.steps) {
-      const ease = "hold" in step4 ? hold() : this.ease(step4.ease === void 0 && reader2.pace !== void 0 ? { ...step4, ease: reader2.pace.ease } : step4);
+    for (const step5 of chain2.steps) {
+      const ease = "hold" in step5 ? hold() : this.ease(step5.ease === void 0 && reader2.pace !== void 0 ? { ...step5, ease: reader2.pace.ease } : step5);
       if (ease === void 0)
         return void 0;
       eases.push(ease);
@@ -17518,10 +18059,10 @@ var Motions = class extends Times {
     const period = chain2.every && this.period(chain2.every, "what starts again does so after more than zero");
     if (chain2.every !== void 0 && period === void 0)
       return void 0;
-    const from = chain2.smooth ? chain2.steps.length - 1 : 0;
+    const from2 = chain2.smooth ? chain2.steps.length - 1 : 0;
     const lengths = [];
     let length = 0;
-    for (let i = from; i < chain2.steps.length; i++) {
+    for (let i = from2; i < chain2.steps.length; i++) {
       const d = this.stepLength(chain2, i, t0 + length, block, period === void 0 ? void 0 : period - length, reader2.pace);
       if (d === void 0)
         return void 0;
@@ -17541,7 +18082,7 @@ var Motions = class extends Times {
       let t = t0 + run3 * runs.period;
       keys.push({ f: tidy2(t), v: stops[0], ease: void 0, again: run3 === 0 ? void 0 : again });
       for (let i = 0; i < lengths.length; i++)
-        keys.push({ f: tidy2(t += lengths[i]), v: stops[i + 1], ease: eases[from + i], again: void 0 });
+        keys.push({ f: tidy2(t += lengths[i]), v: stops[i + 1], ease: eases[from2 + i], again: void 0 });
     }
     const m = { stmt: p, name: p.name, tracks: reader2.tracks(parts), keys, t0: keys[0].f, t1: tidy2(runs.end), step: false };
     if (curve !== void 0)
@@ -17572,29 +18113,29 @@ var Motions = class extends Times {
   }
   /** How long one step of a chain takes that starts at `t`. `left` is what a chain with an `every` has left of that, and `pace` how long a step is when it does not say so, as long as there is time. */
   stepLength(chain2, i, t, block, left, pace) {
-    const step4 = chain2.steps[i];
-    const given = "hold" in step4 ? step4.hold : step4.over;
+    const step5 = chain2.steps[i];
+    const given = "hold" in step5 ? step5.hold : step5.over;
     if (given !== void 0) {
-      const d = this.duration(given, "hold" in step4 ? '"hold"' : '"over"');
+      const d = this.duration(given, "hold" in step5 ? '"hold"' : '"over"');
       if (d === void 0 || d > 0)
         return d;
-      this.report("E303", given.span, "hold" in step4 ? "a hold is longer than zero" : "a step takes longer than zero");
+      this.report("E303", given.span, "hold" in step5 ? "a hold is longer than zero" : "a step takes longer than zero");
       return void 0;
     }
     if (pace !== void 0 && (i < chain2.steps.length - 1 || chain2.loop))
       return pace.seconds * this.fps;
     if (i < chain2.steps.length - 1) {
-      this.report("E303", step4.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
+      this.report("E303", step5.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
       return void 0;
     }
     if (chain2.loop) {
-      this.report("E303", step4.span, 'this step needs "over": what loops starts again when it is over, and without "over" it never is');
+      this.report("E303", step5.span, 'this step needs "over": what loops starts again when it is over, and without "over" it never is');
       return void 0;
     }
     const length = left ?? (block.sound ? block.t1 - t : 1);
     if (length > EPS2)
       return pace === void 0 ? length : Math.min(pace.seconds * this.fps, length);
-    this.report("E303", step4.span, left === void 0 ? `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier` : 'no time is left for this step before it all starts again: give it "over", or start again later');
+    this.report("E303", step5.span, left === void 0 ? `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier` : 'no time is left for this step before it all starts again: give it "over", or start again later');
     return void 0;
   }
   /** How often a chain of this length runs from `t0` on, how long it is from one start to the next, and when all of it is over. */
@@ -17628,12 +18169,12 @@ var Motions = class extends Times {
   }
   /** Whether there is room for this many keys, each on so many tracks, and the points of a curve. Said once when there is not. */
   room(at, keys, tracks, points = 0) {
-    const before2 = this.allKeys;
+    const before3 = this.allKeys;
     this.allKeys += keys * tracks + points;
     if (this.allKeys <= MAX_ALL_KEYS)
       return true;
-    if (before2 <= MAX_ALL_KEYS)
-      this.report("E209", at, `the piece has more than ${MAX_ALL_KEYS} keys: what starts again and again, or is smooth, adds up in many copies, so do it less often or in fewer of them`);
+    if (before3 <= MAX_ALL_KEYS)
+      this.report("E209", at, `the piece has more than ${MAX_ALL_KEYS} keys: what starts again and again, is smooth or goes along with something that moves adds up in many copies, so do it less often or in fewer of them`);
     return false;
   }
   /**
@@ -17675,8 +18216,8 @@ var Motions = class extends Times {
     const own2 = s.seed && this.number(s.seed, "number", "a seed");
     if (s.seed !== void 0 && own2 === void 0)
       return void 0;
-    const from = s.at === void 0 ? block.t0 : this.begins(s.at, `this "${s.move}"`, s.span, block);
-    if (from === void 0)
+    const from2 = s.at === void 0 ? block.t0 : this.begins(s.at, `this "${s.move}"`, s.span, block);
+    if (from2 === void 0)
       return void 0;
     const together2 = spec.name === "scale" && amounts.length === 1;
     const seedOf2 = (track) => {
@@ -17684,10 +18225,10 @@ var Motions = class extends Times {
         return 0;
       return Math.floor(2 ** 31 * new Random(this.seed, `${own2 === void 0 ? place4 : `=${own2}`} ${together2 ? s.name : track}`).next());
     };
-    const written2 = amounts.length - shares2.length;
-    const moved = spec.tracks.map((track, i) => ({ track, amount: together2 ? amounts[0] : i < written2 ? amounts[i] : 0, seed: seedOf2(track) }));
-    shares2.forEach((track, i) => moved.push({ ...moved[i], track, amount: amounts[written2 + i] }));
-    return moved.flatMap(({ track, amount, seed }) => amount === 0 ? [] : [[track, { kind: s.move, amount, period: tidy2(period), from: tidy2(from), seed }]]);
+    const written3 = amounts.length - shares2.length;
+    const moved = spec.tracks.map((track, i) => ({ track, amount: together2 ? amounts[0] : i < written3 ? amounts[i] : 0, seed: seedOf2(track) }));
+    shares2.forEach((track, i) => moved.push({ ...moved[i], track, amount: amounts[written3 + i] }));
+    return moved.flatMap(({ track, amount, seed }) => amount === 0 ? [] : [[track, { kind: s.move, amount, period: tidy2(period), from: tidy2(from2), seed }]]);
   }
   /**
    * Whether a property that is fixed for the whole element is written as one: with one value, and once under its
@@ -17782,11 +18323,12 @@ var Motions = class extends Times {
         row.push(m);
     }
     const built = this.keysOf(rows, block, atRest2);
+    const along4 = new Set(rows.filter((row) => row.some((m) => m.along)).flatMap((row) => row.flatMap((m) => m.tracks)));
     const tracks = {};
     for (const name2 of names) {
       const own2 = built.get(name2);
       if (own2 !== void 0 && !(SHARE_TRACKS.has(name2) && isNothing(own2)))
-        tracks[name2] = own2;
+        tracks[name2] = along4.has(name2) ? lean(own2) : own2;
       if (added2.length === 0)
         continue;
       const more = added2.flatMap((one) => one.filter(([track2]) => track2 === name2).map(([, move2]) => move2));
@@ -17856,14 +18398,14 @@ function before(track, first2, under, isEmpty) {
 }
 var called = (kind) => kind === "solid" ? "a colour" : isPattern(kind) ? "a pattern" : "a gradient";
 var ONE_COLOUR = (kind) => `whose colours are all the same, as in ${kind === "paper" ? "paper(red, amount=0%)" : `${kind}(red, red)`}`;
-function unlike(from, to) {
-  if (from.kind === "solid")
+function unlike(from2, to) {
+  if (from2.kind === "solid")
     return `a colour cannot turn into ${called(to.kind)}: write it as one ${ONE_COLOUR(to.kind)}`;
   if (to.kind === "solid")
-    return `${called(from.kind)} cannot turn into a colour: write the colour as ${called(from.kind)} too, ${ONE_COLOUR(from.kind)}`;
-  if (from.kind !== to.kind)
-    return `${from.kind}() cannot turn into ${to.kind}(): both ends of a move are the same kind of paint`;
-  return `a gradient of ${from.colors} colours cannot turn into one of ${to.colors}: both ends of a move have as many, and one can be there twice`;
+    return `${called(from2.kind)} cannot turn into a colour: write the colour as ${called(from2.kind)} too, ${ONE_COLOUR(from2.kind)}`;
+  if (from2.kind !== to.kind)
+    return `${from2.kind}() cannot turn into ${to.kind}(): both ends of a move are the same kind of paint`;
+  return `a gradient of ${from2.colors} colours cannot turn into one of ${to.colors}: both ends of a move have as many, and one can be there twice`;
 }
 function unlikeLines(first2, own2, line) {
   if (first2.kind === "solid" || own2.kind === "solid") {
@@ -17908,35 +18450,35 @@ var Paints = class extends Motions {
       return void 0;
     if (v.angle !== void 0)
       values.angle = v.angle;
-    let written2 = v.stops;
-    const last = written2[written2.length - 1];
-    if (paint3 === "linear" && v.angle === void 0 && last.kind === "ident" && !v.places?.[written2.length - 1] && this.deref(last)?.kind === "num") {
+    let written3 = v.stops;
+    const last = written3[written3.length - 1];
+    if (paint3 === "linear" && v.angle === void 0 && last.kind === "ident" && !v.places?.[written3.length - 1] && this.deref(last)?.kind === "num") {
       const angle2 = this.number(last, "angle", "the angle of linear()");
       if (angle2 === void 0)
         return void 0;
       values.angle = angle2;
-      written2 = written2.slice(0, -1);
+      written3 = written3.slice(0, -1);
     }
-    if (written2.length < 2) {
+    if (written3.length < 2) {
       this.report("E110", v.span, fewColours(paint3));
       return void 0;
     }
     const colors = [];
-    for (const stop of written2) {
+    for (const stop of written3) {
       const color = this.color(stop, `a stop of ${paint3}()`);
       if (color === void 0)
         return void 0;
       colors.push(color);
     }
-    const places = this.places(written2.map((_, i) => v.places?.[i] ?? null));
+    const places = this.places(written3.map((_, i) => v.places?.[i] ?? null));
     if (places === void 0)
       return void 0;
     return { kind: paint3, stops: colors.map((color, i) => ({ at: places[i], color })), values };
   }
   pattern(v, paint3) {
     const colors = [];
-    for (const written2 of v.stops) {
-      const color = this.color(written2, `${paint3}()`);
+    for (const written3 of v.stops) {
+      const color = this.color(written3, `${paint3}()`);
       if (color === void 0)
         return void 0;
       colors.push(color);
@@ -17946,14 +18488,14 @@ var Paints = class extends Motions {
   }
   /** All the numbers of a gradient or a pattern: as they are written, by their names, and as they usually are. */
   numbersOf(v, paint3) {
-    const known = PAINT_NUMBERS[paint3];
-    const values = Object.fromEntries(Object.entries(known).map(([name2, { default: usual }]) => [name2, usual]));
+    const known2 = PAINT_NUMBERS[paint3];
+    const values = Object.fromEntries(Object.entries(known2).map(([name2, { default: usual }]) => [name2, usual]));
     for (const { name: name2, nameSpan, value: value3 } of v.values ?? []) {
-      if (!Object.hasOwn(known, name2)) {
-        this.misspelt("E201", nameSpan, `${paint3}() has no "${name2}": it has ${Object.keys(known).join(", ")}`, name2, Object.keys(known));
+      if (!Object.hasOwn(known2, name2)) {
+        this.misspelt("E201", nameSpan, `${paint3}() has no "${name2}": it has ${Object.keys(known2).join(", ")}`, name2, Object.keys(known2));
         return void 0;
       }
-      const spec = known[name2];
+      const spec = known2[name2];
       const n = this.number(value3, spec.kind, `"${name2}" of ${paint3}()`);
       if (n === void 0)
         return void 0;
@@ -17967,12 +18509,12 @@ var Paints = class extends Motions {
     return values;
   }
   /** Where the stops of a gradient are, from 0 to 1. The first and the last are at its ends, and any others evenly between those that say, when they do not say it themselves. */
-  places(written2) {
-    const last = written2.length - 1;
+  places(written3) {
+    const last = written3.length - 1;
     const at = [];
-    let known = 0;
+    let known2 = 0;
     const percent3 = (v) => `${Number((v * 100).toFixed(3))}%`;
-    for (const place4 of written2) {
+    for (const place4 of written3) {
       if (place4 === null) {
         at.push(void 0);
         continue;
@@ -17984,21 +18526,21 @@ var Paints = class extends Motions {
         this.report("E209", place4.span, "a stop is between 0% and 100% of the way");
         return void 0;
       }
-      if (n < known) {
-        this.report("E209", place4.span, `the stops of a gradient go from its start to its end, and ${percent3(n)} is before the ${percent3(known)} of the stop before it`);
+      if (n < known2) {
+        this.report("E209", place4.span, `the stops of a gradient go from its start to its end, and ${percent3(n)} is before the ${percent3(known2)} of the stop before it`);
         return void 0;
       }
-      known = n;
+      known2 = n;
       at.push(n);
     }
     at[0] ??= 0;
     at[last] ??= 1;
-    for (let i = 1, from = 0; i <= last; i++) {
+    for (let i = 1, from2 = 0; i <= last; i++) {
       if (at[i] === void 0)
         continue;
-      for (let j = from + 1; j < i; j++)
-        at[j] = tidy2(at[from] + (at[i] - at[from]) * (j - from) / (i - from));
-      from = i;
+      for (let j = from2 + 1; j < i; j++)
+        at[j] = tidy2(at[from2] + (at[i] - at[from2]) * (j - from2) / (i - from2));
+      from2 = i;
     }
     return at;
   }
@@ -18079,7 +18621,7 @@ var Paints = class extends Motions {
     const start = /* @__PURE__ */ new Map();
     for (const [track, { keys: own2 }] of keys) {
       start.set(track, own2[0].v);
-      if (own2.every(({ v }) => same3(v, own2[0].v)))
+      if (own2.every(({ v }) => same4(v, own2[0].v)))
         continue;
       if (typeof own2[0].v === "number")
         layer.tracks[track] = { keys: own2 };
@@ -18115,14 +18657,14 @@ var Effects = class extends Paints {
       all.set(kind, lines = { motions: [], none: null });
     const { start, steps, at } = p.chain;
     const [first2] = lines.motions;
-    const before2 = lines.none ?? first2?.stmt;
-    const none = [start, ...steps.map((step4) => "hold" in step4 ? [] : step4.values)].find((values) => values.length === 1 && isNone(values[0]));
+    const before3 = lines.none ?? first2?.stmt;
+    const none = [start, ...steps.map((step5) => "hold" in step5 ? [] : step5.values)].find((values) => values.length === 1 && isNone(values[0]));
     if (none !== void 0) {
       const { nothing: nothing3 } = EFFECTS[kind];
       if (steps.length > 0 || at !== void 0)
         this.report("E212", none[0].span, nothing3 === null ? `"${kind} none" is for the whole element: for one that comes later, give the line that has it an "at"` : `"${kind} none" is for the whole element: for one that comes or goes, write "${kind} ${nothing3}" where there is none, or give the line that has it an "at"`);
-      else if (before2 !== void 0)
-        this.report("E305", p.span, `"${kind}" is already set on ${lineOf2(before2.span, p.span)}`);
+      else if (before3 !== void 0)
+        this.report("E305", p.span, `"${kind}" is already set on ${lineOf2(before3.span, p.span)}`);
       else
         lines.none = p;
       return void 0;
@@ -18146,9 +18688,9 @@ var Effects = class extends Paints {
     for (const [word, is] of [["every", every2], ["seed", seed]]) {
       if (is === void 0)
         continue;
-      const before2 = lines[word];
-      if (before2 !== void 0 && before2.is !== is) {
-        this.report("E305", p[word].span, `the "${word}" of this "${p.name}" is already set on ${lineOf2(before2.line.span, p.span)}, and is one for all its lines`);
+      const before3 = lines[word];
+      if (before3 !== void 0 && before3.is !== is) {
+        this.report("E305", p[word].span, `the "${word}" of this "${p.name}" is already set on ${lineOf2(before3.line.span, p.span)}, and is one for all its lines`);
         return false;
       }
       lines[word] ??= { is, line: p };
@@ -18164,9 +18706,9 @@ var Effects = class extends Paints {
         const read2 = this.effectTuple(spec, kind, values);
         if (read2 === void 0)
           return void 0;
-        const [from, to] = [end?.colors, read2.colors.length];
-        if (from !== void 0 && from !== to) {
-          this.report("E215", end.span, `a "${kind}" ${ofColours(from)} cannot turn into one ${ofColours(to)}: ${AS_MANY(from, to)}`);
+        const [from2, to] = [end?.colors, read2.colors.length];
+        if (from2 !== void 0 && from2 !== to) {
+          this.report("E215", end.span, `a "${kind}" ${ofColours(from2)} cannot turn into one ${ofColours(to)}: ${AS_MANY(from2, to)}`);
           return void 0;
         }
         end = { colors: to, span: values[0].span };
@@ -18273,14 +18815,14 @@ var Effects = class extends Paints {
     const numbers = names.length - coloursOf2(first2);
     const start = first2.curve?.points[0] ?? first2.keys[0].v;
     const built = this.keysOf([motions], block, (track) => start[names.indexOf(track)]);
-    const from = first2.step && round(first2.t0) > block.start ? round(first2.t0) : 0;
+    const from2 = first2.step && round(first2.t0) > block.start ? round(first2.t0) : 0;
     const { random, every: every2 = 0 } = EFFECTS[kind];
     const seed = random === true ? Math.floor(2 ** 31 * new Random(this.seed, `${lines.seed === void 0 ? place4 : `=${lines.seed.is}`} ${kind}`).next()) : 0;
-    const effect3 = { kind, values: [], tracks: {}, colors: [], colorTracks: {}, every: tidy2(lines.every?.is ?? every2), seed, from };
+    const effect3 = { kind, values: [], tracks: {}, colors: [], colorTracks: {}, every: tidy2(lines.every?.is ?? every2), seed, from: from2 };
     names.forEach((name2, i) => {
       const point = start[i];
       const track = built.get(name2);
-      const isStill2 = track.curve === void 0 && track.keys.every(({ v }) => same3(v, point));
+      const isStill2 = track.curve === void 0 && track.keys.every(({ v }) => same4(v, point));
       if (typeof point === "number") {
         effect3.values.push(point);
         if (!isStill2)
@@ -18313,8 +18855,8 @@ function easeOf(name2, way) {
   const ease = EASINGS[MOVES[name2].ease];
   return way === "in" ? copyEase(ease) : mirrored(ease);
 }
-var run = (from, a, to, b, ease) => ({ keys: [{ f: from, v: a }, { f: to, v: b, ease: copyEase(ease) }] });
-var between4 = (m, away, rest) => m.way === "in" ? run(m.from, away, m.to, rest, m.ease) : run(m.from, rest, m.to, away, m.ease);
+var run = (from2, a, to, b, ease) => ({ keys: [{ f: from2, v: a }, { f: to, v: b, ease: copyEase(ease) }] });
+var between5 = (m, away, rest) => m.way === "in" ? run(m.from, away, m.to, rest, m.ease) : run(m.from, rest, m.to, away, m.ease);
 function fading(m, share3 = FADE) {
   const length = share3 * (m.to - m.from);
   return { dOpacity: m.way === "in" ? run(m.from, 0, m.from + length, 1, EASINGS.soft) : run(m.to - length, 1, m.to, 0, EASINGS.soft) };
@@ -18328,14 +18870,14 @@ var offsets = (away, { fades = false, on = false } = {}) => (m) => {
   const side3 = on && m.way === "out" ? -1 : 1;
   const tracks = {};
   for (const [name2, value3] of Object.entries(away(m)))
-    tracks[name2] = name2 === "dScale" ? between4(m, value3, 1) : between4(m, side3 * value3, 0);
+    tracks[name2] = name2 === "dScale" ? between5(m, value3, 1) : between5(m, side3 * value3, 0);
   return { tracks: { ...tracks, ...fades ? fading(m) : hiding(m) }, over: [] };
 };
 var step3 = (m) => 0.4 * m.box.h * Math.abs(m.scale.y);
 function side2(m) {
-  const [lean, coin] = [m.random.next(), m.random.next()];
+  const [lean2, coin] = [m.random.next(), m.random.next()];
   const quarter = m.count === 1 ? Math.floor(coin * 4) : m.index === 0 ? 2 : m.index === m.count - 1 ? 0 : coin < 0.5 ? 1 : 3;
-  const angle2 = (quarter * 90 + (2 * lean - 1) * 25) * Math.PI / 180;
+  const angle2 = (quarter * 90 + (2 * lean2 - 1) * 25) * Math.PI / 180;
   return { dx: m.far * Math.cos(angle2), dy: m.far * Math.sin(angle2) };
 }
 var PAST = 1.5;
@@ -18369,7 +18911,7 @@ function uncover(m) {
 }
 var wipe = (m) => ({ tracks: { [m.way === "in" ? "wipeIn" : "wipeOut"]: run(m.from, 0, m.to, 1, m.ease) }, wipe: m.angle, over: [] });
 function draw(m) {
-  const line = (from, to) => ({ [m.way === "in" ? "trimEnd" : "trimStart"]: run(from, 0, to, 1, m.ease) });
+  const line = (from2, to) => ({ [m.way === "in" ? "trimEnd" : "trimStart"]: run(from2, 0, to, 1, m.ease) });
   if (!m.filled)
     return { tracks: line(m.from, m.to), over: [] };
   const fill = FILL * (m.to - m.from);
@@ -18385,7 +18927,7 @@ function draw(m) {
   };
 }
 var MOVES = {
-  fade: { takes: null, seconds: 6 / 60, ease: "soft", write: (m) => ({ tracks: { dOpacity: between4(m, 0, 1) }, over: [] }) },
+  fade: { takes: null, seconds: 6 / 60, ease: "soft", write: (m) => ({ tracks: { dOpacity: between5(m, 0, 1) }, over: [] }) },
   rise: { takes: null, seconds: 10 / 60, ease: "arrive", write: offsets((m) => ({ dy: step3(m) }), { fades: true, on: true }) },
   drop: { takes: null, seconds: 10 / 60, ease: "arrive", write: offsets((m) => ({ dy: -step3(m) }), { fades: true, on: true }) },
   left: { takes: null, seconds: 10 / 60, ease: "arrive", write: offsets((m) => ({ dx: -step3(m) }), { fades: true }) },
@@ -18405,24 +18947,24 @@ var fitEnds = (into, out, length) => into + out > length + EPS2 ? length / (into
 function joined(into, out) {
   const tracks = { ...into };
   for (const [name2, track] of Object.entries(out)) {
-    const before2 = tracks[name2];
-    if (before2 === void 0) {
+    const before3 = tracks[name2];
+    if (before3 === void 0) {
       tracks[name2] = track;
       continue;
     }
     const [first2, ...others] = track.keys;
-    const last = before2.keys.at(-1);
+    const last = before3.keys.at(-1);
     const rest = first2.f > last.f + EPS2 ? [{ ...first2, ease: hold() }] : [];
-    tracks[name2] = { keys: [...before2.keys, ...rest, ...others] };
+    tracks[name2] = { keys: [...before3.keys, ...rest, ...others] };
   }
   return tracks;
 }
 
 // packages/lang/dist/compile/typing.js
-function typed({ letters, lines }, pace, from) {
+function typed({ letters, lines }, pace, from2) {
   const strokes = letters.length + Math.max(0, lines.length - 1);
   const each3 = "each" in pace ? pace.each : pace.over / Math.max(1, strokes);
-  const time3 = (stroke) => tidy2(from + stroke * each3);
+  const time3 = (stroke) => tidy2(from2 + stroke * each3);
   const at = letters.map((letter, i) => time3(i + letter.line));
   const cursor = [];
   let next = 0;
@@ -18433,8 +18975,8 @@ function typed({ letters, lines }, pace, from) {
       cursor.push({ f: at[next], x: tidy2(letters[next].x + letters[next].width), y: line.baseline });
     }
   });
-  if (cursor.length === 0 || cursor[0].f > from)
-    cursor.unshift({ f: from, x: lines[0]?.x ?? 0, y: lines[0]?.baseline ?? 0 });
+  if (cursor.length === 0 || cursor[0].f > from2)
+    cursor.unshift({ f: from2, x: lines[0]?.x ?? 0, y: lines[0]?.baseline ?? 0 });
   return { at, cursor, end: time3(strokes) };
 }
 var CURSORS = ["bar", "block", "none"];
@@ -18443,20 +18985,20 @@ function cursorBox(kind, size2, capHeight) {
     return { x: tidy2(0.08 * size2), y: tidy2(-capHeight * size2), w: tidy2(0.5 * size2), h: tidy2(capHeight * size2) };
   return { x: tidy2(0.04 * size2), y: tidy2(-(capHeight + 0.1) * size2), w: tidy2(Math.max(2, 0.07 * size2)), h: tidy2((capHeight + 0.22) * size2) };
 }
-function blink(from, until, fps) {
+function blink(from2, until, fps) {
   const keys = [];
   for (let i = 0; ; i++) {
-    const off = tidy2(from + (0.5 * i + 0.3) * fps);
+    const off = tidy2(from2 + (0.5 * i + 0.3) * fps);
     if (off >= until)
       break;
     if (i === 0)
-      keys.push({ f: tidy2(from), v: 1 });
-    keys.push({ f: off, v: 0, ease: hold() }, { f: tidy2(from + 0.5 * (i + 1) * fps), v: 1, ease: hold() });
+      keys.push({ f: tidy2(from2), v: 1 });
+    keys.push({ f: off, v: 0, ease: hold() }, { f: tidy2(from2 + 0.5 * (i + 1) * fps), v: 1, ease: hold() });
   }
   return keys.length === 0 ? null : { keys };
 }
-var range = (from, to) => {
-  const [a, b] = [from.codePointAt(0), to.codePointAt(0)];
+var range = (from2, to) => {
+  const [a, b] = [from2.codePointAt(0), to.codePointAt(0)];
   return Array.from({ length: b - a + 1 }, (_, i) => a + i).filter((code) => code !== 930 && code !== 962).map((code) => String.fromCodePoint(code));
 };
 var ALPHABETS = [
@@ -18477,21 +19019,21 @@ function kindred(letter, others, has) {
   const kind = KINDS.find((is) => is.test(char));
   return kind === void 0 ? [] : [...new Set(others)].filter((other) => other !== letter && kind.test(other) && !ALPHABETS.some(([is]) => is.test(other)));
 }
-function looking(letter, choices, { from, lands, every: every2 }, random) {
+function looking(letter, choices, { from: from2, lands, every: every2 }, random) {
   const film = [];
   if (choices.length === 0)
-    return [{ f: from, words: letter }];
+    return [{ f: from2, words: letter }];
   for (let i = 0; ; i++) {
-    const f = tidy2(from + i * every2);
+    const f = tidy2(from2 + i * every2);
     if (f >= lands)
       break;
-    const before2 = film.at(-1)?.words;
-    const left = choices.filter((choice) => choice !== before2);
+    const before3 = film.at(-1)?.words;
+    const left = choices.filter((choice) => choice !== before3);
     if (left.length === 0)
       break;
     film.push({ f, words: left[Math.floor(random.next() * left.length)] });
   }
-  film.push({ f: Math.max(from, lands), words: letter });
+  film.push({ f: Math.max(from2, lands), words: letter });
   return film;
 }
 var PLACE = /\{(,?)\}/g;
@@ -18548,7 +19090,7 @@ var Entries = class extends Effects {
     return entry2;
   }
   entryOf(s, block) {
-    const name2 = MOVE_NAMES.find((known) => known === s.name.name);
+    const name2 = MOVE_NAMES.find((known2) => known2 === s.name.name);
     if (name2 === void 0) {
       if (this.deref(s.name) !== void 0)
         this.misspelt("E201", s.name.span, `there is no move "${s.name.name}": the moves are ${MOVE_NAMES.join(", ")}`, s.name.name, MOVE_NAMES);
@@ -18671,10 +19213,10 @@ var Each = class extends Entries {
     return void 0;
   }
   /** How long each of `n` waits for its turn. `key` is what an order by chance belongs to. */
-  waits({ by, from, total }, unit, n, key) {
+  waits({ by, from: from2, total }, unit, n, key) {
     const word = total ? "spread" : "stagger";
     const time3 = this.duration(by, `"${word}"`);
-    const order2 = from === void 0 ? "start" : this.word(from, STAGGER_FROM, "from");
+    const order2 = from2 === void 0 ? "start" : this.word(from2, STAGGER_FROM, "from");
     if (time3 === void 0 || order2 === void 0)
       return void 0;
     if (time3 >= 0)
@@ -18749,16 +19291,16 @@ var Each = class extends Entries {
     const out = nothing2();
     const painted = [];
     const fixed = /* @__PURE__ */ new Map();
-    const changes = colours3.some(({ chain: chain2 }) => chain2.steps.length > 0 || chain2.at !== void 0);
+    const changes2 = colours3.some(({ chain: chain2 }) => chain2.steps.length > 0 || chain2.at !== void 0);
     for (const s of colours3) {
       this.findings.back(s.span, s.copy);
       const line = this.forOne(s, turn3);
       const spec = this.property(line, place4);
-      const one = changes ? this.painted(line, spec, block) : void 0;
+      const one = changes2 ? this.painted(line, spec, block) : void 0;
       this.noteOwn(s, line, one === void 0 ? block.start : round(one.motion.t0));
       if (one !== void 0)
         painted.push(one);
-      if (changes || !this.isFixed(line, fixed))
+      if (changes2 || !this.isFixed(line, fixed))
         continue;
       const look2 = this.look(spec, line.chain.start);
       if (look2 !== void 0)
@@ -18769,21 +19311,21 @@ var Each = class extends Entries {
     return out;
   }
   /** Remembers a line with an ID, as the first unit has it, and since when any of them does. */
-  noteOwn(s, line, from) {
+  noteOwn(s, line, from2) {
     if (s.id === void 0)
       return;
-    const known = this.named.get(s);
-    if (known === void 0)
-      this.named.set(s, { line, from });
+    const known2 = this.named.get(s);
+    if (known2 === void 0)
+      this.named.set(s, { line, from: from2 });
     else
-      known.from = Math.min(known.from, from);
+      known2.from = Math.min(known2.from, from2);
   }
   /** Records the lines with an ID once they have been worked out for every unit. */
   recordOwn(lines, block, { place: place4 } = TEXT) {
     for (const s of lines) {
-      const known = this.named.get(s);
-      if (known !== void 0)
-        this.statement(fullId(s.copy, s.id), known.line, known.from, block.end, place4);
+      const known2 = this.named.get(s);
+      if (known2 !== void 0)
+        this.statement(fullId(s.copy, s.id), known2.line, known2.from, block.end, place4);
     }
   }
   /** Whether a ready-made move is written as one that is for a part of a text already. */
@@ -18845,9 +19387,9 @@ function along2(sizes2, gap) {
     at += size2 + gap;
     return span;
   });
-  const { from, to } = extent(spans);
-  const middle2 = (from + to) / 2;
-  return { middles: spans.map((s) => (s.from + s.to) / 2 - middle2), length: to - from };
+  const { from: from2, to } = extent(spans);
+  const middle2 = (from2 + to) / 2;
+  return { middles: spans.map((s) => (s.from + s.to) / 2 - middle2), length: to - from2 };
 }
 function across2(sizes2, align) {
   const length = Math.max(0, ...sizes2);
@@ -18858,8 +19400,8 @@ function rowSlots(cells, gap, align) {
   let y;
   if (align === "baseline") {
     const spans = cells.map((c) => ({ from: -(c.base ?? c.h), to: c.h - (c.base ?? c.h) }));
-    const { from, to } = extent(spans);
-    y = { middles: spans.map((s) => (s.from + s.to) / 2 - (from + to) / 2), length: to - from };
+    const { from: from2, to } = extent(spans);
+    y = { middles: spans.map((s) => (s.from + s.to) / 2 - (from2 + to) / 2), length: to - from2 };
   } else
     y = across2(cells.map((c) => c.h), align);
   return { slots: x.middles.map((at, i) => ({ x: at, y: y.middles[i] })), w: x.length, h: y.length };
@@ -18878,14 +19420,14 @@ function gridSlots(cells, cols, gapX, gapY, cell) {
 }
 function ringAngles(n, start, arc) {
   const whole = Math.abs(arc) >= 360;
-  const step4 = whole ? 360 / Math.max(1, n) : n > 1 ? arc / (n - 1) : 0;
+  const step5 = whole ? 360 / Math.max(1, n) : n > 1 ? arc / (n - 1) : 0;
   const first2 = start ?? (whole || n < 2 ? -90 : -90 - arc / 2);
-  return Array.from({ length: n }, (_, i) => first2 + i * step4);
+  return Array.from({ length: n }, (_, i) => first2 + i * step5);
 }
 
 // packages/lang/dist/compile/measure.js
 var tidy4 = (value3) => Math.round(value3 * 1e3) / 1e3 + 0;
-var largest = (track, still) => track === void 0 ? still : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
+var largest = (track, still2) => track === void 0 ? still2 : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
 var isPinned = (layer) => layer.tracks.pinX !== void 0;
 function boundsOf(points) {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -18912,6 +19454,8 @@ var LayerTree = class {
   laid = /* @__PURE__ */ new Map();
   /** How large the drawings are that are drawn in several layers, by the IDs of their elements. */
   drawings = /* @__PURE__ */ new Map();
+  /** What goes to where something else is, wherever that is: the group it is in is no larger for that. */
+  away = /* @__PURE__ */ new Set();
   inside = /* @__PURE__ */ new Map();
   /** `sources` has the sizes of the pictures. It may grow, as the layers do. */
   constructor(sources) {
@@ -18943,9 +19487,9 @@ var LayerTree = class {
     if (shape === null && layer.kind !== "image")
       return null;
     const file = source === null ? void 0 : this.sources[source];
-    const still = shape !== null ? shapeBox(shape) : { w: file?.width ?? 0, h: file?.height ?? 0 };
+    const still2 = shape !== null ? shapeBox(shape) : { w: file?.width ?? 0, h: file?.height ?? 0 };
     const panel = this.panelOf(layer);
-    return { w: largest(w, still.w) + largest(wShare, 0) * panel.width, h: largest(h, still.h) + largest(hShare, 0) * panel.height };
+    return { w: largest(w, still2.w) + largest(wShare, 0) * panel.width, h: largest(h, still2.h) + largest(hShare, 0) * panel.height };
   }
   /**
    * The box of an element from the point it is placed by, without its own scale and its own turn: what a layout keeps free
@@ -18970,11 +19514,16 @@ var LayerTree = class {
       return boxAround([{ x: -layer.anchorX * size2.w, y: -layer.anchorY * size2.h, ...size2 }]);
     return (ink ? void 0 : this.laid.get(layer.id)) ?? this.contents(layer, ink);
   }
-  /** The box of what is in a group, from the group's own point, or in a panel from the panel's middle. What is pinned there does not count. */
+  /**
+   * The box of what is in a group, from the group's own point, or in a panel from the panel's middle. What is pinned there
+   * does not count, and nor does what is somewhere else, unless there is nothing but that.
+   */
   contents(group, ink = false) {
-    return boxAround(this.childrenOf(group).flatMap((child) => {
-      const own2 = isPinned(child) ? null : this.measure(child, ink);
-      return own2 === null ? [] : [this.settled(child, group, own2)];
+    const own2 = this.childrenOf(group).filter((child) => !isPinned(child));
+    const here2 = own2.filter((child) => child.slot !== null || !this.away.has(child));
+    return boxAround((here2.length === 0 ? own2 : here2).flatMap((child) => {
+      const box = this.measure(child, ink);
+      return box === null ? [] : [this.settled(child, group, box)];
     }));
   }
   /** From the point an element is placed by down to the line that its first letters stand on; null for what has none. */
@@ -18997,9 +19546,10 @@ var LayerTree = class {
     const size2 = panel === null ? null : this.sizeOf(panel);
     return { width: size2?.w ?? 0, height: size2?.h ?? 0 };
   }
-  /** Where the box of something in a group lies in that group. */
+  /** Where the box of something in a group lies in that group; for what goes to something else, where it would be if it did not. */
   settled(child, group, box) {
-    const own2 = placement(child, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+    const here2 = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name2]) => !PLACE_TRACKS.includes(name2))) } : child;
+    const own2 = placement(here2, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
     const { slot } = child;
     const [dx, dy] = slot !== null && "ring" in slot ? [slot.x ?? 0, slot.y ?? 0] : [0, 0];
     const corners = cornersOf(box).map((corner) => transformPoint(own2, corner)).map(([x2, y2, z]) => [x2 + dx, y2 + dy, z]);
@@ -19019,8 +19569,8 @@ var LayerTree = class {
       return at(radius * Math.cos(way), radius * Math.sin(way), slot.face === "out" ? angle2 + 90 : 0);
     }
     if (slot.face === "out") {
-      const far = Math.max(...corners.map(([x2, y2]) => Math.hypot(x2, y2 - radius)));
-      return { x: -far, y: -far, w: 2 * far, h: 2 * far };
+      const far2 = Math.max(...corners.map(([x2, y2]) => Math.hypot(x2, y2 - radius)));
+      return { x: -far2, y: -far2, w: 2 * far2, h: 2 * far2 };
     }
     const { x, y, w, h } = boundsOf(corners);
     return { x: x - radius, y: y - radius, w: w + 2 * radius, h: h + 2 * radius };
@@ -19031,7 +19581,7 @@ var LayerTree = class {
 var PLACE2 = ["posX", "posY", "posZ", "posXShare", "posYShare", "pinX", "pinY", "pinXShare", "pinYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur"];
 var SIZE = ["w", "h", "wShare", "hShare", "radius"];
 var copied = (tracks, names) => Object.fromEntries(names.flatMap((name2) => tracks[name2] === void 0 ? [] : [[name2, copyTrack(tracks[name2])]]));
-var PLAIN2 = { words: null, source: null, fill: null, paintBox: null, stroke: null, clip: false, flat: false, mask: null, film: null, echo: null, wobble: null };
+var PLAIN3 = { words: null, source: null, fill: null, paintBox: null, stroke: null, clip: false, flat: false, mask: null, film: null, echo: null, wobble: null };
 function beside(layer, id, { start, end }, life) {
   const tracks = copied(layer.tracks, PLACE2);
   if (layer.shape?.kind === "line" && layer.slot === null && layer.tracks.pinX === void 0) {
@@ -19041,7 +19591,7 @@ function beside(layer, id, { start, end }, life) {
   }
   return {
     ...layer,
-    ...PLAIN2,
+    ...PLAIN3,
     id,
     of: layer.of ?? layer.id,
     kind: "shape",
@@ -19114,7 +19664,7 @@ function cursorOf(whole, { cursor, end }, kind, at, font, life) {
   const blinks = blink(end, life.end, life.fps);
   return {
     ...whole,
-    ...PLAIN2,
+    ...PLAIN3,
     id: `${whole.id}/cursor`,
     of: whole.id,
     parent: whole.id,
@@ -19143,7 +19693,7 @@ var show2 = (n) => plainNumber(Math.round(n * 1e3) / 1e3 + 0);
 var px2 = (n) => `${show2(n)}px`;
 var deg2 = (n) => `${show2(n)}deg`;
 var percent2 = (n) => `${show2(n * 100)}%`;
-var framesOf = (n) => show2(n) === "1" ? "a frame" : `${show2(n)} frames`;
+var framesOf2 = (n) => show2(n) === "1" ? "a frame" : `${show2(n)} frames`;
 var ADDS = [
   ["pos", ["dx", "dy"], px2, 0],
   ["scale", ["dScale"], percent2, 1],
@@ -19158,13 +19708,13 @@ function easeWords(ease) {
     return "linear";
   if (ease.kind === "steps")
     return `steps(${ease.n})`;
-  const same4 = (other) => JSON.stringify(other) === JSON.stringify(ease) || ease.kind === "bezier" && other.kind === "bezier" && other.p.every((v, i) => Math.abs(v - ease.p[i]) < 1e-9);
-  const name2 = Object.keys(EASINGS).find((known) => same4(EASINGS[known]));
+  const same5 = (other) => JSON.stringify(other) === JSON.stringify(ease) || ease.kind === "bezier" && other.kind === "bezier" && other.p.every((v, i) => Math.abs(v - ease.p[i]) < 1e-9);
+  const name2 = Object.keys(EASINGS).find((known2) => same5(EASINGS[known2]));
   if (name2 !== void 0)
     return name2;
   return ease.kind === "bezier" ? `bezier(${ease.p.map(show2).join(", ")})` : ease.kind === "spring" ? `spring(${show2(ease.damping / (2 * Math.sqrt(ease.stiffness * ease.mass)))})` : ease.kind === "fn" ? ease.name : "none";
 }
-function linesOf(tracks, from) {
+function linesOf(tracks, from2) {
   return ADDS.flatMap(([what2, names, write2, rest]) => {
     const own2 = names.map((name2) => tracks[name2]);
     const moving2 = own2.find((track) => track !== void 0 && track.keys.length > 1 && track.keys.at(-1).ease?.kind !== "hold");
@@ -19172,12 +19722,12 @@ function linesOf(tracks, from) {
       return [];
     const [first2, last] = [moving2.keys[0], moving2.keys.at(-1)];
     const at = (end) => own2.map((track, i) => write2(track === void 0 ? names[i] === "trimEnd" ? 1 : rest : track.keys.at(end).v)).join(" ");
-    const later2 = first2.f - from;
+    const later2 = first2.f - from2;
     return [`${what2} ${at(0)} -> ${at(-1)} ease ${easeWords(last.ease)} over ${show2(last.f - first2.f)}f${later2 > EPS2 ? ` at ${show2(later2)}f` : ""}`];
   });
 }
-function moveWords(name2, way, { tracks, over: over2 }, from, to, color, angle2) {
-  const middle2 = framesOf((to - from) / 2);
+function moveWords(name2, way, { tracks, over: over2 }, from2, to, color, angle2) {
+  const middle2 = framesOf2((to - from2) / 2);
   const where2 = angle2 === 0 ? "to the right" : `at ${deg2(angle2)}`;
   switch (name2) {
     case "cover":
@@ -19187,10 +19737,10 @@ function moveWords(name2, way, { tracks, over: over2 }, from, to, color, angle2)
     case "wipe":
       return `an edge that goes ${where2} ${way === "in" ? "uncovers it" : "takes it away"}`;
     case "draw": {
-      return over2.length === 0 ? linesOf(tracks, from).join("; ") : `its outline: ${linesOf(over2[0].tracks, from).join("; ")}; its fill: ${linesOf(tracks, from).join("; ")}`;
+      return over2.length === 0 ? linesOf(tracks, from2).join("; ") : `its outline: ${linesOf(over2[0].tracks, from2).join("; ")}; its fill: ${linesOf(tracks, from2).join("; ")}`;
     }
     default:
-      return linesOf(tracks, from).join("; ");
+      return linesOf(tracks, from2).join("; ");
   }
 }
 function othersWords(name2, delays2, alike2) {
@@ -19198,13 +19748,13 @@ function othersWords(name2, delays2, alike2) {
     return void 0;
   const does = name2 === "scatter" ? "come from sides of their own" : alike2 ? "do the same" : "do it in their own way";
   const steps = delays2.slice(1).map((delay, i) => delay - delays2[i]);
-  const [step4] = steps;
-  const even = steps.every((other) => Math.abs(other - step4) < 1e-3);
-  if (even && Math.abs(step4) < EPS2)
+  const [step5] = steps;
+  const even = steps.every((other) => Math.abs(other - step5) < 1e-3);
+  if (even && Math.abs(step5) < EPS2)
     return `the others ${does}, at the same time`;
   if (even)
-    return `the others ${does}, each ${framesOf(Math.abs(step4))} ${step4 > 0 ? "after" : "before"} the one in front of it`;
-  const beside2 = (delay) => Math.abs(delay) < EPS2 ? "together with this one" : `${framesOf(Math.abs(delay))} ${delay < 0 ? "before" : "after"} it`;
+    return `the others ${does}, each ${framesOf2(Math.abs(step5))} ${step5 > 0 ? "after" : "before"} the one in front of it`;
+  const beside2 = (delay) => Math.abs(delay) < EPS2 ? "together with this one" : `${framesOf2(Math.abs(delay))} ${delay < 0 ? "before" : "after"} it`;
   const [least2, most2] = [delays2.reduce((a, b) => Math.min(a, b)), delays2.reduce((a, b) => Math.max(a, b))];
   return `the others ${does}, the first ${beside2(least2)} and the last ${beside2(most2)}`;
 }
@@ -19273,8 +19823,8 @@ var Entrances = class extends Each {
   passOf(entry2, block) {
     if (entry2 === void 0)
       return void 0;
-    const from = entry2.at ?? (entry2.stmt.way === "in" ? block.t0 : block.t1 - entry2.length);
-    return { entry: entry2, from, to: from + entry2.length };
+    const from2 = entry2.at ?? (entry2.stmt.way === "in" ? block.t0 : block.t1 - entry2.length);
+    return { entry: entry2, from: from2, to: from2 + entry2.length };
   }
   /**
    * When each of `movers` comes and goes, and from when on it is there: its block, which begins earlier when the entrance had
@@ -19296,7 +19846,7 @@ var Entrances = class extends Each {
     const [ins, outs] = [passes("in"), passes("out")];
     this.endInTime(outs, block);
     const there = [...ins.map(({ to }) => to), ...plan.until ?? [], ...outs.length > 0 ? turns.map((t) => t.block.t0) : []];
-    const [into, out] = [there.reduce((a, b) => Math.max(a, b), block.t0) - block.t0, block.t1 - outs.reduce((a, { from }) => Math.min(a, from), block.t1)];
+    const [into, out] = [there.reduce((a, b) => Math.max(a, b), block.t0) - block.t0, block.t1 - outs.reduce((a, { from: from2 }) => Math.min(a, from2), block.t1)];
     const length = block.t1 - block.t0;
     const scale2 = fitEnds(into, out, length);
     if (scale2 < 1) {
@@ -19318,7 +19868,7 @@ var Entrances = class extends Each {
       const [stmt, all] = [(plan.each[way] ?? plan.whole[way]?.entry)?.stmt, passes(way)];
       if (stmt?.id === void 0 || all.length === 0)
         continue;
-      this.statement(fullId(stmt.copy, stmt.id), stmt, all.reduce((a, { from }) => Math.min(a, from), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0), "text");
+      this.statement(fullId(stmt.copy, stmt.id), stmt, all.reduce((a, { from: from2 }) => Math.min(a, from2), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0), "text");
     }
     return { turns, scale: scale2 };
   }
@@ -19333,7 +19883,7 @@ var Entrances = class extends Each {
     const note = (first2, all, more, isMarked) => {
       const { stmt: { by }, name: name2, args } = first2.entry;
       const line = written({ kind: "move", way, name: { kind: "ident", name: name2, span: first2.entry.stmt.span }, args, ...by !== void 0 && { by }, span: first2.entry.stmt.span }, "text");
-      const [start, end] = [all.reduce((a, { from }) => Math.min(a, from), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0)];
+      const [start, end] = [all.reduce((a, { from: from2 }) => Math.min(a, from2), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0)];
       const move2 = { line: isMarked ? `em: ${line}` : line, start: tidy2(start), end: tidy2(end), way, does: "", ...more };
       this.untold.set(first2, move2);
       this.told(id, move2);
@@ -19351,7 +19901,7 @@ var Entrances = class extends Each {
       const all = units.map((i) => passes[i]);
       const [first2] = all;
       const alike2 = all.every(({ entry: entry2 }) => entry2.name === first2.entry.name && entry2.length === first2.entry.length && JSON.stringify([entry2.color, entry2.angle, entry2.ease]) === JSON.stringify([first2.entry.color, first2.entry.angle, first2.entry.ease]));
-      const others = othersWords(first2.entry.name, all.map(({ from }) => from - first2.from), alike2);
+      const others = othersWords(first2.entry.name, all.map(({ from: from2 }) => from2 - first2.from), alike2);
       note(first2, all, { of: movers[units[0]].key, ...others !== void 0 && { others } }, line !== null && marks.includes(line));
     }
   }
@@ -19383,13 +19933,13 @@ var Entrances = class extends Each {
       const last = all.reduce((a, b) => Math.max(a, b), 0);
       const later2 = shared2?.at === void 0 ? void 0 : Math.max(m.block.t0, shared2.at + m.turn.delay);
       const at = mine?.entry.at ?? (inText ? later2 : void 0);
-      const from = at !== void 0 ? at + wait : way === "in" ? m.block.t0 + wait : m.block.t1 - last + wait - entry2.length;
-      out[i][way] = { entry: entry2, from, to: from + entry2.length };
+      const from2 = at !== void 0 ? at + wait : way === "in" ? m.block.t0 + wait : m.block.t1 - last + wait - entry2.length;
+      out[i][way] = { entry: entry2, from: from2, to: from2 + entry2.length };
     });
   }
   /** Makes an exit that starts too late to be over in time so much shorter. */
   endInTime(outs, block) {
-    const first2 = outs.reduce((a, { from }) => Math.min(a, from), Infinity);
+    const first2 = outs.reduce((a, { from: from2 }) => Math.min(a, from2), Infinity);
     const last = outs.reduce((a, { to }) => Math.max(a, to), -Infinity);
     if (!(last > block.t1 + EPS2))
       return;
@@ -19414,7 +19964,7 @@ var Entrances = class extends Each {
    * Puts on a unit, or on an element as a whole, what its moves do to it, and gives back the layers that lie over it for that
    * time. `life` is when it is there.
    */
-  comeAndGo({ layer, leaves, box, type, index, count, far }, passes, life) {
+  comeAndGo({ layer, leaves, box, type, index, count, far: far2 }, passes, life) {
     const overs = [];
     const isEmpty = type !== null && type.ink.w === 0 && type.ink.h === 0;
     for (const way of WAYS) {
@@ -19434,7 +19984,7 @@ var Entrances = class extends Each {
           count,
           box,
           type,
-          far,
+          far: far2,
           angle: angle2,
           passing: pass.passing === true,
           scale: { x: restValue(own2.tracks.scaleX, life.start, life.end, 1), y: restValue(own2.tracks.scaleY, life.start, life.end, 1) },
@@ -19520,13 +20070,13 @@ var Setter = class {
     this.fonts = fonts;
     let text2 = "";
     for (const { text: words, style } of input.runs) {
-      const from = text2.length;
+      const from2 = text2.length;
       text2 += words.replace(/\r\n?/g, "\n").replace(/\t/g, " ").normalize("NFC");
-      const run3 = { from, to: text2.length, style: style ?? { ...input.style, size: null } };
+      const run3 = { from: from2, to: text2.length, style: style ?? { ...input.style, size: null } };
       this.runs.push(run3);
-      const before2 = this.stretches[this.stretches.length - 1];
-      if (before2 !== void 0 && sameLetters(before2.style, run3.style))
-        before2.to = run3.to;
+      const before3 = this.stretches[this.stretches.length - 1];
+      if (before3 !== void 0 && sameLetters(before3.style, run3.style))
+        before3.to = run3.to;
       else
         this.stretches.push({ ...run3 });
     }
@@ -19551,13 +20101,13 @@ var Setter = class {
     const rest = this.shape(face, torn.from, end, options).map((g) => ({ ...g, at: g.at + torn.from - start }));
     return [...this.shape(face, start, torn.from, options), ...rest];
   }
-  line([from, to], size2) {
+  line([from2, to], size2) {
     const letters = [];
     let x = 0;
     let grows = 0;
     let gap = 0;
     for (const { from: first2, to: end, style } of this.stretches) {
-      const [start, stop] = [Math.max(from, first2), Math.min(to, end)];
+      const [start, stop] = [Math.max(from2, first2), Math.min(to, end)];
       if (!(start < stop))
         continue;
       const { tracking, tabular } = style;
@@ -19592,10 +20142,10 @@ var Setter = class {
   /** The lines as they are written, each from its first character to the one before the break. */
   written() {
     const out = [];
-    let from = 0;
+    let from2 = 0;
     for (const part of this.text.split("\n")) {
-      out.push([from, from + part.length]);
-      from += part.length + 1;
+      out.push([from2, from2 + part.length]);
+      from2 += part.length + 1;
     }
     return out;
   }
@@ -19619,8 +20169,8 @@ var Setter = class {
       return [[range2[0], range2[0]]];
     const { letters } = this.line(range2, size2);
     let next = 0;
-    const places = words.map(([from, to]) => {
-      while (next < letters.length && letters[next].at < from)
+    const places = words.map(([from2, to]) => {
+      while (next < letters.length && letters[next].at < from2)
         next++;
       const first2 = letters[next];
       let end = first2?.x ?? 0;
@@ -19643,14 +20193,14 @@ function breakWords(places, most2) {
   const best2 = [{ lines: 0, cost: 0, from: 0 }];
   for (let to = 1; to <= places.length; to++) {
     let pick = null;
-    for (let from = to - 1; from >= 0; from--) {
-      const room = most2 - (places[to - 1][1] - places[from][0]);
-      if (room < -HAIR2 && from < to - 1)
+    for (let from2 = to - 1; from2 >= 0; from2--) {
+      const room = most2 - (places[to - 1][1] - places[from2][0]);
+      if (room < -HAIR2 && from2 < to - 1)
         break;
-      const before2 = best2[from];
-      const [lines, cost] = [before2.lines + 1, before2.cost + Math.max(0, room) ** 2];
+      const before3 = best2[from2];
+      const [lines, cost] = [before3.lines + 1, before3.cost + Math.max(0, room) ** 2];
       if (pick === null || lines < pick.lines || lines === pick.lines && cost < pick.cost - HAIR2)
-        pick = { lines, cost, from };
+        pick = { lines, cost, from: from2 };
     }
     best2.push(pick);
   }
@@ -19688,7 +20238,7 @@ function layoutText(input, fonts) {
   let inWord = false;
   const letters = [];
   const lines = set.map((line, i) => {
-    const [from, to] = ranges[i];
+    const [from2, to] = ranges[i];
     const [x, top] = [(width - line.width) * share3, i * high];
     inWord = false;
     for (const letter of line.letters) {
@@ -19699,7 +20249,7 @@ function layoutText(input, fonts) {
       const glyphs = letter.glyphs.map((g) => ({ ...g, x: r2(x + g.x), y: r2(top + stand + g.y) }));
       letters.push({ text: letter.text, at: letter.at, run: letter.run, line: i, word: space ? -1 : word, x: r2(x + letter.x), width: r2(letter.width), blank: letter.blank, glyphs });
     }
-    return { from, to, x: r2(x), width: r2(line.width), top: r2(top), baseline: r2(top + stand) };
+    return { from: from2, to, x: r2(x), width: r2(line.width), top: r2(top), baseline: r2(top + stand) };
   });
   return { text: setter.text, width: r2(width), height: r2(lines.length * high), size: size2, sizes: setter.sizes(size2), lines, letters };
 }
@@ -19745,34 +20295,34 @@ function setText(text2, fonts, rows) {
   const cuts = runsIn(layout, marked2, 0, layout.letters.length);
   return { layout, words, marked: marked2, cuts: !marked2.includes(true) && cuts.length < 2 ? null : cuts };
 }
-function runsIn(layout, marked2, from, to) {
+function runsIn(layout, marked2, from2, to) {
   const parts = [];
-  for (let i = from; i < to; i++) {
+  for (let i = from2; i < to; i++) {
     const letter = layout.letters[i];
     const { run: run3, word } = letter;
     if (word < 0)
       continue;
-    const before2 = parts.at(-1);
+    const before3 = parts.at(-1);
     const bounds = boundsOf2(layout, letter);
-    if (before2?.run === run3 && before2.word === word)
-      Object.assign(before2, { to: i + 1, bounds: around4(before2.bounds, bounds) });
+    if (before3?.run === run3 && before3.word === word)
+      Object.assign(before3, { to: i + 1, bounds: around4(before3.bounds, bounds) });
     else
       parts.push({ from: i, to: i + 1, run: run3, word, bounds });
   }
-  const joined2 = [];
+  const joined3 = [];
   for (const part of parts) {
-    const before2 = joined2.at(-1);
-    const bounds = around4(before2?.bounds ?? part.bounds, part.bounds);
-    if (before2?.run === part.run && fits(bounds))
-      Object.assign(before2, { to: part.to, bounds });
+    const before3 = joined3.at(-1);
+    const bounds = around4(before3?.bounds ?? part.bounds, part.bounds);
+    if (before3?.run === part.run && fits(bounds))
+      Object.assign(before3, { to: part.to, bounds });
     else
-      joined2.push(part);
+      joined3.push(part);
   }
-  return joined2.map(({ from: from2, to: to2, run: run3 }) => ({ from: from2, to: to2, marked: marked2[run3] }));
+  return joined3.map(({ from: from3, to: to2, run: run3 }) => ({ from: from3, to: to2, marked: marked2[run3] }));
 }
 var wholeShape = (layout) => glyphsOf(layout.letters, layout.size, { x0: 0, y0: 0, x1: layout.width, y1: layout.height });
-function lettersIn(layout, from, to) {
-  const letters = layout.letters.slice(from, to);
+function lettersIn(layout, from2, to) {
+  const letters = layout.letters.slice(from2, to);
   const bounds = letters.map((letter) => boundsOf2(layout, letter)).reduce(around4);
   const shape = glyphsOf(letters, layout.sizes[letters[0].run], bounds);
   return { shape: { ...shape, at: { x: r3(bounds.x0), y: r3(bounds.y0) } }, box: { x: bounds.x0, y: bounds.y0, w: shape.w, h: shape.h } };
@@ -19881,12 +20431,12 @@ function lookingFilm(text2, set, i, said, fonts, keep) {
 }
 function rowsOf2({ letters, lines }) {
   const rows = lines.map(() => 0);
-  let before2 = -1;
+  let before3 = -1;
   for (const { line, word } of letters) {
-    if (word < 0 || word === before2)
+    if (word < 0 || word === before3)
       continue;
     rows[line]++;
-    before2 = word;
+    before3 = word;
   }
   return rows;
 }
@@ -19896,10 +20446,10 @@ function countingFilms(text2, last, said, whole, pieces2, fonts, keep) {
   const rows = rowsOf2(last.layout);
   const settled = { ...text2, look: { ...text2.look, size: size2 }, wrap: null, fit: null };
   const films = pieces2.map(() => ({ film: [], before: "" }));
-  const middles = pieces2.map(({ layer, from, to }) => {
+  const middles = pieces2.map(({ layer, from: from2, to }) => {
     if (layer === whole)
       return { x: whole.anchorX * width, y: whole.anchorY * height };
-    const { x, y, w, h } = lettersIn(last.layout, from, to).box;
+    const { x, y, w, h } = lettersIn(last.layout, from2, to).box;
     return { x: x + w / 2, y: y + h / 2 };
   });
   for (const { f, words } of said) {
@@ -19909,12 +20459,12 @@ function countingFilms(text2, last, said, whole, pieces2, fonts, keep) {
         if (d !== "")
           keep(key, d);
     const left = (width - layout.width) * SHARE2[text2.align];
-    pieces2.forEach(({ layer, from, to }, i) => {
+    pieces2.forEach(({ layer, from: from2, to }, i) => {
       let own2;
       if (layer === whole)
         own2 = { shape: wholeShape(layout), x: left + layout.width / 2, y: layout.height / 2, words: layout.text };
       else {
-        const [first2, end] = [last.layout.letters[from], last.layout.letters[to - 1]];
+        const [first2, end] = [last.layout.letters[from2], last.layout.letters[to - 1]];
         let [a, b] = [-1, -1];
         layout.letters.forEach(({ run: run3, word }, at) => {
           if (run3 !== first2.run || word < first2.word || word > end.word)
@@ -20025,15 +20575,15 @@ var Lettering = class extends Entrances {
         continue;
       this.findings.back(p.span, p.copy);
       const spec = this.property(p, "text");
-      const changes = spec.painted === true && changesIn(first2.body, p.name);
-      const one = changes ? this.painted(p, spec, block) : void 0;
+      const changes2 = spec.painted === true && changesIn(first2.body, p.name);
+      const one = changes2 ? this.painted(p, spec, block) : void 0;
       if (p.id !== void 0)
         this.statement(fullId(p.copy, p.id), p, one === void 0 ? block.start : round(one.motion.t0), block.end, "text");
       if (spec.painted)
         em.stroke ??= { fill: null, stroke: null, tracks: {}, colors: {} };
       if (one !== void 0)
         painted.push(one);
-      if (changes || !this.isFixed(p, fixed))
+      if (changes2 || !this.isFixed(p, fixed))
         continue;
       const paint3 = spec.painted ? this.look(spec, p.chain.start) : void 0;
       if (paint3 !== void 0)
@@ -20074,12 +20624,12 @@ var Lettering = class extends Entrances {
       if (by === found.by)
         continue;
       this.findings.back(s.span, s.copy);
-      const before2 = `this text is taken apart by ${found.by} on ${lineOf2(found.line.span, s.span)}`;
+      const before3 = `this text is taken apart by ${found.by} on ${lineOf2(found.line.span, s.span)}`;
       if (s.kind === "move") {
-        this.report("E110", s.bySpan, `${before2}, and a text has units of one kind: write "by ${found.by}" here too`);
+        this.report("E110", s.bySpan, `${before3}, and a text has units of one kind: write "by ${found.by}" here too`);
         ways2[s.way] = void 0;
       } else {
-        this.report("E110", s.span, `${before2}, and "${s.kind === "units" ? `each ${by}` : s.kind}" goes by ${by}: a text has units of one kind`);
+        this.report("E110", s.span, `${before3}, and "${s.kind === "units" ? `each ${by}` : s.kind}" goes by ${by}: a text has units of one kind`);
         if (s.kind === "type" || s.kind === "decode")
           ways2[s.kind] = void 0;
       }
@@ -20121,7 +20671,7 @@ var Lettering = class extends Entrances {
   }
   /** How many decimals the last value of a line has, as it is written. */
   decimalsOf({ chain: chain2, worked }) {
-    const [value3] = chain2.steps.reduce((last, step4) => "values" in step4 ? step4.values : last, chain2.start);
+    const [value3] = chain2.steps.reduce((last, step5) => "values" in step5 ? step5.values : last, chain2.start);
     const v = value3 && this.deref(value3);
     if (v?.kind !== "num")
       return 0;
@@ -20334,21 +20884,21 @@ var Texts = class extends Lettering {
     const { turns, scale: scale2 } = this.turns(movers, { ...plan, id: whole.id, marks: marks?.lines ?? [], by, count: all.length, marked: words, until }, block);
     if (all.length > 0 && typing2 !== null) {
       const [first2, last] = [starts[0].t0, starts.at(-1).t0].map((t) => block.t0 + (t - block.t0) * scale2);
-      this.told(whole.id, { line: "type", start: tidy2(first2), end: tidy2(last), way: "in", does: `${all.length === 1 ? "one letter" : `${all.length} letters one after the other, the last of them after ${framesOf(last - first2)}`}` });
+      this.told(whole.id, { line: "type", start: tidy2(first2), end: tidy2(last), way: "in", does: `${all.length === 1 ? "one letter" : `${all.length} letters one after the other, the last of them after ${framesOf2(last - first2)}`}` });
     }
     if (all.length > 0 && lands !== null) {
       const found = lands.map((land, i) => (starts[i].t0 + land - starts[0].t0) * scale2);
       const last = found.reduce((a, b) => Math.max(a, b), 0);
       const first2 = block.t0 + (starts[0].t0 - block.t0) * scale2;
-      this.told(whole.id, { line: "decode", start: tidy2(first2), end: tidy2(first2 + last), way: "in", does: `each letter shows others until it is found, ${found.length === 1 ? `after ${framesOf(last)}` : `the first after ${framesOf(found[0])} and the last after ${framesOf(last)}`}` });
+      this.told(whole.id, { line: "decode", start: tidy2(first2), end: tidy2(first2 + last), way: "in", does: `each letter shows others until it is found, ${found.length === 1 ? `after ${framesOf2(last)}` : `the first after ${framesOf2(found[0])} and the last after ${framesOf2(last)}`}` });
     }
     const made2 = { pieces: [], overs: [] };
     for (const part of parts)
       this.unit(making, part, movers, turns, line, made2);
     if (lands !== null) {
-      for (const { layer, from } of making.drawn) {
-        const i = all.findIndex((unit) => unit.from === from);
-        this.looksFor(making, layer, from, turns[parts[i].mover].block.t0, lands[i] * scale2);
+      for (const { layer, from: from2 } of making.drawn) {
+        const i = all.findIndex((unit) => unit.from === from2);
+        this.looksFor(making, layer, from2, turns[parts[i].mover].block.t0, lands[i] * scale2);
       }
     }
     if (typing2 !== null)
@@ -20404,7 +20954,7 @@ var Texts = class extends Lettering {
         return void 0;
       }
       const first2 = keys[all[0]?.from ?? 0] ?? block.t0;
-      return all.map(({ from }) => ({ t0: keys[from], delay: tidy2(keys[from] - first2) }));
+      return all.map(({ from: from2 }) => ({ t0: keys[from2], delay: tidy2(keys[from2] - first2) }));
     }
     if (own2 === void 0)
       return all.map(() => ({ t0: ways2.decode?.at ?? block.t0, delay: 0 }));
@@ -20437,7 +20987,7 @@ var Texts = class extends Lettering {
     return (block.t1 - at) / (end - at);
   }
   /** Has a letter show others from the frame `from` on until it is found, so many frames later. */
-  looksFor({ text: text2, set, whole }, layer, i, from, length) {
+  looksFor({ text: text2, set, whole }, layer, i, from2, length) {
     const { letters, sizes: sizes2 } = set.layout;
     const { text: letter, run: run3 } = letters[i];
     const { family, weight } = set.marked[run3] ? { ...text2.look, ...text2.em?.look } : text2.look;
@@ -20445,7 +20995,7 @@ var Texts = class extends Lettering {
     const others = letters.filter(({ blank }) => !blank).map((other) => other.text);
     const choices = kindred(letter, others, (char) => face?.has(char) === true);
     const every2 = Math.max(1, LOOKS_AGAIN * this.fps);
-    const said = looking(letter, choices, { from: tidy2(from), lands: tidy2(from + length), every: every2 }, new Random(this.seed, `${whole.id} ${i} decode`));
+    const said = looking(letter, choices, { from: tidy2(from2), lands: tidy2(from2 + length), every: every2 }, new Random(this.seed, `${whole.id} ${i} decode`));
     if (said.length > 1)
       layer.film = lookingFilm(text2, set, i, said, this.input.fonts, this.keep);
   }
@@ -20464,15 +21014,15 @@ var Texts = class extends Lettering {
   /** How high the capitals of each text are, in its sizes, by the ID of its element. */
   capitals = /* @__PURE__ */ new Map();
   /** What a move has to know of some letters that are a layer, or a group of them. */
-  bodyOf(layer, leaves, set, { from, to }, index, count) {
-    const { x, y, w, h } = lettersIn(set.layout, from, to).box;
-    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of, set.layout, from, to, { x: x + w / 2, y: y + h / 2 }), far: set.layout.width / 3 };
+  bodyOf(layer, leaves, set, { from: from2, to }, index, count) {
+    const { x, y, w, h } = lettersIn(set.layout, from2, to).box;
+    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of, set.layout, from2, to, { x: x + w / 2, y: y + h / 2 }), far: set.layout.width / 3 };
   }
   /** Where the letters `from` to `to` of a text have their capitals, their baseline and their ink, from the point `at` of its layout. */
-  typeOf(id, layout, from, to, at) {
+  typeOf(id, layout, from2, to, at) {
     const { size: size2, lines, letters } = layout;
-    const [first2, last] = [lines[letters[from]?.line ?? 0], lines[letters[to - 1]?.line ?? 0]];
-    const ink = inkIn(layout, from, to);
+    const [first2, last] = [lines[letters[from2]?.line ?? 0], lines[letters[to - 1]?.line ?? 0]];
+    const ink = inkIn(layout, from2, to);
     return {
       size: size2,
       capitals: (first2?.baseline ?? 0) - this.capitals.get(id) * size2 - at.y,
@@ -20481,12 +21031,12 @@ var Texts = class extends Lettering {
     };
   }
   /** The same for the whole of a text. */
-  bodyOfText(layer, layout, far) {
+  bodyOfText(layer, layout, far2) {
     const at = middleOf2(layer, layout);
     const leaves = [];
     const add2 = (l) => l.kind === "text" ? void leaves.push(l) : this.tree.childrenOf(l).forEach(add2);
     add2(layer);
-    return { layer, leaves, index: 0, count: 1, box: { x: -at.x, y: -at.y, w: layout.width, h: layout.height }, type: this.typeOf(layer.id, layout, 0, layout.letters.length, at), far };
+    return { layer, leaves, index: 0, count: 1, box: { x: -at.x, y: -at.y, w: layout.width, h: layout.height }, type: this.typeOf(layer.id, layout, 0, layout.letters.length, at), far: far2 };
   }
   /** Some letters as a layer. What they do is in `moves`, and `said` is what `em` says of them when they are marked. */
   drawn(whole, layout, cut, { id, parent, at, said, colour, turn: turn3, block, moves }) {
@@ -20645,8 +21195,8 @@ var Layouts2 = class extends Texts {
       if (isPinned(child) || slot !== null && "ring" in slot)
         continue;
       const [x, y] = restPosition(child, 0, 0);
-      const from = slot ?? { x: saysNothing(tracks.posX) ? x : 0, y: saysNothing(tracks.posY) ? y : 0, z: 0, rotate: 0 };
-      child.slot = { ...from, x: tidy2(from.x + dx), y: tidy2(from.y + dy) };
+      const from2 = slot ?? { x: saysNothing(tracks.posX) ? x : 0, y: saysNothing(tracks.posY) ? y : 0, z: 0, rotate: 0 };
+      child.slot = { ...from2, x: tidy2(from2.x + dx), y: tidy2(from2.y + dy) };
     }
     const laid2 = this.tree.laid.get(group.id);
     if (laid2 !== void 0)
@@ -20700,13 +21250,13 @@ var Layouts2 = class extends Texts {
    * nearest panel, or of the frame, moved inwards by what is written. `before` is the point of an earlier `pin` of the
    * same element, which has to be the same: from one point to another there is no way.
    */
-  pin(p, spec, layer, block, before2) {
+  pin(p, spec, layer, block, before3) {
     const found = this.pointIn(p.chain.start, p.span);
     if (found === void 0)
       return void 0;
     const { point, words } = found;
-    if (before2 !== null && (before2[0] !== point[0] || before2[1] !== point[1])) {
-      this.report("E209", p.chain.start[0].span, `this element is pinned by its ${pointName(before2)} already, and the point of a "pin" cannot change: only its distances can`);
+    if (before3 !== null && (before3[0] !== point[0] || before3[1] !== point[1])) {
+      this.report("E209", p.chain.start[0].span, `this element is pinned by its ${pointName(before3)} already, and the point of a "pin" cannot change: only its distances can`);
       return void 0;
     }
     const { panel } = block;
@@ -20739,16 +21289,16 @@ var Layouts2 = class extends Texts {
     for (const axis of [0, 1]) {
       const [side3, kind] = [point[axis], axis === 0 ? "lengthX" : "lengthY"];
       const value3 = side3 === 0 ? void 0 : values[edges === 2 ? axis : 0] ?? values[0];
-      let [far, share3] = [0, 0];
+      let [far2, share3] = [0, 0];
       if (value3 !== void 0) {
         const read2 = this.distance(spec, value3, kind, block);
         if (read2 === void 0)
           return void 0;
-        [far, share3] = read2;
+        [far2, share3] = read2;
       }
       const whole = axis === 0 ? this.width : this.height;
       const edge = block.panel === void 0 ? side3 / 2 * whole + (layer.parent === null ? whole / 2 : 0) : 0;
-      pixels.push(tidy2(edge - side3 * far));
+      pixels.push(tidy2(edge - side3 * far2));
       shares2.push(tidy2(side3 / 2 - side3 * share3));
     }
     return block.panel === void 0 ? pixels : [...pixels, ...shares2];
@@ -20757,8 +21307,8 @@ var Layouts2 = class extends Texts {
   distance(spec, value3, kind, block) {
     if (block.panel !== void 0)
       return this.withShares({ ...spec, slots: [kind] }, 1, [value3]);
-    const far = this.number(value3, kind, '"pin"');
-    return far === void 0 ? void 0 : [far, 0];
+    const far2 = this.number(value3, kind, '"pin"');
+    return far2 === void 0 ? void 0 : [far2, 0];
   }
   /**
    * What the tracks have that say where something pinned is, or how wide a ring is, when no line says anything of them:
@@ -20767,7 +21317,7 @@ var Layouts2 = class extends Texts {
   laidAtRest(layer, track, point, block) {
     if (track === "radius")
       return this.radii.get(layer);
-    const spec = point === null ? void 0 : PROPERTIES2.find((s) => s.name === "pin");
+    const spec = point === null ? void 0 : PROPERTIES.find((s) => s.name === "pin");
     const i = spec === void 0 ? -1 : [...spec.tracks, ...spec.shares].indexOf(track);
     return i < 0 ? void 0 : this.distances(spec, point, [], block, layer)[i];
   }
@@ -20960,9 +21510,9 @@ var Drawings = class extends Layouts2 {
       const id = `missing:${name2}`;
       if (!Object.hasOwn(this.sources, id))
         put(this.sources, id, { id, kind: "image", path: this.svgs.get(name2)?.stmt.path.value ?? "", duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE });
-      const still = (v) => ({ keys: [{ f: block.start, v }] });
+      const still2 = (v) => ({ keys: [{ f: block.start, v }] });
       Object.assign(layer, { kind: "image", source: id });
-      Object.assign(layer.tracks, { w: still(w), h: still(h) });
+      Object.assign(layer.tracks, { w: still2(w), h: still2(h) });
       return [];
     }
     if (Object.hasOwn(this.statements, layer.id))
@@ -21043,18 +21593,18 @@ var Drawings = class extends Layouts2 {
   /** What the letters in the rows of a picture stand for: the fill, which is the element's own, and after it the keys. Null is a letter without a colour of its own accord. */
   keys(stmt) {
     const colors = /* @__PURE__ */ new Map([[FILLED, { kind: "solid", color: [1, 1, 1, 1] }]]);
-    const written2 = /* @__PURE__ */ new Map();
+    const written3 = /* @__PURE__ */ new Map();
     for (const s of stmt.body) {
       if (s.kind !== "key")
         continue;
       this.findings.at(s.span, s.copy);
       for (const { name: name2, nameSpan, color: value3 } of s.entries) {
-        const before2 = written2.get(name2);
-        if (before2 !== void 0) {
-          this.report("E305", nameSpan, `"${name2}" already has a colour on ${lineOf2(before2, nameSpan)}`);
+        const before3 = written3.get(name2);
+        if (before3 !== void 0) {
+          this.report("E305", nameSpan, `"${name2}" already has a colour on ${lineOf2(before3, nameSpan)}`);
           continue;
         }
-        written2.set(name2, nameSpan);
+        written3.set(name2, nameSpan);
         const color = isNone(value3) ? null : this.color(value3, `the colour of "${name2}"`);
         colors.set(name2, color === null || color === void 0 ? null : { kind: "solid", color });
       }
@@ -21115,6 +21665,7 @@ var Elements2 = class extends Drawings {
   layers = [];
   /** What lies over an element while it comes or goes as a whole. */
   laid = /* @__PURE__ */ new Map();
+  led = [];
   newLayer(id, block, parent) {
     const group = parent === null ? void 0 : this.tree.byId.get(parent);
     return {
@@ -21228,7 +21779,7 @@ var Elements2 = class extends Drawings {
     if (!holdsOthers(stmt.element))
       return;
     const through2 = loop && (parentId === null || parent.corner !== void 0) && !stmt.body.some(isPlaceLine);
-    const within3 = {
+    const within4 = {
       ...block,
       holder: stmt.element,
       panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel,
@@ -21236,7 +21787,7 @@ var Elements2 = class extends Drawings {
     };
     for (const child of stmt.body) {
       if (child.kind === "element")
-        this.element(child, within3, id);
+        this.element(child, within4, id);
     }
     this.arrange(layer, point);
   }
@@ -21270,31 +21821,31 @@ var Elements2 = class extends Drawings {
    * element meanwhile is drawn right after it and all that is in it.
    */
   readEntrances() {
-    const after = /* @__PURE__ */ new Map();
+    const after2 = /* @__PURE__ */ new Map();
     for (const { layer, block, passes } of this.going) {
       const layout = this.tree.texts.get(layer.id);
-      const far = Math.min(this.width, this.height) / 3;
+      const far2 = Math.min(this.width, this.height) / 3;
       const box = this.tree.measure(layer);
       if (box === null)
         continue;
-      const body = layout !== void 0 ? this.bodyOfText(layer, layout, far) : { layer, leaves: this.leavesOf(layer), box, type: null, index: 0, count: 1, far };
+      const body = layout !== void 0 ? this.bodyOfText(layer, layout, far2) : { layer, leaves: this.leavesOf(layer), box, type: null, index: 0, count: 1, far: far2 };
       const overs = this.comeAndGo(body, passes, block);
       if (overs.length > 0)
-        after.set(layer, overs);
+        after2.set(layer, overs);
     }
-    if (after.size === 0)
+    if (after2.size === 0)
       return;
-    this.laid = after;
+    this.laid = after2;
     const { byId } = this.tree;
     const isIn2 = (what2, group) => around(what2, byId, (g) => g === group) !== null;
     const open5 = [];
     const all = [];
-    const close = () => void all.push(...after.get(open5.pop()));
+    const close = () => void all.push(...after2.get(open5.pop()));
     for (const layer of this.layers) {
       while (open5.length > 0 && !isIn2(layer, open5.at(-1)))
         close();
       all.push(layer);
-      if (after.has(layer))
+      if (after2.has(layer))
         open5.push(layer);
     }
     while (open5.length > 0)
@@ -21671,8 +22222,11 @@ var Elements2 = class extends Drawings {
           }
           m = pin?.motion;
         } else {
-          const one = this.motion(p, spec, block, spec.name === "pos" ? block.corner : void 0);
-          if (one !== void 0)
+          const one = this.motion(p, spec, block, spec.name === "pos" ? block.corner : void 0, true);
+          const held2 = one?.places === void 0 ? void 0 : this.heldBy(stmt, isPinned2);
+          if (held2 !== void 0)
+            this.report("E212", p.nameSpan, held2);
+          else if (one !== void 0)
             motions.push(one);
           m = one;
         }
@@ -21805,7 +22359,13 @@ var Elements2 = class extends Drawings {
     this.drawnOnce(stmt.body.find((s) => s.kind === "prop" && s.name === "trim"), ways2);
     if (pinned !== null && (layer.shape !== null || !holdsOthers(stmt.element)))
       [layer.anchorX, layer.anchorY] = [(pinned[0] + 1) / 2, (pinned[1] + 1) / 2];
-    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned2), added2);
+    const atRest2 = (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned2);
+    const isLed = motions.some((m) => m.places !== void 0);
+    layer.tracks = this.tracksOf(motions, isLed ? LAYER_TRACKS.filter((track) => !PLACE_TRACKS.includes(track)) : LAYER_TRACKS, block, atRest2, added2);
+    if (isLed) {
+      this.led.push({ layer, block, motions: motions.filter((m) => m.name === "pos"), added: added2, atRest: atRest2 });
+      this.tree.away.add(layer);
+    }
     if (stmt.element === "ring")
       layer.tracks.radius ??= { keys: [{ f: block.start, v: this.laidAtRest(layer, "radius", null, block) }] };
     for (const name2 of painted.size === 0 ? [] : PAINTED)
@@ -21827,6 +22387,13 @@ var Elements2 = class extends Drawings {
     if (name2 === "size")
       return `${what2}: the numbers after its name say how much larger it is, as in "${stmt.element} around ${stmt.by.name.name} 20px 10px"`;
     return name2 === "pin" ? `${what2}: a "pos" moves it from there` : void 0;
+  }
+  /** Why an element cannot go to something by its name, when something else says already where it is. */
+  heldBy({ by }, pinned) {
+    const numbers = 'only how far from there, in numbers, as in "pos 0px -20px"';
+    if (pinned)
+      return `a "pin" says where this element is, and a "pos" next to it ${numbers}`;
+    return by === void 0 || by.word === "hug" ? void 0 : `what goes ${by.word} something has its place from that, and a "pos" says ${numbers}`;
   }
   /** `echo N every D [fade P]`: so many copies of the element, each as it was that much earlier than the one before it. */
   echo({ every: every2, fade }, spec, values) {
@@ -21909,15 +22476,15 @@ var AROUND_WORD = 0.1;
 var UNDER = 0.12;
 var FREE = 0.012;
 function throughCorners(w, h) {
-  let [near, far] = [0, Math.max(w, h) / 2 * (Math.SQRT2 - 1)];
+  let [near, far2] = [0, Math.max(w, h) / 2 * (Math.SQRT2 - 1)];
   for (let i = 0; i < 40; i++) {
-    const m = (near + far) / 2;
+    const m = (near + far2) / 2;
     if (Math.hypot(w / (w + 2 * m), h / (h + 2 * m)) > 1)
       near = m;
     else
-      far = m;
+      far2 = m;
   }
-  return far;
+  return far2;
 }
 function reckoned(track, by, plus2, least2 = -Infinity) {
   const of = (v) => tidy2(Math.max(least2, v * by + plus2)) + 0;
@@ -21933,12 +22500,13 @@ var Places = class extends Elements2 {
   // ---- from a name to a place ----
   /**
    * What a name stands for in the statement that uses it: an element, or word N of a text for `NAME.N` when no element is
-   * called that. Undefined when it is none of them, with a report that says what `use` is ("around").
+   * called that. Undefined when it is none of them, with a report that says what `use` is ("around"). With `orPoint` a
+   * group with nothing in it stands for its own point.
    */
-  placeNamed(name2, by, use) {
+  placeNamed(name2, by, use, orPoint = false) {
     const layer = this.elementNamed(name2, by);
     if (layer !== void 0)
-      return this.placeOf(layer, name2, use);
+      return this.placeOf(layer, name2, use, orPoint);
     const [, whole, number3] = /^(.+)\.(\d+)$/.exec(name2.name) ?? [];
     if (whole !== void 0) {
       const text2 = this.elementNamed({ ...name2, name: whole }, by);
@@ -21956,7 +22524,7 @@ var Places = class extends Elements2 {
     this.unknownName("E201", name2.span, `there is no element called "${name2.name}": "${use}" takes the ID at the end of an element's line, as in "rect 200 100  #${whole ?? name2.name}"`, name2.name, this.elementNames(by));
     return void 0;
   }
-  placeOf(layer, { name: name2, span }, use) {
+  placeOf(layer, { name: name2, span }, use, orPoint) {
     if (layer.kind === "backdrop") {
       this.report("E209", span, `"${name2}" is a background, which covers everything: "${use}" takes an element`);
       return void 0;
@@ -21964,6 +22532,9 @@ var Places = class extends Elements2 {
     const [box, ink] = [this.tree.measure(layer), this.tree.measure(layer, true)];
     if (box !== null && ink !== null)
       return { layer, box, ink, line: this.lineOf(layer) };
+    const point = { x: 0, y: 0, w: 0, h: 0 };
+    if (orPoint)
+      return { layer, box: point, ink: point, line: null };
     this.report("E209", span, `"${name2}" has nothing in it that takes up room, so there is no place that "${use}" could go by`);
     return void 0;
   }
@@ -22065,14 +22636,14 @@ var Places = class extends Elements2 {
   homes = [];
   /** Has a home stand where something stands, for as long as it is there. How it moves comes later (see `handOn`). */
   settleHome({ layer, home: home2 }, what2) {
-    const { parent, scene, start, end, slot, step: step4, fixed, z } = what2;
-    Object.assign(home2, { parent, scene, start, end, step: step4, fixed, z, slot: slot && { ...slot } });
+    const { parent, scene, start, end, slot, step: step5, fixed, z } = what2;
+    Object.assign(home2, { parent, scene, start, end, step: step5, fixed, z, slot: slot && { ...slot } });
     Object.assign(layer, { scene, fixed: fixed || layer.fixed, z: [...z, ...layer.z] });
     this.homes.push({ home: home2, what: what2 });
   }
   /** Has every home move as what it stands by does, also while that comes and goes: so this is done when it is known how it does. */
-  handOn() {
-    for (const { home: home2, what: what2 } of this.homes) {
+  handOn(homes = this.homes) {
+    for (const { home: home2, what: what2 } of homes) {
       const tracks = {};
       for (const name2 of HANDED_ON)
         if (what2.tracks[name2] !== void 0)
@@ -22132,13 +22703,13 @@ var Places = class extends Elements2 {
   follow(layer, size2, pin, of, at, more) {
     const own2 = pin === "pinX" ? "w" : "h";
     const [pixels, share3] = [of.tracks[own2], of.tracks[`${own2}Share`]];
-    const still = { keys: [{ f: of.start, v: this.tree.sizeOf(of)?.[own2] ?? 0 }] };
+    const still2 = { keys: [{ f: of.start, v: this.tree.sizeOf(of)?.[own2] ?? 0 }] };
     if (size2 !== null) {
-      layer.tracks[size2] = reckoned(pixels ?? still, 1, more, share3 === void 0 ? 0 : void 0);
+      layer.tracks[size2] = reckoned(pixels ?? still2, 1, more, share3 === void 0 ? 0 : void 0);
       if (share3 !== void 0)
         layer.tracks[`${size2}Share`] = copyTrack(share3);
     }
-    layer.tracks[pin] = reckoned(pixels ?? still, at[0], at[1]);
+    layer.tracks[pin] = reckoned(pixels ?? still2, at[0], at[1]);
     if (share3 !== void 0 && at[0] !== 0)
       layer.tracks[`${pin}Share`] = reckoned(share3, at[0], 0);
   }
@@ -22152,12 +22723,12 @@ var Focusing = class extends Places {
   /** Reads what a `dof` is focused on, step by step. False, with a report, when it cannot be read. */
   readFocus(p, m) {
     const names = [];
-    for (const step4 of [{ values: p.chain.start }, ...p.chain.steps]) {
-      if ("hold" in step4) {
+    for (const step5 of [{ values: p.chain.start }, ...p.chain.steps]) {
+      if ("hold" in step5) {
         names.push(names.at(-1));
         continue;
       }
-      const [, word, name2] = step4.values;
+      const [, word, name2] = step5.values;
       if (word === void 0) {
         names.push(null);
         continue;
@@ -22204,16 +22775,16 @@ var Focusing = class extends Places {
     const things = [...new Set([...on.values()].flat())];
     if (things.every((thing) => thing === null))
       return { motions: kept, weights: /* @__PURE__ */ new Map(), things: [] };
-    const before2 = new Map(piece2.map(({ of, weight }) => [of, evalTrack(weight, scene?.start ?? 0, 0)]));
-    if (before2.size === 0)
-      before2.set(null, 1);
-    for (const [thing, weight] of before2)
+    const before3 = new Map(piece2.map(({ of, weight }) => [of, evalTrack(weight, scene?.start ?? 0, 0)]));
+    if (before3.size === 0)
+      before3.set(null, 1);
+    for (const [thing, weight] of before3)
       if (weight !== 0 && !things.includes(thing))
         things.push(thing);
     const names = things.map((_, i) => `${PREFIX}${i}`);
     return {
       things,
-      weights: new Map(names.map((name2, i) => [name2, before2.get(things[i]) ?? 0])),
+      weights: new Map(names.map((name2, i) => [name2, before3.get(things[i]) ?? 0])),
       motions: kept.flatMap((m) => {
         const of = on.get(m);
         if (of === void 0)
@@ -22221,7 +22792,7 @@ var Focusing = class extends Places {
         if (m.keys.length > of.length && !this.room(m.stmt.span, m.keys.length, names.length))
           return [];
         const tracks = [...m.tracks, ...names];
-        const weights = (step4) => things.map((thing) => thing === of[step4] ? 1 : 0);
+        const weights = (step5) => things.map((thing) => thing === of[step5] ? 1 : 0);
         if (m.curve !== void 0) {
           const { at, points } = m.curve;
           return { ...m, tracks, keys: m.keys.map((key) => ({ ...key, v: tracks.map(() => key.v[0]) })), curve: { at, points: points.map((point) => [...point, ...weights(0)]) } };
@@ -22279,7 +22850,7 @@ var Palettes = class extends Focusing {
     let followers;
     for (const rec of this.scenes) {
       const block = this.sceneBlock(rec);
-      const changes = [];
+      const changes2 = [];
       for (const s of rec.stmt.body) {
         if (s.kind !== "palette" && s.kind !== "palettes")
           continue;
@@ -22294,16 +22865,16 @@ var Palettes = class extends Focusing {
           before: void 0
         });
         if (change !== void 0)
-          changes.push(change);
+          changes2.push(change);
         const start = change === void 0 ? block.start : round(change.t0);
         for (const one of s.kind === "palettes" ? [s, ...s.body] : [s])
           if (one.id !== void 0)
             this.statement(one.id, one, start, block.end);
       }
-      if (changes.length === 0)
+      if (changes2.length === 0)
         continue;
       followers ??= this.followers();
-      const changing = this.sceneColors(rec, changes, followers);
+      const changing = this.sceneColors(rec, changes2, followers);
       rec.changing = changing;
       for (const name2 of changing)
         everywhere.add(name2);
@@ -22435,16 +23006,16 @@ var Palettes = class extends Focusing {
     return out;
   }
   /** Writes what the names of a scene are, and says which of them are something else than in the rest of the piece. */
-  sceneColors(rec, changes, followers) {
+  sceneColors(rec, changes2, followers) {
     const { info } = rec;
     const byName = /* @__PURE__ */ new Map();
-    for (const change of changes) {
+    for (const change of changes2) {
       for (const name2 of new Set(change.turns.flatMap(({ colors: colors2 }) => [...colors2.keys()])))
         byName.set(name2, [...byName.get(name2) ?? [], change]);
     }
     const changing = new Set([...byName].filter(([name2, all]) => all.some(({ turns }) => turns.some(({ colors: colors2 }) => {
       const [own2, color] = [this.palette.get(name2).color, colors2.get(name2)];
-      return own2 !== void 0 && color !== void 0 && !same3(own2, color);
+      return own2 !== void 0 && color !== void 0 && !same4(own2, color);
     }))).map(([name2]) => name2));
     for (const name2 of changing)
       for (const follower of followers.get(name2) ?? [])
@@ -22465,9 +23036,9 @@ var Palettes = class extends Focusing {
     return changing;
   }
   /** The changes of one name in the order of time, with any that overlap an earlier one reported and left out. */
-  inTurn(name2, changes) {
+  inTurn(name2, changes2) {
     const kept = [];
-    for (const change of [...changes].sort((a, b) => a.t0 - b.t0 || a.span.line - b.span.line)) {
+    for (const change of [...changes2].sort((a, b) => a.t0 - b.t0 || a.span.line - b.span.line)) {
       const prev = kept[kept.length - 1];
       if (prev === void 0 || change.t0 >= prev.t1 - EPS2 && change.t0 > prev.t0 + EPS2) {
         kept.push(change);
@@ -22484,7 +23055,7 @@ function turned3(keys, name2, { turns, over: over2 }) {
   for (const { t, colors } of turns) {
     const v = colors.get(name2);
     const last = keys[keys.length - 1];
-    if (v === void 0 || same3(last.v, v))
+    if (v === void 0 || same4(last.v, v))
       continue;
     if (over2 === void 0) {
       jump(keys, round(t), v);
@@ -22496,12 +23067,656 @@ function turned3(keys, name2, { turns, over: over2 }) {
   }
 }
 
+// packages/lang/dist/compile/crossings.js
+var counted2 = (n) => `${tidy2(Math.round(n * 100) / 100)} frame${Math.abs(n - 1) < 5e-3 ? "" : "s"}`;
+var Crossings = class extends Palettes {
+  /**
+   * The transition of a scene that takes `frames`, if there is room for it after `before`; undefined when there is none, and
+   * when something is wrong with it, which is reported then. A scene whose own length is not known has room for any.
+   */
+  crossing(s, before3, frames3) {
+    const clause2 = s.transition;
+    if (clause2 === void 0)
+      return void 0;
+    const read2 = this.clauseOf(clause2);
+    if (before3 === void 0) {
+      this.report("E310", clause2.span, `there is no scene before "${s.name}" that it could take over from: leave out the transition, or put a scene before it`);
+      return void 0;
+    }
+    if (read2 === void 0)
+      return void 0;
+    const { length } = read2;
+    const said = `this transition takes ${counted2(length)}`;
+    const last = before3.info.name;
+    const has = before3.t1 - before3.t0;
+    const late = before3.crossing?.length ?? 0;
+    if (before3.sound && length > has + EPS2)
+      this.report("E310", clause2.span, `${said}, and the scene "${last}" before it has only ${counted2(has)}: both scenes are seen for all of it. Give it less time, or that scene more`);
+    else if (frames3 !== void 0 && length > frames3 + EPS2)
+      this.report("E310", clause2.span, `${said}, and the scene "${s.name}" itself has only ${counted2(frames3)}: both scenes are seen for all of it. Give it less time, or the scene more`);
+    else if (before3.sound && length > has - late + EPS2) {
+      this.report("E310", clause2.span, `${said}, and the scene "${last}" before it has ${has - late < EPS2 ? "nothing" : `only ${counted2(has - late)}`} left after its own transition: one is over before the next begins. Give one of the two less time, or that scene more`);
+    } else
+      return read2;
+    return void 0;
+  }
+  /** What is written of it but for its colours. */
+  clauseOf(clause2) {
+    const { name: name2, rows, bars } = clause2;
+    const kind = TRANSITION_NAMES.find((known2) => known2 === name2.name);
+    if (kind === void 0) {
+      if (this.deref(name2) !== void 0)
+        this.misspelt("E201", name2.span, `there is no transition "${name2.name}": the transitions are ${TRANSITION_NAMES.join(", ")}`, name2.name, TRANSITION_NAMES);
+      return void 0;
+    }
+    const { takes, seconds: seconds3, value: value3 } = TRANSITIONS[kind];
+    const args = [...clause2.args];
+    if (args.some((values) => values.some((v) => v.kind === "lost")))
+      return void 0;
+    const isTime2 = (values) => values !== void 0 && values.length === 1 && this.isTime(values[0]);
+    let colors = bars ?? [];
+    let own2 = value3;
+    if (takes === "color" || takes === "colors") {
+      if (args.length === 0 || args.length === 1 && isTime2(args[0])) {
+        const length2 = args[0] === void 0 ? "" : " 4f";
+        this.report("E110", args[0]?.[0]?.span ?? behind2(name2.span), takes === "color" ? `"${kind}" fills the frame with the light of a colour: say which, as in: transition ${kind} white${length2}` : `"${kind}" covers the frame with bars of colour: say which, with commas between them, as in: transition ${kind} black, white${length2}`);
+        return void 0;
+      }
+      colors = args.shift();
+      if (takes === "color" && colors.length > 1) {
+        this.report("E110", colors[1].span, `"${kind}" has one colour: this one is too many`);
+        return void 0;
+      }
+    } else if (takes !== null && args.length > 0 && !(args.length === 1 && isTime2(args[0]))) {
+      const [first2, second] = args.shift();
+      const what2 = takes === "angle" ? `the way the edge of a "${kind}" goes` : `how far a "${kind}" goes out of focus`;
+      if (second !== void 0)
+        return this.oneTooMany(clause2, second);
+      const read2 = this.number(first2, takes, what2);
+      if (read2 === void 0)
+        return void 0;
+      if (takes === "length" && !(read2 > 0 && read2 <= MAX_BLUR)) {
+        this.report("E209", first2.span, `${what2} is more than 0px and no more than ${MAX_BLUR}px`);
+        return void 0;
+      }
+      own2 = read2;
+    }
+    if (args.length > 1)
+      return this.oneTooMany(clause2, args[isTime2(args[0]) ? 1 : 0][0]);
+    if (args[0] !== void 0 && args[0].length > 1)
+      return this.oneTooMany(clause2, args[0][1]);
+    if (colors.length > MOST_COLORS) {
+      this.report("E209", colors[MOST_COLORS].span, `"${kind}" has ${MOST_COLORS} colours at the most: this one is too many`);
+      return void 0;
+    }
+    if (rows !== void 0) {
+      own2 = this.number(rows, "number", '"rows"');
+      if (own2 === void 0)
+        return void 0;
+      if (!Number.isInteger(own2) || own2 < 1 || own2 > MOST_ROWS) {
+        this.report("E209", rows.span, `the rows of a "${kind}" are a whole number from 1 to ${MOST_ROWS}`);
+        return void 0;
+      }
+    }
+    const length = args[0] === void 0 ? Math.max(1, tidy2(seconds3 * this.fps)) : this.lengthOf(args[0][0], `transition ${kind}`);
+    if (length === void 0)
+      return void 0;
+    if (length < 1 - EPS2) {
+      this.report("E303", args[0][0].span, "a transition takes at least one frame");
+      return void 0;
+    }
+    const ease = this.ease({ ease: TRANSITIONS[kind].ease, ...clause2 });
+    return ease && { kind, clause: clause2, length, frames: 0, ease, values: own2 === void 0 ? [] : [own2], colors };
+  }
+  oneTooMany({ name: name2 }, { span }) {
+    const { takes } = TRANSITIONS[name2.name];
+    const [what2, form] = takes === null ? ["", ""] : takes === "color" ? ["its colour and then ", "white "] : takes === "colors" ? ["its colours, with commas between them, and then ", "black, white "] : takes === "angle" ? ["the way the edge goes and then ", "90deg "] : ["how far it goes out of focus and then ", "40px "];
+    this.report("E110", span, `this is one value too many: behind the name of the transition stands ${what2}how long it takes, as in: transition ${name2.name} ${form}4f`);
+    return void 0;
+  }
+  /** The transition of a scene with everything in it, once the names are known that change in that scene; null when it has none. */
+  crossed({ crossing, info }) {
+    if (crossing === void 0)
+      return null;
+    const { kind, frames: frames3, ease, values } = crossing;
+    const colors = crossing.colors.map((value3) => this.color(value3, kind === "scramble" ? '"bars"' : `"transition ${kind}"`));
+    if (colors.some((color) => color === void 0))
+      return null;
+    const seed = kind === "scramble" ? Math.floor(2 ** 31 * new Random(this.seed, `scene ${info.name} transition`).next()) : 0;
+    return { kind, length: frames3, ease, values, colors, seed };
+  }
+};
+
+// packages/lang/dist/compile/goals.js
+var SIZED = ["w", "h", "wShare", "hShare"];
+var HOLDING = [...SIZED, "radius", "turn"];
+var PLACED = [...PLACE_TRACKS, "pinX", "pinY", "pinXShare", "pinYShare"];
+var POSED = ["rotate", "tiltX", "tiltY", "scaleX", "scaleY"];
+var GOING = [...PLACED, "dx", "dy", "dz"];
+var TURNING = [...POSED, "dRotate", "dTiltX", "dTiltY", "dScale"];
+var only2 = (tracks, names) => Object.fromEntries(names.flatMap((name2) => tracks[name2] === void 0 ? [] : [[name2, tracks[name2]]]));
+var clamp7 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+var still = (v) => ({ keys: [{ f: 0, v }] });
+function changes({ keys, moves = [] }) {
+  const out = moves.map(({ from: from2 }) => [from2, Infinity]);
+  for (let i = 1; i < keys.length; i++) {
+    const [a, b] = [keys[i - 1], keys[i]];
+    if (a.v !== b.v)
+      out.push([b.ease?.kind === "hold" ? b.f : a.f, b.f]);
+  }
+  return out;
+}
+var jumps = (tracks) => Object.values(tracks).some(({ keys }) => keys.some(({ f, v, ease }, i) => i > 0 && (f === keys[i - 1].f || ease?.kind === "steps" || ease?.kind === "hold" && v !== keys[i - 1].v)));
+var delayOf = (layers) => Math.max(0, ...layers.map(({ step: step5 }) => step5 ?? 0));
+function joined2(stretches) {
+  const out = [];
+  for (const [from2, to] of stretches.sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last !== void 0 && from2 <= last[1])
+      last[1] = Math.max(last[1], to);
+    else
+      out.push([from2, to]);
+  }
+  return out;
+}
+function within2(stretches, from2, to) {
+  let [first2, end] = [0, stretches.length];
+  while (first2 < end) {
+    const middle2 = first2 + end >> 1;
+    if (stretches[middle2][1] > from2)
+      end = middle2;
+    else
+      first2 = middle2 + 1;
+  }
+  const out = [];
+  for (let i = first2; i < stretches.length && stretches[i][0] < to; i++)
+    out.push([Math.max(from2, stretches[i][0]), Math.min(to, stretches[i][1])]);
+  return out;
+}
+var facesCamera = ({ slot }) => slot !== null && "ring" in slot && slot.face === "camera";
+function outwards(layer, byId) {
+  const out = [];
+  for (let at = layer; at !== void 0 && !out.includes(at); at = at.parent === null ? void 0 : byId.get(at.parent))
+    out.push(at);
+  return out;
+}
+function pieceOf2(layers, { byId: _, turns, scenes, ...setting }, name2, turned4) {
+  const tl = {
+    version: 3,
+    name: "",
+    ...setting,
+    duration: 0,
+    tempo: null,
+    palette: {},
+    layers: [...layers],
+    glyphs: {},
+    finish: {},
+    audio: [],
+    marks: {},
+    statements: {},
+    camera: { lens: 50, tracks: turned4 ? turns(null) : {} },
+    scenes: scenes.map((s) => ({ ...s, camera: turned4 ? turns(s) : {} }))
+  };
+  const index = layerIndex(tl);
+  const scene = tl.scenes.find((s) => s.name === name2) ?? null;
+  const known2 = /* @__PURE__ */ new Map();
+  return (frame) => {
+    let at = known2.get(frame);
+    if (at === void 0) {
+      if (known2.size > 3)
+        known2.clear();
+      known2.set(frame, at = layersAt(tl, frame, index, scene ?? sceneAt(tl, frame)));
+    }
+    return at;
+  };
+}
+function goalOf({ layer, middle: middle2 }, led, setting) {
+  const { byId, scenes, turns } = setting;
+  const theirs = outwards(layer, byId);
+  const own2 = led === null ? [] : outwards(led, byId);
+  const shared2 = new Set(own2.filter((one) => theirs.includes(one)));
+  const turned4 = [...theirs, ...own2].some((one) => !shared2.has(one) && facesCamera(one));
+  const alone = /* @__PURE__ */ new Map();
+  for (const one of theirs)
+    alone.set(one.id, led === null ? { ...one, tracks: only2(one.tracks, [...HOLDING, ...PLACED, ...POSED]) } : one);
+  for (const one of own2)
+    alone.set(one.id, one === led ? { ...one, tracks: { posX: still(0), posY: still(0) } } : shared2.has(one) && !turned4 ? { ...one, slot: null, tracks: only2(one.tracks, HOLDING) } : one);
+  const [aim, self] = [alone.get(layer.id), led === null ? null : alone.get(led.id)];
+  const scene = led?.scene ?? layer.scene;
+  const layersOn = pieceOf2([...alone.values()], setting, scene, turned4);
+  const { start, end } = layer;
+  const pointAt = (t, frame) => {
+    const there = layersOn(clamp7(frame, start, end - 1));
+    const when2 = clamp7(t, start, end);
+    let [x, y] = middle2 ?? [0, 0];
+    if (middle2 === null) {
+      const { width, height } = there.box(aim, when2);
+      [x, y] = [(0.5 - aim.anchorX) * width, (0.5 - aim.anchorY) * height];
+    }
+    return transformPoint(there.world(aim, when2), [x, y, 0]);
+  };
+  const key = JSON.stringify([layer.id, middle2, theirs.filter((one) => shared2.has(one)).map(({ id }) => id), turned4, scene, led === null]);
+  const seen = setting.seen.get(key) ?? /* @__PURE__ */ new Map();
+  setting.seen.set(key, seen);
+  const point = (t, frame) => {
+    if (t !== frame)
+      return pointAt(t, frame);
+    const known2 = seen.get(t) ?? pointAt(t, frame);
+    seen.set(t, known2);
+    return known2;
+  };
+  const sides = [...alone.values()].some(({ step: step5, tracks }) => step5 !== null || jumps(tracks)) || turned4 && ([turns(null), ...scenes.map(turns)].some(jumps) || scene === null && scenes.length > 1);
+  const isStill2 = !turned4 && own2.every(({ id }) => Object.values(alone.get(id).tracks).every((track) => changes(track).length === 0));
+  const backAt = (t, frame) => inverse(layersOn(frame).world(self, t));
+  const back = self !== null && isStill2 ? backAt(start, start) : void 0;
+  const at = (t, frame) => {
+    const there = point(t, frame);
+    if (self === null)
+      return there;
+    const way = back === void 0 ? backAt(t, frame) : back;
+    return way && transformPoint(way, there);
+  };
+  const all = [];
+  const late = delayOf([...alone.values()]);
+  const add2 = (tracks, from2 = -Infinity, to = Infinity) => {
+    for (const [a, b] of Object.values(tracks).flatMap(changes))
+      if (b + late > from2 && a < to)
+        all.push([Math.max(from2, a), Math.min(to, b + late)]);
+  };
+  const isAboutIt = middle2 !== null && middle2[0] === 0 && middle2[1] === 0;
+  const moving2 = (one) => only2(one.tracks, one === aim && isAboutIt ? GOING : [...HOLDING, ...GOING, ...TURNING]);
+  for (const one of alone.values()) {
+    if (theirs.some(({ id }) => id === one.id))
+      add2(moving2(one), start, end);
+    if (own2.some(({ id }) => id === one.id))
+      add2(moving2(one));
+  }
+  if (turned4) {
+    add2(turns(null));
+    for (const s of scenes) {
+      if (scene !== null && s.name !== scene)
+        continue;
+      const first2 = scene === null ? Math.ceil(takesOver(s)) : s.start;
+      add2(turns(s), first2, s.end);
+      all.push([first2, first2]);
+    }
+  }
+  return { at, sides, moves: joined2(all) };
+}
+function numbersOf2(at, share3, led, setting) {
+  if (led === null || share3[0] === 0 && share3[1] === 0)
+    return { at: () => at, sides: false, moves: [] };
+  const around5 = outwards(led, setting.byId).slice(1).map((one) => ({ ...one, slot: null, tracks: only2(one.tracks, SIZED) }));
+  const self = { ...led, tracks: { posXShare: still(0) } };
+  const layersOn = pieceOf2([...around5, self], setting, null, false);
+  const late = delayOf([...around5, self]);
+  return {
+    at: (t, frame) => {
+      const { width, height } = layersOn(frame).panel(self, t);
+      return [at[0] + share3[0] * width, at[1] + share3[1] * height, at[2]];
+    },
+    sides: [...around5, self].some(({ step: step5, tracks }) => step5 !== null || jumps(tracks)),
+    moves: joined2(around5.flatMap(({ tracks }) => Object.values(tracks).flatMap(changes)).map(([a, b]) => [a, b + late]))
+  };
+}
+var from = (goal, by) => ({
+  at: (t, frame) => {
+    const [p, d] = [goal.at(t, frame), by.at(t, frame)];
+    return p && d && [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+  },
+  sides: goal.sides || by.sides,
+  moves: by.moves.length === 0 ? goal.moves : joined2([...goal.moves, ...by.moves])
+});
+
+// packages/lang/dist/compile/followers.js
+var clamp8 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+var after = (t) => Math.floor(t + EPS2);
+var before2 = (t) => Math.ceil(t - EPS2) - 1;
+var isSame = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+var isNear = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.01);
+function standing2({ at, sides, moves }, from2, to) {
+  const here2 = at(from2, after(from2));
+  const isHere = (t, frame) => {
+    const p = at(t, frame);
+    return p !== null && isSame(p, here2);
+  };
+  if (here2 === null || !isHere(to, before2(to)))
+    return null;
+  for (const [start, end] of within2(moves, from2, to)) {
+    for (let f = Math.max(Math.ceil(start - EPS2), after(from2) + 1); f <= Math.ceil(end) && f < to - EPS2; f++)
+      if (!isHere(f, f) || sides && !isHere(f, f - 1))
+        return null;
+  }
+  return here2;
+}
+var stay = (goal, from2, to) => ({
+  from: from2,
+  to,
+  at: goal.at,
+  sides: goal.sides,
+  still: () => {
+    const v = standing2(goal, from2, to);
+    return v && { v, ease: hold() };
+  }
+});
+var wayAt = (ease, from2, to) => (t, frame) => evalEase(ease, clamp8(((ease.kind === "steps" ? frame : t) - from2) / (to - from2), 0, 1));
+function step4(a, b, ease, from2, to) {
+  if (a === b)
+    return stay(a, from2, to);
+  const way = wayAt(ease, from2, to);
+  return {
+    from: from2,
+    to,
+    sides: a.sides || b.sides || ease.kind === "steps",
+    at: (t, frame) => {
+      const [p, q, u] = [a.at(t, frame), b.at(t, frame), way(t, frame)];
+      return p && q && [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u];
+    },
+    still: () => {
+      const v = standing2(a, from2, to) && standing2(b, from2, to);
+      return v && { v, ease };
+    }
+  };
+}
+function along3(goals, ease, from2, to) {
+  const way = wayAt(ease, from2, to);
+  return {
+    from: from2,
+    to,
+    sides: ease.kind === "steps" || goals.some(({ sides }) => sides),
+    still: () => null,
+    at: (t, frame) => {
+      const places = goals.map((goal) => goal.at(t, frame));
+      if (!places.every((place4) => place4 !== null))
+        return null;
+      const { at, points } = lineThrough(places);
+      const keys = [{ f: 0, v: way(t, frame) }];
+      const on = (axis) => evalTrack({ keys, curve: { at, v: points.map((point) => point[axis]) } }, 0, 0);
+      return [on(0), on(1), on(2)];
+    }
+  };
+}
+function legsOf({ keys, places, stmt }, goals, { from: from2, until, end }) {
+  const legs = [];
+  const [first2, last] = [goals[0], goals[goals.length - 1]];
+  const [begin, finish] = [places[0], places[places.length - 1]];
+  const goesOn = begin === finish || isOneSpot(begin, finish);
+  const size2 = stmt.chain.smooth ? 2 : goals.length;
+  let start = from2;
+  for (let i = 0; i < keys.length; i += size2) {
+    const next = keys[i + size2]?.f;
+    const over2 = next === void 0 ? until : goesOn ? next : Math.min(round(next), next);
+    let t = Math.min(Math.max(keys[i].f, start), over2);
+    legs.push({ ...stay(first2, start, t), of: [begin] });
+    for (let j = 1; j < size2; j++) {
+      const [to, ease] = [Math.min(keys[i + j].f, over2), keys[i + j].ease];
+      const [a, b] = [places[j - 1], places[j]];
+      legs.push(stmt.chain.smooth ? { ...along3(goals, ease, t, to), of: [begin, finish] } : { ...step4(goals[j - 1], goals[j], ease, t, to), of: a === b ? [a] : [a, b] });
+      t = to;
+    }
+    legs.push({ ...stay(last, t, Math.min(over2, end)), of: [finish] });
+    start = over2;
+  }
+  return legs;
+}
+var middleOf3 = (from2, size2) => {
+  const middle2 = tidy2(from2 + size2 / 2);
+  return Math.abs(middle2) < 2e-3 ? 0 : middle2;
+};
+var isOneSpot = (a, b) => a.name?.name === b.name?.name && a.at.every((v, i) => (v ?? 0) === (b.at[i] ?? 0)) && a.share.every((v, i) => v === b.share[i]);
+function keysOf(legs, end) {
+  const keys = [];
+  const put2 = (f, v, ease) => {
+    if (v !== null)
+      keys.push({ f, v, ease, again: void 0 });
+  };
+  const jump2 = (f, v) => {
+    const last = keys[keys.length - 1];
+    if (v === null)
+      return;
+    if (last === void 0)
+      keys.push({ f, v, ease: void 0, again: void 0 });
+    else if (!isNear(last.v, v))
+      keys.push({ f, v, ease: void 0, again: "cut" });
+    else if (last.f === f && last.ease?.kind !== "hold")
+      last.v = v;
+  };
+  for (const { from: from2, to, at, sides, still: still2 } of legs) {
+    if (to <= from2 + EPS2 || from2 >= end - EPS2)
+      continue;
+    jump2(from2, at(from2, after(from2)));
+    const one = still2();
+    if (one !== null) {
+      put2(to, one.v, one.ease);
+      continue;
+    }
+    const last = Math.min(to, end);
+    for (let f = after(from2) + 1; f < last - EPS2; f++) {
+      if (sides)
+        put2(f, at(f, f - 1));
+      if (sides)
+        jump2(f, at(f, f));
+      else
+        put2(f, at(f, f));
+    }
+    put2(last, at(last, before2(last)));
+  }
+  return keys;
+}
+var MOST_TRIPS = 500;
+var far = (px3, share3) => {
+  const [pixels, percent3] = [`${tidy2(px3)}px`, `${tidy2(share3 * 100)}%`];
+  return share3 === 0 ? pixels : px3 === 0 ? percent3 : `(${percent3} + ${pixels})`;
+};
+function stopOf(spot, aims) {
+  const { name: name2, at: [x, y, z], share: share3 } = spot;
+  const aim = aims.get(spot);
+  const isThere = aim !== void 0 && [x, y, z ?? 0, ...share3].every((v) => v === 0);
+  const numbers = [far(x, share3[0]), far(y, share3[1]), ...z === null ? [] : [far(z, 0)]].join(" ");
+  if (aim === void 0 || name2 === null)
+    return { by: numbers };
+  const by = isThere ? {} : { by: /^[-(]/.test(numbers) ? numbers : `+${numbers}` };
+  const { id } = aim.layer;
+  return { of: id.endsWith(name2.name) ? id : `${id}${/\.\d+$/.exec(name2.name)?.[0] ?? ""}`, ...by };
+}
+var Followers = class extends Crossings {
+  setting;
+  /** Gives everything that goes to something by its name its place. `turns` says how the camera is turned, in a scene or by the piece. */
+  settleLed(turns) {
+    const { byId } = this.tree;
+    this.setting = { width: this.width, height: this.height, fps: this.fps, sources: this.sources, byId, scenes: this.scenes.map(({ info }) => info), turns, seen: /* @__PURE__ */ new Map() };
+    const nodes = /* @__PURE__ */ new Map();
+    const named2 = /* @__PURE__ */ new Map();
+    for (const led of this.led) {
+      const { layer } = led;
+      const goer = { led: layer, scene: layer.scene, depth: 0 };
+      const aims = /* @__PURE__ */ new Map();
+      const motions = this.aimed(led.motions, goer, aims);
+      const names = motions.flatMap((m) => [...new Set(m.places)].flatMap(({ name: name2 }, i, all) => name2 === null ? [] : [{ m, name: name2, around: outwards(aims.get(all[i]).layer, byId) }]));
+      named2.set(layer, names);
+      nodes.set(layer, { layer, needs: [...names.flatMap(({ around: around5 }) => around5), ...outwards(layer, byId).slice(1)], settle: () => this.settle(led, motions, goer, aims) });
+    }
+    for (const one of this.homes)
+      if (nodes.has(one.what))
+        nodes.set(one.home, { layer: one.home, needs: [one.what], settle: () => this.handOn([one]) });
+    const done = /* @__PURE__ */ new Set();
+    for (const first2 of nodes.values()) {
+      const open5 = done.has(first2) ? [] : [{ node: first2, next: 0 }];
+      while (open5.length > 0) {
+        const at = open5[open5.length - 1];
+        const need = at.node.needs[at.next++];
+        if (need === void 0) {
+          if (!done.has(at.node))
+            at.node.settle();
+          done.add(at.node);
+          open5.pop();
+          continue;
+        }
+        const node2 = nodes.get(need);
+        if (node2 === void 0 || done.has(node2))
+          continue;
+        const ring2 = open5.findIndex((one) => one.node === node2);
+        if (ring2 < 0)
+          open5.push({ node: node2, next: 0 });
+        else {
+          const members = open5.slice(ring2).map((one) => one.node);
+          this.goRound(members.map(({ layer }) => layer), named2);
+          for (const member of members)
+            done.add(member);
+        }
+      }
+    }
+  }
+  /** Reports a ring of names: once, with the first name in the file that is a part of it. */
+  goRound(ring2, named2) {
+    for (const { layer } of this.led) {
+      if (!ring2.includes(layer))
+        continue;
+      const one = named2.get(layer).find(({ around: around6 }) => around6.some((other) => ring2.includes(other)));
+      if (one === void 0)
+        continue;
+      const { m: { stmt }, name: { name: name2, span }, around: around5 } = one;
+      this.findings.back(stmt.span, stmt.copy);
+      this.report("E309", span, around5[0] === layer ? "an element cannot go to where it is itself" : around5.includes(layer) ? `"${name2}" is in this element and goes wherever that goes` : `"${name2}" goes to where this element goes, so neither of them has a place to begin with: write one of the two in numbers`);
+      return;
+    }
+  }
+  /** The lines whose names all stand for something that can be gone to. What that is, is put in `aims`. */
+  aimed(motions, goer, aims) {
+    return motions.filter((m) => {
+      for (const spot of new Set(m.places)) {
+        if (spot.name === null)
+          continue;
+        this.findings.back(m.stmt.span, m.stmt.copy);
+        const aim = this.aim(spot.name, m, goer);
+        if (aim === void 0)
+          return false;
+        aims.set(spot, aim);
+      }
+      return true;
+    });
+  }
+  aim(name2, { stmt, name: what2 }, { led, scene }) {
+    const place4 = this.placeNamed(name2, stmt, what2, true);
+    if (place4 === void 0)
+      return void 0;
+    const { layer, box } = place4;
+    const who = led === null ? "the camera" : "this element";
+    let problem;
+    if (layer.scene !== null && layer.scene !== scene) {
+      problem = scene === null ? `"${name2.name}" is in the scene "${layer.scene}", and ${who} is outside of all scenes: write this "${what2}" in that scene` : `"${name2.name}" is in another scene, "${layer.scene}": ${who} can go to what is in its own scene, or outside of all`;
+    } else if (layer.fixed && led === null)
+      problem = `"${name2.name}" is fixed: it ignores the camera, which cannot look at it for that reason`;
+    else if (led !== null && layer.fixed !== led.fixed) {
+      const [one, other] = layer.fixed ? [`"${name2.name}"`, "this element"] : ["this element", `"${name2.name}"`];
+      problem = `${one} is fixed and ignores the camera, and ${other} does not, so they have no space in common: write "fixed on" for both of them, or for neither`;
+    }
+    if (problem !== void 0) {
+      this.report("E309", name2.span, problem);
+      return void 0;
+    }
+    return { layer, middle: this.changes(place4) ? null : [middleOf3(box.x, box.w), middleOf3(box.y, box.h)] };
+  }
+  settle({ layer, block, added: added2, atRest: atRest2 }, motions, goer, aims) {
+    const trips = [];
+    const tracks = this.tracksOf(this.numbered(motions, goer, aims, block, trips), PLACE_TRACKS, block, atRest2, added2);
+    if (trips.length <= MOST_TRIPS && Object.hasOwn(this.statements, layer.id))
+      this.statements[layer.id].goes = trips;
+    const { posZ } = tracks;
+    if (posZ !== void 0 && posZ.moves === void 0 && (posZ.curve?.v ?? posZ.keys.map(({ v }) => v)).every((v) => v === 0))
+      delete tracks.posZ;
+    layer.tracks = { ...tracks, ...layer.tracks };
+    for (const over2 of this.laid.get(layer) ?? [])
+      for (const [name2, track] of Object.entries(tracks))
+        over2.tracks[name2] = copyTrack(track);
+  }
+  /** What the camera does in a scene, or in the piece, with numbers in its `look` where there are names. */
+  lookingAt(motions, block) {
+    if (motions.every((m) => m.places === void 0))
+      return motions;
+    const { info } = block.scene ?? {};
+    const goer = { led: null, scene: info?.name ?? null, depth: info?.origin[2] ?? 0 };
+    const aims = /* @__PURE__ */ new Map();
+    const looks = this.aimed(motions.filter((m) => m.name === "look"), goer, aims);
+    const trips = [];
+    const all = [...motions.filter((m) => m.name !== "look"), ...this.numbered(looks, goer, aims, block, trips)];
+    if (looks.length > 0) {
+      const id = `${goer.scene ?? ""}/look`;
+      this.statement(id, looks[0].stmt, block.start, block.end);
+      if (trips.length <= MOST_TRIPS)
+        this.statements[id].goes = trips;
+    }
+    return all;
+  }
+  /** The lines on one property with numbers for the names in them, in the order of time. Its ways go into `trips`: more than are of use to anybody are not all there. */
+  numbered(motions, { led, depth }, aims, block, trips) {
+    const setting = this.setting;
+    const begins = ({ step: step5, t0 }) => step5 ? round(t0) : Math.min(round(t0), t0);
+    const row = this.inOrder(motions);
+    const third = row.find(({ places }) => places !== void 0)?.tracks[2];
+    const withDepth = (m) => {
+      const { tracks, keys, curve } = m;
+      if (third === void 0 || tracks.includes(third))
+        return m;
+      const deep = (v) => [...v, depth];
+      return { ...m, tracks: [...tracks, third], ...curve === void 0 ? { keys: keys.map((key) => ({ ...key, v: deep(key.v) })) } : { curve: { ...curve, points: curve.points.map(deep) } } };
+    };
+    const note = (start, end, at, to) => {
+      const last = trips[trips.length - 1];
+      if (end <= start + EPS2 || trips.length > MOST_TRIPS)
+        return;
+      if (to === void 0 && last !== void 0 && last.to === void 0 && last.at.of === at.of && last.at.by === at.by)
+        last.end = tidy2(end);
+      else
+        trips.push({ start: tidy2(start), end: tidy2(end), at, ...to && { to } });
+    };
+    return row.flatMap((m, nth) => {
+      const { places, ...rest } = m;
+      const next = row[nth + 1];
+      const reach = { from: nth > 0 || m.step ? begins(m) : block.start, until: next === void 0 ? Infinity : begins(next), end: block.end };
+      if (places === void 0) {
+        note(reach.from, Math.min(reach.until, reach.end), {});
+        return [withDepth(m)];
+      }
+      const goals = new Map([...new Set(places)].map((spot) => {
+        const [x, y, z] = spot.at;
+        const aim = aims.get(spot);
+        const numbers = numbersOf2([x, y, z ?? (aim === void 0 ? depth : 0)], spot.share, led, setting);
+        if (aim === void 0)
+          return [spot, numbers];
+        const goal = goalOf(aim, led, setting);
+        return [spot, x === 0 && y === 0 && !z && spot.share.every((v) => v === 0) ? goal : from(goal, numbers)];
+      }));
+      const all = places.map((spot) => goals.get(spot));
+      const legs = legsOf(m, all, reach);
+      const stops = new Map(places.map((spot) => [spot, stopOf(spot, aims)]));
+      for (const { from: from2, to, of: [a, b] } of legs.slice(0, MOST_TRIPS + 2))
+        note(from2, Math.min(to, reach.end), stops.get(a), b && stops.get(b));
+      const values = (place4) => m.tracks.map((_, i) => tidy2(place4[i] ?? 0) + 0);
+      const still2 = all.map((goal) => standing2(goal, reach.from, Math.max(reach.from, Math.min(reach.until, reach.end))));
+      if (still2.every((place4) => place4 !== null)) {
+        const points = still2.map(values);
+        if (m.stmt.chain.smooth)
+          return [{ ...rest, curve: lineThrough(points) }];
+        return [{ ...rest, keys: m.keys.map((key, i) => ({ ...key, v: points[i % points.length], again: key.again && "cut" })) }];
+      }
+      const keys = keysOf(legs, reach.end).map((key) => ({ ...key, v: values(key.v) }));
+      if (!this.room(m.stmt.span, keys.length, m.tracks.length))
+        return [];
+      if (keys.length === 0)
+        keys.push({ f: reach.from, v: values([0, 0, 0]), ease: void 0, again: void 0 });
+      return [{ ...rest, keys, along: true }];
+    });
+  }
+};
+
 // packages/lang/dist/compile/piece.js
 var MAX_PIECE = 5e5;
 var DEFAULT_LENS = 50;
-var AT_REST = new Map(PROPERTIES2.flatMap(({ scope, tracks, defaults }) => scope === "element" || tracks === null ? [] : tracks.map((track, i) => [track, defaults?.[i] ?? 0])));
+var AT_REST = new Map(PROPERTIES.flatMap(({ scope, tracks, defaults }) => scope === "element" || tracks === null ? [] : tracks.map((track, i) => [track, defaults?.[i] ?? 0])));
 var LOOK = ["lookX", "lookY", "lookZ"];
-var Piece = class extends Palettes {
+var TURNS2 = ["yaw", "pitch", "roll"];
+var Piece = class extends Followers {
   lens = DEFAULT_LENS;
   sceneOf = /* @__PURE__ */ new Map();
   audio = [];
@@ -22577,7 +23792,7 @@ var Piece = class extends Palettes {
     put(this.sources, meta.id, { id: meta.id, kind: "audio", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height });
     this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
-  /** Lays the scenes end to end, on an exact running total, so that rounding never adds up. */
+  /** Lays the scenes end to end, or one over the end of the other for as long as a transition takes, on an exact running total, so that rounding never adds up. */
   readScenes(body) {
     let cursor = 0;
     for (const s of body) {
@@ -22598,8 +23813,13 @@ var Piece = class extends Palettes {
         else
           frames3 = d;
       }
+      const before3 = this.scenes.at(-1);
+      const crossing = this.crossing(s, before3, frames3);
+      cursor -= crossing?.length ?? 0;
       const t0 = cursor;
       const start = round(t0);
+      if (crossing !== void 0)
+        crossing.frames = before3.info.end - start;
       if (frames3 !== void 0 && cursor + frames3 > MAX_PIECE) {
         const count = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
         this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count(Math.ceil(cursor + frames3))}`);
@@ -22612,10 +23832,9 @@ var Piece = class extends Palettes {
         frames3 = void 0;
       }
       const info = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
-      const rec = { stmt: s, info, t0, t1: cursor, sound: frames3 !== void 0, counter: { backdrops: 0 }, motions: [], added: [], effects: /* @__PURE__ */ new Map(), changing: /* @__PURE__ */ new Set() };
-      const before2 = this.scenes.at(-1);
-      if (before2 !== void 0)
-        before2.next = rec;
+      const rec = { stmt: s, info, t0, t1: cursor, sound: frames3 !== void 0, counter: { backdrops: 0 }, motions: [], added: [], effects: /* @__PURE__ */ new Map(), changing: /* @__PURE__ */ new Set(), ...crossing && { crossing } };
+      if (before3 !== void 0)
+        before3.next = rec;
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
       if (first2 === void 0)
@@ -22674,12 +23893,11 @@ var Piece = class extends Palettes {
     this.changing = rec.changing;
     if (stmt.id !== void 0)
       this.statement(stmt.id, stmt, info.start, info.end);
+    info.transition = this.crossed(rec);
     for (const s of stmt.body) {
       switch (s.kind) {
         case "note":
-          info.notes.push(s.text.value);
-          if (s.id !== void 0)
-            this.statement(s.id, s, info.start, info.end);
+          this.note(s, info, block);
           break;
         case "bg":
           this.backdrop(s, block);
@@ -22743,7 +23961,7 @@ var Piece = class extends Palettes {
       if (spec.scope === "element")
         m = this.sceneEffect(p, spec, block);
       else {
-        m = moves = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : void 0);
+        m = moves = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : void 0, true);
         if (moves !== void 0 && spec.name === "dof" && !this.readFocus(p, moves))
           m = moves = void 0;
       }
@@ -22771,6 +23989,31 @@ var Piece = class extends Palettes {
     const more = this.moveProp(s, "scene", block, `${block.scene?.info.name ?? TOP} ${list2.length}`);
     if (more !== void 0)
       list2.push(more);
+  }
+  /** A note is about its scene, or with a time about one moment of it. */
+  note(stmt, info, block) {
+    this.findings.at(stmt.span, stmt.copy);
+    const { at, text: text2, id } = stmt;
+    if (at === void 0) {
+      info.notes.push(text2.value);
+      if (id !== void 0)
+        this.statement(id, stmt, info.start, info.end);
+      return;
+    }
+    const t = this.time(at, block, "a note");
+    if (t === void 0 || !block.sound)
+      return;
+    const frame = round(t);
+    if (frame < block.start)
+      this.report("E304", at.span, `a note cannot be of a moment before ${this.where(block)} starts`);
+    else if (frame >= block.end)
+      this.report("E302", at.span, `a note cannot be of a moment after ${this.where(block)} is over (it is on frame ${frame}, and the scene ends on frame ${block.end})`);
+    else {
+      (info.moments ??= []).push({ frame, note: text2.value });
+      info.moments.sort((a, b) => a.frame - b.frame);
+      if (id !== void 0)
+        this.statement(id, stmt, frame, frame + 1);
+    }
   }
   flash(stmt, block) {
     this.findings.at(stmt.span, stmt.copy);
@@ -22811,8 +24054,27 @@ var Piece = class extends Palettes {
   colorAt(color, block, frame) {
     if (Array.isArray(color))
       return color;
-    const scene = block.scene ?? this.scenes.find(({ info }) => frame < info.end);
+    const scene = block.scene ?? this.scenes.filter(({ info, crossing }) => frame < info.end && frame + 0.5 >= info.start + (crossing?.frames ?? 0) / 2).at(-1);
     return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
+  }
+  /** Has everything that goes to something by its name go there. What stands in a ring may face the camera, and how that is turned has no names in it. */
+  readNames() {
+    const known2 = /* @__PURE__ */ new Map();
+    const turns = (scene) => {
+      let own2 = known2.get(scene);
+      if (own2 === void 0)
+        known2.set(scene, own2 = turnsOf2(scene));
+      return own2;
+    };
+    const turnsOf2 = (scene) => {
+      if (scene === null)
+        return this.tracksOf(this.pieceMotions, TURNS2, this.piece(), (track) => this.untouched(track), this.pieceAdded);
+      const rec = this.scenes.find(({ info }) => info === scene);
+      const atRest2 = (track) => evalTrack(turns(null)[track], scene.start, this.untouched(track));
+      const under = (track) => copyTrack(turns(null)[track] ?? { keys: [{ f: scene.start, v: atRest2(track) }] });
+      return this.tracksOf(rec.motions, TURNS2, this.sceneBlock(rec), atRest2, rec.added, under);
+    };
+    this.settleLed(turns);
   }
   /** The value of a camera or finish track when nothing is written on it. */
   untouched(track) {
@@ -22832,12 +24094,12 @@ var Piece = class extends Palettes {
    */
   sceneTracks(rec, camera, finish, focus) {
     const { info, added: added2 } = rec;
-    const { motions, weights, things } = this.withFocus(rec.motions, info, focus);
     const block = this.sceneBlock(rec);
+    const { motions, weights, things } = this.withFocus(this.lookingAt(rec.motions, block), info, focus);
     const home2 = (axis) => {
       const name2 = LOOK[axis];
-      const still = this.pieceLooksAround ? void 0 : camera[name2];
-      return tidy2(info.origin[axis] + evalTrack(still, 0, this.untouched(name2)));
+      const still2 = this.pieceLooksAround ? void 0 : camera[name2];
+      return tidy2(info.origin[axis] + evalTrack(still2, 0, this.untouched(name2)));
     };
     const atRest2 = (track) => {
       const axis = LOOK.indexOf(track);
@@ -22861,9 +24123,9 @@ var Piece = class extends Palettes {
     const look2 = {};
     const alongOrigin = !this.pieceLooksAround || motions.some((m) => m.name === "look");
     LOOK.forEach((name2, axis) => {
-      const written2 = own2[name2];
-      if (written2 !== void 0)
-        look2[name2] = written2;
+      const written3 = own2[name2];
+      if (written3 !== void 0)
+        look2[name2] = written3;
       else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0))
         look2[name2] = { keys: [{ f: info.start, v: home2(axis) }], ...swayed(name2) };
     });
@@ -22905,7 +24167,7 @@ var Piece = class extends Palettes {
   }
   /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   pieceTracks() {
-    const { motions, weights, things } = this.withFocus(this.pieceMotions, null, []);
+    const { motions, weights, things } = this.withFocus(this.lookingAt(this.pieceMotions, this.piece()), null, []);
     const atRest2 = (track) => weights.get(track) ?? this.untouched(track);
     const { camera, focus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...weights.keys()], this.piece(), atRest2, this.pieceAdded), things);
     const finish = this.tracksOf(motions, FINISH_TRACKS, this.piece(), atRest2, this.pieceAdded);
@@ -22995,6 +24257,7 @@ var Compiler = class extends Piece {
     this.readBesides();
     this.readEntrances();
     this.handOn();
+    this.readNames();
     this.readMasks();
     this.readFixed();
     this.readFeet();
@@ -23037,22 +24300,22 @@ var Compiler = class extends Piece {
 };
 function eachInclude(includes, of) {
   const out = {};
-  for (const [written2, text2] of Object.entries(includes ?? {})) {
-    const path = plainPath(written2);
+  for (const [written3, text2] of Object.entries(includes ?? {})) {
+    const path = plainPath(written3);
     if (!Object.hasOwn(out, path))
       put(out, path, of(text2, path));
   }
   return out;
 }
 function expandParsed(parsed, file, includes = {}) {
-  const before2 = [parsed, ...Object.values(includes)].flatMap((p) => p.diagnostics);
-  if (before2.some((d) => d.severity === "error"))
-    return { ast: parsed.ast, diagnostics: before2, stopped: true };
+  const before3 = [parsed, ...Object.values(includes)].flatMap((p) => p.diagnostics);
+  if (before3.some((d) => d.severity === "error"))
+    return { ast: parsed.ast, diagnostics: before3, stopped: true };
   const trees = {};
   for (const [path, { ast }] of Object.entries(includes))
     put(trees, path, ast);
   const expanded = expand(parsed.ast, trees, file);
-  return before2.length === 0 ? expanded : { ...expanded, diagnostics: [...before2, ...expanded.diagnostics] };
+  return before3.length === 0 ? expanded : { ...expanded, diagnostics: [...before3, ...expanded.diagnostics] };
 }
 function compileExpanded(expanded, input) {
   const { ast, stopped } = expanded;
@@ -23153,11 +24416,11 @@ var Project = class {
   update(input) {
     const steps = this.steps(input);
     for (; ; ) {
-      const step4 = steps.next();
-      if (step4.done !== true)
+      const step5 = steps.next();
+      if (step5.done !== true)
         continue;
-      step4.value.keep();
-      return step4.value.state;
+      step5.value.keep();
+      return step5.value.state;
     }
   }
   /**
@@ -23169,9 +24432,9 @@ var Project = class {
   async attempt(input, pause) {
     const steps = this.steps(input);
     for (; ; ) {
-      const step4 = steps.next();
-      if (step4.done === true)
-        return step4.value;
+      const step5 = steps.next();
+      if (step5.done === true)
+        return step5.value;
       await pause?.();
     }
   }
@@ -23183,15 +24446,15 @@ var Project = class {
     };
     const expanded = this.expandStage(parsed, input.file);
     const compiled2 = this.compileStage(expanded, input);
-    const before2 = this.good;
+    const before3 = this.good;
     const timeline = compiled2.out.timeline;
-    let good = before2;
+    let good = before3;
     let revision = this.revision;
     let dirty = [];
-    if (timeline !== null && compiled2.print !== null && (before2 === null || timeline !== before2.timeline)) {
-      const frames4 = !this.hashes ? [] : before2 !== null && before2.print.picture === compiled2.print.picture ? before2.frames : yield* this.draw(timeline, before2);
-      const segments2 = !this.hashes ? [] : before2 !== null && frames4 === before2.frames ? before2.segments : this.cut(timeline, frames4);
-      dirty = dirtySegments(before2 === null ? [] : before2.segments, segments2);
+    if (timeline !== null && compiled2.print !== null && (before3 === null || timeline !== before3.timeline)) {
+      const frames4 = !this.hashes ? [] : before3 !== null && before3.print.picture === compiled2.print.picture ? before3.frames : yield* this.draw(timeline, before3);
+      const segments2 = !this.hashes ? [] : before3 !== null && frames4 === before3.frames ? before3.segments : this.cut(timeline, frames4);
+      dirty = dirtySegments(before3 === null ? [] : before3.segments, segments2);
       good = { timeline, print: compiled2.print, frames: frames4, segments: segments2 };
       revision++;
     }
@@ -23251,13 +24514,13 @@ var Project = class {
     return { key, out, print: print2 };
   }
   /** Timeline → frames. Run only when the picture's hash has changed; `before` is what it was last. */
-  *draw(timeline, before2) {
+  *draw(timeline, before3) {
     const keyOf = frameKeys(timeline, this.hash, this.letters);
-    const was = before2 === null || before2.timeline.fps !== timeline.fps ? [] : before2.frames;
+    const was = before3 === null || before3.timeline.fps !== timeline.fps ? [] : before3.frames;
     const frames3 = was.slice(0, timeline.duration);
     let left = FRAMES_AT_ONCE;
-    for (const { from, to } of before2 === null ? [{ from: 0, to: timeline.duration }] : mayDiffer(before2.timeline, timeline)) {
-      for (let frame = from; frame < to; frame++) {
+    for (const { from: from2, to } of before3 === null ? [{ from: 0, to: timeline.duration }] : mayDiffer(before3.timeline, timeline)) {
+      for (let frame = from2; frame < to; frame++) {
         frames3[frame] = keyOf(frame);
         if (--left > 0)
           continue;
@@ -23365,10 +24628,10 @@ import { dirname, join as join3, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 var here = dirname(fileURLToPath(import.meta.url));
 var PLACES2 = [["packages", "media", "src"], ["packages", "media", "dist"], ["plugin", "dist"]];
-function repository(from = here) {
+function repository(from2 = here) {
   for (const place4 of PLACES2) {
-    const root = join3(from, ...place4.map(() => ".."));
-    if (join3(root, ...place4) !== resolve(from))
+    const root = join3(from2, ...place4.map(() => ".."));
+    if (join3(root, ...place4) !== resolve(from2))
       continue;
     try {
       const { name: name2 } = JSON.parse(readFileSync(join3(root, "package.json"), "utf8"));
@@ -23442,10 +24705,10 @@ function findToolchain(dataDir) {
   if (ff.ok !== true)
     throw missing(`the ffmpeg install failed${typeof ff.reason === "string" ? ` (${ff.reason})` : ""}`);
   const binary = (name2) => {
-    const written2 = ff[name2];
-    if (typeof written2 !== "string" || written2 === "")
+    const written3 = ff[name2];
+    if (typeof written3 !== "string" || written3 === "")
       throw missing(`toolchain.json names no ${name2}`);
-    const path = resolve2(dir, written2);
+    const path = resolve2(dir, written3);
     if (!isInside2(dir, path))
       throw missing(`toolchain.json names an ${name2} outside the data folder, which is not run: ${path}`);
     if (!existsSync2(path))
@@ -23485,13 +24748,13 @@ async function loadProject(entry2, io) {
   const file = basename(entry2);
   const folder = dirname2(entry2);
   const sources = {};
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   const includes = {};
   const texts = /* @__PURE__ */ new Map([[normalize2(entry2), text2]]);
   const drawings = {};
   const { ast } = parse(text2, file);
   const named2 = collectRefs(ast);
-  const placeOf = (written2) => isAbsolute2(written2) ? normalize2(written2) : join5(folder, written2);
+  const placeOf = (written3) => isAbsolute2(written3) ? normalize2(written3) : join5(folder, written3);
   const hasText = (tree) => [...everyStatement(tree.body)].some((s) => s.kind === "element" && s.element === "text");
   let texted = hasText(ast);
   const trees = {};
@@ -23500,10 +24763,10 @@ async function loadProject(entry2, io) {
   const drawn2 = [...named2.drawings];
   const fontNames = [...named2.fonts];
   for (let i = 0; i < files2.length && texts.size <= MAX_INCLUDES; i++) {
-    const written2 = files2[i];
-    if (written2 === "" || isNetworkPath(written2) || Object.hasOwn(includes, written2))
+    const written3 = files2[i];
+    if (written3 === "" || isNetworkPath(written3) || Object.hasOwn(includes, written3))
       continue;
-    const path = placeOf(written2);
+    const path = placeOf(written3);
     let content = texts.get(path);
     if (content === void 0) {
       try {
@@ -23512,8 +24775,8 @@ async function loadProject(entry2, io) {
         continue;
       }
       texts.set(path, content);
-      const included = parse(content, written2, true).ast;
-      put(trees, written2, included);
+      const included = parse(content, written3, true).ast;
+      put(trees, written3, included);
       const more = collectRefs(included);
       paths.push(...more.sources);
       drawn2.push(...more.drawings);
@@ -23521,30 +24784,30 @@ async function loadProject(entry2, io) {
       fontNames.push(...more.fonts);
       texted ||= hasText(included);
     }
-    put(includes, written2, content);
+    put(includes, written3, content);
   }
-  for (const written2 of paths) {
-    if (Object.hasOwn(sources, written2))
+  for (const written3 of paths) {
+    if (Object.hasOwn(sources, written3))
       continue;
     let meta = null;
-    if (written2 !== "" && !isNetworkPath(written2)) {
-      const path = placeOf(written2);
-      const seen = known.get(path);
+    if (written3 !== "" && !isNetworkPath(written3)) {
+      const path = placeOf(written3);
+      const seen = known2.get(path);
       if (seen !== void 0)
         meta = seen;
       else {
         meta = await io.probe(path) ?? null;
-        known.set(path, meta);
+        known2.set(path, meta);
       }
     }
-    put(sources, written2, meta);
+    put(sources, written3, meta);
   }
-  for (const written2 of drawn2) {
-    if (Object.hasOwn(drawings, written2))
+  for (const written3 of drawn2) {
+    if (Object.hasOwn(drawings, written3))
       continue;
     let content = null;
-    if (written2 !== "" && !isNetworkPath(written2)) {
-      const path = placeOf(written2);
+    if (written3 !== "" && !isNetworkPath(written3)) {
+      const path = placeOf(written3);
       content = texts.get(path) ?? null;
       try {
         content ??= await io.readFile(path);
@@ -23552,17 +24815,17 @@ async function loadProject(entry2, io) {
       } catch {
       }
     }
-    put(drawings, written2, content);
+    put(drawings, written3, content);
   }
   let fonts = NO_FONTS;
   if (texted) {
     if ([ast, ...Object.values(trees)].some(namesFont))
       fontNames.push(...collectRefs(expand(ast, trees, file).ast).fonts);
-    const fontFiles = [...new Set(fontNames)].filter((written2) => isFontFile(written2) && !isNetworkPath(written2));
-    const { book, problems } = await io.fonts(fontFiles.map((written2) => ({ written: written2, path: placeOf(written2) })));
+    const fontFiles = [...new Set(fontNames)].filter((written3) => isFontFile(written3) && !isNetworkPath(written3));
+    const { book, problems } = await io.fonts(fontFiles.map((written3) => ({ written: written3, path: placeOf(written3) })));
     fonts = book;
-    for (const [written2, problem] of Object.entries(problems))
-      put(sources, written2, problem);
+    for (const [written3, problem] of Object.entries(problems))
+      put(sources, written3, problem);
   }
   return { file, text: text2, sources, fonts, ...drawn2.length > 0 && { drawings }, ...files2.length > 0 && { includes } };
 }
@@ -23628,13 +24891,13 @@ var HashCache = class {
     const entries = await this.load();
     let hash2 = "";
     for (let read2 = 0; read2 < MAX_READS; read2++) {
-      const before2 = await stat2(absolute);
-      const known = entries.get(absolute);
-      if (known && sameStamp(known, before2))
-        return known.hash;
+      const before3 = await stat2(absolute);
+      const known2 = entries.get(absolute);
+      if (known2 && sameStamp(known2, before3))
+        return known2.hash;
       hash2 = await sha256File(absolute);
-      if (sameStamp(before2, await stat2(absolute))) {
-        entries.set(absolute, { size: before2.size, mtimeMs: before2.mtimeMs, hash: hash2 });
+      if (sameStamp(before3, await stat2(absolute))) {
+        entries.set(absolute, { size: before3.size, mtimeMs: before3.mtimeMs, hash: hash2 });
         await this.save(entries);
         return hash2;
       }
@@ -23685,7 +24948,7 @@ var ffFile = (path) => `file:${toNamespacedPath(resolve4(path))}`;
 // packages/media/dist/picture.js
 var HEAD_BYTES = 256 * 1024;
 var HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"];
-var text = (head2, from, to) => head2.toString("latin1", from, to);
+var text = (head2, from2, to) => head2.toString("latin1", from2, to);
 function pictureKind2(head2) {
   if (text(head2, 0, 8) === "\x89PNG\r\n\n")
     return "png";
@@ -23725,9 +24988,9 @@ function webpSize(head2, bytes) {
   }
 }
 var some2 = (size2) => size2.width > 0 && size2.height > 0 ? size2 : null;
-function boxes(head2, from, to) {
+function boxes(head2, from2, to) {
   const found = [];
-  let at = from;
+  let at = from2;
   while (at < to && at + 16 <= head2.length) {
     let size2 = head2.readUInt32BE(at);
     let header = 8;
@@ -24145,8 +25408,8 @@ var Session = class _Session {
     if (timeline === null || !Object.hasOwn(timeline.sources, id))
       return null;
     const path = this.paths.get(id);
-    const known = path === void 0 ? void 0 : this.probes.get(path);
-    return path !== void 0 && known !== void 0 && "id" in known.meta && known.meta.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
+    const known2 = path === void 0 ? void 0 : this.probes.get(path);
+    return path !== void 0 && known2 !== void 0 && "id" in known2.meta && known2.meta.id === id ? { path, size: known2.size, mtimeMs: known2.mtimeMs } : null;
   }
   async reload() {
     try {
@@ -24229,9 +25492,9 @@ var Session = class _Session {
       this.probes.delete(absolute);
       return null;
     }
-    const known = this.probes.get(absolute);
-    if (known !== void 0 && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs)
-      return this.remember(absolute, known.meta);
+    const known2 = this.probes.get(absolute);
+    if (known2 !== void 0 && known2.size === stamp.size && known2.mtimeMs === stamp.mtimeMs)
+      return this.remember(absolute, known2.meta);
     const found = await probe(this.toolchain, absolute);
     const gone = () => {
       this.probes.delete(absolute);
@@ -24269,22 +25532,22 @@ var Session = class _Session {
       throw new VsError("X007", `the fonts that come with Videoscript cannot be read from "${fontsDir}": ${error instanceof FontProblem ? error.message : fileProblem(error)}`);
     }
     const problems = {};
-    for (const { written: written2, path } of files2) {
+    for (const { written: written3, path } of files2) {
       let opened;
       try {
         const { size: size2, mtimeMs } = await stat4(path);
-        const known = this.fonts.get(written2);
-        if (known?.size === size2 && known.mtimeMs === mtimeMs)
-          opened = known;
+        const known2 = this.fonts.get(written3);
+        if (known2?.size === size2 && known2.mtimeMs === mtimeMs)
+          opened = known2;
         else
-          opened = { size: size2, mtimeMs, font: openFontFile(written2, await readFile2(path)) };
+          opened = { size: size2, mtimeMs, font: openFontFile(written3, await readFile2(path)) };
       } catch (error) {
-        this.fonts.delete(written2);
+        this.fonts.delete(written3);
         const code = error?.code;
-        problems[written2] = code === "ENOENT" || code === "ENOTDIR" ? null : { problem: error instanceof FontProblem ? error.reason : fileProblem(error) };
+        problems[written3] = code === "ENOENT" || code === "ENOTDIR" ? null : { problem: error instanceof FontProblem ? error.reason : fileProblem(error) };
         continue;
       }
-      this.fonts.set(written2, opened);
+      this.fonts.set(written3, opened);
       books.push(opened.font);
     }
     return { book: books.length === 1 ? books[0] : joinBooks(books), problems };
@@ -24620,7 +25883,7 @@ duration ${((at(s.end) - at(s.start)) / 1e6).toFixed(6)}
   return `ffconcat version 1.0
 ${lines.join("")}`;
 }
-function musicGraph({ timeline, from, to }) {
+function musicGraph({ timeline, from: from2, to }) {
   const samples = (frames3) => Math.round(frames3 * SAMPLE_RATE / timeline.fps);
   const clips = timeline.audio.map((clip, i) => {
     const delay = samples(clip.start) > 0 ? `,adelay=delays=${samples(clip.start)}S:all=1` : "";
@@ -24628,7 +25891,7 @@ function musicGraph({ timeline, from, to }) {
   });
   const all = timeline.audio.map((_, i) => `[clip${i}]`).join("");
   const mixed = timeline.audio.length > 1 ? `amix=inputs=${timeline.audio.length}:duration=longest:normalize=0,` : "";
-  const [first2, end] = [samples(from), samples(to)];
+  const [first2, end] = [samples(from2), samples(to)];
   const cut = first2 === 0 ? `atrim=end_sample=${end}` : `atrim=start_sample=${first2}:end_sample=${end},asetpts=PTS-STARTPTS`;
   return [...clips, `${all}${mixed}apad=whole_len=${end},${cut}[music]`].join(";");
 }
@@ -24658,13 +25921,13 @@ async function each2(items, atOnce, work) {
       throw end.reason;
   return results;
 }
-function nothingIn(from, to, duration) {
+function nothingIn(from2, to, duration) {
   const has = `the piece has the frames 0 to ${duration - 1}`;
-  if (!Number.isInteger(from) || from < 0 || from >= duration)
-    return `the part begins at frame ${from}, and ${has}`;
+  if (!Number.isInteger(from2) || from2 < 0 || from2 >= duration)
+    return `the part begins at frame ${from2}, and ${has}`;
   if (!Number.isInteger(to) || to > duration)
     return `the part ends before frame ${to}, and ${has}`;
-  return from < to ? null : `the part begins at frame ${from} and ends before frame ${to}, so there is no frame in it`;
+  return from2 < to ? null : `the part begins at frame ${from2} and ends before frame ${to}, so there is no frame in it`;
 }
 var ExportStore = class {
   /** Where an output goes that is given no place: `.videoscript/out` beside the entry. */
@@ -24718,12 +25981,12 @@ var ExportStore = class {
       throw new VsError("X103", "nothing to export: the piece has no length, because it has no scenes");
     if (frames3.length !== duration)
       throw new Error("nothing of this session can be exported: it was opened without the hashes of its frames");
-    const { from = 0, to = duration, scale: scale2 = this.session.settings.scale } = part;
-    const why = nothingIn(from, to, duration);
+    const { from: from2 = 0, to = duration, scale: scale2 = this.session.settings.scale } = part;
+    const why = nothingIn(from2, to, duration);
     if (why !== null)
       throw new VsError("X104", `nothing to render: ${why}`);
     const settings = { ...this.session.settings, bitrate, scale: scale2 };
-    const segments = segmentRanges(timeline, from, to).map((range2) => ({ ...range2, hash: sha256(segmentKey(timeline, frames3.slice(range2.start, range2.end), settings)) }));
+    const segments = segmentRanges(timeline, from2, to).map((range2) => ({ ...range2, hash: sha256(segmentKey(timeline, frames3.slice(range2.start, range2.end), settings)) }));
     const sources = /* @__PURE__ */ new Map();
     for (const id of Object.keys(timeline.sources)) {
       const file = this.session.sourceFile(id);
@@ -24736,8 +25999,8 @@ var ExportStore = class {
         throw this.musicChanged(timeline, clip.source);
     }
     const jobId = randomUUID();
-    const what2 = `${from === 0 && to === duration ? "" : `-${from}-${to}`}${scale2 === 1 ? "" : "-draft"}`;
-    this.jobs.set(jobId, { timeline, from, to, format: { ...videoSize(timeline, scale2), fps: timeline.fps }, what: what2, segments, bitrate, sources });
+    const what2 = `${from2 === 0 && to === duration ? "" : `-${from2}-${to}`}${scale2 === 1 ? "" : "-draft"}`;
+    this.jobs.set(jobId, { timeline, from: from2, to, format: { ...videoSize(timeline, scale2), fps: timeline.fps }, what: what2, segments, bitrate, sources });
     for (const oldest of this.jobs.keys()) {
       if (this.jobs.size <= MAX_JOBS)
         break;
@@ -25010,9 +26273,9 @@ var ExportStore = class {
       if (info === null || !info.isFile())
         return null;
       const { size: size2, mtimeMs } = info;
-      const known = this.known.get(segment.hash);
-      if (known !== void 0 && known.size === size2 && known.mtimeMs === mtimeMs)
-        return { file, mtimeMs, stream: known.stream };
+      const known2 = this.known.get(segment.hash);
+      if (known2 !== void 0 && known2.size === size2 && known2.mtimeMs === mtimeMs)
+        return { file, mtimeMs, stream: known2.stream };
       const seen = await this.probe(file, "nothing", signal);
       if (unfit(seen, segment, job.format, false) !== null) {
         await this.drop(file);
@@ -25095,10 +26358,10 @@ var ExportStore = class {
     return code === null ? "ffmpeg took too long and was stopped" : `ffmpeg failed${complaint(stderr, [target, ...files2, ...music])}`;
   }
 };
-function isWhole(seen, made2, { timeline, from, to, format: { fps } }) {
+function isWhole(seen, made2, { timeline, from: from2, to, format: { fps } }) {
   if (seen === null || seen.streams[0]?.codec_type !== "video")
     return false;
-  if (made2.frames !== to - from || !(Math.abs(made2.seconds - (to - from) / fps) <= 0.5 / fps))
+  if (made2.frames !== to - from2 || !(Math.abs(made2.seconds - (to - from2) / fps) <= 0.5 / fps))
     return false;
   const sound = seen.streams.slice(1);
   if (sound.length !== (timeline.audio.length > 0 ? 1 : 0))
@@ -25118,9 +26381,9 @@ function tidy5(n) {
   const scaled = n * 1e6;
   return Number.isFinite(scaled) ? Math.round(scaled) / 1e6 : n;
 }
-function frameAt(tl, written2) {
-  const text2 = written2.replace(/\s+/g, "").replace(/^@/, "");
-  const shown = `"${written2}"`;
+function frameAt(tl, written3) {
+  const text2 = written3.replace(/\s+/g, "").replace(/^@/, "");
+  const shown = `"${written3}"`;
   const m = TIME.exec(text2);
   if (m === null)
     throw new TimeProblem(`${shown} is not a time: write @1.5s, @45f, @2b, @17:3, a mark, @SCENE.start or @SCENE.end, with +DUR or -DUR after it if need be`);
@@ -25178,8 +26441,8 @@ function frameAt(tl, written2) {
         if (name2 === "scene")
           throw new TimeProblem(`"scene" means the enclosing scene, and a time on the command line is in none: name the scene, as in @${scenes[0] ?? "NAME"}.${edge}`);
         const near = nearest(name2, scenes);
-        const known = scenes.length === 0 ? "the file has no scenes" : `the scenes are ${scenes.join(", ")}`;
-        throw new TimeProblem(`unknown scene "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}.${edge}"?`}: ${known}`);
+        const known2 = scenes.length === 0 ? "the file has no scenes" : `the scenes are ${scenes.join(", ")}`;
+        throw new TimeProblem(`unknown scene "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}.${edge}"?`}: ${known2}`);
       }
       at = edge === "start" ? scene.start : scene.end;
     } else if (name2 === "end")
@@ -25191,8 +26454,8 @@ function frameAt(tl, written2) {
     else {
       const marks = Object.keys(tl.marks);
       const near = nearest(name2, marks);
-      const known = marks.length === 0 ? "the file has no marks" : `the marks are ${marks.join(", ")}`;
-      throw new TimeProblem(`unknown mark "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}"?`}: ${known}`);
+      const known2 = marks.length === 0 ? "the file has no marks" : `the marks are ${marks.join(", ")}`;
+      throw new TimeProblem(`unknown mark "${name2}"${near === void 0 ? "" : ` \u2192 did you mean "${near}"?`}: ${known2}`);
     }
   }
   if (m[8] !== void 0) {
@@ -25202,10 +26465,10 @@ function frameAt(tl, written2) {
   return Math.floor(tidy5(at));
 }
 var VIDEO_TIME = new RegExp(`^@?(${NUMBER2})(f|s|ms)$`);
-function frameIn(video, written2) {
-  const m = VIDEO_TIME.exec(written2.replace(/\s+/g, ""));
+function frameIn(video, written3) {
+  const m = VIDEO_TIME.exec(written3.replace(/\s+/g, ""));
   if (m === null)
-    throw new TimeProblem(`"${written2}" is not a time of a video: write 12f or 1.5s (the marks, scenes and beats of a piece are in its .vs file: name that)`);
+    throw new TimeProblem(`"${written3}" is not a time of a video: write 12f or 1.5s (the marks, scenes and beats of a piece are in its .vs file: name that)`);
   const value3 = Number(m[1]);
   return Math.floor(tidy5(m[2] === "f" ? value3 : value3 * video.fps / (m[2] === "s" ? 1 : 1e3)));
 }
@@ -25716,7 +26979,7 @@ async function isFolder(path) {
     return false;
   }
 }
-function standing2(file, code, message) {
+function standing3(file, code, message) {
   return { code, severity: "error", file, line: 1, col: 1, endLine: 1, endCol: 1, message };
 }
 var fingerprint = (payload) => JSON.stringify([payload.revision, payload.diagnostics, payload.segments]);
@@ -26089,16 +27352,16 @@ var LocalServer = class {
    * picture drawn from it would be kept under the name of another.
    */
   async beginExport(call) {
-    const { bitrate = this.session.settings.bitrate, from, to, scale: scale2 = this.session.settings.scale } = await readJson(call.req);
+    const { bitrate = this.session.settings.bitrate, from: from2, to, scale: scale2 = this.session.settings.scale } = await readJson(call.req);
     if (typeof bitrate !== "number" || !Number.isInteger(bitrate) || bitrate < MIN_BITRATE || bitrate > MAX_BITRATE) {
       throw new Refusal(400, "bad-request", `"bitrate" is a whole number of bits per second from ${MIN_BITRATE} to ${MAX_BITRATE}`);
     }
     const isFrame = (frame) => frame === void 0 || typeof frame === "number";
-    if (!isFrame(from) || !isFrame(to))
+    if (!isFrame(from2) || !isFrame(to))
       throw new Refusal(400, "bad-request", '"from" and "to" are numbers of frames');
     if (scale2 !== 1 && scale2 !== 0.5)
       throw new Refusal(400, "bad-request", '"scale" is 1, or 0.5 for a draft');
-    const { jobId, all, missing } = this.exports.begin(bitrate, { from, to, scale: scale2 });
+    const { jobId, all, missing } = this.exports.begin(bitrate, { from: from2, to, scale: scale2 });
     const { revision, timeline } = this.session.state();
     this.announce({ type: "export", phase: "begun", jobId, total: all.length, missing: missing.length });
     return { jobId, bitrate, scale: scale2, revision, timeline, all, missing };
@@ -26208,7 +27471,7 @@ X-Content-Type-Options: nosniff\r
     if (fault !== null)
       diagnostics.unshift(fault);
     if (unread2 !== null)
-      diagnostics.unshift(standing2(this.file, "X002", `cannot read "${this.file}": ${unread2}`));
+      diagnostics.unshift(standing3(this.file, "X002", `cannot read "${this.file}": ${unread2}`));
     const payload = {
       revision: state.revision,
       file: this.file,
@@ -26319,7 +27582,7 @@ X-Content-Type-Options: nosniff\r
       this.fault = null;
     } catch (error) {
       const why = !(error instanceof VsError) ? "a fault in the program" : error.code === "X001" ? "the toolchain is missing or cannot be started" : "a tool it needs failed";
-      this.fault = standing2(this.file, error instanceof VsError ? error.code : "X005", `the project could not be read again: ${why} ("vs check ${this.file}" says more)`);
+      this.fault = standing3(this.file, error instanceof VsError ? error.code : "X005", `the project could not be read again: ${why} ("vs check ${this.file}" says more)`);
     }
     if (this.closed)
       return;
@@ -26362,7 +27625,7 @@ function told2(error, what2) {
     return new VsError("X203", `${what2} could not be drawn: the browser stopped before it was done`);
   return new VsError("X204", `${what2} could not be drawn: ${reason(error).replace(/^[A-Za-z]*Error: /, "")}`);
 }
-async function within2(ms, work) {
+async function within3(ms, work) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new TooLong(`the page that draws it was not done after ${inSeconds(ms)}`)), ms);
@@ -26372,6 +27635,10 @@ async function within2(ms, work) {
   } finally {
     clearTimeout(timer);
   }
+}
+function captionOf2(timeline, frame) {
+  const [scene, next] = scenesAt(timeline, frame);
+  return { left: `${frame}f ${shownTime(timeline, frame)}`, right: next === void 0 ? scene?.name ?? "" : `${next.transition.kind} to ${next.name}` };
 }
 function unless(signal, work) {
   return new Promise((resolve10, reject) => {
@@ -26418,7 +27685,7 @@ var StillsPage = class {
   /** Draws frames side by side on one picture, each under its number, its time and its scene. Otherwise as `frames`. */
   async sheet(timeline, frames3, { signal } = {}) {
     const plan = planSheet(frames3.length, timeline);
-    const captions = frames3.map((frame) => ({ left: `${frame}f ${shownTime(timeline, frame)}`, right: sceneAt(timeline, frame)?.name ?? "" }));
+    const captions = frames3.map((frame) => captionOf2(timeline, frame));
     const { type, data } = await this.ask(timeline, { what: "the frames", pictures: frames3.length }, signal, (page, text2) => page.evaluate(([piece2, wanted, said, where2]) => window.vsStills.sheet(piece2, wanted, said, where2), [text2, [...frames3], captions, plan]));
     return { picture: Buffer.from(data, "base64"), type, width: GAP + plan.columns * (plan.width + GAP), height: GAP + plan.rows * (STRIP + plan.height + GAP), plan };
   }
@@ -26460,7 +27727,7 @@ var StillsPage = class {
           const text2 = timeline === this.has ? null : JSON.stringify(timeline);
           this.has = null;
           const time3 = this.opts.timeoutMs ?? TIMEOUT_MS + pictures * TIMEOUT_PER_PICTURE_MS;
-          const answer = await within2(time3, unless(stop, Promise.race([work(page, text2, stop), lost2])));
+          const answer = await within3(time3, unless(stop, Promise.race([work(page, text2, stop), lost2])));
           this.has = timeline;
           return answer;
         } catch (error) {
@@ -26653,9 +27920,9 @@ var FAILED = "the video could not be rendered";
 var STALL_MS = 2 * 6e4;
 var LOOK_MS = 200;
 var ATTEMPTS = 3;
-function wantedOf(session, { from, to, draft, bitrate }) {
+function wantedOf(session, { from: from2, to, draft, bitrate }) {
   const usual = session.settings.bitrate;
-  return { bitrate: bitrate ?? (draft === true ? Math.max(MIN_BITRATE, Math.round(usual / 4)) : usual), part: { from, to, scale: draft === true ? 0.5 : session.settings.scale } };
+  return { bitrate: bitrate ?? (draft === true ? Math.max(MIN_BITRATE, Math.round(usual / 4)) : usual), part: { from: from2, to, scale: draft === true ? 0.5 : session.settings.scale } };
 }
 var EncoderFailure = class extends VsError {
   reason;

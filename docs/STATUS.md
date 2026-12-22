@@ -87,6 +87,7 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-22: `title.2` is the second word of a text wherever a place is named, also when its letters move by themselves. Only `vs explain` calls the letters so. A text can then be given a move of its letters without a change to what goes to its words.
 - 2026-12-22: In a transition both scenes go on moving, each with its own camera, colours and finish. What stands above both and looks the same in both takes no part in it, like the frame around a picture. Whether something does is settled once for a whole transition, not frame by frame.
 - 2026-12-22: The light of a `glow` comes up behind what stands in the old scene before it swallows that, because it does in R2. The plan had one light over everything, and it ate a hole into the letter.
+- 2026-12-22: A `note "…" at T` names a moment, and the storyboard has a panel of it with the note under it. The board chooses frames by where a scene is at rest, and a piece without a cut, like R5, had its best moments on none of them.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## Known limits
