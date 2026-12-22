@@ -21,7 +21,7 @@
 //   stats()             what the watched Worker has counted
 //
 // Pictures travel packed: their size, and their bytes in base64.
-import { exportProblem, exportProject, type ExportProgress, type ExportResult } from "../../editor/src/export.js";
+import { exportFailure, exportProblem, exportProject, type ExportOptions, type ExportProgress, type ExportResult } from "../../editor/src/export.js";
 import { AssetPool, Nv12Reader, Player, QUALITY_FINAL, RasterCache, Renderer, loadFonts, sourceUrl } from "@videoscript/engine";
 import type { FrameRecipe, Timeline } from "@videoscript/lang";
 import workerUrl from "../src/worker.ts?worker&url";
@@ -37,8 +37,8 @@ interface Packed {
   data: string;
 }
 
-/** How an export ended. `ms` is how long it took. */
-type Outcome = { ok: true; result: ExportResult; ms: number } | { ok: false; name: string; message: string; ms: number };
+/** How an export ended. `ms` is how long it took, and `encoder` whether the browser's encoder was to blame. */
+type Outcome = { ok: true; result: ExportResult; ms: number } | { ok: false; name: string; message: string; encoder: boolean; ms: number };
 
 interface Harness {
   mount(worker?: string): Promise<void>;
@@ -46,7 +46,7 @@ interface Harness {
   frames: { frame: number; at: number }[];
   errors: string[];
   show(): Promise<number>;
-  start(options?: { bitrate?: number }): void;
+  start(options?: Pick<ExportOptions, "bitrate" | "mode">): void;
   abort(): void;
   progress: ExportProgress[];
   outcome(): Promise<Outcome>;
@@ -114,7 +114,7 @@ harness.start = (options = {}) => {
     (result): Outcome => ({ ok: true, result, ms: performance.now() - began }),
     (err: unknown): Outcome => {
       const { name, message } = err instanceof Error ? err : { name: "not an error", message: String(err) };
-      return { ok: false, name, message, ms: performance.now() - began };
+      return { ok: false, name, message, encoder: exportFailure(err).encoder, ms: performance.now() - began };
     },
   );
 };

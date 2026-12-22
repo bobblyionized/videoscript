@@ -22,7 +22,7 @@
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { BUNDLED_FONTS, Project, collectRefs, parse, type ExportSettings, type ProjectState, type SourceMeta } from "@videoscript/lang";
+import { BUNDLED_FONTS, Project, collectRefs, formatDiagnostic, parse, type ExportSettings, type ProjectState, type SourceMeta, type Timeline } from "@videoscript/lang";
 import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
 import { HashCache, sourceId } from "./hashes.js";
 import { probe } from "./probe.js";
@@ -90,6 +90,19 @@ export function fileProblem(error: unknown): string {
 /** The error for an entry file that cannot be read. `entry` is shown exactly as the caller gave it. */
 export function unreadable(entry: string, error: unknown): VsError {
   return new VsError("X002", `cannot read "${entry}": ${fileProblem(error)}`);
+}
+
+/**
+ * What an open project compiles to, for work that needs it to.
+ *
+ * @throws VsError `X006` with the first problem when it does not compile.
+ */
+export function compiled(session: Session): Timeline {
+  const { timeline, diagnostics } = session.state();
+  if (timeline !== null) return timeline;
+  const errors = diagnostics.filter((d) => d.severity === "error");
+  const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
+  throw new VsError("X006", `the file has errors: ${errors[0] === undefined ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
 }
 
 async function isFile(path: string): Promise<boolean> {

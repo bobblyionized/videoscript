@@ -29,6 +29,13 @@ export interface OpenOptions {
   browser?: BrowserName;
   /** More arguments for the browser's command line. */
   extraArgs?: string[];
+  /**
+   * Aborting it while the browser starts closes the browser again, and the
+   * call rejects with the signal's reason. Whoever gives one sees to Ctrl+C as
+   * well: without it Playwright does, by closing the browser and ending the
+   * whole process on the spot, with nothing cleared away.
+   */
+  signal?: AbortSignal;
 }
 
 export interface OpenedPage {
@@ -85,14 +92,17 @@ export function loadDriver(places: readonly string[], dataDir: string): BrowserT
  */
 export async function openPage(tc: Toolchain, url: string, opts: OpenOptions = {}): Promise<OpenedPage> {
   const name = opts.browser ?? "msedge";
+  opts.signal?.throwIfAborted();
   // The one setup installed, else the one this program was developed with.
   const driver = loadDriver([...(tc.playwright === null ? [] : [tc.playwright]), "playwright-core"], tc.dataDir);
 
   let browser: Browser;
   try {
     // Without a user data directory of ours to name, Playwright makes a new one for the run and deletes it after.
-    browser = await driver.launch({ channel: name, headless: opts.headed !== true, args: [...ARGS, ...(opts.extraArgs ?? [])], timeout: START_MS });
+    const interrupts = opts.signal === undefined ? {} : { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
+    browser = await driver.launch({ channel: name, headless: opts.headed !== true, args: [...ARGS, ...(opts.extraArgs ?? [])], timeout: START_MS, ...interrupts });
   } catch (error) {
+    opts.signal?.throwIfAborted();
     const why = reason(error);
     if (/is not found|is not supported on|executable doesn't exist|ENOENT/i.test(why)) {
       const other = BROWSERS.find((b) => b !== name)!;
@@ -105,23 +115,27 @@ export async function openPage(tc: Toolchain, url: string, opts: OpenOptions = {
   // One that is gone already cannot be closed, and need not be.
   const close = (): Promise<void> => (closing ??= browser.close().catch(() => undefined));
   try {
+    opts.signal?.throwIfAborted();
     const page = await browser.newPage();
     // Not until it has loaded: what a page does by itself, its title tells.
     const response = await page.goto(url, { waitUntil: "commit", timeout: START_MS });
     if (response !== null && !response.ok()) throw new Error(`the page answered with status ${response.status()}`);
+    opts.signal?.throwIfAborted();
     return { page, close };
   } catch (error) {
     await close();
+    opts.signal?.throwIfAborted();
     throw new VsError("X203", `${TITLES[name]} could not open the page that draws: ${reason(error)}`);
   }
 }
 
 /** How long a time is, in words. */
-const inSeconds = (ms: number): string => `${Math.round(ms / 100) / 10} seconds`;
+export const inSeconds = (ms: number): string => `${Math.round(ms / 100) / 10} seconds`;
 
 /**
- * Waits until a page that works by itself is done. `work` is what it is doing,
- * as the errors name it ("the storyboard could not be drawn").
+ * Waits until a page that works by itself is done, for `timeoutMs` at the most
+ * (0: for as long as it takes). `work` is what it is doing, as the errors name
+ * it ("the storyboard could not be drawn").
  *
  * @throws VsError `X204` when the page says it has failed, with its reason, or
  *   when it has not said anything after `timeoutMs`; `X203` when the browser

@@ -1,4 +1,4 @@
-import { encoderProblem, type FromWorker, type Player, type ToWorker } from "@videoscript/engine";
+import { encoderProblem, sizeProblem, type ExportJob, type FromWorker, type Player, type ToWorker } from "@videoscript/engine";
 import type { Segment, Timeline } from "@videoscript/lang";
 
 /**
@@ -18,6 +18,11 @@ import type { Segment, Timeline } from "@videoscript/lang";
  *
  * Every segment that has reached the server stays there. So an export that
  * failed or was called off is not lost: the next one draws the rest.
+ *
+ * In the mode "raw" the browser's encoder has no part in it: the frames go to
+ * the server as they were drawn, over a socket (packages/media/src/rawpipe.ts
+ * has the conversation), and FFmpeg encodes them there. Only a server that was
+ * started for that takes any.
  */
 
 /** How an export is getting on. */
@@ -45,6 +50,8 @@ export interface ExportResult {
 export interface ExportOptions {
   /** Bits per second; the server's own default when left out. */
   bitrate?: number;
+  /** Who encodes: the browser ("encode", when left out), or FFmpeg at the server's end ("raw"). */
+  mode?: ExportJob["mode"];
   onProgress?(progress: ExportProgress): void;
   /** Aborting it calls the export off: the promise rejects with an error named "AbortError". */
   signal?: AbortSignal;
@@ -56,6 +63,7 @@ const USUAL_BITRATE = 12_000_000;
 /** How many times an export is begun, when segments turn out to be missing at the end, before it is given up. */
 const ATTEMPTS = 3;
 
+const NO_RAW = "This server takes no raw frames: only vs render --raw starts one that does.";
 const NO_SERVER = "The Videoscript server does not answer. Start it again with vs serve, open its page and export again: what has been drawn so far is kept.";
 
 /** The answer to `POST /api/export/begin`. */
@@ -86,6 +94,25 @@ class Refused extends Error {
   }
 }
 
+/** The browser's encoder failed, or cannot do the piece. The mode "raw" does without it. */
+class EncoderFailure extends Error {}
+
+/** What is known of a failed export: its words, the code the server gave it if it was the server that refused, and whether the browser's encoder is to blame. */
+export interface ExportFailure {
+  message: string;
+  code: string | null;
+  encoder: boolean;
+}
+
+/** Sorts what `exportProject` and `drawProject` reject with. */
+export function exportFailure(err: unknown): ExportFailure {
+  return {
+    message: err instanceof Error ? err.message : String(err),
+    code: err instanceof Refused && err.code !== "" ? err.code : null,
+    encoder: err instanceof EncoderFailure,
+  };
+}
+
 const calledOff = (why: string): DOMException => new DOMException(`the export was called off: ${why}`, "AbortError");
 
 /** Sends a request to the server and returns the JSON it answers with. An abort rejects with the signal's reason. */
@@ -113,12 +140,16 @@ async function ask<T>(method: string, path: string, body: string | ArrayBuffer, 
 /** Counts the jobs given to Workers: each has a number of its own. */
 let jobs = 0;
 
+/** What the Worker hands over: a segment it has encoded, or a frame as it was drawn. */
+type HandedOver = Extract<FromWorker, { t: "exportSegment" | "exportRaw" }>;
+
 /**
- * Has the Worker draw segments, and gives each to `take` as it comes. Resolves
- * when all of them have been taken. Whatever else ends it (the Worker fails,
- * `take` does, the signal aborts) ends the Worker's part too.
+ * Has the Worker draw segments, and gives what it hands over to `take`, piece
+ * by piece as it comes. Resolves when all of it has been taken. Whatever else
+ * ends it (the Worker fails, `take` does, the signal aborts) ends the Worker's
+ * part too.
  */
-function draw(worker: Worker, begun: Begun, signal: AbortSignal, take: (hash: string, data: ArrayBuffer) => Promise<void>, drawn: (share: number) => void): Promise<void> {
+function draw(worker: Worker, begun: Begun, mode: ExportJob["mode"], signal: AbortSignal, take: (piece: HandedOver) => Promise<void>, drawn: (share: number) => void): Promise<void> {
   const job = ++jobs;
   const post = (message: ToWorker): void => worker.postMessage(message);
   return new Promise<void>((resolve, reject) => {
@@ -149,8 +180,9 @@ function draw(worker: Worker, begun: Begun, signal: AbortSignal, take: (hash: st
           drawn(message.done / message.total);
           break;
         case "exportSegment":
+        case "exportRaw":
           taking++;
-          take(message.hash, message.data).then(() => {
+          take(message).then(() => {
             if (over) return;
             taking--;
             // It may draw another now.
@@ -163,7 +195,7 @@ function draw(worker: Worker, begun: Begun, signal: AbortSignal, take: (hash: st
           if (taking === 0) end();
           break;
         case "exportFailed":
-          end(new Error(message.message));
+          end(message.encoder ? new EncoderFailure(message.message) : new Error(message.message));
           break;
         default:
           break;
@@ -174,8 +206,119 @@ function draw(worker: Worker, begun: Begun, signal: AbortSignal, take: (hash: st
     worker.addEventListener("messageerror", onUnreadable);
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) return onAbort();
-    post({ t: "export", job: { id: job, timeline: begun.timeline, segments: begun.missing, bitrate: begun.bitrate, mode: "encode" } });
+    post({ t: "export", job: { id: job, timeline: begun.timeline, segments: begun.missing, bitrate: begun.bitrate, mode } });
   });
+}
+
+/** One that waits for an answer from the other end of the socket. */
+interface Waiting {
+  resolve(): void;
+  reject(reason: unknown): void;
+}
+
+/** The way of raw frames to the server. Whatever ends it early rejects everything that still waits, and whatever is asked of it after. */
+class FrameSocket {
+  /** The frames that have been sent and not been answered, by number. */
+  private readonly unanswered = new Map<number, Waiting>();
+  /** The segments the server has said are in the cache. */
+  private stored = 0;
+  /** Who waits for that many of them. */
+  private goal: (Waiting & { count: number }) | null = null;
+  private failure: { reason: unknown } | null = null;
+
+  private constructor(private readonly socket: WebSocket, private readonly signal: AbortSignal, private readonly onStored: (hash: string) => void) {
+    socket.addEventListener("message", (event) => this.hear(event.data));
+    socket.addEventListener("close", () => this.fail(new Error(NO_SERVER)));
+    signal.addEventListener("abort", this.onAbort, { once: true });
+  }
+
+  /** Opens the socket. `onStored` is told of every segment that has reached the cache. */
+  static open(signal: AbortSignal, onStored: (hash: string) => void): Promise<FrameSocket> {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/export/raw`);
+      const frames = new FrameSocket(socket, signal, onStored);
+      socket.addEventListener("open", () => resolve(frames), { once: true });
+      // Why it could not be opened a page is not told. After it has been open, this comes too late to matter.
+      socket.addEventListener("close", () => reject(signal.aborted ? signal.reason : new Error(NO_RAW)), { once: true });
+    });
+  }
+
+  /**
+   * Sends a frame, and resolves when the server has it off its hands.
+   *
+   * It goes as a Blob and not as the buffer it is. A browser that is driven
+   * from outside, as the one of `vs render` is, tells whoever drives it of
+   * every message on a socket, with a copy of the bytes spelt out as text;
+   * what is in a Blob it does not look into. Measured with frames of
+   * 1080x1920, that is 65 frames a second in place of 29.
+   */
+  send(hash: string, frame: number, data: ArrayBuffer): Promise<void> {
+    if (this.failure !== null) return Promise.reject(this.failure.reason);
+    const header = new DataView(new ArrayBuffer(36));
+    for (let i = 0; i < 32; i++) header.setUint8(i, Number.parseInt(hash.slice(i * 2, i * 2 + 2), 16));
+    header.setUint32(32, frame, true);
+    this.socket.send(new Blob([header, data]));
+    return new Promise((resolve, reject) => this.unanswered.set(frame, { resolve, reject }));
+  }
+
+  /** Resolves when `count` segments are in the cache. */
+  storing(count: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.failure !== null) return reject(this.failure.reason);
+      this.goal = { count, resolve, reject };
+      this.reached();
+    });
+  }
+
+  close(): void {
+    this.signal.removeEventListener("abort", this.onAbort);
+    this.fail(new Error("the socket was closed"));
+    this.socket.close();
+  }
+
+  private readonly onAbort = (): void => {
+    this.fail(this.signal.reason);
+    this.socket.close();
+  };
+
+  private hear(data: unknown): void {
+    const message = JSON.parse(String(data)) as { type: string; frame?: number; hash?: string; code?: string; message?: string };
+    if (message.type === "taken") {
+      this.unanswered.get(message.frame!)?.resolve();
+      this.unanswered.delete(message.frame!);
+    } else if (message.type === "stored") {
+      this.stored++;
+      this.onStored(message.hash!);
+      this.reached();
+    } else if (message.type === "failed") this.fail(new Refused(0, message.code ?? "", message.message ?? "The server could not encode the frames."));
+  }
+
+  private reached(): void {
+    if (this.goal !== null && this.stored >= this.goal.count) this.goal.resolve();
+  }
+
+  private fail(reason: unknown): void {
+    if (this.failure !== null) return;
+    this.failure = { reason };
+    for (const { reject } of this.unanswered.values()) reject(reason);
+    this.unanswered.clear();
+    this.goal?.reject(reason);
+  }
+}
+
+/** The same as `draw` for the mode "raw": the frames go over a socket, and it is over when what became of them is in the cache. */
+async function drawRaw(worker: Worker, begun: Begun, signal: AbortSignal, stored: (hash: string) => void, drawn: (share: number) => void): Promise<void> {
+  const hashes = new Map(begun.missing.map(({ index, hash }) => [index, hash]));
+  const frames = await FrameSocket.open(signal, stored);
+  try {
+    await draw(worker, begun, "raw", signal, async (piece) => {
+      if (piece.t === "exportRaw") await frames.send(hashes.get(piece.index)!, piece.frame, piece.data);
+    }, drawn);
+    await frames.storing(begun.missing.length);
+  } finally {
+    frames.close();
+  }
 }
 
 /** Tells the caller how the export is getting on. What it says never goes backwards, whatever has to be done over. */
@@ -203,36 +346,67 @@ class Teller {
   }
 }
 
-async function run(player: Player, bitrate: number | undefined, teller: Teller, signal: AbortSignal): Promise<ExportResult> {
+/** What one export has to go by, over all its attempts. */
+interface Work {
+  player: Player;
+  bitrate: number | undefined;
+  mode: ExportJob["mode"];
+  teller: Teller;
+  signal: AbortSignal;
+  /** The segments drawn in this export so far. */
+  rendered: Set<string>;
+}
+
+/** Why a piece cannot be exported in this mode; null when it can. Asked before anything is drawn. */
+async function obstacle(mode: ExportJob["mode"], timeline: Timeline, bitrate: number): Promise<Error | null> {
+  // A size that no video can have is the piece's fault, and the same for every encoder.
+  const size = sizeProblem(timeline);
+  if (size !== null) return new Error(size);
+  const problem = mode === "raw" ? null : await encoderProblem(timeline, bitrate);
+  return problem === null ? null : new EncoderFailure(problem);
+}
+
+/** Begins an export and draws what it lacks. `reused` are the segments that were there before all of this. */
+async function drawMissing({ player, bitrate, mode, teller, signal, rendered }: Work): Promise<{ begun: Begun; reused: number }> {
+  signal.throwIfAborted();
+  const begun = await ask<Begun>("POST", "/api/export/begin", JSON.stringify(bitrate === undefined ? {} : { bitrate }), signal);
+  const { all, missing, timeline } = begun;
+  const lacking = new Set(missing.map((segment) => segment.hash));
+  const reused = all.filter(({ hash }) => !rendered.has(hash) && !lacking.has(hash)).length;
+  if (missing.length === 0) return { begun, reused };
+  const problem = await obstacle(mode, timeline, begun.bitrate);
+  signal.throwIfAborted();
+  if (problem !== null) throw problem;
+  const before = teller.done;
+  const total = before + missing.length;
+  teller.tell({ phase: "drawing", total, reused });
+  const stored = (hash: string): void => {
+    rendered.add(hash);
+    teller.tell({ done: teller.done + 1 });
+  };
+  const drawn = (share: number): void => teller.tell({ fraction: (before + share * missing.length) / total });
+  if (mode === "raw") await drawRaw(player.worker, begun, signal, stored, drawn);
+  else {
+    await draw(player.worker, begun, mode, signal, async (piece) => {
+      if (piece.t !== "exportSegment") return;
+      await ask("PUT", `/api/export/segment/${piece.hash}`, piece.data, signal);
+      stored(piece.hash);
+    }, drawn);
+  }
+  return { begun, reused };
+}
+
+async function run(work: Work): Promise<ExportResult> {
+  const { player, teller, signal } = work;
   teller.tell({});
   // A Worker that cannot draw says so here, and why.
   await player.ready();
-  /** The segments drawn in this export, over all its attempts. */
-  const rendered = new Set<string>();
   for (let attempt = 1; ; attempt++) {
-    signal.throwIfAborted();
-    const begun = await ask<Begun>("POST", "/api/export/begin", JSON.stringify(bitrate === undefined ? {} : { bitrate }), signal);
-    const { all, missing, timeline } = begun;
-    const lacking = new Set(missing.map((segment) => segment.hash));
-    /** The segments of the piece that were there before this export. */
-    const reused = all.filter(({ hash }) => !rendered.has(hash) && !lacking.has(hash)).length;
-    if (missing.length > 0) {
-      const problem = await encoderProblem(timeline, begun.bitrate);
-      signal.throwIfAborted();
-      if (problem !== null) throw new Error(problem);
-      const before = teller.done;
-      const total = before + missing.length;
-      teller.tell({ phase: "drawing", total, reused });
-      await draw(player.worker, begun, signal, async (hash, data) => {
-        await ask("PUT", `/api/export/segment/${hash}`, data, signal);
-        rendered.add(hash);
-        teller.tell({ done: teller.done + 1 });
-      }, (share) => teller.tell({ fraction: (before + share * missing.length) / total }));
-    }
+    const { begun, reused } = await drawMissing(work);
     teller.tell({ phase: "joining", reused, fraction: 1 });
     try {
       const { output, frames, seconds } = await ask<Finished>("POST", "/api/export/finish", JSON.stringify({ jobId: begun.jobId }), signal);
-      return { output, frames, seconds, rendered: all.length - reused, reused };
+      return { output, frames, seconds, rendered: begun.all.length - reused, reused };
     } catch (err) {
       if (!(err instanceof Refused) || !err.again || attempt === ATTEMPTS) throw err;
     }
@@ -257,7 +431,28 @@ export function exportProblem(piece: { width: number; height: number; fps: numbe
  * it at once with an error named "AbortError". One export at a time: a second
  * for the same player is refused while the first is under way.
  */
-export async function exportProject(player: Player, options: ExportOptions = {}): Promise<ExportResult> {
+export function exportProject(player: Player, options: ExportOptions = {}): Promise<ExportResult> {
+  return alone(player, options, run);
+}
+
+/**
+ * The export without its last step: draws the segments the server does not
+ * have, and leaves the joining to whoever wants the file. It is for the page
+ * `vs render` drives. The command joins them itself, because the file may go
+ * anywhere on the disk then, and a page has no say in that. Otherwise it is
+ * as `exportProject`.
+ */
+export function drawProject(player: Player, options: ExportOptions = {}): Promise<{ rendered: number; reused: number }> {
+  return alone(player, options, async (work) => {
+    work.teller.tell({});
+    await player.ready();
+    const { begun, reused } = await drawMissing(work);
+    return { rendered: begun.all.length - reused, reused };
+  });
+}
+
+/** Does the work of an export for a player that has no other under way, and ends it when it is called off. */
+async function alone<T>(player: Player, options: ExportOptions, task: (work: Work) => Promise<T>): Promise<T> {
   if (options.signal?.aborted) throw calledOff("it was no longer wanted");
   if (player.gone.aborted) throw calledOff("the player has been disposed of");
   if (busy.has(player)) throw new Error("An export is already under way. Wait for it to end, or stop it first.");
@@ -270,7 +465,8 @@ export async function exportProject(player: Player, options: ExportOptions = {})
   // Whatever the work is waiting for, the caller is told of an abort now.
   const aborted = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true }));
   try {
-    return await Promise.race([run(player, options.bitrate, new Teller(options.onProgress), stop.signal), aborted]);
+    const work: Work = { player, bitrate: options.bitrate, mode: options.mode ?? "encode", teller: new Teller(options.onProgress), signal: stop.signal, rendered: new Set() };
+    return await Promise.race([task(work), aborted]);
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
     player.gone.removeEventListener("abort", onGone);

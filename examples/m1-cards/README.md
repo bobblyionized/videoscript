@@ -11,6 +11,7 @@ makes the click track the piece is cut to (`assets/`, generated and never commit
 ```
 node packages/media/dist/cli.js check examples/m1-cards/cards.vs
 node packages/media/dist/cli.js board examples/m1-cards/cards.vs
+node packages/media/dist/cli.js render examples/m1-cards/cards.vs
 ```
 
 ## The idea
@@ -32,6 +33,5 @@ At 120 BPM a beat is 30 frames and a scene is one bar.
 - **What outlives a cut is written outside the scenes.** The daylight, the card, its colours and the lamp are top-level elements timed from `card.start`, `colors.start` and so on. One eased move can then run straight through a cut and be at its fastest on it. A scene holds only what belongs to it.
 - **The order in the file is the order in depth.** The card comes before the scenes and the lamp after them, so captions, swatches and the page lie between the two.
 - **The letters rise from behind a plate** in the colour of the background, because this version of the language has no clipping.
-- **`blur off`** is set where a `size` changes fast. Motion blur currently smears a growing box to one side; growing with `scale` does not have the problem.
 
 Five palette colours (white is the language's own), one type family, no linear easing.

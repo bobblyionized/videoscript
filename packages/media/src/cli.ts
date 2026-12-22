@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `vs` command: check, fmt, explain, compile, board and serve.
+ * The `vs` command: check, fmt, explain, compile, board, render and serve.
  *
  * `main` takes the arguments and a function that receives each line of output,
  * and returns the exit code. It never ends the process and never prints any
@@ -8,9 +8,12 @@
  * did. The exit codes:
  *
  *   0  the command did what it was asked (`serve`: it ran until it was stopped)
- *   1  the `.vs` file needs work: it has errors, or is not in canonical form
- *   2  the command could not be run: a wrong command line, a file that cannot
- *      be read or written, a toolchain or a browser that is not there
+ *   1  the `.vs` file needs work: it has errors, is not in canonical form, or
+ *      has no scenes where a video was asked for
+ *   2  the command could not be run, or not to its end: a wrong command line, a
+ *      file that cannot be read or written, a toolchain that is not there, a
+ *      render that was stopped
+ *   3  there is no browser or no GPU to draw with (`board`, `render`)
  *
  * Diagnostics are printed one to a line as `CODE file:line:col message`, where
  * `file` is the entry's own name without its folders.
@@ -29,6 +32,7 @@ import { boardProject } from "./board.js";
 import { BROWSERS, type BrowserName } from "./browser.js";
 import { assetFolders } from "./folders.js";
 import { startServer } from "./server.js";
+import { renderProject, type RenderProgress } from "./render.js";
 import { Session, fileProblem, unreadable } from "./session.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
@@ -47,6 +51,11 @@ const USAGE: readonly string[] = [
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
   "                                     board-01.png, board-02.png, … in .videoscript/out beside the file, or in DIR, and print",
   "                                     their paths; NAME is msedge (the default) or chrome, and --headed shows its window",
+  "  vs render FILE [-o OUT] [--headed] [--allow-software] [--browser NAME] [--raw]",
+  "                                     make the video: an MP4 with the music, in .videoscript/out beside the file, or at OUT, a",
+  "                                     path that ends in .mp4; its path is the last line printed. Parts that an earlier render or",
+  "                                     the editor has drawn are used again. A CPU instead of a GPU is refused unless",
+  "                                     --allow-software; --raw has FFmpeg encode in place of the browser; Ctrl+C stops it",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
@@ -55,7 +64,7 @@ const USAGE: readonly string[] = [
   "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
   "  -h, --help    this text",
   "",
-  "exit codes: 0 done, 1 the file needs work, 2 the command could not be run",
+  "exit codes: 0 done, 1 the file needs work, 2 the command could not be run, 3 no usable browser or GPU",
 ];
 
 /** The options of every command; which command takes which is in `COMMANDS`. */
@@ -67,6 +76,8 @@ const OPTIONS = {
   out: { type: "string", short: "o" },
   headed: { type: "boolean" },
   browser: { type: "string" },
+  "allow-software": { type: "boolean" },
+  raw: { type: "boolean" },
   port: { type: "string" },
   "no-watch": { type: "boolean" },
   data: { type: "string" },
@@ -89,9 +100,9 @@ interface Command {
 /** What the caller of `main` can say about a run, beside the command line. */
 export interface RunOptions {
   /**
-   * Ends a command that would otherwise go on until the process is
-   * interrupted (`serve`): when it aborts, the command closes what it opened
-   * and `main` resolves with 0. Without one, such a command ends on Ctrl+C.
+   * Ends a command that goes on for a while, in place of Ctrl+C: `serve`,
+   * which then closes what it opened and resolves with 0, and `render`, which
+   * stops what it started and resolves with 2, since there is no video.
    */
   signal?: AbortSignal;
 }
@@ -216,7 +227,7 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X003",
-    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", or a sheet of "vs board", cannot be written: the file is read-only or in use, the folder cannot be created, or a file is where a folder would have to be. Free the file or choose another path.',
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.',
   ],
   [
     "X004",
@@ -243,6 +254,10 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
     "X103 nothing to export. The file has never compiled since it was opened, or it has no scenes and so no length: \"vs check\" lists what is wrong. The code is also given when an export is to be finished that the server does not know, because it was started again since the export began, or because many others were begun after it. Export again: the pieces that were already drawn are kept and used.",
   ],
   [
+    "X201",
+    'X201 no GPU to render with. Every frame is drawn with WebGL2 in a browser. The browser that was started draws with the CPU, because it finds no graphics driver it can use, and that takes many times as long as a GPU; or it has no WebGL2 at all. Nothing has been drawn. Update the graphics driver, see that the browser may use the GPU (in a remote session or a virtual machine there is often none), or try the other browser with --browser. "vs render --allow-software" renders with the CPU all the same, and the picture is as good; "vs board" does so without being asked, since a storyboard is a few pictures.',
+  ],
+  [
     "X202",
     'X202 browser not found. The pictures are drawn by a browser that is installed on the machine, started without a window and with a profile of its own: Microsoft Edge, unless --browser names another. The code is given when that browser is not installed where Windows installs it. Use the other one with --browser chrome or --browser msedge, or install it.',
   ],
@@ -252,7 +267,11 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X204",
-    'X204 the page that draws failed. The browser runs and the page in it did not do its work: it said what went wrong, and the message has its words; or it had not finished after a time that is ample even on a machine without a graphics card; or the page was never built, which "npm run build" does in the repository. Sheets of an earlier run are left as they were. If it took too long, close other programs that use the graphics card and run the command again.',
+    'X204 the page that draws failed. The browser runs and the page in it did not do its work: it said what went wrong, and the message has its words; or it had not finished after a time that is ample even on a machine without a graphics card; or the page was never built, which "npm run build" does in the repository. What an earlier run has made is left as it was. If it took too long, close other programs that use the graphics card and run the command again. If it was the browser\'s video encoder, "vs render --raw" does without it.',
+  ],
+  [
+    "X205",
+    "X205 FFmpeg could not encode. With --raw, or when the browser's own encoder is of no use, the frames of a video are encoded by FFmpeg, two seconds at a time. It ended before a part was done; the message has the frames of that part and the last thing FFmpeg said. The parts before it are kept. Render again; if the code comes back, the disk may be full, or the FFmpeg in the data directory damaged, which the setup script puts right.",
   ],
 ]);
 
@@ -447,17 +466,21 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
 // board
 // ---------------------------------------------------------------------------
 
+/** The browser that was asked for, if one was. */
+function browserOf(flags: Flags): BrowserName | undefined {
+  if (flags.browser === undefined || (BROWSERS as readonly string[]).includes(flags.browser)) return flags.browser as BrowserName | undefined;
+  throw new UsageError(`"--browser" takes ${BROWSERS.join(" or ")}, not "${flags.browser}"`);
+}
+
 async function board(args: string[], flags: Flags, out: Out): Promise<number> {
-  if (flags.browser !== undefined && !(BROWSERS as readonly string[]).includes(flags.browser)) {
-    throw new UsageError(`"--browser" takes ${BROWSERS.join(" or ")}, not "${flags.browser}"`);
-  }
+  const browser = browserOf(flags);
   const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
     printDiagnostics(diagnostics, out);
     return 1;
   }
-  const paths = await boardProject(session, { outDir: flags.out, headed: flags.headed, browser: flags.browser as BrowserName | undefined });
+  const paths = await boardProject(session, { outDir: flags.out, headed: flags.headed, browser });
   // The paths and nothing else, so that they can be read by a program; "vs check" lists the warnings.
   for (const path of paths) out(path);
   if (paths.length === 0) out("no scenes: nothing to board");
@@ -465,25 +488,114 @@ async function board(args: string[], flags: Flags, out: Out): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// Being stopped
+// ---------------------------------------------------------------------------
+
+/** How a process is told to stop: Ctrl+C, a polite kill, and the terminal it runs in being closed. */
+const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Runs `work` with a signal that aborts when the command is to stop: with the
+ * caller's own when there is one, else when the process is interrupted. That is
+ * heard once: if closing down hangs, a second Ctrl+C ends the process the usual
+ * way.
+ */
+async function interruptible<T>(given: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  if (given !== undefined) return work(given);
+  const stop = new AbortController();
+  const deaf = () => {
+    for (const name of INTERRUPTS) process.off(name, interrupted);
+  };
+  const interrupted = () => {
+    deaf();
+    stop.abort();
+  };
+  for (const name of INTERRUPTS) process.on(name, interrupted);
+  try {
+    return await work(stop.signal);
+  } finally {
+    deaf();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// render
+// ---------------------------------------------------------------------------
+
+/** A line on how far the drawing is comes no more often than this, and at each tenth at the most. */
+const TOLD_MS = 2000;
+
+const count = (n: number, thing: string): string => `${n} ${thing}${n === 1 ? "" : "s"}`;
+const oneDecimal = (n: number): string => String(Number(n.toFixed(1)));
+
+/** Says how a render is getting on, in lines that a program can skip and a person can read. */
+function teller(out: Out): (progress: RenderProgress) => void {
+  let tenth = 0;
+  let last = 0;
+  let drew = false;
+  return (progress) => {
+    switch (progress.phase) {
+      case "drawing": {
+        const { segments, total, frames, renderer } = progress;
+        out(`drawing ${segments} of ${count(total, "segment")} (${count(frames, "frame")}) on ${renderer}`);
+        drew = true;
+        tenth = 0;
+        last = performance.now();
+        break;
+      }
+      case "drawn": {
+        const now = Math.floor((progress.frames * 10) / progress.of);
+        if (now <= tenth || now >= 10 || performance.now() - last < TOLD_MS) break;
+        tenth = now;
+        last = performance.now();
+        out(`drawn ${progress.frames} of ${count(progress.of, "frame")}`);
+        break;
+      }
+      case "fallback":
+        out(`encoding with FFmpeg in place of the browser, as --raw does, for which every segment is drawn anew. The reason: ${progress.reason}`);
+        break;
+      case "joining":
+        if (!drew) out(`nothing to draw: ${progress.total === 1 ? "the one segment is" : `all ${progress.total} segments are`} in the cache`);
+        break;
+    }
+  };
+}
+
+function render(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
+  const browser = browserOf(flags);
+  return interruptible(run.signal, async (signal) => {
+    const began = performance.now();
+    try {
+      const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
+      const { timeline, diagnostics } = session.state();
+      // The warnings too, when it does compile: a picture that was not found is a crossed box in the video.
+      printDiagnostics(diagnostics, out);
+      if (timeline === null) return 1;
+      const made = await renderProject(session, {
+        out: flags.out, headed: flags.headed, browser, allowSoftware: flags["allow-software"], mode: flags.raw ? "raw" : undefined, signal, onProgress: teller(out),
+      });
+      const by = made.rendered === 0 ? "" : `, encoded by ${made.encoder === null ? "the browser" : `FFmpeg (${made.encoder})`}`;
+      out(`rendered ${count(made.frames, "frame")} (${oneDecimal(made.seconds)} s) in ${oneDecimal((performance.now() - began) / 1000)} s: ${count(made.rendered, "segment")} drawn, ${made.reused} reused${by}`);
+      // Last and alone, so that a program finds it.
+      out(made.output);
+      return 0;
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      out("stopped: there is no new video; the segments that were done are kept, and the next render goes on from them");
+      return 2;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // serve
 // ---------------------------------------------------------------------------
 
-/** Resolves when the signal aborts; without a signal, when the process is told to stop (Ctrl+C). */
-function stopped(signal: AbortSignal | undefined): Promise<void> {
+/** Resolves when the signal aborts. */
+function aborted(signal: AbortSignal): Promise<void> {
   return new Promise((done) => {
-    if (signal !== undefined) {
-      if (signal.aborted) done();
-      else signal.addEventListener("abort", () => done(), { once: true });
-      return;
-    }
-    // Heard once: if closing down hangs, a second Ctrl+C ends the process the usual way.
-    const stop = () => {
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
-      done();
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    if (signal.aborted) done();
+    else signal.addEventListener("abort", () => done(), { once: true });
   });
 }
 
@@ -500,7 +612,7 @@ async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): P
   try {
     out(`serving ${basename(session.entry)} at ${server.url}`);
     if (!existsSync(join(folders.editorDir, "index.html"))) out("the editor is not built: this address serves the project's state and media, and no page");
-    await stopped(run.signal);
+    await interruptible(run.signal, aborted);
   } finally {
     await server.close();
   }
@@ -517,6 +629,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   explain: { options: [], args: [1, 2], takes: "a code, or a file and a time", run: explain },
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
+  render: { options: ["out", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 
@@ -562,6 +675,9 @@ async function dispatch(argv: string[], out: Out, run: RunOptions): Promise<numb
   return command.run(rest, flags, out, run);
 }
 
+/** The exit codes of failures that are not "the command could not be run", by their code. */
+const EXITS: Readonly<Record<string, number>> = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3 };
+
 /** Prints to standard output. */
 function print(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -586,7 +702,7 @@ export async function main(argv: string[], out: Out = print, run: RunOptions = {
     }
     // A failure the user can act on says so itself, code first. Anything else is a fault in this program.
     out(error instanceof VsError ? error.message : `vs: ${error instanceof Error ? error.message : String(error)}`);
-    return 2;
+    return error instanceof VsError ? (EXITS[error.code] ?? 2) : 2;
   }
 }
 

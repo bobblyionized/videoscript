@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Videoscript render</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html { background: #f3efe6; color: #2a2a2a; font: 15px/1.5 "JetBrains Mono", Consolas, monospace; }
+      body { margin: 0; }
+      #status { margin: 32px; max-width: 72ch; }
+      /* The player's own canvas: it has to be on the page and there is nothing to see on it. */
+      #view { position: absolute; width: 1px; height: 1px; visibility: hidden; }
+    </style>
+    <script>
+      // Whoever opened this page may be waiting for its title. What goes wrong before the page's own script runs, or
+      // outside of it (a file that does not load, an error nobody caught), is said there too.
+      addEventListener("error", function (event) {
+        if (!/auto=1/.test(location.search) || /^vs:(done|error)/.test(document.title)) return;
+        document.title = "vs:error " + (event.message || "a part of the page could not be loaded");
+      }, true);
+    </script>
+  </head>
+  <body>
+    <p id="status">This page draws the video for the command "vs render", which opens it by itself. In the editor, use the button Export.</p>
+    <canvas id="view" width="16" height="16"></canvas>
+    <script type="module" src="./src/export-runner.ts"></script>
+  </body>
+</html>

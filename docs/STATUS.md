@@ -15,8 +15,7 @@ The Fable model's own limit stopped both running agents on 2026-12-21 at about 1
 The mode is continuous: Claude builds milestone after milestone without pausing for approval. Decisions that would normally be questions are made, written under "Decisions" below, and can be reversed later. To pause, the owner says "pause".
 
 **In progress (uncommitted in the working tree until reviewed):**
-- Task 19, the headless render: `packages/media/src/` (`render.ts`, `rawpipe.ts`, `browser.ts`, `server.ts`, `cli.ts`), `packages/editor/` (`export.html`, `src/export-runner.ts`), `packages/engine/src/` (`exporter.ts`, `protocol.ts`).
-- Task 20: the demo piece in `examples/m1-cards/` is written (2026-12-21); the bundle, the end-to-end test, the skill and the docs follow Task 19. Then look again at the piece with its `blur off` lines removed: they work around a defect that is fixed.
+- Task 20: the demo piece in `examples/m1-cards/` is written, and was looked at again with motion blur back on (2026-12-21). Left: the plugin bundle, the end-to-end test, the skill, the README and the final numbers in `docs/perf.md`.
 
 ## Where things are
 
@@ -24,7 +23,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - **Baseline references:** `docs/research/references/README.md`
 - **Current milestone:** 1, language core, graphics engine core, storyboard, editor v0, export
 - **Current plan:** `docs/superpowers/plans/2026-12-20-m1-graphics-engine-core.md`
-- **Next task:** Task 19 (headless render) and the demo piece of Task 20 side by side, then the rest of 20
+- **Next task:** the rest of Task 20, then the review of Milestone 1 and the plan for Milestone 2
 
 ## Milestones
 
@@ -59,7 +58,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - [x] 16 Storyboard (2026-12-21)
 - [x] 17 Editor v0 (2026-12-21)
 - [x] 18 Export (2026-12-21)
-- [ ] 19 Headless render and board driver, GPU guard, raw fallback
+- [x] 19 Headless render and board driver, GPU guard, raw fallback (2026-12-21)
 - [ ] 20 Demo project, end-to-end, plugin bundle, docs
 
 ## How each session works
@@ -104,6 +103,7 @@ The mode is continuous: Claude builds milestone after milestone without pausing 
 - 2026-12-21: Editor: a scene's intent and notes are shown once per scene, not under each of its panels; the first view follows `hasMotion` until the user picks one; the page reconnects by itself (0.25 s growing to 8 s) and compares timelines, not revisions, because a new server counts from 1 again; opening the storyboard stops playback; a clicked button does not keep the focus, so space stays the player's; an End key was added; a long piece fits the width, with no horizontal zoom yet. The build does not copy the two interface fonts' licences: the plugin bundle (Task 20) must add them.
 - 2026-12-21: Export, browser half: colour is converted by the engine's own shader to NV12 in BT.709 video range instead of by the browser, because Edge's hardware encoder wrote full range and its software encoder video range (measured error after decoding: at most 1 level of 255 on every test patch); each segment is encoded with its own encoder after 12 throwaway lead-in frames, because without them a flat background began every two-second segment up to 4 levels off; `VideoEncoder` is used directly and Mediabunny only writes the MP4, so a stalled or failed encoder always ends the export; every image is fetched and checked against its hash before the first frame is drawn; a new timeline changes the preview and not the running export; one export at a time for a player. `vs serve` and `vs board` now open their session with the engine's version. Measured at 1080x1920 with the GPU possibly shared: 81 to 106 frames per second drawn and encoded for the fixture, 45 to 51 for a heavy 60 fps scene (24 blurred cards with shadows, grain, camera move).
 - 2026-12-21: Three defects found by making the first real piece, fixed: motion blur smeared a layer with an animated `size` to one side (the shutter's ends now stretch the frame's picture to the size at that time, about the anchor); a text running through a tilted layer could vanish behind it (the draw order took a text for a point, and now takes an estimate of its box); `vs check --fix` turned the ID `#my-card` into a comment (it is now `E110` with the fix `#my_card`).
+- 2026-12-21: Headless render: `vs render` shares its cached segments with the editor's export, joins the file in Node (a page never names a path), and starts no browser when nothing is missing; when the browser's encoder cannot do a piece or fails, it says so and lets FFmpeg encode instead, so an unattended run still ends in a video; raw frames travel as NV12, and segments FFmpeg encoded are kept under names of their own, so the two kinds are never joined; Intel's FFmpeg encoder is used only after a short trial and not below 160,000 pixels, where it drew fades in steps; exit codes are 0 done, 1 the file needs work, 2 the command could not run or was stopped, 3 no usable browser or GPU (also for `vs board`); `-o` must end in `.mp4`; a render is given up after two minutes without progress; `export.html` does nothing unless the server was started for a render; new codes `X201` and `X205`. Measured on the Iris Xe: the 600-frame demo in 12 to 14 s encoded by the browser and 21 s by FFmpeg; Node stays under 190 MB in raw mode.
 - 2026-12-20: Gate A: export encodes in the browser (hardware H.264 from a Worker measured at 79-97 fps for 1080x1920 at 60 fps; segments join without re-encoding). The FFmpeg raw-frame path is the fallback only.
 - 2026-12-20: Gate B: `vs render` and `vs board` run in plain headless Edge, which gets the real GPU on this machine.
 

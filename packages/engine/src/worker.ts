@@ -1,6 +1,6 @@
 import { frameRecipe, type FrameRecipe, type Timeline } from "@videoscript/lang";
 import { AssetPool, MISSING_PREFIX } from "./assets.js";
-import { runExport } from "./exporter.js";
+import { EncoderFailure, runExport } from "./exporter.js";
 import { loadFonts } from "./fonts.js";
 import { clampFrame, sourceUrl, type ExportJob, type FromWorker, type ToWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
@@ -37,6 +37,19 @@ type Board = Extract<ToWorker, { t: "board" }>;
 
 /** How many segments of an export may be with the page, drawn and not yet passed on, before the next is drawn. */
 const SEGMENTS_AHEAD = 2;
+/**
+ * The same for the frames of an export in the mode "raw". A frame has four
+ * stops on its way (the page, the socket, the server, FFmpeg's input), so with
+ * four of them none has to stand idle. A picture of 1080x1920 is 3 MB; of very
+ * large ones fewer are let go, so that they never hold more than this together.
+ */
+const RAW_FRAMES_AHEAD = 4;
+const RAW_BYTES_AHEAD = 64 * 1024 * 1024;
+
+/** How much of a job may be with the page at once: segments, or frames. */
+function mostAhead({ mode, timeline: { width, height } }: ExportJob): number {
+  return mode === "raw" ? Math.max(1, Math.min(RAW_FRAMES_AHEAD, Math.floor(RAW_BYTES_AHEAD / (width * height * 1.5)))) : SEGMENTS_AHEAD;
+}
 
 /** The budget for the textures of a storyboard. They are kept for the next one: after a small edit most are still right. */
 const BOARD_TEXTURE_BYTES = 128 * 1024 * 1024;
@@ -63,7 +76,7 @@ interface Exporting {
   job: number;
   /** Whether it was called off. It ends at its next frame, and says nothing more. */
   cancelled: boolean;
-  /** Segments the page has been given and has not passed on yet. */
+  /** Segments, or frames, that the page has been given and has not passed on yet. */
   ahead: number;
   /** Wakes the export when it waits for the page. */
   wake: (() => void) | null;
@@ -337,16 +350,17 @@ function run(scope: Scope): void {
     exporting = mine;
     try {
       if (!started || !(await started) || !env) throw new Error(startProblem || "the engine's Worker was not started");
+      const most = mostAhead(job);
       const room = async (): Promise<void> => {
-        while (mine.ahead >= SEGMENTS_AHEAD && !mine.cancelled) await new Promise<void>((resolve) => (mine.wake = resolve));
+        while (mine.ahead >= most && !mine.cancelled) await new Promise<void>((resolve) => (mine.wake = resolve));
       };
       await runExport(job, { ...env, room }, (message, transfer) => {
         if (mine.cancelled) return;
-        if (message.t === "exportSegment") mine.ahead++;
+        if (message.t === "exportSegment" || message.t === "exportRaw") mine.ahead++;
         post(message, transfer);
       }, () => mine.cancelled);
     } catch (err) {
-      if (!mine.cancelled) post({ t: "exportFailed", job: job.id, message: describe(err) });
+      if (!mine.cancelled) post({ t: "exportFailed", job: job.id, message: describe(err), encoder: err instanceof EncoderFailure });
     } finally {
       if (exporting === mine) exporting = null;
     }

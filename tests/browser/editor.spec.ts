@@ -692,7 +692,10 @@ test.describe("the export button, with a stand-in for the export", () => {
         at().fail = (message) => reject(new Error(message));
         options.signal?.addEventListener("abort", () => { call.aborted = true; reject(new DOMException("called off", "AbortError")); });
       });
-    }`;
+    }
+    // What the page of "vs render" takes from the same module. It is built along with the editor and not opened here.
+    export const drawProject = exportProject;
+    export const exportFailure = (error) => ({ message: String(error), code: null, encoder: false });`;
   const dir = join(ROOT, "node_modules", ".cache", "videoscript-editor-stand-in");
 
   test.beforeAll(async () => {

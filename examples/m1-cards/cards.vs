@@ -11,7 +11,6 @@ bg ink
 
 # What outlives a cut is written outside the scenes, so that one eased move can run straight through it.
 # These lie under what the scenes draw: the daylight, the card, and the three colours the card takes.
-# Where a size runs fast, blur is off: motion blur smears a growing box to one side for now.
 
 ellipse 2700 2700 at word.start-10f:  #day
   fill paper
@@ -22,7 +21,6 @@ ellipse 2700 2700 at word.start-10f:  #day
   scale 1.8% -> 0% ease depart over 8f at layout.start+104f
 
 rect 290 290 radius 145 at card.start:  #shade
-  blur off
   fill white
   shadow shade 90px 0px 44px
   opacity 0% -> 100% ease soft over 22f at card.start+4f
@@ -37,7 +35,6 @@ rect 290 290 radius 145 at card.start:  #shade
   scale 100% -> 104% ease soft over 7f -> 0% ease m3Exit over 15f at layout.start+57f
 
 rect 290 290 radius 145 at card.start:  #sheet
-  blur off
   fill paper -> white ease soft over 8f at card.start
   tilt 0deg 28deg -> 0deg 0deg ease spring.default over 48f at card.start
   pos 540px 750px -> 540px 960px ease spring.default over 48f at card.start
@@ -50,21 +47,18 @@ rect 290 290 radius 145 at card.start:  #sheet
   scale 100% -> 104% ease soft over 7f -> 0% ease m3Exit over 15f at layout.start+57f
 
 rect 84 84 radius 42 at colors.start+20f for 52f:  #dawncard
-  blur off
   fill dawn
   pos 274px 1530px -> 540px 940px ease pro over 20f
   size 84px 84px -> 760px 1400px ease pro over 20f
   radius 42px -> 80px ease pro over 20f
 
 rect 84 84 radius 42 at colors.start+50f for 52f:  #nooncard
-  blur off
   fill noon
   pos 386px 1530px -> 540px 940px ease pro over 20f
   size 84px 84px -> 760px 1400px ease pro over 20f
   radius 42px -> 80px ease pro over 20f
 
 rect 84 84 radius 42 at colors.start+80f:  #duskcard
-  blur off
   fill dusk
   pos 498px 1530px -> 540px 940px ease pro over 20f
   size 84px 84px -> 760px 1400px ease pro over 20f
@@ -295,28 +289,24 @@ scene layout for 2s intent "it becomes a page, and one press puts the light out"
     scale 100% -> 104% ease soft over 7f -> 0% ease m3Exit over 15f at 57f
     rect 0 60 radius 16 at 8f:
       fill ink
-      blur off
       opacity 24%
       anchor 0% 50%
       pos 16px -352px
       size 0px 60px -> 300px 60px ease arriveSoft over 20f
     rect 0 28 radius 14 at 10f:
       fill ink
-      blur off
       opacity 12%
       anchor 0% 50%
       pos 16px -262px
       size 0px 28px -> 416px 28px ease arriveSoft over 20f
     rect 0 28 radius 14 at 12f:
       fill ink
-      blur off
       opacity 12%
       anchor 0% 50%
       pos 16px -206px
       size 0px 28px -> 416px 28px ease arriveSoft over 20f
     rect 0 28 radius 14 at 14f:
       fill ink
-      blur off
       opacity 12%
       anchor 0% 50%
       pos 16px -150px
@@ -326,14 +316,12 @@ scene layout for 2s intent "it becomes a page, and one press puts the light out"
       scale 0% -> 100% ease arriveSoft over 12f -> 100% over 32f -> 90% ease arrive over 6f -> 100% ease spring.stiff over 20f
       rect 140 140 radius 70:
         fill ink
-        blur off
         size 140px 140px -> 416px 140px ease pro over 16f at 4f
       text "Good night" at 12f:
         size 66px
         weight 600
         tracking -2px
         color white
-        blur off
         pos 0px 18px -> 0px -2px ease arriveSoft over 12f
         opacity 0% -> 100% ease soft over 6f
 

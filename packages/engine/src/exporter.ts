@@ -1,9 +1,9 @@
 import { frameRecipe, type Segment, type Timeline } from "@videoscript/lang";
 import { BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat, Output } from "mediabunny";
 import { AssetPool, MISSING_PREFIX } from "./assets.js";
-import { encoderConfig, encoderProblem } from "./encoder.js";
+import { encoderConfig, encoderProblem, sizeProblem } from "./encoder.js";
 import { loadFonts } from "./fonts.js";
-import { NV12_COLOUR, Nv12Reader } from "./gl/nv12.js";
+import { NV12_COLOUR, Nv12Reader, packedNv12 } from "./gl/nv12.js";
 import { sourceUrl, type ExportJob, type FromWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
 import { QUALITY_FINAL, Renderer } from "./renderer.js";
@@ -11,7 +11,9 @@ import { QUALITY_FINAL, Renderer } from "./renderer.js";
 /**
  * The export's half in the engine's Worker: draws the segments of a job frame
  * by frame at final quality, encodes each into an MP4 file of its own, and
- * hands it over.
+ * hands it over. In the mode "raw" it hands over the frames themselves, for
+ * FFmpeg to encode: the same pictures, to the byte, that the browser's encoder
+ * would have been given.
  *
  * What is handed over is kept under the segment's hash and trusted from then
  * on, by exports weeks from now. So nothing is made do with: a picture that
@@ -29,7 +31,7 @@ import { QUALITY_FINAL, Renderer } from "./renderer.js";
 export interface ExportEnv {
   mediaBase: string;
   fontsBase: string;
-  /** Resolves when another segment may be drawn: the page has not too many on hand. Always, when left out. */
+  /** Resolves when another segment (in the mode "raw": another frame) may be drawn: the page has not too many on hand. Always, when left out. */
   room?(): Promise<void>;
 }
 
@@ -53,6 +55,9 @@ const STALL_MS = 30_000;
 const AGAIN = "Export again: what has been drawn so far is kept.";
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The browser's encoder has failed, or cannot do the piece. FFmpeg may still: that is what the mode "raw" is for. */
+export class EncoderFailure extends Error {}
 
 /** The export was called off. Nobody is told: whoever did it knows. */
 class CalledOff extends Error {}
@@ -139,6 +144,11 @@ class FrameDrawer {
 
   get layout(): PlaneLayout[] {
     return this.reader.layout;
+  }
+
+  /** A copy of a drawn frame, with nothing between its rows. */
+  packed(bytes: Uint8Array): ArrayBuffer {
+    return packedNv12(bytes, this.reader.stride, this.tl.width, this.tl.height);
   }
 
   /** Makes ready for the frames of a segment. Images decoded for the one before are let go of, unless this one has no others: a piece of a hundred pictures never has them all in memory. */
@@ -257,7 +267,7 @@ class SegmentEncoder {
   async finish(frames: number): Promise<ArrayBuffer> {
     if (this.failure) throw this.failure;
     await this.wait(this.encoder.flush());
-    if (this.packets.length !== frames) throw new Error(`The video encoder lost ${frames - this.packets.length} of ${frames} frames. ${AGAIN}`);
+    if (this.packets.length !== frames) throw new EncoderFailure(`The video encoder lost ${frames - this.packets.length} of ${frames} frames. ${AGAIN}`);
     const target = new BufferTarget();
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
     const track = new EncodedVideoPacketSource("avc");
@@ -274,7 +284,7 @@ class SegmentEncoder {
   }
 
   private fail(what: string): void {
-    this.failure ??= new Error(`The video encoder ${what}. ${AGAIN} If it goes on, restart the browser.`);
+    this.failure ??= new EncoderFailure(`The video encoder ${what}. ${AGAIN} If it goes on, restart the browser.`);
     this.reject(this.failure);
   }
 
@@ -307,12 +317,14 @@ class SegmentEncoder {
 
 /**
  * Draws and encodes the segments of a job, in order, and hands each over with
- * an `exportSegment`; the last is followed by `exportDone`. `cancelled` is
+ * an `exportSegment`; the last is followed by `exportDone`. In the mode "raw"
+ * every frame is handed over instead, with an `exportRaw`. `cancelled` is
  * asked at every frame: once it says yes nothing more is posted, and the call
  * resolves.
  *
  * Rejects, with words for the user, when a segment cannot be made as it should
- * be. Whatever it took is given back by the time it settles.
+ * be: with an `EncoderFailure` when it is the encoder's fault. Whatever it took
+ * is given back by the time it settles.
  */
 export async function runExport(job: ExportJob, env: ExportEnv, post: (message: FromWorker, transfer?: Transferable[]) => void, cancelled: () => boolean): Promise<void> {
   const { timeline: tl, segments, bitrate } = job;
@@ -324,9 +336,14 @@ export async function runExport(job: ExportJob, env: ExportEnv, post: (message: 
   let drawer: FrameDrawer | null = null;
   try {
     goOn();
-    if (job.mode !== "encode") throw new Error(`the engine's Worker cannot export in the mode "${String(job.mode)}" yet`);
-    const problem = await encoderProblem(tl, bitrate);
-    if (problem !== null) throw new Error(problem);
+    if (job.mode !== "encode" && job.mode !== "raw") throw new Error(`the engine's Worker cannot export in the mode "${String(job.mode)}"`);
+    // A size that no H.264 video can have is nobody's fault but the piece's, whoever encodes.
+    const size = sizeProblem(tl);
+    if (size !== null) throw new Error(size);
+    if (job.mode === "encode") {
+      const problem = await encoderProblem(tl, bitrate);
+      if (problem !== null) throw new EncoderFailure(problem);
+    }
     // Loaded long ago, when the Worker started; this makes sure.
     await loadFonts(env.fontsBase);
     // All images of the job before the first frame: one that is not there is said now, and not after minutes of drawing.
@@ -339,23 +356,36 @@ export async function runExport(job: ExportJob, env: ExportEnv, post: (message: 
     const config = encoderConfig(tl, bitrate);
     const total = segments.reduce((sum, segment) => sum + segment.end - segment.start, 0);
     let done = 0;
-    drawer = new FrameDrawer(tl, images);
+    const pictures = (drawer = new FrameDrawer(tl, images));
+    /** Draws the frames of a segment one after another and gives each to `take`, whose bytes are good until it resolves. */
+    const drawn = async (segment: Segment, take: (bytes: Uint8Array, frame: number) => Promise<void>): Promise<void> => {
+      for (let frame = segment.start; frame < segment.end; frame++) {
+        // Before it is drawn, not after: a frame that waits is one more in memory.
+        if (job.mode === "raw") await env.room?.();
+        await turns.next();
+        goOn();
+        const bytes = await pictures.draw(frame);
+        goOn();
+        await take(bytes, frame);
+        goOn();
+        post({ t: "exportProgress", job: job.id, index: segment.index, done: ++done, total });
+      }
+    };
     for (const segment of segments) {
-      await env.room?.();
+      if (job.mode === "encode") await env.room?.();
       goOn();
-      drawer.turnTo(segment);
+      pictures.turnTo(segment);
+      if (job.mode === "raw") {
+        await drawn(segment, async (bytes, frame) => {
+          const data = pictures.packed(bytes);
+          post({ t: "exportRaw", job: job.id, index: segment.index, frame, width: tl.width, height: tl.height, data }, [data]);
+        });
+        continue;
+      }
       const encoder = new SegmentEncoder(config, tl.fps);
       let data: ArrayBuffer;
       try {
-        for (let frame = segment.start; frame < segment.end; frame++) {
-          await turns.next();
-          goOn();
-          const bytes = await drawer.draw(frame);
-          goOn();
-          await encoder.add(bytes, drawer.layout, frame - segment.start);
-          goOn();
-          post({ t: "exportProgress", job: job.id, index: segment.index, done: ++done, total });
-        }
+        await drawn(segment, (bytes, frame) => encoder.add(bytes, pictures.layout, frame - segment.start));
         data = await encoder.finish(segment.end - segment.start);
       } finally {
         encoder.close();

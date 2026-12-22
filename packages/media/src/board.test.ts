@@ -163,11 +163,12 @@ describe("the plan's tests", () => {
     const nowhere = join(dir, "no programs");
     for (const name of ["LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramFiles", "ProgramFiles(x86)"]) process.env[name] = nowhere;
     const edge = await run(["board", entry]);
-    expect(edge.code).toBe(2);
+    // Not 2: "vs render" and "vs board" say in the same way that there is nothing to draw with.
+    expect(edge.code).toBe(3);
     expect(edge.lines).toHaveLength(1);
     expect(edge.lines[0]).toMatch(/^X202 .*Microsoft Edge.*--browser chrome/);
     const chrome = await run(["board", entry, "--browser", "chrome"]);
-    expect(chrome.code).toBe(2);
+    expect(chrome.code).toBe(3);
     expect(chrome.lines).toHaveLength(1);
     expect(chrome.lines[0]).toMatch(/^X202 .*Google Chrome.*--browser msedge/);
     expect(await listing(outDir())).toEqual([]);

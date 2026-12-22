@@ -17,7 +17,7 @@ export {
 export { MAX_BLUR_TAPS, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";
-export { NV12_COLOUR, Nv12Reader } from "./gl/nv12.js";
+export { NV12_COLOUR, Nv12Reader, packedNv12 } from "./gl/nv12.js";
 export { avcLevel, encoderConfig, encoderProblem, sizeProblem, type Piece } from "./encoder.js";
 export { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, rasterizeLayer, scaleStep, spill } from "./raster.js";
 export { RasterCache } from "./raster-cache.js";

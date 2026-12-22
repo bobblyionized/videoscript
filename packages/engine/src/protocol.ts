@@ -21,6 +21,10 @@ import type { Panel, Segment, Timeline } from "@videoscript/lang";
  * segment with `exportSegment`, and ends with one `exportDone` or one
  * `exportFailed`. The page answers each segment with `exportTaken` when it has
  * passed it on: the Worker draws no further than two segments ahead of that.
+ *
+ * In the mode "raw" nothing is encoded here. Each frame goes to the page as it
+ * is, with `exportRaw`, and it is the frames that are answered with
+ * `exportTaken`: a few of them are on their way at a time, and no more.
  */
 
 export type ToWorker =
@@ -50,7 +54,7 @@ export type ToWorker =
    * the one before without a word.
    */
   | { t: "export"; job: ExportJob }
-  /** The page has done with one more segment of the job and does not hold it any longer. */
+  /** The page has done with one more segment of the job (in the mode "raw": one more frame) and does not hold it any longer. */
   | { t: "exportTaken"; job: number }
   /** End the export under way, without a word. */
   | { t: "cancelExport" };
@@ -69,10 +73,21 @@ export type FromWorker =
   | { t: "exportProgress"; job: number; index: number; done: number; total: number }
   /** A segment of the job as an MP4 file. `index` and `hash` are the segment's own. */
   | { t: "exportSegment"; job: number; index: number; hash: string; data: ArrayBuffer }
+  /**
+   * A frame of a job in the mode "raw": NV12 in BT.709, video range, as
+   * `gl/nv12.ts` makes it, with nothing between the rows, so `data` is
+   * `width * height * 1.5` bytes. `index` is the segment it is of and `frame`
+   * its number on the timeline. The frames come in order, each once.
+   */
+  | { t: "exportRaw"; job: number; index: number; frame: number; width: number; height: number; data: ArrayBuffer }
   /** All segments of the job have been handed over. */
   | { t: "exportDone"; job: number }
-  /** The job cannot be finished: no more of its segments will come. The message is for the user. */
-  | { t: "exportFailed"; job: number; message: string };
+  /**
+   * The job cannot be finished: no more of its segments will come. The message
+   * is for the user. `encoder` is true when it was the browser's encoder that
+   * failed, or that cannot do the piece: the mode "raw" does without it.
+   */
+  | { t: "exportFailed"; job: number; message: string; encoder: boolean };
 
 export interface ExportJob {
   /** The job's number, which its messages carry. Every job of a Worker has one of its own. */

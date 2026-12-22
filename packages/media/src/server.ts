@@ -14,6 +14,12 @@
  *                          `{ type: "export", … }` (`ExportMessage`)
  *   PUT /api/board/sheet/N one sheet of a storyboard, as a PNG. Only a server
  *                          that was started to draw one takes any (`board`)
+ *   GET /api/render        says that this server was started to render the
+ *                          project (`render`); any other answers 404
+ *   WS  /api/export/raw    the frames of an export as they were drawn, for
+ *                          FFmpeg to encode (`RawPipe`). It is there only on a
+ *                          server that was started for that, and takes the
+ *                          place of the uploads of encoded segments
  *   GET anything else      a file of the editor's folder; `/` is `index.html`
  *
  * The server keeps the state fresh itself. It watches the project's folder
@@ -52,6 +58,7 @@ import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Diagnostic, ProjectState, Segment, Timeline } from "@videoscript/lang";
 import { ExportStore, MAX_BITRATE, MIN_BITRATE, UnknownExport, exportFileName, segmentFile } from "./export.js";
+import { RawPipe, isRawEngine, rawEngine, type RawEncoder } from "./rawpipe.js";
 import type { Session } from "./session.js";
 import { VsError } from "./toolchain.js";
 
@@ -83,6 +90,18 @@ export interface ServerOptions {
    * no page can hand in anything.
    */
   board?: SheetSink;
+  /**
+   * Set by a run that has a page render the project (`vs render`). The page
+   * that does it asks for this first: it works by itself, and any website can
+   * open its address, so on a server that somebody only edits with it must do
+   * nothing.
+   *
+   * With `raw`, the page sends its frames as they are and this encoder of
+   * FFmpeg's encodes them. The session has to be opened with
+   * `rawEngine(encoder)` for its engine, and an encoded segment is then not
+   * taken: the two kinds must not be joined, so they never share a name.
+   */
+  render?: { raw?: RawEncoder };
 }
 
 export interface ServerHandle {
@@ -454,6 +473,8 @@ class LocalServer {
 
   private readonly exports: ExportStore;
   private readonly board: SheetSink | null;
+  /** The end of the raw frames; null when the browser encodes. */
+  private readonly raw: RawPipe | null;
 
   private readonly http: Server;
   private readonly live: WebSocketServer;
@@ -503,6 +524,7 @@ class LocalServer {
 
     this.exports = new ExportStore(opts.session, opts.session.toolchain);
     this.board = opts.board ?? null;
+    this.raw = this.pipeFor(opts.render?.raw);
 
     this.routes = [
       { methods: ["GET"], path: "/api/state", handle: (call) => this.sendState(call) },
@@ -510,9 +532,12 @@ class LocalServer {
       { methods: ["GET"], path: "/media/source/:id", handle: (call) => this.sendSource(call) },
       { methods: ["GET"], path: "/fonts/:file", handle: (call) => this.sendFont(call) },
       { methods: ["POST"], path: "/api/export/begin", handle: (call) => this.replyJson(call, () => this.beginExport(call)) },
-      { methods: ["PUT"], path: "/api/export/segment/:hash", handle: (call) => this.replyJson(call, () => this.storeSegment(call)) },
+      ...(this.raw === null
+        ? [{ methods: ["PUT"], path: "/api/export/segment/:hash", handle: (call: Call) => this.replyJson(call, () => this.storeSegment(call)) }]
+        : [{ methods: ["GET"], path: "/api/export/raw", handle: (call: Call) => this.sendUpgradeRequired(call) }]),
       { methods: ["POST"], path: "/api/export/finish", handle: (call) => this.replyJson(call, () => this.finishExport(call)) },
       { methods: ["PUT"], path: "/api/board/sheet/:n", handle: (call) => this.replyJson(call, () => this.storeSheet(call)) },
+      ...(opts.render === undefined ? [] : [{ methods: ["GET"], path: "/api/render", handle: (call: Call) => this.replyJson(call, async () => ({ mode: this.raw === null ? "encode" : "raw" })) }]),
     ];
     this.pages = { methods: ["GET"], path: "/*", handle: (call) => this.sendPage(call) };
     this.reserved = new Set(this.routes.map((route) => route.path.split("/")[1]!));
@@ -520,6 +545,13 @@ class LocalServer {
     this.live = new WebSocketServer({ noServer: true, maxPayload: MAX_INCOMING_BYTES });
     this.live.on("connection", (client) => this.greet(client));
     this.sockets = new Map([["/api/live", this.live]]);
+    if (this.raw !== null) {
+      const { raw } = this;
+      // A message that says it is longer than a frame is refused before there is room made for it.
+      const frames = new WebSocketServer({ noServer: true, maxPayload: raw.longest });
+      frames.on("connection", (client) => raw.connect(client));
+      this.sockets.set("/api/export/raw", frames);
+    }
 
     // Only a request for a WebSocket is an upgrade. Any other `Upgrade` header is ignored, as HTTP allows, and the
     // request answered as the plain one it also is. (A Node too old to know the option hands every such request
@@ -533,6 +565,24 @@ class LocalServer {
       });
     });
     this.http.on("upgrade", (req, socket, head) => this.upgrade(req, socket, head));
+  }
+
+  /**
+   * What takes the raw frames of the project as it is now; null when the
+   * browser encodes. A session that is opened for the other kind of segment is
+   * a fault in the program, and is not worked with: what is stored under its
+   * names would be taken for what it is not.
+   */
+  private pipeFor(encoder: RawEncoder | undefined): RawPipe | null {
+    const { session } = this;
+    const { engine } = session.settings;
+    if (encoder === undefined ? isRawEngine(engine) : engine !== rawEngine(encoder)) {
+      throw new Error(`the session was opened with the engine "${engine}", which is not for segments ${encoder === undefined ? "a browser has encoded" : `made from raw frames by ${encoder}`}`);
+    }
+    if (encoder === undefined) return null;
+    const { timeline } = session.state();
+    if (timeline === null) throw new Error("raw frames need a project that compiles");
+    return new RawPipe(this.exports, session.toolchain, encoder, timeline, (hash) => this.segmentStored(hash));
   }
 
   // -------------------------------------------------------------------------
@@ -601,8 +651,7 @@ class LocalServer {
     const gone = [...this.sockets.values()].flatMap((hub) => [...hub.clients].map(farewell));
     for (const hub of this.sockets.values()) hub.close();
     this.http.closeAllConnections();
-    await this.exports.close();
-    await Promise.all(gone);
+    await Promise.all([this.exports.close(), this.raw?.close(), ...gone]);
     await stopped;
     // A refresh under way is let finish, so that nothing of this server touches the disk after it has closed.
     await this.refreshing;
@@ -693,7 +742,7 @@ class LocalServer {
     this.send(call, 200, "application/json; charset=utf-8", JSON.stringify(payload));
   }
 
-  /** `/api/live` asked for as a page: it is a socket. */
+  /** A socket asked for as a page. */
   private sendUpgradeRequired(call: Call): void {
     call.res.setHeader("Upgrade", "websocket");
     this.sendReason(call, 426);
@@ -806,9 +855,14 @@ class LocalServer {
   private async storeSegment(call: Call): Promise<object> {
     const hash = call.params[0]!;
     await this.exports.putSegment(hash, await readBody(call.req, MAX_SEGMENT_BYTES));
-    this.announce({ type: "export", phase: "segment", hash });
-    await this.publish();
+    await this.segmentStored(hash);
     return { hash };
+  }
+
+  /** Tells the clients of the live socket of a segment that is new in the cache. */
+  private async segmentStored(hash: string): Promise<void> {
+    this.announce({ type: "export", phase: "segment", hash });
+    if (!this.closed) await this.publish();
   }
 
   /**

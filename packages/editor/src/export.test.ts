@@ -1,7 +1,7 @@
 import type { Segment, Timeline } from "@videoscript/lang";
 import type { FromWorker, Player, ToWorker } from "@videoscript/engine";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { exportProblem, exportProject, type ExportOptions, type ExportProgress } from "./export.js";
+import { drawProject, exportFailure, exportProblem, exportProject, type ExportOptions, type ExportProgress } from "./export.js";
 
 // The conversation an export is: with the server on one side and the engine's Worker on the
 // other, both played by stand-ins here, so that everything that can be answered is. The real
@@ -217,7 +217,7 @@ describe("exportProject", () => {
   });
 
   test("a Worker that fails the export is quoted; one that breaks down, or says what cannot be read, ends it", async () => {
-    worker.instead[1] = (job) => worker.say({ t: "exportFailed", job, message: "the video encoder broke down" });
+    worker.instead[1] = (job) => worker.say({ t: "exportFailed", job, message: "the video encoder broke down", encoder: true });
     await expect(exportProject(player)).rejects.toThrow("the video encoder broke down");
     worker.instead[1] = () => void worker.dispatchEvent(Object.assign(new Event("error"), { message: "out of memory" }));
     await expect(exportProject(player)).rejects.toThrow(/out of memory/);
@@ -228,7 +228,7 @@ describe("exportProject", () => {
   test("the preview's troubles and the messages of another job are not the export's", async () => {
     worker.instead[2] = (job) => {
       worker.say({ t: "error", message: "the preview could not be drawn" });
-      worker.say({ t: "exportFailed", job: job - 1, message: "an old one" });
+      worker.say({ t: "exportFailed", job: job - 1, message: "an old one", encoder: false });
       worker.say({ t: "exportDone", job: job + 1 });
       worker.say({ t: "exportSegment", job, index: 2, hash: segments[2]!.hash, data: new ArrayBuffer(1) });
       worker.say({ t: "exportDone", job });
@@ -270,10 +270,13 @@ describe("exportProject", () => {
     let refuse!: () => void;
     const refused = new Promise<Reply>((resolve) => (refuse = () => resolve({ status: 500, body: { code: "X003", message: "late" } })));
     server.over = (route, nth) => (route === `PUT /api/export/segment/${segments[0]!.hash}` && nth === 1 ? refused : undefined);
+    // It gets no further than that upload: whether another one makes it before the abort would be up to the clock.
+    worker.instead[1] = () => undefined;
     const first = exportProject(player, { signal: stop.signal });
     await new Promise((resolve) => setTimeout(resolve, 10));
     stop.abort();
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    worker.instead = {};
     const second = exportProject(player);
     refuse();
     await expect(second).resolves.toMatchObject({ rendered: 3 });
@@ -340,6 +343,45 @@ describe("exportProblem", () => {
   test("a piece it cannot encode is refused before the Worker is asked", async () => {
     vi.stubGlobal("VideoEncoder", { isConfigSupported: async () => ({ supported: false }) });
     await expect(exportProject(player)).rejects.toThrow(/1080x1920/);
+    expect(worker.sent).toEqual([]);
+  });
+});
+
+describe("drawProject", () => {
+  test("draws and hands in what is missing, and leaves the joining to others", async () => {
+    server.cached.add(segments[0]!.hash);
+    const { progress, options } = progressOf({ bitrate: 5_000_000 });
+    await expect(drawProject(player, options)).resolves.toEqual({ rendered: 2, reused: 1 });
+    expect(server.calls).toEqual(["POST /api/export/begin", ...segments.slice(1).map((s) => `PUT /api/export/segment/${s.hash}`)]);
+    expect(progress.map((p) => p.phase)).not.toContain("joining");
+    expect(progress.at(-1)).toMatchObject({ phase: "drawing", done: 2, total: 2, fraction: 1 });
+    // With nothing missing there is nothing to do, and no other work to be in the way of.
+    await expect(drawProject(player)).resolves.toEqual({ rendered: 0, reused: 3 });
+    await expect(exportProject(player)).resolves.toMatchObject({ rendered: 0, reused: 3 });
+  });
+});
+
+describe("exportFailure", () => {
+  const failureOf = (work: Promise<unknown>) => work.then(() => null, exportFailure);
+
+  test("tells the server's refusals, with their code, from the encoder's failures and from everything else", async () => {
+    server.over = (route) => (route.startsWith("PUT") ? { status: 500, body: { code: "X003", message: "X003 cannot write the cache: the disk is full" } } : undefined);
+    expect(await failureOf(drawProject(player))).toEqual({ message: "X003 cannot write the cache: the disk is full", code: "X003", encoder: false });
+    server.over = () => undefined;
+    worker.instead[0] = (job) => worker.say({ t: "exportFailed", job, message: "it broke down", encoder: true });
+    expect(await failureOf(drawProject(player))).toEqual({ message: "it broke down", code: null, encoder: true });
+    worker.instead[0] = (job) => worker.say({ t: "exportFailed", job, message: "the image has changed", encoder: false });
+    expect(await failureOf(drawProject(player))).toEqual({ message: "the image has changed", code: null, encoder: false });
+    expect(exportFailure("no error at all")).toEqual({ message: "no error at all", code: null, encoder: false });
+  });
+
+  test("a browser without an encoder for the piece is the encoder's failure; a size no video can have is not", async () => {
+    vi.stubGlobal("VideoEncoder", { isConfigSupported: async () => ({ supported: false }) });
+    expect(await failureOf(drawProject(player))).toMatchObject({ encoder: true, message: expect.stringMatching(/1080x1920/) });
+    vi.stubGlobal("VideoEncoder", undefined);
+    expect(await failureOf(drawProject(player))).toMatchObject({ encoder: true });
+    server.over = (route) => (route.endsWith("/begin") ? { body: { jobId: "odd", bitrate: 12e6, timeline: { ...timeline, width: 1081 }, all: segments, missing: segments } } : undefined);
+    expect(await failureOf(drawProject(player))).toMatchObject({ encoder: false, message: expect.stringMatching(/even width/) });
     expect(worker.sent).toEqual([]);
   });
 });

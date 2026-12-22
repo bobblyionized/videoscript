@@ -6,6 +6,18 @@ import { createTarget, deleteTarget, type Target } from "./targets.js";
 export const NV12_COLOUR: Readonly<VideoColorSpaceInit> = Object.freeze({ primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false });
 
 /**
+ * A copy of what `Nv12Reader` gives without what it leaves between the rows:
+ * the frame as a file of raw video has it, `width * height * 1.5` bytes.
+ */
+export function packedNv12(bytes: Uint8Array, stride: number, width: number, height: number): ArrayBuffer {
+  const rows = height * 1.5;
+  const packed = new Uint8Array(width * rows);
+  if (stride === width) packed.set(bytes.subarray(0, packed.length));
+  else for (let row = 0; row < rows; row++) packed.set(bytes.subarray(row * stride, row * stride + width), row * width);
+  return packed.buffer;
+}
+
+/**
  * Reads frames off a canvas as a video encoder takes them: NV12, BT.709, video
  * range (`shaders/nv12.frag.ts` has the sums).
  *

@@ -37,8 +37,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { segmentKey, type Segment, type Timeline } from "@videoscript/lang";
 import { sha256 } from "@videoscript/lang/node";
 import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
@@ -72,7 +72,7 @@ const FFPROBE_TIMEOUT_MS = 2 * 60_000;
 /** Joining copies the picture, and `+faststart` copies it once more. This is for an hour of video on a slow disk. */
 const FFMPEG_TIMEOUT_MS = 30 * 60_000;
 /** Only the end of what FFmpeg says is of use. */
-const STDERR_KEPT = 16 * 1024;
+export const STDERR_KEPT = 16 * 1024;
 /**
  * Where the encoded file of a segment is kept. A segment counts as cached when
  * this file exists; the export writes it. This function is the whole rule.
@@ -154,7 +154,7 @@ interface Ran {
  *
  * @throws VsError `X001` when the program cannot be started.
  */
-function run(name: "ffmpeg" | "ffprobe", program: string, args: string[], options: { signal: AbortSignal; timeout: number; input?: string }): Promise<Ran> {
+export function run(name: "ffmpeg" | "ffprobe", program: string, args: string[], options: { signal: AbortSignal; timeout: number; input?: string }): Promise<Ran> {
   const { signal, timeout, input = "" } = options;
   return new Promise((done, fail) => {
     signal.throwIfAborted();
@@ -318,7 +318,7 @@ function musicGraph(timeline: Timeline): string {
  * given are put back to their names, and if any path is left even so, nothing
  * of it is repeated: these words can end up in a web page.
  */
-function complaint(stderr: string, given: readonly string[]): string {
+export function complaint(stderr: string, given: readonly string[]): string {
   let line = stderr.split(/\r?\n/).filter((text) => text.trim() !== "").at(-1) ?? "";
   line = line.replace(/^\[[^\]]*\] /, "").trim();
   for (const path of given) {
@@ -351,8 +351,17 @@ async function each<T, R>(items: readonly T[], atOnce: number, work: (item: T, i
 interface Job {
   timeline: Timeline;
   segments: readonly Segment[];
+  /** What the segments' hashes are for, in bits per second. */
+  bitrate: number;
   /** The files behind the timeline's sources, by id: where they are, and what they are known by. */
   sources: ReadonlyMap<string, SourceFile>;
+}
+
+/** A segment that an open job has, and the job it is of. */
+export interface AwaitedSegment {
+  segment: Segment;
+  timeline: Timeline;
+  bitrate: number;
 }
 
 export class ExportStore {
@@ -421,7 +430,7 @@ export class ExportStore {
     }
 
     const jobId = randomUUID();
-    this.jobs.set(jobId, { timeline, segments, sources });
+    this.jobs.set(jobId, { timeline, segments, bitrate, sources });
     for (const oldest of this.jobs.keys()) {
       if (this.jobs.size <= MAX_JOBS) break;
       this.jobs.delete(oldest);
@@ -442,9 +451,7 @@ export class ExportStore {
    */
   putSegment(hash: string, data: Buffer): Promise<void> {
     return this.track(async (signal) => {
-      const place = HASH.test(hash) ? this.segmentOf(hash) : null;
-      if (place === null) throw new VsError("X102", "invalid segment: no export that is open here is waiting for a segment of this name");
-      const { segment, timeline } = place;
+      const { segment, timeline } = this.awaited(hash);
       const invalid = (why: string) => new VsError("X102", `invalid segment (frames ${segment.start} to ${segment.end - 1}): ${why}`);
       const broken = incomplete(data);
       if (broken !== null) throw invalid(broken);
@@ -478,14 +485,57 @@ export class ExportStore {
   }
 
   /**
+   * The segment a hash stands for in the jobs that are open.
+   *
+   * @throws VsError `X102` when none of them has a segment of that hash.
+   */
+  awaited(hash: string): AwaitedSegment {
+    if (HASH.test(hash)) {
+      for (const { segments, timeline, bitrate } of this.jobs.values()) {
+        const segment = segments.find((s) => s.hash === hash);
+        if (segment !== undefined) return { segment, timeline, bitrate };
+      }
+    }
+    throw new VsError("X102", "invalid segment: no export that is open here is waiting for a segment of this name");
+  }
+
+  /**
+   * A path for a segment that is still being encoded: a temporary name in the
+   * folder of segments, which is there when this resolves. Whoever asked for it
+   * deletes it (`discard`); were the program to die first, a later one does.
+   */
+  async workFile(): Promise<string> {
+    await this.writing(this.segmentsDir, async () => {
+      await mkdir(this.segmentsDir, { recursive: true });
+      await this.clear(this.segmentsDir);
+    });
+    return temporaryIn(this.segmentsDir);
+  }
+
+  /**
+   * Makes sure, as far as that can be told before the work, that `finish` will
+   * be able to write to `out`: said now, and not after minutes of drawing. The
+   * folders it needs are made. A file that is open in a player is not looked
+   * for, since it may be closed by the time the new one is there.
+   *
+   * @throws VsError `X003` when it cannot, `X103` for a job that is not open.
+   */
+  async checkOutput(jobId: string, out?: string): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (job === undefined) throw new UnknownExport();
+    await this.prepare(this.outputOf(job, out));
+  }
+
+  /**
    * Writes the video of a job: its segments joined in order, with the picture
    * copied as it was encoded and tagged BT.709, and the music of the timeline
    * encoded to AAC and made exactly as long as the picture. A timeline without
    * music gives a file without sound.
    *
-   * `out` is where to; `.videoscript/out/<project name>.mp4` when left out. A
-   * file that is there is replaced once the new one is complete and has been
-   * checked, and not before. The job stays open: it can be finished again.
+   * `out` is where to, a path that ends in `.mp4`;
+   * `.videoscript/out/<project name>.mp4` when left out. A file that is there
+   * is replaced once the new one is complete and has been checked, and not
+   * before. The job stays open: it can be finished again.
    *
    * Resolves with the absolute path of the file, and the frames and seconds
    * counted in it.
@@ -503,7 +553,7 @@ export class ExportStore {
       const job = this.jobs.get(jobId);
       if (job === undefined) throw new UnknownExport();
       const { timeline } = job;
-      const output = out === undefined ? join(this.outDir, exportFileName(timeline.name)) : resolve(out);
+      const output = this.outputOf(job, out);
       const picture = await this.ready(job, signal);
       for (const clip of timeline.audio) {
         const file = job.sources.get(clip.source)!;
@@ -512,11 +562,7 @@ export class ExportStore {
 
       const temporary = temporaryIn(dirname(output));
       try {
-        await this.writing(output, async () => {
-          await mkdir(dirname(output), { recursive: true });
-          await this.clear(dirname(output));
-          if ((await stat(output).catch(() => null))?.isDirectory()) throw Object.assign(new Error("a folder"), { code: "EISDIR" });
-        });
+        await this.prepare(output);
         const problem = await this.join(job, picture, temporary, signal);
         const seen = problem === null ? await this.probe(temporary, "packets", signal) : null;
         const made = { frames: Number(seen?.streams[0]?.nb_read_packets), seconds: Number(seen?.streams[0]?.duration) };
@@ -570,13 +616,29 @@ export class ExportStore {
     return call;
   }
 
-  /** The segment an upload is for, and the timeline it is of. */
-  private segmentOf(hash: string): { segment: Segment; timeline: Timeline } | null {
-    for (const { segments, timeline } of this.jobs.values()) {
-      const segment = segments.find((s) => s.hash === hash);
-      if (segment !== undefined) return { segment, timeline };
+  /** Where the video of a job goes, in full. */
+  private outputOf({ timeline }: Job, out: string | undefined): string {
+    return out === undefined ? join(this.outDir, exportFileName(timeline.name)) : resolve(out);
+  }
+
+  /** Makes the folders of an output, and makes sure that a file can be written there under its name. */
+  private async prepare(output: string): Promise<void> {
+    const refused = (why: string) => new VsError("X003", `cannot write "${this.shown(output)}": ${why}`);
+    if (extname(output).toLowerCase() !== ".mp4") throw refused("the video is an MP4 file, and its name has to end in .mp4");
+    const folder = dirname(output);
+    const trial = temporaryIn(folder);
+    try {
+      await this.writing(output, async () => {
+        await mkdir(folder, { recursive: true });
+        await this.clear(folder);
+        const there = await stat(output).catch(() => null);
+        if (there?.isDirectory()) throw Object.assign(new Error("a folder"), { code: "EISDIR" });
+        if (there !== null && (there.mode & 0o200) === 0) throw refused("the file that is there is read-only");
+        await writeFile(trial, "", { flag: "wx" });
+      });
+    } finally {
+      await discard(trial);
     }
-    return null;
   }
 
   /** Clears a folder of what dead programs left in it, the first time this store writes there. */
@@ -589,7 +651,7 @@ export class ExportStore {
   /** A path as a message may show it: from the project's folder when it is in it, else as it is, since then the caller gave it. */
   private shown(path: string): string {
     const inside = relative(this.folder, path);
-    return inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? path : inside.split(sep).join("/");
+    return inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? path : inside.split(sep).join("/");
   }
 
   /** Runs what writes to `target`, and turns a refusal of the system into `X003`. */

@@ -15,12 +15,12 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
-import { boardPanels, formatDiagnostic } from "@videoscript/lang";
+import { boardPanels } from "@videoscript/lang";
 import { openPage, pageDone, type OpenOptions, type OpenedPage } from "./browser.js";
 import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
 import { assetFolders } from "./folders.js";
 import { startServer, type ServerHandle, type SheetSink } from "./server.js";
-import { Session, fileProblem } from "./session.js";
+import { Session, compiled, fileProblem } from "./session.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 export interface BoardOptions extends OpenOptions {
@@ -162,12 +162,7 @@ export class SheetStore implements SheetSink {
  *   when a sheet cannot be written.
  */
 export async function boardProject(session: Session, opts: BoardOptions = {}): Promise<string[]> {
-  const { timeline, diagnostics } = session.state();
-  if (timeline === null) {
-    const errors = diagnostics.filter((d) => d.severity === "error");
-    const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
-    throw new VsError("X006", `the file has errors: ${errors[0] === undefined ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
-  }
+  const timeline = compiled(session);
   const store = new SheetStore(resolve(opts.outDir ?? join(dirname(session.entry), ".videoscript", "out")));
   const panels = boardPanels(timeline).length;
   if (panels === 0) {
