@@ -72,6 +72,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 - Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
 - An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
 - A beat may fall between two frames. What appears, goes or jumps then (an element, a scene, a flash, a still value with `at`) does so on the nearest frame, the same one for all of them; what moves keeps the exact time.
+- An animation that starts late holds its first value from the start of its block. A still value written with `at` does not: before it, the property has the value of the statement before, or the value it has without any.
 
 ## Elements
 

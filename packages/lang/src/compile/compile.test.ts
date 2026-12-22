@@ -699,6 +699,23 @@ describe("camera and finish", () => {
     expect(tl.finish.contrast!.keys).toEqual([{ f: 0, v: 1, ease: HOLD }, { f: 30, v: 1.5, ease: HOLD }, { f: 60, v: 1, ease: HOLD }]);
   });
 
+  test("an animation that comes first in a scene holds its first value from the scene's start", () => {
+    const tl = clean(`${P30}\nscene s for 3s:\n  saturation 0% -> 100% over 1s at 1s\n`);
+    expect([0, 29, 30].map((f) => frameRecipe(tl, f).finish.saturation)).toEqual([0, 0, 0]);
+    expect(tl.finish.saturation!.keys).toEqual([{ f: 0, v: 0, ease: HOLD }, { f: 30, v: 0, ease: HOLD }, { f: 60, v: 1, ease: EASINGS.pro }, { f: 90, v: 1, ease: HOLD }]);
+    // In a later scene too, and only from there on.
+    const late = clean(`${P30}\nscene one for 1s\nscene two for 1s:\n  zoom 150% -> 120% over 10f at 10f\nscene three for 1s\n`);
+    expect([0, 29, 30, 40, 59, 60].map((f) => evalTrack(late.camera.tracks.zoom, f, Number.NaN))).toEqual([1, 1, 1.5, 1.5, 1.2, 1]);
+    // The value of a scene's `look` counts from its origin, before it moves as well.
+    const look = clean(`${P30}\nscene one for 1s\nscene two for 1s origin 2000 0 0:\n  look 0 960 -> 540 960 over 10f at 10f\n`);
+    expect([29, 30, 40, 50].map((f) => evalTrack(look.camera.tracks.lookX, f, Number.NaN))).toEqual([540, 2000, 2000, 2540]);
+  });
+
+  test("a scene that starts with a step still starts from the value at rest", () => {
+    const tl = clean(`${P30}\nscene one for 1s:\n  contrast 50%\nscene two for 2s:\n  contrast 150% at 10f\n  contrast 80% -> 120% over 10f at 20f\n`);
+    expect([29, 30, 39, 40, 49, 50, 60].map((f) => frameRecipe(tl, f).finish.contrast)).toEqual([0.5, 1, 1, 1.5, 1.5, 0.8, 1.2]);
+  });
+
   test("look inside a scene is relative to the scene's origin", () => {
     const tl = clean(`${P30}\nscene one for 2s\nscene two for 2s origin 2000px 100px 50px:\n  look 25% 50%\n`);
     expect(tl.camera.tracks.lookX!.keys).toEqual([{ f: 0, v: 540, ease: HOLD }, { f: 60, v: 2270, ease: HOLD }]);

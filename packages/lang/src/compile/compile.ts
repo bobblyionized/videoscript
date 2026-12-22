@@ -1626,8 +1626,10 @@ class Compiler {
    * The keys of one camera or finish property.
    *
    * A statement in a scene holds for that scene: the value steps in where the
-   * statement starts and steps back when the scene ends. What it steps back to
-   * is the property's default, or the still value written at the top level.
+   * scene starts and steps back when it ends. What it steps back to is the
+   * property's default, or the still value written at the top level. An
+   * animation that starts later holds its first value until then, as on a
+   * layer; only a step (a still value with `at`) starts from the value at rest.
    *
    * `look` has one more rule, because its default depends on the scene: once
    * any scene has an origin or a look of its own, every scene start gets a key
@@ -1679,8 +1681,11 @@ class Compiler {
         const ms = perScene[n]!.filter((m) => i < m.tracks.length);
         const home = look ? tidy(scene.info.origin[i]! + base[i]!) : base[i]!;
         const first = ms[0];
-        // Back to where this scene rests, unless its own statement is there at once.
-        if ((first === undefined || round(first.t0) > scene.info.start) && (everyScene || wrote)) jump(keys, scene.info.start, home);
+        const opening = first !== undefined && !first.step ? first : undefined;
+        const value = opening === undefined ? home : opening.keys[0]!.v[i]!;
+        // An opening move that starts just before the frame the scene does is on its way by then: the cut is where it starts.
+        const start = Math.min(scene.info.start, opening?.t0 ?? Infinity);
+        if (everyScene || wrote || value !== base[i]) jump(keys, start, value);
         for (const m of ms) write(keys, m, i);
         wrote = ms.length > 0;
       });
