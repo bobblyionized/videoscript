@@ -765,6 +765,16 @@ describe("unknown statements", () => {
     expect(diags("pallete ink #000\n")[0]).toMatchObject({ code: "E111", suggestion: "palette" });
     expect(diags("le x = 1\n")[0]).toMatchObject({ code: "E111", suggestion: "let" });
   });
+  test("a fix is offered only when the word is one slip away from a single keyword", () => {
+    expect(diags("lense 50\n")[0]!.fix).toMatchObject({ text: "lens" });
+    expect(diags("Project \"t\"\n")[0]!.fix).toMatchObject({ text: "project" });
+    expect(diags("SCENE logo for 2s\n")[0]).toMatchObject({ suggestion: "scene", fix: { text: "scene" } });
+    expect(diags("sceen logo for 2s\n")[0]!.fix).toMatchObject({ text: "scene" });
+    // Two slips, and the letter of an axis that would be lost.
+    expect(diags("pallete ink #000\n")[0]!.fix).toBeUndefined();
+    expect(diags("scaleX 50%\n")[0]).toMatchObject({ code: "E111", suggestion: "scale" });
+    expect(diags("scaleX 50%\n")[0]!.fix).toBeUndefined();
+  });
   test("a short word is not corrected into a different one", () => {
     for (const src of ["ink #0d0d0e\n", "img badge\n", "b 1\n", "x\n"]) {
       const [d] = diags(src);

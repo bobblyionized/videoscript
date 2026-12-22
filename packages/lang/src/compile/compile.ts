@@ -31,7 +31,7 @@
  * Everything here is pure: no clock, no randomness, no file access. The files a
  * script names are described by the caller in `CompileInput.sources`.
  */
-import { diagnostic, type Diagnostic } from "../diagnostics.js";
+import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
 import type {
   BgStmt, ChainStep, ElementStmt, File, FlashStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MposValue, MusicStmt, NumValue,
   PaletteEntry, ProjectStmt, PropStmt, Scalar, SceneStmt, Span, Stmt, StrValue, TempoStmt, TimeExpr, TopStmt, Value,
@@ -42,7 +42,7 @@ import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type {
   AudioClip, EaseSpec, GradientStop, Key, Layer, Paint, RGBA, SceneInfo, Source, StatementInfo, Timeline, Tracks,
 } from "../timeline/ir.js";
-import { nearest } from "./names.js";
+import { suggest } from "./names.js";
 import {
   ALIGNMENTS, BLEND_MODES, CAMERA_TRACKS, FINISH_TRACKS, LAYER_TRACKS, PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf,
   type PropertyPlace, type PropertySpec,
@@ -106,6 +106,15 @@ const MAX_FPS = 240;
 const MAX_DEPTH = 32;
 /** The box a missing image is drawn in, when the script gives it no size. */
 const PLACEHOLDER_SIDE = 400;
+/**
+ * What other tools call a turn about one axis, in small letters. `rotate` is
+ * the nearest property in letters, and for two of the three the wrong one.
+ */
+const TURNS: ReadonlyMap<string, { suggestion: string; message: string }> = new Map([
+  ["rotatex", { suggestion: "tilt", message: 'a turn about the X axis is the first angle of "tilt X Y"' }],
+  ["rotatey", { suggestion: "tilt", message: 'a turn about the Y axis is the second angle of "tilt X Y"' }],
+  ["rotatez", { suggestion: "rotate", message: 'a turn about the Z axis is "rotate"' }],
+]);
 const DEFAULT_LENS = 50;
 const DEFAULT_FONT = "Inter";
 /** A text's default size, as a percent of the frame's height. */
@@ -446,10 +455,19 @@ class Compiler {
     this.diagnostics.push(diagnostic(code, this.input.file, span, message, extra));
   }
 
-  /** Reports a word that names nothing, with the nearest candidate as a suggestion and as a fix that replaces the word. */
+  /** Reports a word that names nothing, with the nearest candidate, and with a fix that puts it in when that is safe. */
   private misspelt(code: string, span: Span, message: string, word: string, candidates: readonly string[]): void {
-    const suggestion = nearest(word, candidates);
-    this.report(code, span, message, suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+    this.report(code, span, message, correction(span, suggest(word, candidates)));
+  }
+
+  /**
+   * The same for a colour or a mark, and never with a fix. These are the
+   * author's own names, often close to each other on purpose, and a wrong one
+   * that a tool put in would show as a wrong picture and nothing else.
+   */
+  private unknownName(code: string, span: Span, message: string, word: string, candidates: readonly string[]): void {
+    const found = suggest(word, candidates);
+    this.report(code, span, message, found && { suggestion: found.suggestion });
   }
 
   /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. */
@@ -783,7 +801,7 @@ class Compiler {
       const named = namedColor(v.name);
       if (named !== undefined) return named;
       if (v.name === "none") this.report("E204", at, `${what} takes a colour, and "none" is not one`);
-      else this.misspelt("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
+      else this.unknownName("E201", v.span, `unknown colour "${v.name}"`, v.name, [...this.palette.keys(), ...this.letsOf("color"), ...Object.keys(COLOR_NAMES)]);
       return undefined;
     }
     this.report("E204", at, `${what} takes a colour, not ${describeValue(v)}`);
@@ -953,7 +971,7 @@ class Compiler {
     const mark = this.marks.get(name);
     if (mark !== undefined && !this.plain) return this.markFrame(mark, at);
     if (this.plain) this.report("E205", base.span, `${what} is a plain time: marks and scenes are placed after it, and may depend on it`);
-    else this.misspelt("E205", base.span, `unknown mark "${name}"`, name, [...this.marks.keys(), ...this.letsOf("num")]);
+    else this.unknownName("E205", base.span, `unknown mark "${name}"`, name, [...this.marks.keys(), ...this.letsOf("num")]);
     return undefined;
   }
 
@@ -963,10 +981,9 @@ class Compiler {
     const sceneName = parts[0]!;
     const edge = parts[1];
     if (parts.length !== 2 || (edge !== "start" && edge !== "end")) {
-      const near = parts.length === 2 ? nearest(edge ?? "", ["start", "end"]) : undefined;
-      const suggestion = near === undefined ? undefined : `${sceneName}.${near}`;
+      const near = parts.length === 2 ? suggest(edge ?? "", ["start", "end"]) : undefined;
       this.report("E205", span, `"${name}" is not a time: an edge of a scene is written SCENE.start or SCENE.end`,
-        suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+        correction(span, near && { suggestion: `${sceneName}.${near.suggestion}`, safe: near.safe }));
       return undefined;
     }
     const rec = sceneName === "scene" && block.scene !== null ? block.scene : this.sceneByName.get(sceneName);
@@ -975,10 +992,10 @@ class Compiler {
       this.report("E205", span, "the tempo's offset is a plain time: scenes are placed after it, and may depend on it");
       return undefined;
     }
-    const near = nearest(sceneName, [...this.sceneByName.keys()]);
-    const suggestion = near === undefined ? undefined : `${near}.${edge}`;
     const message = sceneName === "scene" ? '"scene" means the enclosing scene, and there is none here' : `unknown scene "${sceneName}"`;
-    this.report("E205", span, message, suggestion === undefined ? undefined : { suggestion, fix: { ...span, text: suggestion } });
+    // Never a fix, for the reason `unknownName` gives.
+    const found = suggest(sceneName, [...this.sceneByName.keys()]);
+    this.report("E205", span, message, found && { suggestion: `${found.suggestion}.${edge}` });
     return undefined;
   }
 
@@ -1239,8 +1256,10 @@ class Compiler {
     const found = findProperty(p.name, place);
     if (typeof found !== "string") return found;
     if (found === "unknown") {
+      const turn = TURNS.get(p.name.toLowerCase());
+      if (turn !== undefined) this.report("E202", p.nameSpan, `unknown property "${p.name}": ${turn.message}`, { suggestion: turn.suggestion });
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
-      this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
+      else this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
       return undefined;
     }
     const spec = PROPERTIES.find((s) => s.name === p.name)!;
@@ -1422,11 +1441,9 @@ class Compiler {
     }
     const fonts = this.input.fonts ?? [];
     if (fonts.includes(v.value)) return v.value;
-    const lower = v.value.toLowerCase();
-    const suggestion = fonts.find((f) => f.toLowerCase() === lower) ?? nearest(v.value, fonts);
+    const found = suggest(v.value, fonts);
     // The fix replaces the string where it is written, which is the let when the font came through one.
-    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`,
-      suggestion === undefined ? undefined : { suggestion, fix: { ...v.span, text: quoteString(suggestion) } });
+    this.report("E208", v.span, `unknown font ${quoteString(v.value)}: the fonts are ${fonts.join(", ")}`, correction(v.span, found, found && quoteString(found.suggestion)));
     return undefined;
   }
 
@@ -1467,7 +1484,11 @@ class Compiler {
     const name = step.ease ?? DEFAULT_EASE;
     const spec = Object.hasOwn(EASINGS, name) ? EASINGS[name] : undefined;
     if (spec !== undefined) return spec;
-    this.misspelt("E203", step.easeSpan ?? step.span, `unknown easing "${name}"`, name, Object.keys(EASINGS));
+    const span = step.easeSpan ?? step.span;
+    const message = `unknown easing "${name}"`;
+    // `spring` is the name of the whole family. The one that is meant by it is its default.
+    if (name === "spring") this.report("E203", span, message, correction(span, { suggestion: "spring.default", safe: true }));
+    else this.misspelt("E203", span, message, name, Object.keys(EASINGS));
     return undefined;
   }
 

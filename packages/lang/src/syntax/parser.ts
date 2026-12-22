@@ -18,7 +18,8 @@
  *     line's indentation and so the block of every line after it. They come
  *     back, if they were real, when the first problem is fixed.
  */
-import { diagnostic, type Diagnostic } from "../diagnostics.js";
+import { suggest } from "../compile/names.js";
+import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
 import type {
   BgStmt, Chain, ChainStep, ColorValue, ElementKind, ElementStmt, File, FlashStmt, IdentValue, ImageDeclStmt, LensStmt, LetStmt,
   MarkStmt, MusicStmt, NoteStmt, NumValue, PaintValue, PaletteStmt, ProjectStmt, PropStmt, Scalar, SceneStmt, Span, Stmt,
@@ -96,40 +97,6 @@ function describe(t: Token): string {
     default:
       return `"${t.text}"`;
   }
-}
-
-/** The number of single-character insertions, deletions and replacements that turn `a` into `b`. */
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row.push(Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    }
-    prev = row;
-  }
-  return prev[b.length]!;
-}
-
-/**
- * The candidate closest to `word`, if one is close enough to be what was meant:
- * one edit away for a word of two to four letters, two for a longer one, and
- * never for a single letter. The suggestion comes with a fix that tools apply
- * unasked, so a short word must not be "corrected" into a different one (`ink`
- * is not `line`). The first candidate wins a tie.
- */
-function nearest(word: string, candidates: readonly string[]): string | undefined {
-  let best: string | undefined;
-  let bestDistance = Math.min(word.length <= 4 ? 1 : 2, word.length - 1) + 1;
-  for (const candidate of candidates) {
-    if (Math.abs(candidate.length - word.length) >= bestDistance) continue;
-    const d = editDistance(word, candidate);
-    if (d < bestDistance) {
-      best = candidate;
-      bestDistance = d;
-    }
-  }
-  return best;
 }
 
 class Parser {
@@ -370,8 +337,7 @@ class Parser {
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.
     if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
-      const suggestion = nearest(t.name, KEYWORDS);
-      return this.fail(t.span, `unknown statement "${t.name}"`, "E111", suggestion === undefined ? undefined : { suggestion, fix: { ...t.span, text: suggestion } });
+      return this.fail(t.span, `unknown statement "${t.name}"`, "E111", correction(t.span, suggest(t.name, KEYWORDS)));
     }
     return this.prop(t);
   }

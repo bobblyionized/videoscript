@@ -223,7 +223,8 @@ scene two for 2b:
   test("an unknown palette colour suggests the nearest one", () => {
     const d = diag(`${P30}\npalette ink #0d0d0e\nscene s for 1s:\n  rect 10 10:\n    fill inky\n`, "E201");
     expect(d.suggestion).toBe("ink");
-    expect(d.fix).toEqual({ line: 5, col: 10, endLine: 5, endCol: 14, text: "ink" });
+    // The nearest colour may be the wrong one, and a wrong colour is never noticed: the author decides.
+    expect(d.fix).toBeUndefined();
   });
 
   test("auto ids count elements in source order within their scene", () => {
@@ -1271,13 +1272,59 @@ describe("diagnostics", () => {
     });
     test("a scene", () => {
       const d = diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intor.end\n`, "E205");
-      expect(d).toMatchObject({ suggestion: "intro.end", fix: { line: 4, col: 15, endLine: 4, endCol: 24, text: "intro.end" } });
+      expect(d.suggestion).toBe("intro.end");
+      expect(d.fix).toBeUndefined();
       expect(codes(scene("rect 1 1 at s.middle"))).toEqual(["E205"]);
       expect(diag(scene("rect 1 1 at s.strat+2f"), "E205")).toMatchObject({ suggestion: "s.start", fix: { line: 3, col: 15, endLine: 3, endCol: 22, text: "s.start" } });
       expect(codes(`${P30}\nrect 1 1 at scene.start\nscene s for 1s\n`)).toEqual(["E205"]); // no scene encloses a top-level element
     });
     test("a mark defined in terms of itself", () => {
       expect(codes(`${P30}\nmark a at b\nmark b at a+1s\nscene s for 1s\n`)).toContain("E205");
+    });
+  });
+
+  describe("a fix is applied unasked, so it is offered only where it is hardly a guess", () => {
+    const offered = (d: Diagnostic): (string | undefined)[] => [d.suggestion, d.fix?.text];
+    test("never for the author's own colours, marks and scenes", () => {
+      expect(offered(diag(`${P30}\npalette ink2 #0d0d0e\nscene s for 1s:\n  rect 1 1:\n    fill ink3\n`, "E201"))).toEqual(["ink2", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  fill whit"), "E201"))).toEqual(["white", undefined]);
+      expect(offered(diag(scene("bg linear(whit, black)"), "E201"))).toEqual(["white", undefined]);
+      expect(offered(diag(`${P30}\nmark drop at 1s\nscene s for 2s:\n  rect 1 1 at dropp\n`, "E205"))).toEqual(["drop", undefined]);
+      expect(offered(diag(`${P30}\nscene intro for 1s\nscene s for 2s:\n  rect 1 1 at intro1.start\n`, "E205"))).toEqual(["intro.start", undefined]);
+    });
+    test("not between two words that are as likely", () => {
+      expect(offered(diag(scene("rect 1 1:", "  blur of"), "E209"))).toEqual(["off", undefined]);
+    });
+    test("not for a number whose name differs in a digit", () => {
+      expect(offered(diag(`${P30}\nlet gap1 = 200\nscene s for 1s:\n  rect gap2 10\n`, "E201"))).toEqual(["gap1", undefined]);
+      expect(offered(diag(`${P30}\nlet wide = 200\nscene s for 1s:\n  rect widde 10\n`, "E201"))).toEqual(["wide", "wide"]);
+    });
+    test("not for a property of one axis, which the language does not have", () => {
+      expect(offered(diag(scene("rect 1 1:", "  scaleX 50%"), "E202"))).toEqual(["scale", undefined]);
+      expect(offered(diag(scene("rect 1 1:", "  posY 50%"), "E202"))).toEqual(["pos", undefined]);
+    });
+    test("the turns about an axis are named for what they are", () => {
+      for (const [name, near, message] of [
+        ["rotateX", "tilt", 'a turn about the X axis is the first angle of "tilt X Y"'],
+        ["rotateY", "tilt", 'a turn about the Y axis is the second angle of "tilt X Y"'],
+        ["rotatey", "tilt", 'a turn about the Y axis is the second angle of "tilt X Y"'],
+        ["rotateZ", "rotate", 'a turn about the Z axis is "rotate"'],
+      ] as const) {
+        const d = diag(scene("rect 1 1:", `  ${name} 0deg -> 40deg`), "E202");
+        expect(offered(d), name).toEqual([near, undefined]);
+        expect(d.message).toBe(`unknown property "${name}": ${message}`);
+      }
+    });
+    test("`spring` is the spring with no more to its name", () => {
+      const d = diag(scene("rect 1 1:", "  scale 0 -> 1 ease spring"), "E203");
+      expect(d).toMatchObject({ suggestion: "spring.default", fix: { line: 4, col: 23, endLine: 4, endCol: 29, text: "spring.default" } });
+    });
+    test("a difference in case is put right", () => {
+      expect(offered(diag(scene("rect 1 1:", "  Opacity 50%"), "E202"))).toEqual(["opacity", "opacity"]);
+      expect(offered(diag(scene("rect 1 1:", "  scale 0 -> 1 ease M3EMPH"), "E203"))).toEqual(["m3Emph", "m3Emph"]);
+      expect(offered(diag(scene('text "x":', '  font "INSTRUMENT SERIF"'), "E208"))).toEqual(["Instrument Serif", '"Instrument Serif"']);
+      // Two slips in a font: only a suggestion.
+      expect(offered(diag(scene('text "x":', '  font "Antonio"'), "E208"))).toEqual(["Anton", undefined]);
     });
   });
 

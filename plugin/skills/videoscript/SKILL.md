@@ -26,7 +26,7 @@ If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a br
 
 | Command | What it does |
 |---|---|
-| `vs check FILE` | Lists the problems, one to a line, in a moment. Prints nothing when there are none. `--fix` applies the fixes it offers. |
+| `vs check FILE` | Lists the problems, one to a line, in a moment. Prints nothing when there are none. `--fix` applies the fixes it is sure of; a "did you mean" with no fix is for you to decide. |
 | `vs fmt FILE --write` | Rewrites the file in its one canonical form. |
 | `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
 | `vs render FILE` | Makes the MP4. The last line it prints is the path. `-o OUT.mp4` puts it elsewhere. Only the two-second parts that changed are drawn again. |
