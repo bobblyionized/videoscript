@@ -181,6 +181,14 @@ describe("shaping", () => {
     expect(f.shape("")).toEqual([]);
   });
 
+  it("says so at once when it is asked again, as it is for each letter of a piece on every save", () => {
+    const letters = [..."the quick brown fox"];
+    const began = performance.now();
+    for (let i = 0; i < 2000; i++) for (const char of letters) face("Inter").has(char);
+    // Laid out each time, these 38,000 take several seconds.
+    expect(performance.now() - began).toBeLessThan(1000);
+  });
+
   it("reads from left to right whatever the script", () => {
     const at = face("Inter").shape("a\u0627\u0644b").map((g) => g.at);
     expect(at).toEqual([0, 3]);

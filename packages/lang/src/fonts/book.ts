@@ -56,6 +56,8 @@ class Face implements FontFace {
   readonly descent: number;
   readonly capHeight: number;
   private readonly outlines = new Map<number, GlyphOutline>();
+  /** Which characters it has, of those it was asked for. Each letter of each text is asked for on every save, and to know it is to lay the letter out. */
+  private readonly known = new Map<string, boolean>();
   /** A piece is laid out again on every save, and most of its texts are what they were. */
   private readonly shaped = new Map<string, ShapedGlyph[]>();
 
@@ -67,7 +69,12 @@ class Face implements FontFace {
   }
 
   has(char: string): boolean {
-    if (UNSEEN.test(char)) return true;
+    let has = this.known.get(char);
+    if (has === undefined) this.known.set(char, (has = UNSEEN.test(char) || this.canDraw(char)));
+    return has;
+  }
+
+  private canDraw(char: string): boolean {
     return unless(false, () => {
       if (!this.font.hasGlyphForCodePoint(char.codePointAt(0) ?? 0)) return false;
       this.font.layout(char).glyphs.forEach((glyph) => glyph.path);
