@@ -96,5 +96,32 @@ describe.skipIf(!built)("bundle-plugin --out (skipped until `npm run build` has 
     const run = spawnSync(process.execPath, [join(out, "vs.mjs"), "check", "a.vs"], { cwd: work, env, encoding: "utf8", windowsHide: true });
     expect(run.status).toBe(2);
     expect(run.stdout).toMatch(/^X001 no data folder: .*--data DIR/);
+
+    // It has all that a text needs beside it: the fonts, what opens them, and the tables which that reads.
+    await writeFile(join(work, "b.vs"), 'project "b" 400x400 @30\nscene s for 1s:\n  text "Ag *fi* é":  #t\n    size 40px\n    em:\n      font "Anton"\n');
+    const data = join(tmp, "data");
+    await mkdir(data);
+    // Set up, as far as the command can tell. It does not start the program for a script without sound or video.
+    const program = join(data, "program.exe");
+    await writeFile(program, "");
+    await writeFile(join(data, "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ffmpeg: program, ffprobe: program } }));
+    const vs = (...args: string[]) => spawnSync(process.execPath, [join(out, "vs.mjs"), ...args, "--data", data], { cwd: work, env, encoding: "utf8", windowsHide: true });
+    expect(vs("check", "b.vs")).toMatchObject({ status: 0, stderr: "" });
+    expect(vs("compile", "b.vs", "-o", "b.json")).toMatchObject({ status: 0, stderr: "" });
+    const { glyphs } = JSON.parse(await readFile(join(work, "b.json"), "utf8")) as { glyphs: Record<string, unknown> };
+    expect([...new Set(Object.keys(glyphs).map((key) => key.split(":")[0]))].sort()).toEqual(["Anton", "Inter"]);
+  });
+
+  test("says of everything in it that is the work of others whose it is, with its licence", async () => {
+    const out = join(tmp, "licences");
+    expect(bundle(out)).toMatchObject({ status: 0 });
+    const said = await readFile(join(out, "THIRD-PARTY.md"), "utf8");
+    const parts = new Map(said.split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf("\n")).replace(/ [\d.]+$/, ""), part]));
+    for (const [name, words] of [
+      ["ws", "Permission is hereby granted"], ["Mediabunny", "Mozilla Public License 2.0"],
+      ["fontkit", "Copyright (c) 2014-present Devon Govett"], ["restructure", "Copyright (c) 2015-present Devon Govett"],
+      ["unicode-properties", "Permission is hereby granted"], ["unicode-trie", "Permission is hereby granted"], ["dfa", "Devon Govett"],
+      ["clipper-lib", "Boost Software License - Version 1.0"], ["clipper-lib", "Angus Johnson 2010-2017"], ["clipper-lib", "Copyright (c) 2003-2005  Tom Wu"],
+    ] as const) expect(parts.get(name), name).toContain(words);
   });
 });
