@@ -7,6 +7,7 @@
  * (compile.ts lists them). What a taper and a wobble do to an outline is worked
  * out in timeline/brush.ts and timeline/bend.ts, when it is drawn.
  */
+import { MAX_LAYERS } from "../expand/expand.js";
 import { Random } from "../expand/random.js";
 import type { ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
 import type { Drawing } from "../syntax/svg.js";
@@ -126,7 +127,7 @@ export class Drawings extends Layouts {
       if (shown.length === 1 && shown[0]![0] !== FILLED) this.repaint(layer, shown[0]![1]!);
       return [];
     }
-    if (this.tooMany(shown.length)) return this.tooMuch(stmt, `the piece has more than 20,000 layers: this picture is drawn in ${shown.length}, one for each colour, and every copy of a loop has them all`);
+    if (this.noRoom(stmt, shown.length, `this picture is drawn in ${shown.length}, one for each colour`)) return [];
     const { w, h } = { w: cols * size, h: rows.length * size };
     const pieces = shown.map(([letter, fill], i) => {
       const own = letter === FILLED ? { fill: layer.fill, tracks: tracksOfPaint(layer, "fill").tracks, colors: layer.colors } : { fill: fill!, tracks: {}, colors: {} };
@@ -184,7 +185,7 @@ export class Drawings extends Layouts {
     }
     if (Object.hasOwn(this.statements, layer.id)) this.statements[layer.id]!.drawing = { name, w, h, parts: drawing.parts.length };
     const parts = partsAt(drawing, scale);
-    if (this.tooMany(parts.length)) return this.tooMuch(stmt, `the piece has more than 20,000 layers: this drawing has ${parts.length} parts, each is a layer, and every copy of a loop has them all`);
+    if (this.noRoom(stmt, parts.length, `this drawing has ${parts.length} parts, and each is a layer`)) return [];
     const says = (paint: "fill" | "stroke"): boolean => stmt.body.some((s) => s.kind === "prop" && s.name === paint);
     /** Which parts what is written of a paint is for. */
     const taking = (paint: "fill" | "stroke"): ((part: SvgPart) => boolean) => {
@@ -237,6 +238,14 @@ export class Drawings extends Layouts {
     layer.fill = fill;
     layer.colors = {};
     layer.tracks = Object.fromEntries(Object.entries(layer.tracks).filter(([name]) => !isPaintTrack(name)));
+  }
+
+  private crowded = false;
+  /** Whether a piece has no room for this many layers more. It is said of the first element that this is so for. */
+  private noRoom(stmt: ElementStmt, count: number, why: string): boolean {
+    if (this.tree.byId.size + count <= MAX_LAYERS) return false;
+    if (!this.crowded) this.report("E209", stmt.span, `the piece has more than 20,000 layers: ${why}, and every copy of a loop has them all`);
+    return (this.crowded = true);
   }
 
   /** Makes the layer of an element the group that its pieces are in. What it is painted with is on those. */

@@ -163,7 +163,8 @@ export class Texts extends Effects {
       layer.shape = wholeShape(layout);
       return [];
     }
-    if (this.tooMany(cuts.length)) return this.tooMuch(stmt, "the piece has more than 20,000 layers: a text with marked words, or a very long one, is drawn in several");
+    this.amount.pieces += cuts.length;
+    if (this.amount.pieces > MAX_LAYERS) return this.tooMuch(stmt, "the piece has more than 20,000 layers: a text with marked words, or a very long one, is drawn in several");
     const pieces = cutText(layer, layout, cuts, text.em);
     pieces.forEach((piece, i) => this.statement(piece.id, marks !== null && cuts[i]!.marked ? marks.stmt : stmt, block.start, block.end));
     // What it is painted with is on the pieces now, and what is done to the picture of the whole on the group.
@@ -172,13 +173,7 @@ export class Texts extends Effects {
     return pieces;
   }
 
-  /** Counts the layers that one more element is drawn in, and says whether there is no room for them. */
-  protected tooMany(pieces: number): boolean {
-    this.amount.pieces += pieces;
-    return this.full || this.amount.pieces > MAX_LAYERS;
-  }
-
-  protected tooMuch(stmt: ElementStmt, message: string): [] {
+  private tooMuch(stmt: ElementStmt, message: string): [] {
     if (!this.full) this.report("E209", stmt.span, message);
     this.full = true;
     return [];
