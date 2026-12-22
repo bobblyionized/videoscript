@@ -672,7 +672,8 @@ describe("when the page or the browser fails", () => {
     }));
     expect(killed.length).toBeGreaterThan(1);
     expect(error.code).toBe("X203");
-    expect(await processesWith(argument)).toEqual([]);
+    // Killed one after another, they are gone when Windows has got round to it, and one may have started another meanwhile, which ends by itself.
+    await expect.poll(() => processesWith(argument), { timeout: 20_000, interval: 500 }).toEqual([]);
     expect(await parts()).toEqual([]);
   });
 
