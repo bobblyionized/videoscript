@@ -350,7 +350,7 @@ describe("marked words in parts and loops", () => {
   });
 
   it("is written once by fmt, and comes back as it was", () => {
-    const text = piece("def loud:\n  em:\n    color red -> blue over 5f  # why\n", 'text "a *b*":\n    em:\n      use loud\n      size (1px + 2px)').replace("use loud\n", "stroke red 2\n");
+    const text = piece("def loud:\n  em:\n    color red -> blue over 5f  # why\n", 'text "a *b*":\n    em :\n      stroke   red 2px\n      size ( 1px+2px )');
     expect(format(format(text, "t.vs"), "t.vs")).toBe(format(text, "t.vs"));
     expect(format(text, "t.vs")).toContain("    em:\n      stroke red 2px\n      size (1px + 2px)");
   });
