@@ -732,6 +732,17 @@ describe("camera and finish", () => {
     expect([29, 30, 40, 50].map((f) => evalTrack(look.camera.tracks.lookX, f, Number.NaN))).toEqual([540, 2000, 2000, 2540]);
   });
 
+  test("a look at the top level that moves is in the world's coordinates; a still one counts from each scene's origin", () => {
+    const x = (look: string): number[] => {
+      const tl = clean(`${P30}\n${look}\nscene one for 1s\nscene two for 1s origin 5000 0 0\n`);
+      return [0, 29, 30, 59].map((f) => evalTrack(tl.camera.tracks.lookX, f, Number.NaN));
+    };
+    expect(x("look 100 960")).toEqual([100, 100, 5100, 5100]);
+    // The camera stays in the first scene's part of the world, and the second scene is not in view.
+    expect(x("look 100 960 -> 600 960 over 10f")).toEqual([100, 600, 600, 600]);
+    expect(x("look 5540 960 at two.start")).toEqual([540, 540, 5540, 5540]);
+  });
+
   test("look: a Z that is left out is 0 until a statement says otherwise, in a scene and at the top level", () => {
     const lines = ["look 540 960", "look 540 960 -1000 -> 540 960 0 over 10f at 20f"];
     const z = (tl: Timeline): number[] => [0, 19, 20, 30].map((f) => evalTrack(tl.camera.tracks.lookZ, f, Number.NaN));

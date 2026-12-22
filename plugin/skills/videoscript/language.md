@@ -45,7 +45,7 @@ scene pour for 3s intent "the cup arrives":
 | `mark NAME at TIME` | A moment to use by name. |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
-| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them. |
+| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
 
 Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
@@ -133,6 +133,8 @@ In a scene or at the top level. A value a scene sets goes back at the scene's en
 | `orbit` | `YAW PITCH` degrees about that point | `0deg 0deg` |
 | `roll` | degrees | `0deg` |
 
+A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there.
+
 With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. So to put a layer 900 px back and keep its size, give it `scale 160%`.
 
 ## Finish
@@ -159,7 +161,7 @@ In a scene or at the top level. All of them move.
 | `smooth` | the same, gentler | the same, over longer times |
 | `soft` | the gentlest | fades, camera drifts, colour |
 | `snap` | the same, sharper | a hard switch |
-| `slam` | sharper still in the middle | a wipe, a hit |
+| `slam` | nearly `snap`, a touch gentler | a wipe, a hit |
 | `velRamp` | nearly a step in the middle | speed ramps |
 | `arrive` | starts at full speed, long landing | entrances that should feel quick |
 | `arriveSoft` | a little less so | most entrances |
