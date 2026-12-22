@@ -145,7 +145,7 @@ export class Drawings extends Layouts {
   }
 
   /** What the header of an `svg` says: which drawing, and how wide. */
-  protected named({ args: [name, width] }: ElementStmt, layer: Layer, size: (value: Scalar | StrValue | undefined, what: string) => number): void {
+  protected drawingNamed({ args: [name, width] }: ElementStmt, layer: Layer, size: (value: Scalar | StrValue | undefined, what: string) => number): void {
     layer.kind = "shape";
     layer.shape = { kind: "path", d: "" };
     if (name === undefined || name.kind !== "ident") return;

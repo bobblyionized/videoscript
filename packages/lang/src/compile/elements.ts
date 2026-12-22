@@ -347,7 +347,7 @@ export class Elements extends Drawings {
         return null;
       }
       case "svg":
-        this.named(stmt, layer, size);
+        this.drawingNamed(stmt, layer, size);
         return null;
     }
     // Every shape is filled white until it says otherwise.
