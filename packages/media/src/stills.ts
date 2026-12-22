@@ -11,7 +11,7 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { boardPanels, sceneAt, tile, type Tiling, type Timeline } from "@videoscript/lang";
+import { boardPanels, scenesAt, tile, type Tiling, type Timeline } from "@videoscript/lang";
 import type { Page } from "playwright-core";
 import { inSeconds, openPage, pageDone, reason, type OpenOptions } from "./browser.js";
 import { assetFolders } from "./folders.js";
@@ -114,6 +114,12 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   }
 }
 
+/** What a frame on a sheet is called: on the left its number and its time, on the right its scene, or while that takes over from another one how it does. */
+export function captionOf(timeline: Timeline, frame: number): { left: string; right: string } {
+  const [scene, next] = scenesAt(timeline, frame);
+  return { left: `${frame}f ${shownTime(timeline, frame)}`, right: next === undefined ? (scene?.name ?? "") : `${next.transition!.kind} to ${next.name}` };
+}
+
 /** What `work` comes to, unless the signal aborts first: then its reason, and nobody waits for the work any more. */
 export function unless<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -158,7 +164,7 @@ export class StillsPage {
   /** Draws frames side by side on one picture, each under its number, its time and its scene. Otherwise as `frames`. */
   async sheet(timeline: Timeline, frames: readonly number[], { signal }: { signal?: AbortSignal } = {}): Promise<Sheet> {
     const plan = planSheet(frames.length, timeline);
-    const captions = frames.map((frame) => ({ left: `${frame}f ${shownTime(timeline, frame)}`, right: sceneAt(timeline, frame)?.name ?? "" }));
+    const captions = frames.map((frame) => captionOf(timeline, frame));
     const { type, data } = await this.ask(timeline, { what: "the frames", pictures: frames.length }, signal, (page, text) =>
       page.evaluate(([piece, wanted, said, where]) => (window as unknown as { vsStills: PageStills }).vsStills.sheet(piece, wanted, said, where), [text, [...frames], captions, plan] as [string | null, number[], typeof captions, SheetPlan]));
     return { picture: Buffer.from(data, "base64"), type, width: GAP + plan.columns * (plan.width + GAP), height: GAP + plan.rows * (STRIP + plan.height + GAP), plan };

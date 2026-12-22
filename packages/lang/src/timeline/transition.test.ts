@@ -4,7 +4,8 @@ import { EASINGS, evalEase } from "./easing.js";
 import type { RGBA, Timeline } from "./ir.js";
 import { cameraAt, sceneAt, scenesAt } from "./camera.js";
 import { looksSame } from "./changes.js";
-import { frameRecipe, type FinishDraw, type FrameRecipe } from "./recipe.js";
+import type { FinishDraw } from "./finish.js";
+import { frameRecipe, type FrameRecipe } from "./recipe.js";
 import { HEAD, compileOk } from "../testing.js";
 
 const TOP = HEAD + "\n";

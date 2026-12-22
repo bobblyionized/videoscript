@@ -473,6 +473,81 @@ groups:
   #none  stack of 0, 0 x 0 px  t.vs:18`);
   });
 
+  describe("while one scene goes over into the next", () => {
+    const TWO = `project "t" 100x100 @10
+palette sun #ffcc00
+rect 5 5:  #corner
+  fixed on
+  zindex 3
+  pos 95px 5px
+rect 10 10:  #both
+  fill sun
+rect 10 10:  #same
+  fill red
+scene one for 1s intent "first":
+  grain 5%
+  rect 10 10  #a
+scene two for 1s transition wipe 90deg 0.4s intent "second":
+  palette sun red
+  zoom 200%
+  group:  #g
+    rect 20 20:  #b
+      pos 0px 50px -> 100px 50px ease linear over 1s
+`;
+
+    test("says so first, and tells of each scene as it is, and of what lies over both", () => {
+      expect(explainAt(timeline(TWO), 7)).toBe(`frame 7 of 16 (0.7s of 1.6s), 100x100 at 10 fps
+transition wipe 90deg from scene one to scene two: frame 2 of 4, 16% of the way
+scene one, frames 0 to 9
+  intent: first
+camera: look 50px 50px 0px, zoom 100%, orbit 0deg 0deg, roll 0deg
+finish: grain 5%
+drawn, back to front:
+  #both  rect 10x10  t.vs:7
+    fill #ffcc00
+  #same  rect 10x10  t.vs:9
+    fill #ff0000
+  #a  rect 10x10  t.vs:13
+    fill #ffffff
+scene two, frames 6 to 15
+  intent: second
+palette: sun #ff0000
+camera: look 50px 50px 0px, zoom 200%, orbit 0deg 0deg, roll 0deg
+finish: nothing set
+drawn, back to front:
+  #both  rect 10x10  t.vs:7
+    fill #ff0000 (follows sun)
+  #same  as in scene one
+  #b  rect 20x20  in #g  t.vs:18
+    pos 10px 50px (moving until frame 16), fill #ffffff
+over both scenes, back to front:
+  #corner  rect 5x5  t.vs:3
+    pos 95px 5px, fixed on, zindex 3, fill #ffffff
+groups:
+  #g  t.vs:17
+`);
+      expect([5, 10].map((frame) => explainAt(timeline(TWO), frame).includes("transition"))).toEqual([false, false]);
+    });
+
+    test("names every kind with what it takes, its colours as they are, and its steps", () => {
+      const line = (how: string, frame = 7): string => explainAt(timeline(TWO.replace("wipe 90deg 0.4s", how)), frame).split("\n")[1]!;
+      expect(line("fade 0.4s")).toBe("transition fade from scene one to scene two: frame 2 of 4, 31% of the way");
+      expect(line("blur 0.4s")).toBe("transition blur 40px from scene one to scene two: frame 2 of 4, 38% of the way");
+      expect(line("zoom 0.4s ease linear")).toBe("transition zoom from scene one to scene two: frame 2 of 4, 38% of the way");
+      expect(line("glow sun 0.4s")).toBe("transition glow #ff0000 from scene one to scene two: frame 2 of 4, 38% of the way");
+      expect(line("scramble 0.5s rows 5 bars sun, blue", 9)).toBe("transition scramble rows 5 bars #ff0000, #0000ff from scene one to scene two: frame 5 of 5, step 5 of 5, 90% of the way");
+      expect(line("blocks black 0.4s", 6)).toBe("transition blocks #000000 from scene one to scene two: frame 1 of 4, step 1 of 4, 13% of the way");
+    });
+
+    test("an effect that both scenes have is told of in both, also where it is done to what lies over them", () => {
+      const both = timeline(TWO.replace("  grain 5%", "  blur 4px\n  invert 100%").replace("  zoom 200%", "  blur 4px\n  invert 100%"));
+      const text = explainAt(both, 7);
+      expect(text).toContain("over both scenes");
+      expect(text.match(/^finish: blur 4px$/gm)).toHaveLength(2);
+      expect(text.match(/^effects on the scene: invert 100%$/gm)).toHaveLength(2);
+    });
+  });
+
   test("an element that has not started, or has ended, is not listed", () => {
     const timed = timeline('project "t" 1080x1920 @30\nscene s for 2s:\n  rect 1 1 at 10f for 10f  #brief\n  ellipse 2 2  #always\n');
     expect(explainAt(timed, 9)).not.toMatch(/#brief/);

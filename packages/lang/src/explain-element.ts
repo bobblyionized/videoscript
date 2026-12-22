@@ -9,9 +9,9 @@ import { areaOf, outlineOf, wholeFrames, type Corner, type Span } from "./board/
 import { nearest } from "./compile/names.js";
 import { describedAt, frames, name, partOf, show, type Described } from "./explain.js";
 import { quoted } from "./syntax/lexer.js";
-import { cameraAtRest, cameraPose, cameraTracks, sceneAt } from "./timeline/camera.js";
+import { cameraAtRest, cameraPose, cameraTracks, sceneAt, scenesAt } from "./timeline/camera.js";
 import { isMove } from "./timeline/color.js";
-import type { ColorTrack, Layer, Timeline, Track } from "./timeline/ir.js";
+import type { ColorTrack, Layer, SceneInfo, Timeline, Track } from "./timeline/ir.js";
 import { isGiven, layerIndex, layersAt, type LayerIndex } from "./timeline/placement.js";
 import { tracksOfLayer } from "./timeline/tracks.js";
 
@@ -111,9 +111,16 @@ function together(pieces: readonly Layer[], named: readonly Move[]): Move[] {
   return all;
 }
 
+/** The scene whose camera sees an element: its own, or for one that is in none the one that is on. While two are on that is the one that is seen most. */
+const sceneOf = (tl: Timeline, layer: Layer, frame: number): SceneInfo | null => tl.scenes.find(({ name }) => name === layer.scene) ?? sceneAt(tl, frame);
+
+/** The scenes that are on at some time in the life of an element that it is seen in. */
+const scenesOf = (tl: Timeline, layer: Layer, life: Span): SceneInfo[] =>
+  tl.scenes.filter((s) => (layer.scene === null || layer.scene === s.name) && s.start <= life.last && s.end > life.first);
+
 /** Where the things that are drawn of an element are on a frame, in the whole pixels that they reach into, and how much of them can be seen. */
-function whereabouts(tl: Timeline, index: LayerIndex, { drawn }: Element, frame: number): string {
-  const scene = sceneAt(tl, frame);
+function whereabouts(tl: Timeline, index: LayerIndex, { layer: whole, drawn }: Element, frame: number): string {
+  const scene = sceneOf(tl, whole, frame);
   const places = layersAt(tl, frame, index, scene);
   const [moving, still] = [cameraPose(tl, frame, frame, scene).viewProj, cameraAtRest(tl).viewProj];
   const parentOf = (layer: Layer): Layer | undefined => (layer.parent === null ? undefined : index.byId.get(layer.parent));
@@ -139,7 +146,8 @@ const told = ({ head, became, values, more }: Described, at?: string): string[] 
 function onFrame(tl: Timeline, index: LayerIndex, element: Element, frame: number): string[] {
   const { layer, part, groups } = element;
   const life = lifeOf(element);
-  const scene = sceneAt(tl, frame);
+  const scene = sceneOf(tl, layer, frame);
+  const [old, next] = scenesAt(tl, frame);
   if (life === null || frame < life.first || frame > life.last) return [`${name(layer.id)} is not there on frame ${show(frame)}${life === null ? ", nor on any other" : `: it is there on ${frames(life.first, life.last + 1)}`}`];
   const { of } = describedAt(tl, frame, part);
   const others = (title: string, layers: readonly Layer[], place?: (id: string) => string): string[] => {
@@ -151,7 +159,7 @@ function onFrame(tl: Timeline, index: LayerIndex, element: Element, frame: numbe
   };
   const own = of.get(layer.id);
   return [
-    `frame ${show(frame)} (${seconds(tl, frame)})${scene === null ? "" : `, in scene ${scene.name}`}`,
+    `frame ${show(frame)} (${seconds(tl, frame)})${scene === null ? "" : `, in scene ${scene.name}`}${next === undefined ? "" : `, during transition ${next.transition!.kind} from ${old!.name} to ${next.name}`}`,
     ...(own === undefined ? [`  ${name(layer.id)}`] : told(own)),
     `it is at ${whereabouts(tl, index, element, frame)}`,
     ...others("it is in:", groups),
@@ -172,7 +180,7 @@ function overLife(tl: Timeline, index: LayerIndex, element: Element): string[] {
   const moves = new Map<string, Move[]>([["", [...movesOf(tracksOfLayer(layer)), ...together(pieces, byLine)]]]);
   for (const group of groups) moves.set(name(group.id), movesOf(Object.values(group.tracks)));
   if (drawn.some((l) => !l.fixed && l.kind !== "backdrop")) {
-    const views = new Set(tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => cameraTracks(tl, s)));
+    const views = new Set(scenesOf(tl, layer, life).map((s) => cameraTracks(tl, s)));
     moves.set("the camera", [...views].flatMap(({ lookX, lookY, lookZ, zoom, yaw, pitch, roll }) => movesOf([lookX, lookY, lookZ, zoom, yaw, pitch, roll])));
   }
   const inLife = (frame: number): boolean => frame >= life.first && frame <= life.last;
@@ -191,7 +199,7 @@ function overLife(tl: Timeline, index: LayerIndex, element: Element): string[] {
     const { head = name(layer.id), values = [], more = [] } = described ?? {};
     if (before === null) {
       lines.push(head, ...(described?.became === undefined ? [] : [`  came to: ${described.became}`]));
-      const scenes = tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => s.name);
+      const scenes = scenesOf(tl, layer, life).map((s) => s.name);
       lines.push(`there on ${frames(life.first, life.last + 1)} (${seconds(tl, life.first)} to ${seconds(tl, life.last)})${scenes.length === 0 ? "" : `, in ${scenes.length === 1 ? "scene" : "the scenes"} ${scenes.join(", ")}`}`);
       const holds = childrenOf(tl, layer).map((l) => name(l.id));
       if (holds.length > 0) lines.push(`holds ${some(holds)}`);

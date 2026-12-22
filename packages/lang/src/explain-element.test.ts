@@ -73,6 +73,24 @@ describe("an element over its life", () => {
     expect(short(tl, "in")[1]).toBe("there on frames 3 to 7 (0.3s to 0.7s), in scene a");
   });
 
+  test("while two scenes are on it is where its own camera sees it, and in its own scene only", () => {
+    const tl = compileOk('project "t" 100x100 @10\nrect 10 10  #over\nscene a for 1s:\n  rect 10 10  #in\nscene b for 1s transition fade 0.4s:\n  look 50px 50px -> 80px 50px ease linear over 0.6s\n  zoom 200%\n  rect 10 10:  #far\n    pos 90px 50px\n');
+    // The second begins on frame 6, and the first is over on 10.
+    expect(told(tl, "far", 6)).toEqual([
+      "frame 6 (0.6s), in scene b, during transition fade from a to b", "  #far  rect 10x10  t.vs:8", "    pos 90px 50px, fill #ffffff", "it is at x 120 to 140, y 40 to 60, out of sight",
+    ]);
+    expect(short(tl, "far").slice(1)).toEqual([
+      "there on frames 6 to 15 (0.6s to 1.5s), in scene b",
+      "  frame 6 (0.6s): x 120 to 140, y 40 to 60, out of sight; the camera moves until frame 12", "  frame 12 (1.2s): x 60 to 80, y 40 to 60", "  frame 15 (1.5s): the same place",
+    ]);
+    expect(short(tl, "in").slice(1)).toEqual(["there on frames 0 to 9 (0s to 0.9s), in scene a", "  frame 0 (0s): x 45 to 55, y 45 to 55", "  frame 9 (0.9s): the same place"]);
+    // What is in none is where most of the picture has it.
+    expect([7, 8].map((frame) => told(tl, "over", frame).filter((_, i) => i === 0 || i === 3))).toEqual([
+      ["frame 7 (0.7s), in scene a, during transition fade from a to b", "it is at x 45 to 55, y 45 to 55"],
+      ["frame 8 (0.8s), in scene b, during transition fade from a to b", "it is at x 20 to 40, y 40 to 60"],
+    ]);
+  });
+
   test("what the frame or a panel cuts off is out of sight", () => {
     const tl = compileOk(scene([
       "rect 20 20:  #half", "  pos 0px 50px",
