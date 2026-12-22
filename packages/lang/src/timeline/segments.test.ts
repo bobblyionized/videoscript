@@ -67,6 +67,13 @@ describe("segments", () => {
       const after = piece("one", "", "  poly 3 5 at 4.5s for 1s");
       expect(after.map((key, i) => key === before[i])).toEqual([true, true, false, true]);
     });
+    test("the colour of a flash changes the keys of the frames it is on, and no other", () => {
+      const flash = (color: string): string[] => keysOf("scene one for 6s:", "  rect 40 40", `  flash ${color} 4f at 3s`);
+      const white = flash("white");
+      expect(flash("red").map((key, i) => key === white[i])).toEqual([true, false, true]);
+      const none = keysOf("scene one for 6s:", "  rect 40 40");
+      expect(flash("red").map((key, i) => key === none[i])).toEqual([true, false, true]);
+    });
     test("what is drawn still counts", () => {
       const other = keysOf("rect 9 9", "scene one for 6s:", "  bg black", "  rect 41 40", "  ellipse 20 20 at 5s", "scene last for 2s:", "  ellipse 10 10");
       expect(other.map((key, i) => key === before[i])).toEqual([false, false, false, true]);

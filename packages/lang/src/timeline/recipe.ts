@@ -58,6 +58,7 @@ export interface FinishDraw {
   grain: number;
   rgbsplit: number;
   flash: number;
+  /** White when there is no flash, whatever the tracks say, so that a frame without one is the same for every colour. */
   flashColor: [number, number, number];
   seed: number;
 }
@@ -334,6 +335,7 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
   const ordered = drawOrder(items, view).map((i) => placed[i]!.draw);
 
   const f = tl.finish;
+  const flash = evalTrack(f.flash, frame, 0);
   return {
     frame,
     width: tl.width,
@@ -352,8 +354,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
       vignette: evalTrack(f.vignette, frame, 0),
       grain: evalTrack(f.grain, frame, 0),
       rgbsplit: evalTrack(f.rgbsplit, frame, 0),
-      flash: evalTrack(f.flash, frame, 0),
-      flashColor: [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
+      flash,
+      flashColor: flash === 0 ? [1, 1, 1] : [evalTrack(f.flashR, frame, 1), evalTrack(f.flashG, frame, 1), evalTrack(f.flashB, frame, 1)],
       seed: frame,
     },
   };

@@ -246,15 +246,22 @@ describe("finish", () => {
 
   test("finish and camera tracks are evaluated at the frame, with shutter matrices for the camera", () => {
     const t = timeline([], {
-      finish: { saturation: ramp(1, 0, 0, 10), flashR: key(1), flashG: key(0), flashB: key(0) },
+      finish: { saturation: ramp(1, 0, 0, 10), flash: ramp(1, 0, 0, 10), flashR: key(1), flashG: key(0), flashB: key(0) },
       camera: { lens: 50, tracks: { zoom: ramp(1, 2, 0, 30) } },
     });
     const r = frameRecipe(t, 5);
     expect(r.finish.saturation).toBeCloseTo(0.5, 6);
-    expect(r.finish.flashColor).toEqual([1, 0, 0]);
+    expect(r.finish).toMatchObject({ flash: expect.closeTo(0.5, 6), flashColor: [1, 0, 0] });
     expect(r.camera.open).not.toEqual(r.camera.viewProj);
     expect(r.camera.close).not.toEqual(r.camera.viewProj);
   });
+});
+
+test("a flash has a colour only while there is one to see", () => {
+  // The colour of a flash is held from its start on, and before the first one its track already has that value.
+  const finish = { flash: { keys: [{ f: 0, v: 0, ease: { kind: "hold" as const } }, { f: 30, v: 1, ease: { kind: "hold" as const } }, { f: 34, v: 0, ease: EASINGS.linear! }] }, flashR: key(1), flashG: key(0.5), flashB: key(0) };
+  const colours = [0, 29, 30, 33, 34, 60].map((f) => frameRecipe(timeline([], { finish }), f).finish.flashColor);
+  expect(colours).toEqual([[1, 1, 1], [1, 1, 1], [1, 0.5, 0], [1, 0.5, 0], [1, 1, 1], [1, 1, 1]]);
 });
 
 describe("draw order", () => {
