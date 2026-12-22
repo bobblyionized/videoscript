@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { PieceFacts, Player, Quality } from "@videoscript/engine";
 import { boardPanels, frameRecipe, type FrameRecipe, type Layer, type Panel, type RGBA, type SceneInfo, type Timeline, type Track } from "@videoscript/lang";
+import { ensureMedia } from "../helpers/project.js";
 import {
   backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, glowOf, key, openHarness, pngOf, px, rect, renderPicture, rgb, shadowOf, source, sources, text, tlOf, tracksOf, image,
   type GpuInfo, type PackedPicture, type Picture,
@@ -633,6 +634,7 @@ test.describe("renderBoard", () => {
   });
 
   test("images are waited for; a missing one is a crossed box", async ({ page, baseURL }) => {
+    ensureMedia();
     // An ID of this test's own: no other test names it.
     const id = "00000000000000b1";
     expect((await fetch(`${baseURL}/media/source/${id}`, { method: "PUT", body: "still.png" })).status).toBe(204);
