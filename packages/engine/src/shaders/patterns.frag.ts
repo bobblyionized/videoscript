@@ -1,3 +1,6 @@
+import { DOTS } from "./dots.glsl.js";
+import { ASKEW, BETWEEN, CORNERS } from "./noise.glsl.js";
+
 /**
  * Fills a shape with a pattern: rings, rays, dots, bars, lines, squares, paper
  * or noise, in one pass over the texture that holds the shape.
@@ -87,18 +90,7 @@ float burst(vec2 p) {
   return pulse((atan(p.y, p.x) - uValues[1]) * perTurn + 0.25, uPixel * perTurn / r, 0.5);
 }
 
-/**
- * How much of a pixel a dot covers whose middle is \`d\` pixels away. An edge is taken as straight on its way through the
- * pixel, and a dot has less than that says, by pi / 12 of a pixel in all. So it is drawn a little smaller, and one that
- * is smaller than the pixel fainter too, by as much as makes a dot of every size cover what it should.
- */
-float covered(float d, float r) {
-  float small = 0.8660254 * r;
-  float reach = r < 0.5773503 ? small : sqrt(r * r - 1.0 / 12.0);
-  float faint = r < 0.5773503 ? r / (0.4330127 * (1.0 + r * r)) : 1.0;
-  return faint * clamp(min(reach, d + 0.5) - max(-reach, d - 0.5), 0.0, 1.0);
-}
-
+${DOTS}
 /** How much of its cell a dot covers that is as wide as so many cells. */
 float roundShare(float size) {
   float r = 0.5 * size;
@@ -112,16 +104,14 @@ float dots(vec2 p) {
   float gap = uValues[0], angle = uValues[2], fade = uValues[3], height = uValues[4];
   vec2 q = turned(p, angle) / gap;
   float here = uValues[1] * (1.0 - fade * (1.0 - clamp(p.y / height + 0.5, 0.0, 1.0))), share = 0.0;
-  // Dots that do not reach each other add up. Those that do share something of a pixel, by the angle at which their edges cross.
-  float shared = here > 1.0 ? min(1.0, 2.0 - asin(1.0 / here) * 4.0 / PI) : 0.0;
+  float both = shared(here);
   // A dot may be wider than its cell, so the four around the place are looked at.
   for (int i = 0; i < 4; i++) {
     vec2 middle = floor(q) + vec2(i & 1, i >> 1);
     // One size for the whole dot, from where its middle is.
     float down = clamp(turned(middle * gap, -angle).y / height + 0.5, 0.0, 1.0);
     float r = 0.5 * uValues[1] * (1.0 - fade * (1.0 - down)) * gap / uPixel;
-    float one = covered(distance(q, middle) * gap / uPixel, r);
-    share = min(1.0, share + one - shared * share * one);
+    share = joined(share, covered(distance(q, middle) * gap / uPixel, r), both);
   }
   return mix(share, roundShare(here), fine(uPixel / gap));
 }
@@ -144,35 +134,8 @@ float checker(vec2 p) {
 // Chance
 // ---------------------------------------------------------------------------
 
-/** A whole number that looks like chance, made from another ("lowbias32"). It is the same on every GPU, for nothing is rounded. */
-uint hash(uint x) {
-  x ^= x >> 16u;
-  x *= 0x7feb352du;
-  x ^= x >> 15u;
-  x *= 0x846ca68bu;
-  x ^= x >> 16u;
-  return x;
-}
-
-/**
- * One for each corner of a cell: top left, top right, bottom left, bottom right. They are made for speed: a GPU takes
- * several steps for a product of two long whole numbers and one for a long and a short one, and noise needs a corner
- * twelve times for each pixel. With two products to a corner, neighbours, layers and seeds have nothing in common that
- * could be measured. With one there were waves.
- */
-uvec4 corners(vec2 cell, uint layer) {
-  uint start = hash(uSeed * 31u + layer);
-  uvec2 at = uvec2(ivec2(cell));
-  uvec2 x = (at.x + start) * 0x5f35u + uvec2(0u, 0x5f35u), y = (at.y + (start >> 16u)) * 0x9e3bu + uvec2(0u, 0x9e3bu);
-  uvec4 h = x.xyxy + ((y << 16u) | (y >> 16u)).xxyy;
-  h = (h ^ (h >> 15u)) * 0xb5a7u;
-  h = (h ^ (h >> 13u)) * 0x6a4du;
-  return h ^ (h >> 16u);
-}
-
-float between(vec4 corner, vec2 u) {
-  return mix(mix(corner.x, corner.y, u.x), mix(corner.z, corner.w, u.x), u.y);
-}
+${CORNERS}
+${BETWEEN}
 
 /**
  * Hills and hollows with one of either to a cell, from about -0.7 to 0.7. Each corner of a cell has a slope, and the slopes
@@ -196,7 +159,7 @@ float bumps(vec2 p, uint layer) {
   return between(vec4(corners(cell, layer) >> 8u) / 16777216.0, f * f * (3.0 - 2.0 * f));
 }
 
-const mat2 ASKEW = mat2(0.8, 0.6, -0.6, 0.8);
+${ASKEW}
 
 float noise(vec2 p) {
   vec2 q = p / uValues[0];

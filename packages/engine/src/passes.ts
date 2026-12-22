@@ -4,7 +4,7 @@
  * these.
  */
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
-import type { Target } from "./gl/targets.js";
+import { createTexture, deleteTexture, type Target } from "./gl/targets.js";
 import type { TargetPool } from "./pool.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 
@@ -35,12 +35,16 @@ export interface Lent extends Stage {
 /** What is told to a program besides what it reads: numbers, or several of them for a vector or an array. */
 export type Numbers = Record<string, number | readonly number[]>;
 
+/** So many rows of colours are kept. A gradient that moves makes a new one on every frame. */
+const MOST_ROWS = 16;
+
 export class Passes {
   private readonly programs = new Map<string, { program: Program; types: Map<string, number> }>();
   /** Whether a target can have half floats, for what is to be blurred without steps. */
   private readonly fine: boolean;
   /** Whether what is drawn is for the storyboard, whose pencil wants no pattern in what is soft: see `dithered`. */
   even = false;
+  private readonly rows = new Map<string, WebGLTexture>();
 
   /** Whoever draws has the unit square bound. */
   constructor(private readonly gl: WebGL2RenderingContext, private readonly pool: TargetPool) {
@@ -61,6 +65,24 @@ export class Passes {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     return stage;
+  }
+  /**
+   * 256 colours in a row, premultiplied, for a program to look something up in. `name` says which: `make` is only asked
+   * for one that is not there from before.
+   */
+  row(name: string, make: () => Uint8Array): Stage {
+    const { gl, rows } = this;
+    gl.activeTexture(gl.TEXTURE0);
+    const tex = rows.get(name) ?? createTexture(gl, 256, 1, make());
+    // The one that nobody has asked for the longest comes first, and goes first.
+    rows.delete(name);
+    rows.set(name, tex);
+    for (const [other, old] of rows) {
+      if (rows.size <= MOST_ROWS) break;
+      deleteTexture(gl, old);
+      rows.delete(other);
+    }
+    return { tex, x: 0, y: 0, width: 256, height: 1, step: 1 };
   }
   giveBack(...stages: Lent[]): void {
     for (const { target } of stages) this.pool.giveBack(target);
@@ -118,5 +140,7 @@ export class Passes {
   dispose(): void {
     for (const { program } of this.programs.values()) deleteProgram(this.gl, program);
     this.programs.clear();
+    for (const row of this.rows.values()) deleteTexture(this.gl, row);
+    this.rows.clear();
   }
 }

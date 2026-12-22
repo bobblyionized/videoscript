@@ -147,7 +147,7 @@ function serveSources(prefix: string, folder: string): Plugin {
  * them, so the page always runs the code being edited and nothing needs a build.
  *
  * Beside the pages (index.html for the renderer, player.html for the player and
- * its Worker, board.html for the storyboard) it serves the bundled fonts under /fonts/, the generated test
+ * its Worker, board.html for the storyboard, passes.html for single passes) it serves the bundled fonts under /fonts/, the generated test
  * media (tests/media, made by scripts/gen-test-media.mjs) under /media/ by
  * name, and under /media/source/ by whatever ID a test has given a file.
  *
