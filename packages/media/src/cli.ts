@@ -39,7 +39,7 @@ import { startServer } from "./server.js";
 import { renderProject, type RenderProgress } from "./render.js";
 import { Session, unreadable } from "./session.js";
 import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt } from "./sheet.js";
-import { refuseTheirs, writePicture } from "./sheets.js";
+import { refuseTheirs, writePictures } from "./sheets.js";
 import { StillsPage } from "./stills.js";
 import { writeText } from "./textfile.js";
 import { TimeProblem, frameAt, frameIn, shownTime } from "./times.js";
@@ -127,8 +127,8 @@ interface Command {
 export interface RunOptions {
   /**
    * Ends a command that goes on for a while, in place of Ctrl+C: `serve`,
-   * which then closes what it opened and resolves with 0, and `render`, which
-   * stops what it started and resolves with 2, since there is no video.
+   * which then closes what it opened and resolves with 0, and those that draw,
+   * which stop what they started and resolve with 2, since nothing came of it.
    */
   signal?: AbortSignal;
 }
@@ -172,6 +172,9 @@ function printDiagnostics(diagnostics: readonly Diagnostic[], out: Out): void {
 
 const hasErrors = (diagnostics: readonly Diagnostic[]): boolean => diagnostics.some((d) => d.severity === "error");
 
+/** Opens a script for a command that makes no video of it, and so need not know its frames by their hashes. */
+const opened = (file: string, tc: Toolchain): Promise<Session> => Session.open(file, tc, { engine: ENGINE_VERSION }, { hashes: false });
+
 // ---------------------------------------------------------------------------
 // check
 // ---------------------------------------------------------------------------
@@ -180,7 +183,7 @@ const hasErrors = (diagnostics: readonly Diagnostic[]): boolean => diagnostics.s
 const FIX_PASSES = 10;
 
 async function check(args: string[], flags: Flags, out: Out): Promise<number> {
-  const session = await Session.open(args[0]!, toolchain(flags));
+  const session = await opened(args[0]!, toolchain(flags));
   let state: ProjectState = session.state();
   if (flags.fix) {
     let rewritten = false;
@@ -311,7 +314,7 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
   if (flags.out !== undefined && extname(flags.out).toLowerCase() !== ".json") {
     throw new UsageError(`the timeline is written as JSON: "-o" takes a path that ends in .json, not "${flags.out}"`);
   }
-  const session = await Session.open(args[0]!, toolchain(flags));
+  const session = await opened(args[0]!, toolchain(flags));
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
     printDiagnostics(diagnostics, out);
@@ -342,19 +345,27 @@ function browserOf(flags: Flags): BrowserName | undefined {
   throw new UsageError(`"--browser" takes ${BROWSERS.join(" or ")}, not "${flags.browser}"`);
 }
 
-async function board(args: string[], flags: Flags, out: Out): Promise<number> {
+function board(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
   const browser = browserOf(flags);
-  const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
-  const { timeline, diagnostics } = session.state();
-  if (timeline === null) {
-    printDiagnostics(diagnostics, out);
-    return 1;
-  }
-  const paths = await boardProject(session, { outDir: flags.out, headed: flags.headed, browser });
-  // The paths and nothing else, so that they can be read by a program; "vs check" lists the warnings.
-  for (const path of paths) out(path);
-  if (paths.length === 0) out("no scenes: nothing to board");
-  return 0;
+  return interruptible(run.signal, async (signal) => {
+    const session = await opened(args[0]!, toolchain(flags));
+    const { timeline, diagnostics } = session.state();
+    if (timeline === null) {
+      printDiagnostics(diagnostics, out);
+      return 1;
+    }
+    try {
+      const paths = await boardProject(session, { outDir: flags.out, headed: flags.headed, browser, signal });
+      // The paths and nothing else, so that they can be read by a program; "vs check" lists the warnings.
+      for (const path of paths) out(path);
+      if (paths.length === 0) out("no scenes: nothing to board");
+      return 0;
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      out("stopped: no sheet was written");
+      return 2;
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -403,7 +414,7 @@ function frame(args: string[], flags: Flags, out: Out, run: RunOptions): Promise
   const browser = browserOf(flags);
   const target = pictureAt(flags, "a frame");
   return interruptible(run.signal, async (signal) => {
-    const session = await Session.open(args[0]!, toolchain(flags), { engine: ENGINE_VERSION });
+    const session = await opened(args[0]!, toolchain(flags));
     const { timeline, diagnostics } = session.state();
     if (timeline === null) {
       printDiagnostics(diagnostics, out);
@@ -420,7 +431,7 @@ function frame(args: string[], flags: Flags, out: Out, run: RunOptions): Promise
       const path = target ?? join(dirname(session.cacheDir), "out", `${exportFileName(timeline.name).replace(/\.mp4$/, "")}-frame-${wanted}.png`);
       await refuseTheirs(path, "vs frame");
       const [picture] = await stills.frames(timeline, [wanted], { signal });
-      await writePicture(path, picture!, "vs frame");
+      await writePictures([{ path, png: picture! }], "vs frame", { signal });
       out(`frame ${wanted} (${shownTime(timeline, wanted)})`);
       out(path);
       return 0;
@@ -552,7 +563,7 @@ async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): P
     let path = resolve(file);
     let timeline: Timeline | null = null;
     if (extname(file).toLowerCase() !== ".mp4") {
-      const session = await Session.open(file, tc);
+      const session = await opened(file, tc);
       const state = session.state();
       timeline = state.timeline;
       if (timeline === null) {

@@ -13,11 +13,12 @@ import { openPage } from "./browser.js";
 import { main } from "./cli.js";
 import { Session, compiled } from "./session.js";
 import { madeBy } from "./sheets.js";
-import { StillsPage, type StillsOptions } from "./stills.js";
+import { StillsPage, planSheet, type StillsOptions } from "./stills.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
-// Single frames as pictures, with the installed Edge, the built page and the real engine. That each is the frame as
-// it is in the video is tested in tests/browser/stills.spec.ts; here it is who asks, who answers and who tidies up.
+// Single frames as pictures, and the storyboard, with the installed Edge, the built page and the real engine. That each
+// is the frame as it is in the video is tested in tests/browser/stills.spec.ts, and what is on a storyboard in
+// board.spec.ts; here it is who asks, who answers and who tidies up.
 
 // The real one, with its calls counted: a page that is kept is not opened again.
 vi.mock("./browser.js", async (importOriginal) => {
@@ -116,6 +117,35 @@ async function processesWith(argument: string): Promise<number[]> {
   const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { windowsHide: true });
   return stdout.split(/\s+/).filter(Boolean).map(Number);
 }
+
+describe("planSheet", () => {
+  const PORTRAIT = { width: 1080, height: 1920 };
+  const across = ({ columns, width, gap }: ReturnType<typeof planSheet>): number => gap + columns * (width + gap);
+  const down = ({ rows, height, gap, strip }: ReturnType<typeof planSheet>): number => gap + rows * (strip + height + gap);
+
+  test("a frame by itself is as large as a sheet may be; several are as large as is needed to see them, and no larger", () => {
+    expect(planSheet(1, PORTRAIT)).toMatchObject({ columns: 1, rows: 1, width: 862, height: 1534 });
+    expect(planSheet(2, PORTRAIT)).toMatchObject({ columns: 2, rows: 1, width: 480 });
+    expect(planSheet(2, { width: 3840, height: 2160 })).toMatchObject({ width: 775, height: 435 });
+    // Many share the sheet.
+    const twelve = planSheet(12, PORTRAIT);
+    expect(twelve.columns * twelve.rows).toBe(12);
+    expect(twelve.width).toBeGreaterThan(240);
+    for (const plan of [planSheet(1, PORTRAIT), planSheet(2, PORTRAIT), twelve, planSheet(36, PORTRAIT), planSheet(5, { width: 1920, height: 1080 })]) {
+      expect(Math.max(across(plan), down(plan))).toBeLessThanOrEqual(1568);
+    }
+  });
+
+  test("no frame is shown larger than it is, but for those too small to have words over them", () => {
+    expect(planSheet(1, { width: 400, height: 200 })).toMatchObject({ width: 400, height: 200 });
+    expect(planSheet(3, { width: 400, height: 200 })).toMatchObject({ width: 400, height: 200 });
+    expect(planSheet(1, { width: 100, height: 100 })).toMatchObject({ width: 200, height: 200 });
+    expect(planSheet(4, { width: 100, height: 100 })).toMatchObject({ width: 200, height: 200 });
+  });
+});
+
+/** A piece of so many scenes in which nothing moves: a panel for each on its storyboard. */
+const still = (scenes: number): string => `project "t" 1080x1920 @30\n${Array.from({ length: scenes }, (_, i) => `scene s${i} for 1s:\n  rect 100 100\n`).join("")}`;
 
 describe("StillsPage", () => {
   test("draws the frames asked for, as large as the piece or as wide as is said", async () => {
@@ -226,6 +256,54 @@ describe("StillsPage", () => {
     expect(opened).toHaveBeenCalledTimes(1);
   }, 60_000);
 
+  test("draws the storyboard, a sheet after another, in the browser that draws the frames", async () => {
+    const session = await project(still(13));
+    const stills = stillsOf(session);
+    const [frames, sheets] = await Promise.all([stills.frames(compiled(session), [3], { width: 90 }), stills.board(compiled(session))]);
+    expect(frames).toHaveLength(1);
+    // Eight panels in two rows of four, and one and four more.
+    expect(sheets.map((png) => read(png).width)).toEqual([1428, 1428]);
+    expect(read(sheets[0]!).data.subarray(0, 4)).toEqual(Buffer.from([243, 239, 230, 255]));
+    expect(sheets[0]!.equals(sheets[1]!)).toBe(false);
+    // Of another piece, its own.
+    await script("piece.vs", still(1));
+    await session.refresh();
+    expect((await stills.board(compiled(session))).map((png) => read(png).width)).toEqual([384]);
+    await script("piece.vs", still(0));
+    await session.refresh();
+    expect(await stills.board(compiled(session))).toEqual([]);
+    expect(opened).toHaveBeenCalledTimes(1);
+    // There are only so many numbers for the files.
+    await script("piece.vs", still(800));
+    await session.refresh();
+    expect((await errorOf(stills.board(compiled(session)))).message).toBe("X204 the storyboard could not be drawn: the piece has 800 panels on 100 sheets, and a storyboard has room for 99");
+  }, 90_000);
+
+  test("a storyboard that is called off ends with the sheet it is at", async () => {
+    const session = await project();
+    const code = `let calls = 0;
+      window.vsStills = {
+        board: async (piece, sheet) => { calls++; await new Promise((done) => setTimeout(done, 150)); return { data: btoa(String(sheet)), of: 40 }; },
+        frames: async () => [btoa(String(calls))],
+      };
+      document.title = "vs:done";`;
+    const stills = stillsOf(session, { editorDir: await stubEditor(code) });
+    const asked = async (): Promise<number> => Number((await stills.frames(compiled(session), [0]))[0]!.toString());
+    expect(await asked()).toBe(0);
+    const stop = new AbortController();
+    const work = errorOf(stills.board(compiled(session), { signal: stop.signal }));
+    const pause = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms));
+    await pause(400);
+    stop.abort(new Error("enough"));
+    expect((await work).message).toBe("enough");
+    const calls = await asked();
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThan(40);
+    await pause(500);
+    expect(await asked()).toBe(calls);
+    expect(opened).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
   test("the browser goes some time after the last picture, and another one comes for the next", async () => {
     const session = await project();
     const argument = mark();
@@ -327,7 +405,9 @@ describe("StillsPage", () => {
     expect(hung.message).toMatch(/^X204 the frames could not be drawn: .* not done after 1 second/);
     const nowhere = join(dir, "nothing");
     await mkdir(nowhere);
-    expect((await errorOf(stillsOf(session, { editorDir: nowhere }).frames(timeline, [0]))).message).toMatch(/^X204 .*not built.*npm run build/);
+    expect((await errorOf(stillsOf(session, { editorDir: nowhere }).frames(timeline, [0]))).message).toMatch(/^X204 the frames could not be drawn: .*not built.*npm run build/);
+    // Whatever was asked for is what could not be drawn.
+    expect((await errorOf(stillsOf(session, { editorDir: nowhere }).board(timeline))).message).toMatch(/^X204 the storyboard could not be drawn: .*not built/);
   }, 120_000);
 });
 

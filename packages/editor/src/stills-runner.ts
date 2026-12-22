@@ -1,13 +1,13 @@
-// The page that draws single frames of a piece (stills.html). It draws nothing by itself: whoever has opened it calls
-// `window.vsStills`, as often as it likes, and is given pictures (packages/media/src/stills.ts).
+// The page that draws single frames of a piece, and its storyboard (stills.html). It draws nothing by itself: whoever
+// has opened it calls `window.vsStills`, as often as it likes, and is given pictures (packages/media/src/stills.ts).
 //
 // The timeline comes with the call, as text, so that a picture is always of the piece it was asked of, whatever has
 // become of the project meanwhile. The images in it are asked of the server that serves the page.
 //
 // The page's title says when it can be called: `vs:running`, then `vs:done`, or `vs:error` and the reason.
-import { Player, loadFonts } from "@videoscript/engine";
+import { Player, composeSheet, loadFonts, panelsOf, planSheets, type SheetPlan as BoardPlan } from "@videoscript/engine";
 import workerUrl from "@videoscript/engine/worker?worker&url";
-import type { Timeline } from "@videoscript/lang";
+import { boardPanels, type Timeline } from "@videoscript/lang";
 
 /** What a picture on a sheet is called: on the left over it, and on the right as far as there is room. */
 export interface Caption {
@@ -34,6 +34,8 @@ export interface Stills {
   frames(timeline: string | null, frames: number[], width: number | null): Promise<string[]>;
   /** The same frames side by side on one picture, each under its caption: a PNG, or a JPEG where that would be large. */
   sheet(timeline: string | null, frames: number[], captions: Caption[], plan: SheetPlan): Promise<{ type: string; data: string }>;
+  /** One sheet of the storyboard, numbered from 1, as a PNG, and how many there are. */
+  board(timeline: string | null, sheet: number): Promise<{ data: string; of: number }>;
 }
 
 const FONTS = "/fonts/";
@@ -49,6 +51,8 @@ const RIGHT_INK = "#a9acb5";
  */
 const LARGE_PNG = 1_000_000;
 const JPEG_QUALITY = 0.95;
+/** The files that the sheets of a storyboard go into are numbered with two digits. */
+const MAX_SHEETS = 99;
 /** The size of the captions in their strip, and what is left free between the two. */
 const LETTERS = 0.68;
 const BETWEEN = 10;
@@ -78,14 +82,32 @@ function fitted(ctx: OffscreenCanvasRenderingContext2D, text: string, room: numb
   return end === 0 ? "" : `${text.slice(0, end)}...`;
 }
 
-async function drawn(timeline: string | null, frames: number[], width: number | undefined): Promise<ImageBitmap[]> {
-  if (timeline !== null) player.setTimeline(JSON.parse(timeline) as Timeline);
-  return player.renderStills(frames, width);
+/** The piece that the pictures are of, and the sheets of its storyboard once one of them has been asked for. */
+let piece: Timeline | null = null;
+let sheets: BoardPlan[] | null = null;
+
+function given(timeline: string | null): Timeline {
+  if (timeline !== null) {
+    piece = JSON.parse(timeline) as Timeline;
+    sheets = null;
+    player.setTimeline(piece);
+  }
+  if (piece === null) throw new Error("the page has not been given a piece");
+  return piece;
+}
+
+function plannedFor(timeline: Timeline): BoardPlan[] {
+  if (sheets !== null) return sheets;
+  const panels = boardPanels(timeline);
+  const plan = planSheets(panels, timeline);
+  if (plan.length > MAX_SHEETS) throw new Error(`the piece has ${panels.length} panels on ${plan.length} sheets, and a storyboard has room for ${MAX_SHEETS}`);
+  return (sheets = plan);
 }
 
 const stills: Stills = {
   async frames(timeline, frames, width) {
-    const bitmaps = await drawn(timeline, frames, width ?? undefined);
+    given(timeline);
+    const bitmaps = await player.renderStills(frames, width ?? undefined);
     const out: string[] = [];
     for (const bitmap of bitmaps) {
       const picture = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -96,7 +118,8 @@ const stills: Stills = {
   },
 
   async sheet(timeline, frames, captions, { columns, rows, width, height, gap, strip }) {
-    const bitmaps = await drawn(timeline, frames, width);
+    given(timeline);
+    const bitmaps = await player.renderStills(frames, width);
     const sheet = new OffscreenCanvas(gap + columns * (width + gap), gap + rows * (strip + height + gap));
     // Drawn once and read once: nothing is won by drawing it on the GPU.
     const ctx = sheet.getContext("2d", { alpha: false, willReadFrequently: true })!;
@@ -122,6 +145,17 @@ const stills: Stills = {
     const picture = png.size <= LARGE_PNG ? png : await sheet.convertToBlob({ type: "image/jpeg", quality: JPEG_QUALITY });
     return { type: picture.type, data: await base64(picture) };
   },
+
+  async board(timeline, number) {
+    const shown = given(timeline);
+    const plan = plannedFor(shown);
+    const sheet = plan[number - 1];
+    if (sheet === undefined) throw new Error(`the storyboard has ${plan.length} sheets, and no sheet ${number}`);
+    const bitmaps = await player.renderBoard(panelsOf(sheet));
+    const { canvas } = composeSheet(sheet, bitmaps, shown);
+    for (const bitmap of bitmaps) bitmap.close();
+    return { data: await base64(await canvas.convertToBlob({ type: "image/png" })), of: plan.length };
+  },
 };
 
 declare global {
@@ -132,7 +166,7 @@ declare global {
 
 document.title = "vs:running";
 try {
-  // The captions are written here in the page; the Worker loads its fonts for itself.
+  // What is written on sheets is written here in the page; the Worker loads its fonts for itself.
   await Promise.all([player.ready(), loadFonts(FONTS)]);
   window.vsStills = stills;
   status.textContent = "Ready";

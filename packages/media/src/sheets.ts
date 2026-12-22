@@ -51,25 +51,53 @@ export async function refuseTheirs(path: string, command: string): Promise<void>
   throw new VsError("X003", `cannot write "${path}": a picture that "${command}" did not make has this name: move it, or name another ${command === "vs board" ? "folder" : "file"} with -o`);
 }
 
+/** Why a file cannot be written, as an error with a code. */
+export function cannotWrite(path: string, error: unknown): VsError {
+  return new VsError("X003", `cannot write "${path}": ${inUse(error) ? "it is open in another program: close it there and try again" : fileProblem(error)}`);
+}
+
+export interface WriteOptions {
+  /** For a folder that is the project's own and nobody else's: what has one of the names there is replaced, whoever made it. */
+  own?: boolean;
+  signal?: AbortSignal;
+}
+
 /**
- * Writes a picture with the mark in it, making its folder, over an earlier one
- * of this tool's if there is one.
+ * Writes pictures into one folder, made if need be, with the mark in each, and
+ * over earlier ones of this tool's if there are any. None of them has its name
+ * before all of them are on the disk: a call that fails leaves what was there.
+ * `command` is who writes them: "vs board".
  *
- * @throws VsError `X003` when it cannot be written, or someone else's picture has the name.
+ * @throws VsError `X003` when one cannot be written, or someone else's picture
+ *   has its name.
+ * @throws the signal's reason when it was aborted before they were there.
  */
-export async function writePicture(path: string, png: Buffer, command: string): Promise<void> {
-  const folder = dirname(path);
-  const temporary = temporaryIn(folder);
+export async function writePictures(pictures: readonly { path: string; png: Buffer }[], command: string, { own = false, signal }: WriteOptions = {}): Promise<void> {
+  if (pictures.length === 0) return;
+  const folder = dirname(pictures[0]!.path);
+  const parts = pictures.map(() => temporaryIn(folder));
   try {
-    await mkdir(folder, { recursive: true });
-    await writeThrough(temporary, marked(png));
-    await refuseTheirs(path, command);
-    await patiently(() => rename(temporary, path));
-  } catch (error) {
-    if (error instanceof VsError) throw error;
-    throw new VsError("X003", `cannot write "${path}": ${inUse(error) ? "it is open in another program: close it there and try again" : fileProblem(error)}`);
+    for (const [i, { path, png }] of pictures.entries()) {
+      signal?.throwIfAborted();
+      try {
+        await mkdir(folder, { recursive: true });
+        await writeThrough(parts[i]!, marked(png));
+      } catch (error) {
+        throw new VsError("X003", `cannot write "${path}": ${fileProblem(error)}`);
+      }
+    }
+    if (!own) for (const { path } of pictures) await refuseTheirs(path, command);
+    signal?.throwIfAborted();
+    for (const [i, { path }] of pictures.entries()) {
+      try {
+        await patiently(() => rename(parts[i]!, path), signal);
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw cannotWrite(path, error);
+      }
+    }
   } finally {
-    await discard(temporary);
+    for (const part of parts) await discard(part);
     // What a run that was killed has left of its own.
     await clearAway(folder);
   }

@@ -10,9 +10,8 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  * Each page is an entry of `input`:
  *
  *   index.html   the editor (`vs serve`)
- *   board.html   draws a project's storyboard, by itself (`vs board`)
  *   export.html  draws a project's video, by itself (`vs render`)
- *   stills.html  draws single frames of a project when it is asked to (`vs frame`)
+ *   stills.html  draws single frames of a project, and its storyboard, when it is asked to (`vs frame`, `vs board`)
  *
  * Packages resolve to their sources, the same way vitest.config.ts maps them,
  * so a build never holds an older engine than the repository does.
@@ -39,7 +38,7 @@ export default defineConfig({
     target: "esnext",
     modulePreload: { polyfill: false },
     rollupOptions: {
-      input: { index: here("./index.html"), board: here("./board.html"), export: here("./export.html"), stills: here("./stills.html") },
+      input: { index: here("./index.html"), export: here("./export.html"), stills: here("./stills.html") },
       // What the pages share. It would be named after a module that is in it, which may be the Worker's address:
       // then two files are called "worker", and only one of them is it.
       output: { chunkFileNames: "assets/shared-[hash].js" },

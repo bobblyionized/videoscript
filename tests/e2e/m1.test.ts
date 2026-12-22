@@ -24,7 +24,7 @@ beforeAll(async () => {
   // The track the piece is cut to is generated, and never committed.
   const track = spawnSync(process.execPath, [join(root, "scripts", "demo.mjs"), "--track-only", "--data", tc.dataDir], { encoding: "utf8", windowsHide: true });
   if (track.status !== 0) throw new Error(`the click track could not be made: ${track.stdout}${track.stderr}`);
-  builtEditor("board.html");
+  builtEditor("stills.html");
   builtEditor("export.html");
   dir = await mkdtemp(join(tmpdir(), "vs-e2e-"));
   const from = join(root, "examples", "m1-cards");

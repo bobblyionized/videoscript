@@ -53,8 +53,8 @@ export interface PieceFacts {
 
 /** The most panels on one sheet. */
 export const PANELS_PER_SHEET = 12;
-/** A sheet taller than about this is made smaller by what reads it, and its words with it. */
-const SHEET_HEIGHT = 2560;
+/** No sheet is taller than this: what reads it would make it smaller, and its words with it, or not take it at all. */
+const SHEET_HEIGHT = 2000;
 
 const PAPER = "#f3efe6";
 const INK = "#2a2a2a";
@@ -77,7 +77,8 @@ const RULE_GAP = 8;
 /** From the words of a scene to the strips of its panels, and from a picture to the words under it. */
 const HEAD_GAP = 12;
 const CAPTION_GAP = 10;
-/** About what a row takes up besides its pictures: for how many rows a sheet has room. */
+/** About what the head of a sheet takes up, with the margins, and a row besides its pictures: for how many rows there is room. */
+const HEAD_WORDS = 130;
 const ROW_WORDS = 150;
 
 const face = (weight: number, size: number): string => `${weight} ${size}px "JetBrains Mono", Consolas, monospace`;
@@ -728,7 +729,7 @@ export interface SheetPlan {
  */
 export function planSheets(panels: readonly Panel[], frame: { width: number; height: number }): SheetPlan[] {
   const columns = frame.height > frame.width ? 4 : 3;
-  const most = Math.max(1, Math.floor(SHEET_HEIGHT / (pictureSize(frame).height + STRIP + ROW_WORDS)));
+  const most = Math.max(1, Math.floor((SHEET_HEIGHT - HEAD_WORDS) / (pictureSize(frame).height + STRIP + ROW_WORDS + ROW_GAP)));
   const rows: Run[][] = [];
   let used = columns;
   for (let i = 0; i < panels.length;) {
@@ -770,6 +771,9 @@ const span = (panels: number): number => panels * PANEL_WIDTH + (panels - 1) * C
  * Draws one sheet. `bitmaps` are its panels' pictures, one for each and in the
  * order of `panelsOf`, as `Player.renderBoard` gives them; they are left open.
  *
+ * Where there is so much to say that the sheet would be too tall, all of it is
+ * drawn a little smaller.
+ *
  * Load the bundled fonts first (`loadFonts`). It works in a page and in a
  * Worker.
  */
@@ -809,10 +813,13 @@ export function composeSheet(plan: SheetPlan, bitmaps: readonly ImageBitmap[], p
     return { runs, top, strips };
   });
 
-  const canvas = new OffscreenCanvas(2 * MARGIN + width, y - ROW_GAP + MARGIN);
+  const height = y - ROW_GAP + MARGIN;
+  const scale = Math.min(1, SHEET_HEIGHT / height);
+  const canvas = new OffscreenCanvas(Math.round((2 * MARGIN + width) * scale), Math.round(height * scale));
   const ctx = context(canvas);
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
   drawLines(ctx, head, MARGIN, MARGIN - 6, width);
 
   const rects: Sheet["rects"] = [];
@@ -834,7 +841,8 @@ export function composeSheet(plan: SheetPlan, bitmaps: readonly ImageBitmap[], p
         ctx.lineWidth = 1;
         ctx.strokeRect(x - 0.5, below - 0.5, picture.width + 1, picture.height + 1);
         drawLines(ctx, said, x, below + picture.height + 1 + CAPTION_GAP, PANEL_WIDTH);
-        rects.push({ index: panel.index, x, y: below, w: picture.width, h: picture.height });
+        const [left, top, w, h] = [x, below, picture.width, picture.height].map((n) => Math.round(n * scale)) as [number, number, number, number];
+        rects.push({ index: panel.index, x: left, y: top, w, h });
         x += PANEL_WIDTH + COLUMN_GAP;
       }
     }

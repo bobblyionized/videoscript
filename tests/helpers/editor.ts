@@ -6,8 +6,8 @@
  * both import this file.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -32,6 +32,39 @@ function newestSource(): number {
   return newest;
 }
 
+/** Whether a process is still there. Text that is no number yet comes from one that is writing it. */
+function isThere(pid: string): boolean {
+  if (!/^\d+$/.test(pid)) return true;
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** Runs `work` while no other process is at it: test files run side by side, and Vite refuses to build a project twice at once. */
+function alone<T>(work: () => T): T {
+  const turn = join(root, "node_modules", ".cache", "videoscript-editor-build");
+  mkdirSync(dirname(turn), { recursive: true });
+  for (;;) {
+    try {
+      writeFileSync(turn, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // One that was ended in the middle of it has left its turn behind.
+      if (existsSync(turn) && !isThere(readFileSync(turn, "utf8"))) rmSync(turn, { force: true });
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(turn, { force: true });
+  }
+}
+
 /**
  * Makes sure `packages/editor/dist` has the page called `page`, built from the
  * sources as they are now, and returns the folder. A build that is out of date
@@ -40,10 +73,15 @@ function newestSource(): number {
  */
 export function builtEditor(page: string): string {
   const file = join(dist, page);
-  if (existsSync(file) && statSync(file).mtimeMs >= newestSource()) return dist;
-  const build = spawnSync(process.execPath, [
-    join(root, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(editor, "vite.config.ts"), "--emptyOutDir", "false", "--logLevel", "warn",
-  ], { cwd: root, encoding: "utf8", windowsHide: true, env: { ...process.env, NODE_ENV: "production" } });
-  if (build.status !== 0 || !existsSync(file)) throw new Error(`the editor's ${page} could not be built:\n${build.stdout}${build.stderr}`);
-  return dist;
+  const isBuilt = (): boolean => existsSync(file) && statSync(file).mtimeMs >= newestSource();
+  if (isBuilt()) return dist;
+  return alone(() => {
+    // Whoever had the turn before may have built it.
+    if (isBuilt()) return dist;
+    const build = spawnSync(process.execPath, [
+      join(root, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(editor, "vite.config.ts"), "--emptyOutDir", "false", "--logLevel", "warn",
+    ], { cwd: root, encoding: "utf8", windowsHide: true, env: { ...process.env, NODE_ENV: "production" } });
+    if (build.status !== 0 || !existsSync(file)) throw new Error(`the editor's ${page} could not be built:\n${build.stdout}${build.stderr}`);
+    return dist;
+  });
 }
