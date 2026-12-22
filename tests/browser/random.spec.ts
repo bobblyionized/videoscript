@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { compile, frameRecipe, type FrameRecipe } from "@videoscript/lang";
 import { boxFonts } from "../../packages/lang/src/fonts/boxes.js";
 import { openHarness } from "./helpers.js";
-import { DRAWING, dice, randomGroup, randomMask, randomPiece, randomPlane } from "./random-pieces.js";
+import { DRAWING, dice, randomCut, randomGroup, randomMask, randomPiece, randomPlane } from "./random-pieces.js";
 
 const FROM = Number(process.env.RANDOM_FROM ?? 1);
 const TIMES = Number(process.env.RANDOM_TIMES ?? 1);
@@ -60,19 +60,37 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("a frame is the same whatever was drawn before it", async ({ page }) => {
-  const wrong: string[] = [];
-  let pieces = 0;
-  for (const seed of seeds(24)) {
+  const { wrong, pieces } = await afterOthers(page, seeds(24).map((seed) => {
     const { int, some } = dice(seed * 7 + 3);
     const [width, height] = some(0.8) ? [240, 136] : [int(100, 500) * 2, int(100, 400) * 2];
     const text = randomPiece(seed, width!, height!);
-    const start = int(0, 22);
+    return { seed, text, start: int(0, 22) };
+  }));
+  expect(wrong).toEqual([]);
+  expect(pieces).toBeGreaterThan(18 * TIMES);
+});
+
+test("so is one that two scenes share, and the last one before it and the first one after it", async ({ page }) => {
+  const { wrong, pieces } = await afterOthers(page, seeds(24).map((seed) => {
+    const { int, some } = dice(seed * 11 + 5);
+    const { text, length } = randomCut(seed, ...(some(0.8) ? [240, 136] : [int(100, 500) * 2, int(100, 400) * 2]) as [number, number]);
+    return { seed, text, start: some(0.5) ? 29 - length : 26 };
+  }));
+  expect(wrong).toEqual([]);
+  expect(pieces).toBeGreaterThan(16 * TIMES);
+});
+
+/** Draws six frames of each piece in a row, and says which of them come out differently by themselves. */
+async function afterOthers(page: Page, list: { seed: number; text: string; start: number }[]): Promise<{ wrong: string[]; pieces: number }> {
+  const wrong: string[] = [];
+  let pieces = 0;
+  for (const { seed, text, start } of list) {
     const recipes = recipesOf(text, [0, 1, 2, 3, 4, 5].map((i) => start + i));
     if (!recipes) continue;
     pieces++;
     // Six frames in a row, each of them again after an empty one, and the last by a renderer that has never drawn anything.
     const said = await page.evaluate(async (all) => {
-      const empty = { ...all[0]!, picture: { ...all[0]!.picture, layers: [] } };
+      const empty = { ...all[0]!, picture: { ...all[0]!.picture, layers: [] }, next: null, transition: null, over: null, apart: null };
       const row: string[] = [];
       for (const recipe of all) row.push((await window.vsRender(recipe)).rgba);
       const other: string[] = [];
@@ -87,9 +105,8 @@ test("a frame is the same whatever was drawn before it", async ({ page }) => {
     }, recipes);
     if (said.length > 0) wrong.push(`${seed}, from frame ${start}: ${said.join("; ")}\n${text}`);
   }
-  expect(wrong).toEqual([]);
-  expect(pieces).toBeGreaterThan(18 * TIMES);
-});
+  return { wrong, pieces };
+}
 
 test("a frame is the same when what it is drawn on has been read by its coarser levels before", async ({ page }) => {
   // What was left of piece 36 when all was taken out that made no difference. It took a second round to show.

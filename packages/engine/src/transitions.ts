@@ -79,7 +79,7 @@ function scrambled(q: number, rows: number, torn: boolean): Record<string, numbe
 }
 
 /** Which of its steps a transition is in, counted from 0. */
-const stepOf = ({ progress, steps }: TransitionDraw): number => clamp(Math.floor(progress * steps), 0, steps - 1);
+const stepOf = ({ eased, steps }: TransitionDraw): number => clamp(Math.floor(eased * steps), 0, steps - 1);
 
 /** Where a bar begins and ends at a step: it comes in from the right, covers the whole width in the middle, and leaves to the left. */
 export function barAt(step: number, steps: number, bar: number): [from: number, to: number] {
@@ -92,12 +92,12 @@ export function barAt(step: number, steps: number, bar: number): [from: number, 
 
 export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: TransitionDraw, between: Between) => void> = {
   fade: (passes, { eased }, { old, next, onto }) => passes.draw("fade", FADE_FRAG, onto, { Old: old, New: next }, { uShare: clamp(eased) }),
-  blur: (passes, { progress, values: [radius = 40] }, { old, next, onto, scale }) => {
+  blur: (passes, { eased, values: [radius = 40] }, { old, next, onto, scale }) => {
     const all = { x0: 0, y0: 0, x1: onto.width, y1: onto.height };
     // Where one goes over into the other both are as soft as they get. Two pictures that can still be read would be a double exposure.
-    const softs = ([[old, smooth(0, 0.5, progress)], [next, 1 - smooth(0.5, 1, progress)]] as const).map(([frame, share]) => soften(passes, frame, BLUR * radius * scale * share, all));
+    const softs = ([[old, smooth(0, 0.5, eased)], [next, 1 - smooth(0.5, 1, eased)]] as const).map(([frame, share]) => soften(passes, frame, BLUR * radius * scale * share, all));
     const [a, b] = softs as [Lent, Lent];
-    passes.draw("dissolve", DISSOLVE_FRAG, onto, { Old: a, New: b }, { uShare: smooth(0.3, 0.7, progress), uOlds: [a.x, a.y, a.step], uNews: [b.x, b.y, b.step] });
+    passes.draw("dissolve", DISSOLVE_FRAG, onto, { Old: a, New: b }, { uShare: smooth(0.3, 0.7, eased), uOlds: [a.x, a.y, a.step], uNews: [b.x, b.y, b.step] });
     passes.giveBack(...softs);
   },
   wipe: (passes, { eased, values: [degrees = 0] }, { old, next, onto }) => {
@@ -116,20 +116,20 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
     passes.draw("fade", FADE_FRAG, onto, { Old: a ?? b!, New: b ?? a! }, { uShare: share });
     for (const one of [a, b]) if (one) passes.giveBack(one);
   },
-  glow: (passes, { progress, colors: [color = [1, 1, 1, 1]] }, { old, next, onto }) => {
+  glow: (passes, { eased, colors: [color = [1, 1, 1, 1]] }, { old, next, onto }) => {
     const corner = Math.hypot(onto.width, onto.height) / 2;
     // Its soft edge is half as wide as the way to the corner. At 0.6 all of that is behind it.
     const soft = corner / 2;
     passes.draw("glow through", GLOW_THROUGH_FRAG, onto, { Old: old, New: next }, {
-      uColor: color.slice(0, 3), uReach: (corner + soft) * Math.min(1, progress / 0.6), uSoft: soft, uShare: smooth(0.6, 1, progress),
+      uColor: color.slice(0, 3), uReach: (corner + soft) * clamp(eased / 0.6), uSoft: soft, uShare: smooth(0.6, 1, eased),
     });
   },
   scramble: (passes, draw, { old, next, onto }) => {
-    const { values: [rows = 8], colors, seed, progress, steps } = draw;
+    const { values: [rows = 8], colors, seed, eased, steps } = draw;
     const step = stepOf(draw);
     const q = (step + 0.5) / steps;
     // The second half of the last step before the new picture has come: for that long the edges are torn.
-    const torn = q < 0.7 && (step + 1.5) / steps >= 0.7 && progress * steps - step >= 0.5;
+    const torn = q < 0.7 && (step + 1.5) / steps >= 0.7 && eased * steps - step >= 0.5;
     const how = scrambled(q, rows, torn);
     passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
       ...how, uSeed: (seed + Math.imul(step + 1, 0x9e3779b1)) >>> 0, uCount: Math.min(colors.length, MOST_BARS), ...(colors.length > 0 ? { uColors: solid(colors) } : {}),

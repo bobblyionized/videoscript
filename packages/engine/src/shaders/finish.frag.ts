@@ -1,3 +1,30 @@
+/** The finish of a frame, and of one that lies over another. */
+
+/** What of it a scene can have to itself, but for the first step: that one is a matter of what is read. */
+const OWN = `uniform vec2 uSize;
+uniform float uSplit;
+uniform float uGain;
+uniform float uTemperature;
+uniform float uContrast;
+uniform float uSaturation;
+uniform float uVignette;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// Steps 2 to 5: exposure, temperature, contrast, saturation.
+vec3 grade(vec3 c) {
+  c *= uGain;
+  c *= vec3(1.0 + 0.2 * uTemperature, 1.0, 1.0 - 0.2 * uTemperature);
+  c = max((c - 0.5) * uContrast + 0.5, 0.0);
+  return mix(vec3(dot(c, LUMA)), c, uSaturation);
+}
+
+// Step 6: the vignette.
+vec3 darkened(vec3 c) {
+  // 0 at the centre of the frame, 1 in its corners, whatever its shape.
+  float reach = length(gl_FragCoord.xy / uSize - 0.5) * 1.41421356;
+  return c * (1.0 - uVignette * smoothstep(0.3, 1.0, reach));
+}`;
+
 /**
  * The finish pass: the whole frame, once, from the scene target to the canvas.
  *
@@ -52,20 +79,13 @@
 export const FINISH_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
-uniform vec2 uSize;
-uniform float uSplit;
-uniform float uGain;
-uniform float uTemperature;
-uniform float uContrast;
-uniform float uSaturation;
-uniform float uVignette;
 uniform vec4 uFlash;
 uniform float uGrain;
 uniform uint uSeed;
 uniform int uSketch;
+${OWN}
 out vec4 outColor;
 
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 const vec3 PAPER = vec3(243.0, 239.0, 230.0) / 255.0;
 const vec3 PENCIL = vec3(42.0 / 255.0);
 const vec2 WASH = vec2(0.28, 0.5);
@@ -78,14 +98,6 @@ uint hash(uint x) {
   x *= 0x846ca68bu;
   x ^= x >> 16u;
   return x;
-}
-
-// Steps 2 to 5: exposure, temperature, contrast, saturation.
-vec3 grade(vec3 c) {
-  c *= uGain;
-  c *= vec3(1.0 + 0.2 * uTemperature, 1.0, 1.0 - 0.2 * uTemperature);
-  c = max((c - 0.5) * uContrast + 0.5, 0.0);
-  return mix(vec3(dot(c, LUMA)), c, uSaturation);
 }
 
 // The picture at a pixel, for the sketch. The frame's border is no edge: outside it the picture goes on as it is there.
@@ -176,11 +188,7 @@ void main() {
     c.b = texture(uScene, vec2(uv.x + shift, uv.y)).b;
   }
 
-  c = grade(c);
-
-  // 0 at the centre of the frame, 1 in its corners, whatever its shape.
-  float reach = length(uv - 0.5) * 1.41421356;
-  c *= 1.0 - uVignette * smoothstep(0.3, 1.0, reach);
+  c = darkened(grade(c));
 
   c = mix(c, uFlash.rgb, uFlash.a);
 
@@ -192,5 +200,35 @@ void main() {
   }
 
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+`;
+
+/**
+ * Steps 1 to 6 for a picture that is clear where it has nothing, laid over
+ * another that has its own already. What shows through is left as it is: each
+ * channel is mixed in by how much there is of it, and where the split has moved
+ * one past an edge the other two are what lies under them.
+ */
+export const FINISH_OVER_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D uOver;
+uniform sampler2D uUnder;
+${OWN}
+out vec4 outColor;
+
+void main() {
+  ivec2 cell = ivec2(gl_FragCoord.xy);
+  vec3 under = texelFetch(uUnder, cell, 0).rgb;
+  vec4 here = texelFetch(uOver, cell, 0);
+  vec3 c = here.rgb, cover = vec3(here.a);
+  if (uSplit != 0.0) {
+    vec2 uv = gl_FragCoord.xy / uSize;
+    float shift = uSplit / uSize.x;
+    vec4 red = texture(uOver, vec2(uv.x - shift, uv.y)), blue = texture(uOver, vec2(uv.x + shift, uv.y));
+    c = vec3(red.r, c.g, blue.b);
+    cover = vec3(red.a, cover.g, blue.a);
+  }
+  c = mix(under, c / max(cover, 0.001), greaterThan(cover, vec3(0.001)));
+  outColor = vec4(mix(under, clamp(darkened(grade(c)), 0.0, 1.0), cover), 1.0);
 }
 `;

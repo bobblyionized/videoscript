@@ -238,7 +238,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
  */
 async function assetReport(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly: boolean): Promise<AssetReport> {
   const pool = poolOf(assets);
-  const ids = [...imagesIn(recipe.picture)];
+  const ids = [...imagesIn(recipe)];
   const images: AssetReport["images"] = {};
   const held: Record<string, ImageBitmap> = {};
   let unknown: AssetReport["unknown"] = null;

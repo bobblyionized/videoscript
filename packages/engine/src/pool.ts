@@ -37,9 +37,9 @@ export class TargetPool {
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
-  /** A target with room for something of this size, of bytes or of half floats. What was drawn into it before is still there. */
-  borrow(width: number, height: number, fine = false): Target {
-    const [w, h] = [roomFor(width), roomFor(height)];
+  /** A target with room for something of this size, of bytes or of half floats, or with `exact` one that has no more than that. What was drawn into it before is still there. */
+  borrow(width: number, height: number, fine = false, exact = false): Target {
+    const [w, h] = exact ? [width, height] : [roomFor(width), roomFor(height)];
     // The one that was given back last: the others can go the sooner.
     const at = this.idle.map(({ target }) => target.width === w && target.height === h && target.fine === fine).lastIndexOf(true);
     const target = at >= 0 ? this.idle.splice(at, 1)[0]!.target : createTarget(this.gl, w, h, fine);

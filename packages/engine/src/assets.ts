@@ -1,4 +1,4 @@
-import type { DrawLayer, FrameRecipe, Picture } from "@videoscript/lang";
+import type { DrawLayer, FrameRecipe } from "@videoscript/lang";
 import { MAX_TEXTURE_SIDE } from "./raster.js";
 
 /**
@@ -27,15 +27,15 @@ const AHEAD = 4;
 /** IDs the compiler gives a source whose file it could not find start with this. There is nothing to fetch for one. */
 export const MISSING_PREFIX = "missing:";
 
-/** The sources of the images in a picture, however deep: in the pictures in it, and in their masks. */
-export function imagesIn(picture: Picture): Set<string> {
+/** The sources of the images on a frame, however deep: in the pictures in it, and in their masks. */
+export function imagesIn({ picture, next, over }: Pick<FrameRecipe, "picture" | "next" | "over">): Set<string> {
   const found = new Set<string>();
   const look = (layer: DrawLayer): void => {
     if (layer.kind === "image" && layer.source !== null) found.add(layer.source);
     layer.picture?.layers.forEach(look);
     if (layer.mask !== null) look(layer.mask.layer);
   };
-  picture.layers.forEach(look);
+  for (const one of [picture, next?.picture, over]) one?.layers.forEach(look);
   return found;
 }
 
@@ -115,7 +115,7 @@ export class AssetPool {
   prepare(recipe: FrameRecipe, user = ""): Promise<void> {
     if (this.disposed) return Promise.reject(new Error("this AssetPool has been disposed"));
     const frame = new Set<Entry>();
-    for (const source of imagesIn(recipe.picture)) {
+    for (const source of imagesIn(recipe)) {
       const entry = this.entries.get(source) ?? this.start(source);
       this.touch(source, entry);
       frame.add(entry);
