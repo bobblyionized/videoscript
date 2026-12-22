@@ -14,6 +14,7 @@
  *   parse/values.ts       values, paints and points in time
  *   parse/elements.ts     elements, properties and flashes
  *   parse/parts.ts        parts, what uses them, loops and included files
+ *   parse/layouts.ts      rows, stacks, grids and rings
  *   parse/statements.ts   which statement a line is, and all the others
  *   this file             lines and blocks: the tree, and what is dropped
  *
@@ -31,7 +32,7 @@
  *     back, if they were real, when the first problem is fixed.
  */
 import type { Diagnostic } from "../diagnostics.js";
-import { isHeader, type File, type Stmt } from "./ast.js";
+import { holdsOthers, isHeader, type File, type Stmt } from "./ast.js";
 import type { Token } from "./lexer.js";
 import { ABANDON_LINE } from "./parse/cursor.js";
 import { Statements, type Context } from "./parse/statements.js";
@@ -129,7 +130,7 @@ class Parser extends Statements {
     }
     // A header that only lacks its colon still gets its block, so nothing under it is lost.
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
-    if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" || stmt.element === "panel" ? "group" : stmt.element === "text" ? "text" : "leaf" };
+    if (stmt.kind === "element") return { body: stmt.body, context: holdsOthers(stmt.element) ? "group" : stmt.element === "text" ? "text" : stmt.element === "pixels" ? "pixels" : "leaf" };
     if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };
     if (stmt.kind === "palettes") return { body: stmt.body, context: "palettes" };

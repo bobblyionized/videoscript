@@ -407,6 +407,72 @@ groups:
     pos 10px 20px`);
   });
 
+  test("a layout, what has a slot in it, what is pinned, and what goes round something", () => {
+    const text = explainAt(timeline(`project "t" 1000x1000 @30
+scene one for 2s:
+  row gap 10:  #swatches
+    pin bottom left 40px 40px -> 60px 40px ease linear over 20f
+    repeat 2:  #s
+      ellipse 20 20
+    rect 30 10:  #last
+      pos 0px 2px
+  ring 200 start 0deg:  #wheel
+    turn 0deg -> 30deg ease linear over 1s
+    rect 10 10  #a
+    rect 10 10  #b
+  panel hug 5px:  #card
+    fill #202020
+    rect 10 10:  #dot
+      pin top right 1px
+    rect 20 20  #body
+  stack:  #none
+    flat on
+  row:  #flat
+    flat on
+    rect 5 5  #five
+  rect around last 4px  #mark
+  text "one two":  #title
+    size 100px
+  line under title.2:  #rule
+    stroke white 2px
+`), 10);
+    expect(text.split("\n").slice(4).join("\n").trimEnd()).toBe(`drawn, back to front:
+  one/s.1/1  ellipse 20x20  in #s.1  t.vs:6
+    fill #ffffff
+  one/s.2/1  ellipse 20x20  in #s.2  t.vs:6
+    fill #ffffff
+  #last  rect 30x10  slot 3 of 3, 30px 0px from the middle of #swatches  t.vs:7
+    pos 0px 2px, fill #ffffff
+  #a  rect 10x10  slot 1 of 2, at 0deg on #wheel  t.vs:11
+    fill #ffffff
+  #b  rect 10x10  slot 2 of 2, at 180deg on #wheel  t.vs:12
+    fill #ffffff
+  #card  panel 30x30  t.vs:13
+    fill #202020
+  #dot  rect 10x10  in #card  t.vs:15
+    pin top right at 14px -14px (50% -50% of its panel and some pixels), fill #ffffff, anchor 100% 0%
+  #body  rect 20x20  in #card  t.vs:17
+    fill #ffffff
+  #flat  row of 1, 5 x 5 px, drawn as one picture  t.vs:20
+    flat on
+  #five  rect 5x5  slot 1 of 1, 0px 0px from the middle of #flat  t.vs:22
+    fill #ffffff
+  #mark  rect 38x18  around #last  t.vs:23
+    fill #ffffff
+  #title  text "one two" 420x120  t.vs:24
+    font "Inter", size 100px, weight 700, color #ffffff
+  #rule  line 0 0 170 0  under #title.2  t.vs:26
+    fill #ffffff, stroke #ffffff 2px
+groups:
+  #swatches  row of 3, 90 x 20 px  t.vs:3
+    pin bottom left at 50px 960px (moving until frame 20)
+  #s.1  copy 1 of 2 ($i 0, $n 2, $t 0)  slot 1 of 3, -35px 0px from the middle of #swatches  t.vs:5
+  #s.2  copy 2 of 2 ($i 1, $n 2, $t 1)  slot 2 of 3, -5px 0px from the middle of #swatches  t.vs:5
+  #wheel  ring of 2, 410 x 410 px  t.vs:9
+    radius 200px, turn 10deg (moving until frame 30)
+  #none  stack of 0, 0 x 0 px  t.vs:18`);
+  });
+
   test("an element that has not started, or has ended, is not listed", () => {
     const timed = timeline('project "t" 1080x1920 @30\nscene s for 2s:\n  rect 1 1 at 10f for 10f  #brief\n  ellipse 2 2  #always\n');
     expect(explainAt(timed, 9)).not.toMatch(/#brief/);

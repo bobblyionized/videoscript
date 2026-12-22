@@ -292,7 +292,7 @@ export class Motions extends Times {
    * A tuple of a place or a size inside a panel: all its numbers in pixels, and then, for each that can be a share of the
    * panel's box, the share. A percent is one there, and `(100% - 40px)` is both.
    */
-  private withShares(spec: PropertySpec, many: number, values: readonly Value[]): number[] | undefined {
+  protected withShares(spec: PropertySpec, many: number, values: readonly Value[]): number[] | undefined {
     if (!this.count(spec, values)) return undefined;
     const pixels: number[] = [];
     const shares: number[] = [];
@@ -546,6 +546,10 @@ export class Motions extends Times {
   private addition(s: MovePropStmt, spec: PropertySpec, block: Block, place: string): Added | undefined {
     if (spec.tracks === null) {
       this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has ${spec.painted ? "a colour in it" : "none"}`);
+      return undefined;
+    }
+    if (spec.name === "pin") {
+      this.report("E212", s.nameSpan, `a "${s.move}" of something that is pinned goes on its "pos", which is an offset from there: ${s.move} pos 5px 5px every 2s`);
       return undefined;
     }
     if (isEffect(spec.name)) {

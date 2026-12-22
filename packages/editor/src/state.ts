@@ -201,14 +201,19 @@ export const alive = (row: Row, frame: number): boolean => frame >= row.start &&
 
 /**
  * The rows of a piece: its layers in the order of the file, each group followed by what is in it. A text in several
- * pieces is one row, as it is one text. `file` is the name of the script.
+ * pieces is one row, as it is one text, and so is something that goes round another thing, beside that. `file` is the
+ * name of the script.
  */
 export function layerRows(tl: Timeline, file = ""): Row[] {
   const layers = tl.layers.filter((layer) => layer.of === null);
   const ids = new Set(layers.map((layer) => layer.id));
+  /** What the compiler has put around a layer to have it go where another one goes. */
+  const homes = new Map(tl.layers.flatMap((layer) => (layer.of !== null && layer.kind === "group" ? [[layer.id, layer] as const] : [])));
+  const homeOf = (layer: Layer): Layer | undefined => (layer.parent === null ? undefined : homes.get(layer.parent));
   const inside = new Map<string | null, Layer[]>();
   for (const layer of layers) {
-    const parent = layer.parent !== null && ids.has(layer.parent) && layer.parent !== layer.id ? layer.parent : null;
+    const around = (homeOf(layer) ?? layer).parent;
+    const parent = around !== null && ids.has(around) && around !== layer.id ? around : null;
     const list = inside.get(parent);
     if (list) list.push(layer);
     else inside.set(parent, [layer]);
@@ -221,9 +226,12 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
   const place = (layer: Layer, depth: number, from: number, to: number): void => {
     if (placed.has(layer)) return;
     placed.add(layer);
-    const start = Math.max(from, layer.start);
-    const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
+    const home = homeOf(layer);
+    const start = Math.max(from, layer.start, home?.start ?? 0);
+    const end = Math.max(start, Math.min(to, layer.end, home?.end ?? to));
+    // A drawing is one shape to its author, in however many layers it is drawn.
+    const inParts = pieces.get(layer.id)?.some((piece) => piece.parent === layer.id) === true;
+    rows.push({ id: layer.id, kind: layer.words !== null ? "text" : inParts ? "shape" : layer.kind, depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
@@ -239,6 +247,8 @@ function lineOf(tl: Timeline, id: string, file: string): string | null {
 
 function wordsOf(tl: Timeline, layer: Layer): string {
   if (layer.words !== null) return layer.words.replace(/\s+/g, " ").trim();
+  const drawing = tl.statements[layer.id]?.drawing;
+  if (drawing !== undefined) return drawing.name;
   if (layer.kind !== "image" || layer.source === null) return "";
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }

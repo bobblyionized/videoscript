@@ -313,6 +313,8 @@ export function pathBounds(d: string): Box {
 export interface Polyline {
   points: [number, number][];
   closed: boolean;
+  /** For a line that has been bent: how far along the line each point was before that, in pixels, and for a closed one the length of all of it at the end. */
+  along?: number[];
 }
 
 /**

@@ -155,6 +155,22 @@ describe("readSvg", () => {
     expect(r.parts).toHaveLength(4);
   });
 
+  it("says when parts would show through each other that the file fades as one", () => {
+    const at = (x: number): string => `<rect x="${x}" width="10" height="10"/>`;
+    const through = (inner: string): boolean => drawing(inner).showsThrough;
+    expect(through(`<g opacity="0.5">${at(0)}${at(5)}</g>`)).toBe(true);
+    expect(through(`<g opacity="0.5"><g>${at(0)}</g>${at(20)}<g>${at(5)}</g></g>`)).toBe(true);
+    expect(through(`<use href="#g" opacity="0.5"/><defs><g id="g">${at(0)}${at(5)}</g></defs>`)).toBe(true);
+    expect(through(`<use href="#s" opacity="0.5"/><symbol id="s">${at(0)}${at(5)}</symbol>`)).toBe(true);
+    expect(through(`<svg opacity="0.5">${at(0)}${at(5)}</svg>`)).toBe(true);
+    expect(through(`<g opacity="0.5" stroke="red" stroke-width="4">${at(0)}${at(12)}</g>`)).toBe(true);
+    // Beside each other, faded one by one, one alone, or not faded at all: that is what is drawn.
+    expect(through(`<g opacity="0.5">${at(0)}${at(10)}${at(30)}</g>`)).toBe(false);
+    expect(through(`<rect width="10" height="10" opacity="0.5"/><rect width="10" height="10" opacity="0.5"/>`)).toBe(false);
+    expect(through(`<g opacity="0.5">${at(0)}</g>${at(5)}<g>${at(0)}${at(5)}</g>`)).toBe(false);
+    expect(through(`<g opacity="0">${at(0)}${at(5)}</g>${at(5)}`)).toBe(false);
+  });
+
   it("does not speak of a clip path that cuts nothing off", () => {
     const clip = (rect: string) => drawing(`<g clip-path="url(#c)">${S}/></g><defs><clipPath id="c">${rect}</clipPath></defs>`).left;
     expect(clip('<rect width="100" height="100" fill="white"/>')).toEqual([]);

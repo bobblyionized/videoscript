@@ -18,7 +18,10 @@
  *   paints.ts     what something is painted with, still or changing
  *   effect-lines.ts  what is done to its picture, still or changing
  *   texts.ts      texts and their marked words to the layers their letters are in
+ *   layouts.ts    rows, stacks, grids and rings, what hugs its content, and `pin`
+ *   drawings.ts   how lines are drawn
  *   elements.ts   elements to layers
+ *   places.ts     where something is that is named, and what goes round it
  *   focus.ts      what the camera is focused on
  *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
@@ -47,8 +50,10 @@ export type { CompileInput, SourceMeta, SourceProblem } from "./scope.js";
 /** The files and the fonts a script names, exactly as written, each once, in source order. */
 export interface Refs {
   sources: string[];
+  /** The SVG files. */
+  drawings: string[];
   fonts: string[];
-  /** The files it includes, which may name more of all three. */
+  /** The files it includes, which may name more of all of them. */
   includes: string[];
 }
 
@@ -67,6 +72,7 @@ export interface CompileResult {
  */
 export function collectRefs(ast: File): Refs {
   const sources: string[] = [];
+  const drawings: string[] = [];
   const fonts: string[] = [];
   const includes: string[] = [];
   /** Everything a name is given anywhere: which of it a line comes to see is not known here, and one font too many does no harm. */
@@ -86,6 +92,7 @@ export function collectRefs(ast: File): Refs {
   };
   for (const s of everyStatement(ast.body)) {
     if (s.kind === "music" || s.kind === "imageDecl") add(sources, s.path.value);
+    else if (s.kind === "svgDecl") add(drawings, s.path.value);
     else if (s.kind === "include") add(includes, s.path.value);
     else if (s.kind === "prop" && s.name === "font" && s.chain.start[0] !== undefined) {
       // Of a choice, everything that may be chosen. A text that is put together is only known when it is worked out.
@@ -103,7 +110,7 @@ export function collectRefs(ast: File): Refs {
       look(s.chain.start[0]);
     }
   }
-  return { sources, fonts, includes };
+  return { sources, drawings, fonts, includes };
 }
 
 class Compiler extends Piece {
@@ -128,6 +135,7 @@ class Compiler extends Piece {
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
     this.readPalettes();
     this.walk(body);
+    this.readBesides();
     this.readMasks();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);

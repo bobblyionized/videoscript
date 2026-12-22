@@ -475,6 +475,45 @@ describe("on a real disk", () => {
   });
 });
 
+describe("drawings", () => {
+  const at = (...names: string[]): string => join("work", ...names);
+  const LOGO = '<svg viewBox="0 0 4 4"><path d="M0 0H4V4Z"/></svg>';
+  const scene = "scene s for 1s:\n  svg logo\n";
+
+  test("their text is read, from the folder of the main file, and nothing is probed", async () => {
+    const { io, read, probed } = fakeIO({
+      [at("main.vs")]: `${P}include "parts/marks.vs"\nsvg logo = "art/logo.svg"\nsvg gone = "gone.svg"\n${scene}  svg gone\n`,
+      [at("parts", "marks.vs")]: 'svg mark = "./art/logo.svg"\n', [at("art", "logo.svg")]: LOGO,
+    });
+    const input = await loadProject(at("main.vs"), io);
+    // Named in two ways it is one file, and read once.
+    expect([read.filter((path) => path.endsWith(".svg")), probed]).toEqual([[at("art", "logo.svg"), at("gone.svg")], []]);
+    expect(input.drawings).toEqual({ "art/logo.svg": LOGO, "gone.svg": null, "./art/logo.svg": LOGO });
+    const { diagnostics, timeline } = compile(input);
+    expect(diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["W405 main.vs:4"]);
+    expect(timeline!.layers.map((l) => l.id.replace(/^.*\//, ""))).toEqual(["1", "1.1", "2"]);
+  });
+
+  test("none is asked for on another machine, and a script without any has no list of them", async () => {
+    const { io, read } = fakeIO({ [at("main.vs")]: `${P}svg logo = "//host/share/logo.svg"\nsvg none = ""\n${scene}`, [at("plain.vs")]: P });
+    expect((await loadProject(at("main.vs"), io)).drawings).toEqual({ "//host/share/logo.svg": null, "": null });
+    expect(read).toEqual([at("main.vs")]);
+    expect(await loadProject(at("plain.vs"), io)).not.toHaveProperty("drawings");
+  });
+
+  test("one that has changed is compiled again, and only the pictures that show it are others", () => {
+    const project = new Project({ codec: "avc", bitrate: 1, engine: "0", scale: 1 }, sha256);
+    const text = `${P}svg logo = "logo.svg"\nscene s for 4s:\n  rect 9 9\nscene t for 1s:\n  svg logo\n`;
+    const input = (svg: string): CompileInput => ({ file: "main.vs", text, sources: {}, fonts: boxFonts([]), drawings: { "logo.svg": svg } });
+    expect(project.update(input(LOGO)).revision).toBe(1);
+    expect(project.update(input(LOGO))).toMatchObject({ revision: 1, dirty: [] });
+    const next = project.update(input(LOGO.replace("V4", "V3")));
+    expect(next.revision).toBe(2);
+    expect(next.dirty.length).toBeGreaterThan(0);
+    expect(next.dirty).not.toContain(0);
+  });
+});
+
 describe("included files", () => {
   const main = join("work", "main.vs");
   const at = (...names: string[]): string => join("work", ...names);

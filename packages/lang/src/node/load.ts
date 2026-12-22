@@ -63,7 +63,8 @@ const namesFont = (tree: File): boolean =>
  * diagnostics and timelines are the same wherever the project is kept, and
  * `text` is exactly what was read. `sources` has one key for each path the
  * script names, as written, in source order; its value is what the probe said,
- * untouched, or null for a file the probe did not find. `includes` has the text
+ * untouched, or null for a file the probe did not find. `drawings` has the text
+ * of each SVG file in the same way, and is there only when one is named. `includes` has the text
  * of each included file under the path as written; one that cannot be read is
  * left out, and the compiler says so at the line that asks for it.
  *
@@ -89,6 +90,7 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
   const known = new Map<string, SourceMeta | SourceProblem | null>();
   const includes: Record<string, string> = {};
   const texts = new Map([[normalize(entry), text]]);
+  const drawings: Record<string, string | null> = {};
   const { ast } = parse(text, file);
   const named = collectRefs(ast);
   const placeOf = (written: string): string => (isAbsolute(written) ? normalize(written) : join(folder, written));
@@ -98,6 +100,7 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
   // Grows while it is gone through: an included file is read for what it names when its turn comes.
   const paths = [...named.sources];
   const files = [...named.includes];
+  const drawn = [...named.drawings];
   const fontNames = [...named.fonts];
   for (let i = 0; i < files.length && texts.size <= MAX_INCLUDES; i++) {
     const written = files[i]!;
@@ -115,6 +118,7 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
       put(trees, written, included);
       const more = collectRefs(included);
       paths.push(...more.sources);
+      drawn.push(...more.drawings);
       files.push(...more.includes);
       fontNames.push(...more.fonts);
       texted ||= hasText(included);
@@ -135,6 +139,21 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
     }
     put(sources, written, meta);
   }
+  for (const written of drawn) {
+    if (Object.hasOwn(drawings, written)) continue;
+    let content: string | null = null;
+    if (written !== "" && !isNetworkPath(written)) {
+      const path = placeOf(written);
+      content = texts.get(path) ?? null;
+      try {
+        content ??= await io.readFile(path);
+        texts.set(path, content);
+      } catch {
+        // Not there, or not to be read: the compiler says so at the line that names it.
+      }
+    }
+    put(drawings, written, content);
+  }
   let fonts = NO_FONTS;
   if (texted) {
     // A font that is given by a name or put together may only be known when everything is worked out.
@@ -144,5 +163,5 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
     fonts = book;
     for (const [written, problem] of Object.entries(problems)) put(sources, written, problem);
   }
-  return { file, text, sources, fonts, ...(files.length > 0 && { includes }) };
+  return { file, text, sources, fonts, ...(drawn.length > 0 && { drawings }), ...(files.length > 0 && { includes }) };
 }

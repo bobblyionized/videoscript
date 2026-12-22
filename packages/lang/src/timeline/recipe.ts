@@ -1,4 +1,5 @@
 import { reachOfEffects } from "../compile/effects.js";
+import { bendsAt, type Bends } from "./bend.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
 import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
@@ -32,6 +33,8 @@ export interface DrawLayer {
   stroke: Stroke<RGBA> | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
+  /** How the outline is bent, before anything of it is trimmed away; null for one that is drawn as it is. */
+  wobble: Bends | null;
   source: string | null;
   /** What is in it, for a `picture`. */
   picture: Picture | null;
@@ -112,13 +115,20 @@ interface Placed {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+/** A shape as it is drawn at an opacity. Colours that let light through show what is below them, so none is drawn below another one then. */
+function shownAs(shape: ShapeSpec | null, opacity: number): ShapeSpec | null {
+  if (shape?.kind !== "cells" || shape.under === undefined || opacity >= 1) return shape;
+  const { under: _, ...alone } = shape;
+  return alone;
+}
+
 /**
  * How far a layer's ink may reach past its box, in box pixels. Used only to tell whether two
  * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
  * part of its size, and one that is larger than the text it stands in by more.
  */
-function reachOf({ shape }: Layer, { stroke }: Look, { effects, blur }: DrawLayer): number {
-  let reach = Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur;
+function reachOf({ shape, wobble }: Layer, { stroke }: Look, { effects, blur }: DrawLayer): number {
+  let reach = Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur + (wobble?.amount ?? 0);
   if (stroke) reach += 2 * Math.abs(stroke.width);
   if (shape?.kind === "glyphs") reach += shape.size;
   return reach;
@@ -169,7 +179,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+        shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, wobble: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -214,11 +224,13 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       opacity: opacityOf(layer),
       blend: layer.blend,
       // A panel's shape, fill and line are in its picture.
-      shape: isPicture ? null : box.shape,
+      shape: isPicture ? null : shownAs(box.shape, opacityOf(layer)),
       fill: isPicture ? null : look.fill,
       paintBox: isPicture ? null : layer.paintBox,
       stroke: isPicture ? null : look.stroke,
       trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
+      // All that is in a scene is drawn anew at the same moments, as the drawings of a film are.
+      wobble: layer.wobble && bendsAt(layer.wobble, now - (tl.scenes.find((s) => s.name === layer.scene)?.start ?? 0)),
       source: layer.source,
       picture: null,
       effects: effectsAt(layer, now, meaning),

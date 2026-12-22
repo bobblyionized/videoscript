@@ -7,25 +7,32 @@
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
-import type { IdentToken, Token } from "../lexer.js";
+import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, Scalar, SizedBy, TimeExpr, Timed } from "../ast.js";
+import { quoteString, type IdentToken, type Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
 import { Values, type LastColors } from "./values.js";
 
-/** What each element takes after its keyword, named the way a message asks for it. */
+/** What each element takes after its keyword, named the way a message asks for it. The headers of the layouts are read in layouts.ts. */
 export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly string[] }> = new Map(
   ([
     ["group", []],
     ["panel", ["a width", "a height"]],
+    ["row", []],
+    ["stack", []],
+    ["grid", ["the number of columns"]],
+    ["ring", ["the radius of the ring"]],
     ["rect", ["a width", "a height"]],
     ["ellipse", ["a width", "a height"]],
     ["poly", ["a number of sides", "a radius"]],
     ["star", ["a number of points", "an outer radius", "an inner radius"]],
     ["line", ["x1", "y1", "x2", "y2"]],
+    ["burst", ["the number of lines", "how far from the middle they begin", "how far from the middle they end"]],
     ["path", ["the path data in quotes"]],
+    ["pixels", ["the size of a cell"]],
     ["text", ["the text in quotes"]],
     ["image", ["the name of an image"]],
+    ["svg", ["the name of a drawing"]],
   ] as const).map(([kind, args]) => [kind, { kind, args }]),
 );
 
@@ -37,8 +44,8 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  * property, and the compiler decides whether it exists (E202).
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
-  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "glow",
-  "clip", "flat", "mask", "step",
+  "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "cap", "join", "dash", "taper", "wobble", "trim", "size", "radius", "shadow", "glow",
+  "turn", "clip", "flat", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll", "dof",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
@@ -53,6 +60,11 @@ const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "t
 const MOVE_WORDS: ReadonlySet<string> = new Set(["every", "seed"]);
 /** The words that say something about a whole line, all of them before its `at`. */
 const BEFORE_AT: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "seed", "ease", "over"]);
+/** The words that can follow the numbers in the header of an element, where not all of them have to be there. Any other word there may be the name of a number. */
+const AFTER_NUMBERS: readonly string[] = ["radius", "until"];
+
+/** What says that something is as large as something else, by the element it goes with. */
+const SIZED_BY: Readonly<Partial<Record<ElementKind, SizedBy["word"]>>> = { panel: "hug", rect: "around", ellipse: "around", line: "under" };
 
 export class Elements extends Values {
   /** Takes `at T`, `for D` or `until T` for the header of something that is there for a time. False when there is none of them here. */
@@ -82,8 +94,14 @@ export class Elements extends Values {
     const stmt: ElementStmt = { kind: "element", element: kind, args: [], body: [], span: first.span };
     if (kind === "text" || kind === "path") {
       stmt.args.push(this.words(args[0]!));
+    } else if (this.sizedBy(stmt)) {
+      // It has its distances now, and no size.
     } else if (kind === "image") {
       stmt.args.push(this.nameValue(args[0]!));
+    } else if (kind === "svg") {
+      if (this.tok.kind === "str") this.fail(this.tok.span, `a drawing is declared at the top level, as svg NAME = ${quoteString(this.tok.value)}, and drawn by that name: svg NAME`);
+      stmt.args.push(this.nameValue(args[0]!));
+      if (this.startsNumber(this.tok)) stmt.args.push(this.scalar("the width of the drawing"));
     } else {
       for (const what of args) stmt.args.push(this.scalar(what));
     }
@@ -99,6 +117,48 @@ export class Elements extends Values {
     return this.finish(stmt, first);
   }
 
+  /** Takes `hug PX [PY]`, `around NAME [PX [PY]]` or `under NAME [GAP]` in the place of a size. False when there is none here. */
+  private sizedBy(stmt: ElementStmt): boolean {
+    const t = this.tok;
+    if (t.kind !== "ident") return false;
+    const own = SIZED_BY[stmt.element];
+    if (t.name !== own) {
+      const next = this.peek(1);
+      if ((t.name === "around" || t.name === "under") && next.kind === "ident" && !RESERVED.has(next.name)) {
+        this.fail(t.span, own === "around" || own === "under"
+          ? `a ${stmt.element} goes ${own} something: write "${stmt.element} ${own} ${next.name}"`
+          : '"around" goes with a rect or an ellipse, and "under" with a line');
+      }
+      return false;
+    }
+    this.pos++;
+    if (own === "hug") {
+      stmt.by = { word: own };
+      stmt.args.push(this.firstNumber('how much space there is around what is in it, after "hug"'));
+    } else {
+      stmt.by = { word: own, name: this.nameValue(`the name of an element after "${own}", the ID at the end of its line`) };
+      if (this.startsNumber(this.tok)) stmt.args.push(this.scalar("a distance"));
+    }
+    if (own !== "under" && stmt.args.length === 1 && this.startsNumber(this.tok)) stmt.args.push(this.scalar("a distance"));
+    if (this.startsNumber(this.tok)) {
+      this.fail(this.tok.span, own === "under" ? '"under" takes one distance, from the letters down to the line' : `"${own}" takes two distances at most: one to the sides, and one up and down`);
+    }
+    return true;
+  }
+
+  /** Whether one more number of a header can begin here, or what stands for one. `words` are those that can come after the numbers. */
+  protected startsNumber(t: Token, words = AFTER_NUMBERS): boolean {
+    if (t.kind === "ident") return !RESERVED.has(t.name) && !words.includes(t.name);
+    return t.kind === "num" || t.kind === "var" || isPunct(t, "(") || isPunct(t, "-");
+  }
+
+  /** The number that a header begins with. One of the words after it with a number of its own says that it was left out. */
+  protected firstNumber(what: string, words = AFTER_NUMBERS): Scalar {
+    const t = this.tok;
+    if (t.kind === "ident" && words.includes(t.name) && this.startsNumber(this.peek(1), words)) this.expected(what);
+    return this.scalar(what);
+  }
+
   protected em(first: Token): EmStmt {
     this.pos++;
     // An ID before the colon is told about where IDs are read.
@@ -112,6 +172,23 @@ export class Elements extends Values {
     const chain = this.steps(`a value for "${first.name}"`, LAST_COLORS.get(first.name));
     this.startsAt(chain);
     return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+  }
+
+  /** `wobble AMOUNT [SIZE] [every D]`. Its `every` says how often the same is drawn again, and starts no steps over. */
+  protected wobble(first: IdentToken): PropStmt {
+    const from = this.pos++;
+    const start = this.tuple('how far a "wobble" bends the outline to either side', AFTER_VALUES);
+    if (!isWord(this.tok, "every")) {
+      this.pos = from;
+      return this.prop(first);
+    }
+    const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start, steps: [] }, span: first.span };
+    while (isWord(this.tok, "every")) {
+      this.once(this.tok, stmt.every);
+      this.pos++;
+      stmt.every = this.scalar('after "every", for how long each drawing is there');
+    }
+    return this.finish(stmt, first);
   }
 
   /** The values of a chain, its steps and how it starts again: all but its `at`. */

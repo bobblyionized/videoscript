@@ -41,14 +41,17 @@ function sources(code: string): Record<string, SourceMeta> {
 
 const fonts = bundledFonts(fileURLToPath(new URL("../packages/engine/assets/fonts", import.meta.url)));
 
+const LOGO = '<svg viewBox="0 0 24 24"><path d="M12 2 22 20H2z"/><path d="M12 8v6" stroke="#fff"/></svg>';
+
 /** The problems of a whole file, as they are printed. */
-const problems = (code: string): string[] => compile({ file: "example.vs", text: code, sources: sources(code), fonts }).diagnostics.map(formatDiagnostic);
+const problems = (code: string): string[] => compile({ file: "example.vs", text: code, sources: sources(code), drawings: { "logo.svg": LOGO }, fonts }).diagnostics.map(formatDiagnostic);
 
 /** A file around something that is only part of one. The names the examples use are there; that they may go unused is not a fault of theirs. */
 const HEAD = `project "example" 1080x1920 @60
 palette ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73
 tempo 120
 image pic = "pic.png"
+svg logo = "logo.svg"
 mark hit at 1s
 `;
 const inScene = (code: string): string => `${HEAD}\nscene s for 4s:\n${code.split("\n").map((line) => (line === "" ? line : `  ${line}`)).join("\n")}`;

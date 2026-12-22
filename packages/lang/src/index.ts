@@ -15,6 +15,8 @@ export {
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
+export { bend, type Bends } from "./timeline/bend.js";
+export { brushOutline, type Brush } from "./timeline/brush.js";
 export { cameraAt, sceneAt } from "./timeline/camera.js";
 export { layerIndex, shapeBox, type LayerIndex } from "./timeline/placement.js";
 export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";

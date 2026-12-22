@@ -38,6 +38,9 @@ const LINE = { dash: null, cap: "butt", join: "miter", taper: null } as const;
 /** The same for the letters of a text: their mitres would stick out like thorns. */
 export const LETTER_LINE = { cap: "round", join: "round" } as const;
 
+/** What is said of how a line is drawn, all but its colour and its width. */
+export type LineLook = Partial<Omit<Stroke, "color" | "width">>;
+
 /** What a painted property comes to: null for `none`. */
 type Look = { fill: Paint | null } | { stroke: Pick<Stroke, "color" | "width"> | null };
 

@@ -30,6 +30,12 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
     case "poly":
     case "star":
       return { w: 2 * shape.r, h: 2 * shape.r };
+    case "burst": {
+      const far = 2 * Math.max(shape.inner, shape.outer);
+      return { w: far, h: far };
+    }
+    case "cells":
+      return { w: shape.cols * shape.size, h: shape.rows * shape.size };
     case "line":
       return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
     case "path": {
@@ -70,7 +76,7 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from: number, panel:
       };
     } else if (shape.kind === "ellipse") {
       shape = { kind: "ellipse", w: wide(shape.w), h: high(shape.h) };
-    }
+    } else if (shape.kind === "line" && w !== undefined) shape = { ...shape, x2: shape.x1 + wide(0) };
     const box = shapeBox(shape);
     return { shape, width: box.w, height: box.h };
   }
@@ -91,11 +97,11 @@ function resolveBox(tl: Timeline, layer: Layer, at: number, from: number, panel:
 
 /**
  * Where a layer is that was given no `pos`: the middle of the frame, or in a group the group's own point, which for a
- * panel is the middle of its box, or its slot.
+ * panel is the middle of its box, or its slot, or the point it is pinned to.
  * A line that has no slot is where its points say. They are places already, and its box is only what lies between them.
  */
 export function restPosition(layer: Layer, width: number, height: number): [number, number] {
-  if (layer.slot !== null) return [0, 0];
+  if (layer.slot !== null || layer.tracks.pinX !== undefined) return [0, 0];
   const { shape } = layer;
   if (shape?.kind === "line") {
     const between = (a: number, b: number, anchor: number): number => Math.min(a, b) + anchor * Math.abs(b - a);
@@ -112,8 +118,12 @@ export function restPosition(layer: Layer, width: number, height: number): [numb
  */
 export function placement(layer: Layer, rest: readonly [x: number, y: number], value: (track: Track | undefined, fallback: number) => number, panel: Share = NO_PANEL): Mat4 {
   const t = layer.tracks;
-  const x = value(t.posX, rest[0]) + value(t.dx, 0) + (t.posXShare === undefined ? 0 : value(t.posXShare, 0) * panel.width);
-  const y = value(t.posY, rest[1]) + value(t.dy, 0) + (t.posYShare === undefined ? 0 : value(t.posYShare, 0) * panel.height);
+  let x = value(t.posX, rest[0]) + value(t.dx, 0) + (t.posXShare === undefined ? 0 : value(t.posXShare, 0) * panel.width);
+  let y = value(t.posY, rest[1]) + value(t.dy, 0) + (t.posYShare === undefined ? 0 : value(t.posYShare, 0) * panel.height);
+  if (t.pinX !== undefined) {
+    x += value(t.pinX, 0) + (t.pinXShare === undefined ? 0 : value(t.pinXShare, 0) * panel.width);
+    y += value(t.pinY, 0) + (t.pinYShare === undefined ? 0 : value(t.pinYShare, 0) * panel.height);
+  }
   let m = translation(x, y, value(t.posZ, 0) + value(t.dz, 0));
   const rotate = value(t.rotate, 0) + value(t.dRotate, 0);
   const tiltY = value(t.tiltY, 0) + value(t.dTiltY, 0);
@@ -126,6 +136,10 @@ export function placement(layer: Layer, rest: readonly [x: number, y: number], v
   const sy = value(t.scaleY, 1) * scale;
   return sx !== 1 || sy !== 1 ? multiply(m, scaling(sx, sy, 1)) : m;
 }
+
+/** Whether something in a layer's place or size is a share of the panel around it. */
+export const hasShares = ({ tracks: { posXShare, posYShare, wShare, hShare, pinXShare, pinYShare } }: Layer): boolean =>
+  posXShare !== undefined || posYShare !== undefined || wShare !== undefined || hShare !== undefined || pinXShare !== undefined || pinYShare !== undefined;
 
 /** Whether a layer's ID is the one its author gave it. One that the compiler made has a slash in it (`logo/2`), or a colon for a piece of an element (`title:1`), and an author's can have neither. */
 export const isGiven = (id: string): boolean => !/[/:]/.test(id);
@@ -223,8 +237,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
 
   const box = (layer: Layer, t: number, depth = 0): Resolved => resolveBox(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t, depth));
   const panel = (layer: Layer, t: number, depth = 0): Share => {
-    const { posXShare, posYShare, wShare, hShare } = layer.tracks;
-    if (posXShare === undefined && posYShare === undefined && wShare === undefined && hShare === undefined) return NO_PANEL;
+    if (!hasShares(layer)) return NO_PANEL;
     const whole = depth < MAX_PARENT_DEPTH ? nearestAround(layer, byId, isPanel) : null;
     return whole === null ? NO_PANEL : box(whole, t, depth + 1);
   };
@@ -243,11 +256,17 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     const radius = ring("radius");
     return { point: [radius * Math.cos(angle * RAD), radius * Math.sin(angle * RAD), 0], turned: slot.face === "out" ? angle + 90 : 0 };
   };
+  /** The same from where a ring has the middle of a layer: that need not be the layer's own point. */
+  const inSpot = (layer: Layer, t: number): Mat4 => {
+    const { slot } = layer;
+    if (slot === null || !("ring" in slot) || (slot.x === undefined && slot.y === undefined)) return own(layer, t);
+    return multiply(translation(slot.x ?? 0, slot.y ?? 0, 0), own(layer, t));
+  };
   const local = (layer: Layer, t: number): Mat4 => {
     if (layer.slot === null) return own(layer, t);
     const { point, turned } = spotOf(layer.slot, parentOf(layer), t);
     const slot = translation(...point);
-    return multiply(turned === 0 ? slot : multiply(slot, rotationZ(turned)), own(layer, t));
+    return multiply(turned === 0 ? slot : multiply(slot, rotationZ(turned)), inSpot(layer, t));
   };
 
   const cameras = new Map<number, CameraPose>();
@@ -320,7 +339,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
         // It faces the camera that the picture faces too: where it is there, taken to the picture's plane.
         const [px, py] = pointOf(picture);
         m = multiply(translation(px, py, 0), multiply(seen(picture, t).back, placedIn(home(picture), layer, t)));
-      } else m = multiply(facing(slot, parent, around, viewIn(picture, layer, t), t), own(layer, t));
+      } else m = multiply(facing(slot, parent, around, viewIn(picture, layer, t), t), inSpot(layer, t));
     }
     placed.set(layer, m);
     return m;

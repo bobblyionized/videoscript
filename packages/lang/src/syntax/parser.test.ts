@@ -818,11 +818,11 @@ describe("syntax errors", () => {
 
 describe("unknown statements", () => {
   test("no suggestion when nothing is close", () => {
-    const [d] = diags("gobble 3\n");
-    expect(d).toMatchObject({ code: "E111", severity: "error", file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 7 });
+    const [d] = diags("frobnicate 3\n");
+    expect(d).toMatchObject({ code: "E111", severity: "error", file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 11 });
     expect(d!.suggestion).toBeUndefined();
     expect(d!.fix).toBeUndefined();
-    expect(codes("gobble\n")).toEqual(["E111"]);
+    expect(codes("frobnicate\n")).toEqual(["E111"]);
   });
   test("the nearest keyword comes with a fix, and the block under it does not cascade", () => {
     expect(diags("scen logo for 2s:\n  rect 10 10\n")).toMatchObject([

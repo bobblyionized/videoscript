@@ -94,7 +94,7 @@ export class Parts extends Elements {
   }
 
   /** Takes `stagger D` or `spread D`, with `from WORD`. False when there is neither here. */
-  private staggered(stmt: { stagger?: Stagger }): boolean {
+  protected staggered(stmt: { stagger?: Stagger }): boolean {
     const t = this.tok;
     if (!isWord(t, "stagger") && !isWord(t, "spread")) return false;
     if (stmt.stagger !== undefined) {

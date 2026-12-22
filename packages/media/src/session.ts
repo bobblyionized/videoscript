@@ -314,7 +314,7 @@ export class Session {
       keep: () => {
         if (!attempt.keep()) return false;
         this.source = input.text;
-        this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
+        this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
         this.unread = null;
         this.current = attempt.state;
         return true;

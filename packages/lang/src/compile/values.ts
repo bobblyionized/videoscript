@@ -8,7 +8,7 @@
  * cannot, and has then reported why.
  */
 import { partsOf, sumText } from "../expand/sums.js";
-import type { PropStmt, Span, Value } from "../syntax/ast.js";
+import { holdsOthers, isLayout, type PropStmt, type Span, type Value } from "../syntax/ast.js";
 import { ELEMENTS } from "../syntax/parse/elements.js";
 import { mixColor } from "../timeline/color.js";
 import type { Color, RGBA } from "../timeline/ir.js";
@@ -62,6 +62,8 @@ export class Values extends Declarations {
   private readonly circular = new Set<string>();
   /** The palette names that do not mean the same all the time where a colour is read now. A colour made of one of them keeps the name. */
   protected changing: ReadonlySet<string> = new Set();
+  /** Whether a scene gives one of them a colour that lets light through. */
+  protected sheer = false;
 
   // ---- values ----
 
@@ -206,6 +208,14 @@ export class Values extends Declarations {
     return rec.color;
   }
 
+  /** Whether a colour lets nothing show through it, whatever its names stand for in a scene. */
+  protected isOpaque(color: Color): boolean {
+    if (Array.isArray(color)) return color[3] === 1;
+    if (color.alpha < 1) return false;
+    if ("mix" in color) return color.mix.every((part) => this.isOpaque(part));
+    return !this.sheer && this.palette.get(color.name)?.color?.[3] === 1;
+  }
+
   /** The piece's palette as the timeline has it. */
   protected colors(): Record<string, RGBA> {
     const out: Record<string, RGBA> = {};
@@ -240,7 +250,7 @@ export class Values extends Declarations {
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
       // Where something can be drawn, the word may as well be meant for that.
       else {
-        const drawn = place === "scene" || place === "group" ? ELEMENTS.keys() : [];
+        const drawn = place === "scene" || holdsOthers(place) ? ELEMENTS.keys() : [];
         this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
       }
       return undefined;
@@ -253,10 +263,10 @@ export class Values extends Declarations {
       message = `"${p.name}" is a property of an element: write it indented under the element it belongs to`;
     } else {
       const takers = [...new Set(PROPERTIES.filter((s) => s.name === p.name).flatMap((s) => s.elements))];
-      message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
+      message = `"${p.name}" does not apply to ${place === "image" || place === "ellipse" || place === "svg" ? "an" : "a"} ${place}: it applies to ${takers.join(", ")}`;
       if (p.name === "flat" && place === "panel") message = 'a panel is always flat: its children are one picture, and "flat on" is for a group';
       if (p.name === "fill" && place === "text") message += '; the colour of a text is "color"';
-      if (p.name === "color" && place !== "group" && place !== "image") message += '; the colour of a shape is "fill"';
+      if (p.name === "color" && place !== "group" && !isLayout(place) && place !== "image") message += '; the colour of a shape is "fill"';
     }
     this.report("E212", p.nameSpan, message);
     return undefined;

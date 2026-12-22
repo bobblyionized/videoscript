@@ -554,7 +554,7 @@ describe("the live socket", () => {
     await client.take();
     await writeFile(entry, `${text}wibble\n`);
     const bad = await client.take();
-    await writeFile(entry, `${text}\n\nwobble\n`);
+    await writeFile(entry, `${text}\n\ngribble\n`);
     const worse = await client.take();
     expect(worse.revision).toBe(bad.revision);
     expect(worse.diagnostics).not.toEqual(bad.diagnostics);

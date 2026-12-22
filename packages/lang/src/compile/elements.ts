@@ -2,31 +2,46 @@
  * The elements: from the header of a thing that is drawn, and the properties
  * under it, to a layer of the timeline.
  *
- * Built on texts.ts, as one of the classes that make up the compiler
+ * Built on drawings.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
-import type { BgStmt, ElementStmt, IdentValue, PropStmt, Scalar, Span, StrValue } from "../syntax/ast.js";
+import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue } from "../syntax/ast.js";
 import type { Layer } from "../timeline/ir.js";
 import { around, isPanel, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
+import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { isEffect } from "./effects.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
+import { pointName, type PinPoint } from "./layouts.js";
 import type { Added, Motion } from "./motion.js";
-import { LETTER_LINE, PAINTED, type Painted } from "./paints.js";
+import { PAINTED, type LineLook, type Painted } from "./paints.js";
 import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
-import { Texts, changesIn } from "./texts.js";
+import { changesIn } from "./texts.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
 import { describeValue } from "./values.js";
 
+/** With more lines than this a burst is a disc. */
+const MOST_RAYS = 512;
+
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
 
-export class Elements extends Texts {
+/** Something that goes round or under something else. What that is may be written after it, so it gets its place when every element is there. */
+export interface Beside {
+  stmt: ElementStmt;
+  layer: Layer;
+  /** The group it is in, which goes where the other goes. */
+  home: Layer;
+}
+
+const isPinLine = (s: { kind: string }): boolean => s.kind === "prop" && (s as PropStmt).name === "pin";
+
+export class Elements extends Drawings {
   private readonly unnamed = new Numbers();
   /** How many backdrops the top level has had. */
   private readonly counter: Counter = { backdrops: 0 };
@@ -83,23 +98,42 @@ export class Elements extends Texts {
     const block = this.bounds(stmt, parent, line);
     noted(parent, "element", { t0: block.t0, t1: block.t1, line, sound: block.sound, open: stmt.duration === undefined && stmt.until === undefined ? 'a "for"' : undefined, before: undefined });
     const layer = this.newLayer(id, block, parentId);
+    const beside = stmt.by !== undefined && stmt.by.word !== "hug";
+    // What has a slot counts from there. Which slot it is comes out when all of them are there.
+    if (beside || (parent.holder !== undefined && isLayout(parent.holder) && !stmt.body.some(isPinLine))) layer.slot = { x: 0, y: 0, z: 0, rotate: 0 };
     const text = this.header(stmt, layer);
-    this.add(layer);
+    if (beside) this.addBeside(stmt, layer, block);
+    else this.add(layer);
     this.statement(id, stmt, block.start, block.end);
-    this.properties(stmt, layer, block, text);
+    const lines: LineLook = text === null ? {} : text.line;
+    const point = this.properties(stmt, layer, block, text, lines);
+    if (point !== null && Object.hasOwn(this.statements, id)) this.statements[id]!.pin = pointName(point);
     if (text !== null) for (const piece of this.letters(stmt, text, layer, block)) this.add(piece);
-    if (stmt.element !== "group" && stmt.element !== "panel") return;
+    if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
+    if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines)) this.add(piece);
+    if (!holdsOthers(stmt.element)) return;
     const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
     for (const child of stmt.body) {
       if (child.kind === "element") this.element(child, within, id);
     }
+    this.arrange(layer, point);
+  }
+
+  protected readonly besides: Beside[] = [];
+  /** It has its place among the layers, for it is drawn where it is written, and it is in no other group: it takes up nothing there. */
+  private addBeside(stmt: ElementStmt, layer: Layer, block: Block): void {
+    const home = this.newLayer(`${layer.id}:home`, block, null);
+    home.of = layer.id;
+    layer.parent = home.id;
+    this.layers.push(home, layer);
+    this.besides.push({ stmt, layer, home });
   }
 
   /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
   private readonly masks: { layer: Layer; stmt: PropStmt; name: IdentValue; invert: boolean }[] = [];
 
   /** The element that a statement names, as `mask` does, or the background; `undefined` when there is none. */
-  protected elementNamed(name: IdentValue, by: PropStmt): Layer | undefined {
+  protected elementNamed(name: IdentValue, by: StmtBase): Layer | undefined {
     const id = this.find(name, by);
     return id === null ? undefined : this.tree.byId.get(id);
   }
@@ -201,6 +235,8 @@ export class Elements extends Texts {
   /** What the header of an element says it is: a shape with its numbers, a text, which comes back as it is until its properties say more, or an image. */
   private header(stmt: ElementStmt, layer: Layer): Text | null {
     const args = stmt.args;
+    // What goes round or under something is as large as that, which places.ts sees to.
+    const beside = stmt.by !== undefined && stmt.by.word !== "hug";
     let failed = false;
     /** A number from the header; 0, and no second report, once one has gone wrong. */
     const num = (value: Scalar | StrValue | undefined, kind: NumberKind, what: string): number => {
@@ -210,11 +246,10 @@ export class Elements extends Texts {
       return n ?? 0;
     };
     const size = (value: Scalar | StrValue | undefined, what: string): number => {
-      const n = num(value, "length", what);
-      if (n >= 0) return n;
-      this.report("E209", value!.span, `${what} cannot be negative`);
-      failed = true;
-      return 0;
+      if (failed || value === undefined) return 0;
+      const n = this.atLeastZero(value, what);
+      if (n === undefined) failed = true;
+      return n ?? 0;
     };
     /** How many sides or points a shape has: a whole number, and at least the three that make an outline. */
     const count = (value: Scalar | StrValue | undefined, parts: string, of: string): number => {
@@ -227,22 +262,30 @@ export class Elements extends Texts {
     switch (stmt.element) {
       case "group":
         return null;
+      case "row":
+      case "stack":
+      case "grid":
+      case "ring":
+        this.arrangement(stmt, layer, stmt.element);
+        return null;
       case "panel": {
-        const w = size(args[0], "the width of a panel");
-        const h = size(args[1], "the height of a panel");
+        const hugs = stmt.by !== undefined;
+        if (hugs) this.hug(stmt, layer);
+        const w = hugs ? 0 : size(args[0], "the width of a panel");
+        const h = hugs ? 0 : size(args[1], "the height of a panel");
         layer.shape = { kind: "rect", w, h, radius: stmt.radius === undefined ? 0 : size(stmt.radius, "the radius of a panel") };
         layer.clip = layer.flat = true;
         return null;
       }
       case "rect": {
-        const w = size(args[0], "the width of a rect");
-        const h = size(args[1], "the height of a rect");
+        const w = beside ? 0 : size(args[0], "the width of a rect");
+        const h = beside ? 0 : size(args[1], "the height of a rect");
         layer.shape = { kind: "rect", w, h, radius: stmt.radius === undefined ? 0 : size(stmt.radius, "the radius of a rect") };
         break;
       }
       case "ellipse": {
-        const w = size(args[0], "the width of an ellipse");
-        layer.shape = { kind: "ellipse", w, h: size(args[1], "the height of an ellipse") };
+        const w = beside ? 0 : size(args[0], "the width of an ellipse");
+        layer.shape = { kind: "ellipse", w, h: beside ? 0 : size(args[1], "the height of an ellipse") };
         break;
       }
       case "poly": {
@@ -257,12 +300,30 @@ export class Elements extends Texts {
         break;
       }
       case "line": {
+        if (beside) {
+          layer.shape = { kind: "line", x1: 0, y1: 0, x2: 0, y2: 0 };
+          break;
+        }
         const x1 = num(args[0], "length", "x1");
         const y1 = num(args[1], "length", "y1");
         const x2 = num(args[2], "length", "x2");
         layer.shape = { kind: "line", x1, y1, x2, y2: num(args[3], "length", "y2") };
         break;
       }
+      case "burst": {
+        const lines = num(args[0], "number", "the number of lines");
+        if (!failed && !(Number.isInteger(lines) && lines >= 1 && lines <= MOST_RAYS)) {
+          this.report("E209", args[0]!.span, `a burst has a whole number of lines, from 1 to ${MOST_RAYS}`);
+          failed = true;
+        }
+        const inner = size(args[1], "where the lines of a burst begin");
+        layer.shape = { kind: "burst", count: failed ? 1 : lines, inner, outer: size(args[2], "where the lines of a burst end") };
+        break;
+      }
+      case "pixels":
+        // Its rows are read when its fill is known.
+        layer.shape = { kind: "cells", size: size(args[0], "the size of a cell"), cols: 0, rows: 0, runs: [] };
+        break;
       case "path":
         layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.pathData(args[0])) ?? "" };
         break;
@@ -285,6 +346,9 @@ export class Elements extends Texts {
         layer.source = rec.source.id;
         return null;
       }
+      case "svg":
+        this.drawingNamed(stmt, layer, size);
+        return null;
     }
     // Every shape is filled white until it says otherwise.
     layer.kind = "shape";
@@ -292,19 +356,26 @@ export class Elements extends Texts {
     return null;
   }
 
-  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, the rest become tracks. */
-  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null): void {
+  /** The properties written under an element: the fixed ones go on the layer, or on the text that will be one, what is said of its lines in `line`, the rest become tracks. Gives back the point that it is pinned by, or null. */
+  private properties(stmt: ElementStmt, layer: Layer, block: Block, text: Text | null, line: LineLook): PinPoint | null {
     const motions: Motion[] = [];
     const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
     /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
     const painted = new Map<string, Painted[]>();
     const effects: EffectLines = new Map();
-    let dash: number[] | null = null;
+    let pinned: PinPoint | null = null;
+    const isPinned = stmt.body.some(isPinLine);
 
     let additions = 0;
     for (const s of stmt.body) {
       if (s.kind === "moveProp") {
+        const taken = this.takenBy(stmt, s.name, false);
+        if (taken !== undefined) {
+          this.findings.at(s.span, s.copy);
+          this.report("E212", s.nameSpan, taken);
+          continue;
+        }
         const more = this.moveProp(s, stmt.element, block, `${layer.id} ${additions++}`);
         if (more !== undefined) added.push(more);
       }
@@ -320,6 +391,11 @@ export class Elements extends Texts {
       const p: PropStmt = isOld ? { ...s, name: "motionblur" } : s;
       const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
+      const taken = spec && this.takenBy(stmt, spec.name, isPinned);
+      if (taken !== undefined) {
+        this.report("E212", p.nameSpan, taken);
+        continue;
+      }
       const paints = spec?.painted && changesIn(stmt.body, p.name);
       if (spec !== undefined && (spec.tracks !== null || paints)) {
         let m: { t0: number } | undefined;
@@ -328,7 +404,14 @@ export class Elements extends Texts {
           if (one !== undefined) painted.set(p.name, [...(painted.get(p.name) ?? []), one]);
           m = one?.motion;
         } else if (isEffect(spec.name)) m = this.effectLine(p, spec, spec.name, block, effects);
-        else {
+        else if (spec.name === "pin") {
+          const pin = this.pin(p, spec, layer, block, pinned);
+          if (pin !== undefined) {
+            motions.push(pin.motion);
+            pinned = pin.point;
+          }
+          m = pin?.motion;
+        } else {
           const one = this.motion(p, spec, block);
           if (one !== undefined) motions.push(one);
           m = one;
@@ -379,8 +462,14 @@ export class Elements extends Texts {
           if (rate !== undefined) layer.step = Math.max(1, tidy(this.fps / rate[0]!));
           break;
         }
+        case "cap":
+        case "join":
         case "dash":
-          dash = this.numbers(spec, values) ?? null;
+        case "taper":
+          this.lined(spec, values, line);
+          break;
+        case "wobble":
+          layer.wobble = this.wobbling(p, spec, layer.id);
           break;
         case "clip":
         case "flat": {
@@ -420,20 +509,34 @@ export class Elements extends Texts {
       }
     }
 
-    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
+    // A group is held by its box, which is not known yet; anything else by its own point.
+    if (pinned !== null && (layer.shape !== null || !holdsOthers(stmt.element))) [layer.anchorX, layer.anchorY] = [(pinned[0] + 1) / 2, (pinned[1] + 1) / 2];
+    layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned), added);
+    if (stmt.element === "ring") layer.tracks.radius ??= { keys: [{ f: block.start, v: this.laidAtRest(layer, "radius", null, block)! }] };
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
-    if (layer.stroke !== null) Object.assign(layer.stroke, { dash }, text !== null && LETTER_LINE);
+    if (layer.stroke !== null) Object.assign(layer.stroke, line);
     layer.effects = this.effects(effects, block);
+    return pinned;
+  }
+
+  /** Why a property cannot stand on this element, when something else on it says the same already. */
+  private takenBy(stmt: ElementStmt, name: string, pinned: boolean): string | undefined {
+    if (name === "anchor" && pinned) return 'a "pin" says already which point of the element is placed, and where: leave out the "anchor"';
+    if (stmt.by?.word === "hug" && name === "size") return 'a panel that hugs is as large as what is in it: leave out the "size", or give it one in its header, as in "panel 300 200", in place of "hug"';
+    if (stmt.by === undefined || stmt.by.word === "hug") return undefined;
+    const what = `what goes ${stmt.by.word} something has its place and its size from that`;
+    if (name === "size") return `${what}: the numbers after its name say how much larger it is, as in "${stmt.element} around ${stmt.by.name.name} 20px 10px"`;
+    return name === "pin" ? `${what}: a "pos" moves it from there` : undefined;
   }
 
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */
-  private atRest(layer: Layer, track: string): number {
+  private atRest(layer: Layer, track: string, pinned: boolean): number {
     const shape = layer.shape;
     switch (track) {
       case "posX":
-        return restPosition(layer, this.width, this.height)[0];
+        return pinned ? 0 : restPosition(layer, this.width, this.height)[0];
       case "posY":
-        return restPosition(layer, this.width, this.height)[1];
+        return pinned ? 0 : restPosition(layer, this.width, this.height)[1];
       case "scaleX":
       case "scaleY":
       case "opacity":

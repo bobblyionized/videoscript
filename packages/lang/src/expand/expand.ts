@@ -23,9 +23,9 @@ import { Findings } from "../compile/findings.js";
 import { Numbers, fullId } from "../compile/ids.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
-import type {
-  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, EmStmt, ExprNode, File, MoveStep, Moving, NumValue, PaletteEntry, PaletteStmt, PalettesStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
-  UseStmt, Value,
+import {
+  holdsOthers, type BlockStmt, type Chain, type ChainStep, type Copy, type DefStmt, type EachStmt, type ElementStmt, type EmStmt, type ExprNode, type File, type LayoutOptions, type MoveStep, type Moving, type NumValue,
+  type PaletteEntry, type PaletteStmt, type PalettesStmt, type RepeatStmt, type Scalar, type SizedBy, type Span, type Stagger, type Stmt, type StrValue, type TimeExpr, type Timed, type TopStmt, type UseStmt, type Value,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
 import { MAX_DEPTH } from "../syntax/parser.js";
@@ -37,7 +37,7 @@ import { fileScope, lost, namesIn } from "./lets.js";
 import { Defs, bind } from "./parts.js";
 import { Random } from "./random.js";
 import { Scope } from "./scope.js";
-import { bare, sumText } from "./sums.js";
+import { add, bare, named, partsOf, sumOf, sumText } from "./sums.js";
 
 /** The most layers a piece has. */
 export const MAX_LAYERS = 20_000;
@@ -97,6 +97,19 @@ class Stop {}
 /** Which lines of one block are about the same thing, so that one can win over another. Null for a line that nothing else replaces. */
 const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : s.kind === "moveProp" ? `${s.move} ${s.name}` : null);
 
+/** A point in time that is so much later, or the start of a block moved by that. */
+function delayed(time: TimeExpr | undefined, later: NumValue): TimeExpr | undefined {
+  // A time has one unit, and a sum of several is as many of them.
+  const parts = partsOf(later).filter(({ value }) => value !== 0).map((part) => sumOf([part], later.span));
+  const [first, ...rest] = parts;
+  if (first === undefined) return time;
+  const plus = (value: NumValue): TimeExpr["offsets"][number] => ({ sign: "+", value });
+  return time === undefined ? { base: first, offsets: rest.map(plus), span: later.span } : { ...time, offsets: [...time.offsets, ...parts.map(plus)] };
+}
+
+/** Whether something goes round or under something else, and so has a place that is no slot. */
+const isBeside = (by: SizedBy | undefined): boolean => by?.word === "around" || by?.word === "under";
+
 /** The number of the file's `seed` line, or 1. What is wrong with that line is said where the line itself is worked out, or by the compiler. */
 function seedOf(file: File): number {
   const s = file.body.find((s) => s.kind === "seed");
@@ -150,7 +163,7 @@ class Expansion {
 
   /** What only a calculation or an unused part names is marked as used, since nothing in the new tree says so. */
   private noteTaken(s: TopStmt): TopStmt {
-    if ((s.kind === "let" || s.kind === "imageDecl") && this.taken.has(s.name)) return { ...s, used: true };
+    if ((s.kind === "let" || s.kind === "imageDecl" || s.kind === "svgDecl") && this.taken.has(s.name)) return { ...s, used: true };
     if (s.kind !== "palette" || !s.entries.some((e) => this.taken.has(e.name))) return s;
     return { ...s, entries: s.entries.map((e) => (this.taken.has(e.name) ? { ...e, used: true as const } : e)) };
   }
@@ -191,8 +204,11 @@ class Expansion {
 
   // ---- blocks ----
 
-  /** The statements of a block. The same array when none of them has anything to write out. */
-  private block(body: readonly Stmt[], place: Place): Stmt[] {
+  /**
+   * The statements of a block. The same array when none of them has anything to write out. `waits` is for the children of
+   * a layout that come one after the other: how much later each of them starts. They are taken from it as it goes.
+   */
+  private block(body: readonly Stmt[], place: Place, waits: NumValue[] = []): Stmt[] {
     /** How many elements came before, and how many statements that start with the same word. */
     let elements = 0;
     const count = new Map<string, number>();
@@ -205,6 +221,11 @@ class Expansion {
     let changed = false;
     /** What the styles have written, as places in `out`. */
     const styles: [number, number][] = [];
+    /** How much later one more child starts, and where that is: there its lines can ask for it. */
+    const next = (pinned: boolean): [Place, NumValue | undefined] => {
+      const later = pinned ? undefined : waits.shift();
+      return [later === undefined ? place : { ...place, scope: new Scope(place.scope, { $d: later }) }, later];
+    };
     for (const s of body) {
       if (s.kind === "blank" || s.kind === "comment" || s.kind === "note") {
         if (place.copy === undefined) out.push(s);
@@ -222,7 +243,7 @@ class Expansion {
           const def = this.found(s, place);
           if (def === null) break;
           if (this.defs.draws(def)) {
-            out.push(...this.part(s, def, place, this.placeOf(s, place, elements++)));
+            out.push(...this.part(s, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place, elements++)));
             break;
           }
           const from = out.length;
@@ -233,10 +254,10 @@ class Expansion {
         case "repeat":
         case "each":
           changed = true;
-          this.loop(s, place, this.placeOf(s, place, elements++), out);
+          this.loop(s, place, this.placeOf(s, place, elements++), out, this.defs.pins(s.body) ? [] : waits);
           break;
         case "element": {
-          const made = this.element(s, place, this.placeOf(s, place, elements++));
+          const made = this.element(s, ...next(isBeside(s.by) || this.defs.pins(s.body)), this.placeOf(s, place, elements++));
           if (made !== s) changed = true;
           if (made !== null) out.push(made);
           break;
@@ -260,6 +281,37 @@ class Expansion {
   /** The place of an element for the random numbers in it. One with an ID keeps its own wherever it is moved to. */
   private placeOf(s: Stmt, place: Place, nth: number): string {
     return s.id === undefined ? `${place.path}/${nth}` : `${place.scope.path}#${s.id}`;
+  }
+
+  /** How many of the statements in a layout's block get a slot. Each copy of a loop is a child of its own. */
+  private slotsIn(body: readonly Stmt[], place: Place): number {
+    const quiet = (): void => {};
+    let elements = 0;
+    let n = 0;
+    for (const s of body) {
+      if (s.kind === "use") {
+        const def = this.defs.find(s, quiet);
+        if (def === null || !this.defs.draws(def)) continue;
+        elements++;
+        if (!this.defs.pins(s.body) && !this.defs.pins(def.body)) n++;
+      } else if (s.kind === "element") {
+        elements++;
+        if (!isBeside(s.by) && !this.defs.pins(s.body)) n++;
+      } else if (s.kind === "repeat" || s.kind === "each") {
+        const path = this.placeOf(s, place, elements++);
+        if (this.defs.pins(s.body)) continue;
+        if (s.kind === "each") {
+          n += s.items.length;
+          continue;
+        }
+        // What is wrong with it is said when the loop itself is written out.
+        const count = evaluateGiven(s.count as Scalar, place.scope, new Random(this.seed, path), quiet, place.copy ?? "");
+        const made = count && countOf(s, count, place.scope, quiet);
+        n += made ? made.cols * made.rows : 0;
+      }
+    }
+    // Of a loop with more copies than there can be none is made.
+    return Math.min(n, MAX_LAYERS);
   }
 
   /** A statement as one of the copy it is in. */
@@ -323,7 +375,7 @@ class Expansion {
     }
     if (this.defs.draws(def)) {
       if (place.holds) return def;
-      this.report("E110", s.nameSpan, `"${def.name}" draws something, and only a group can contain other elements`);
+      this.report("E110", s.nameSpan, `"${def.name}" draws something, and only a group, a panel or a layout can contain other elements`);
       return null;
     }
     const wrong = s.at?.span ?? s.duration?.span ?? s.until?.span ?? s.idSpan ?? s.body.find((b) => b.kind !== "blank" && b.kind !== "comment")?.span;
@@ -353,7 +405,7 @@ class Expansion {
     return lines.filter((l) => l.kind !== "blank" && l.kind !== "comment");
   }
 
-  private part(s: UseStmt, def: DefStmt, place: Place, path: string): ElementStmt[] {
+  private part(s: UseStmt, def: DefStmt, place: Place, later: NumValue | undefined, path: string): ElementStmt[] {
     if (this.tooDeep(s.span, place)) return [];
     this.layer(s.span);
     const name = this.named(s, place);
@@ -367,12 +419,12 @@ class Expansion {
     const said = new Set(own.map(subject));
     const at: At = { scope: place.scope, random: new Random(this.seed, path) };
     this.findings.back(s.span, place.copy);
-    return [this.group(s, s.id, at, place, [...made.filter((l) => subject(l) === null || !said.has(subject(l))), ...own])];
+    return [this.group(s, s.id, at, place, [...made.filter((l) => subject(l) === null || !said.has(subject(l))), ...own], later)];
   }
 
   // ---- loops ----
 
-  private loop(s: RepeatStmt | EachStmt, place: Place, path: string, out: Stmt[]): void {
+  private loop(s: RepeatStmt | EachStmt, place: Place, path: string, out: Stmt[], waits: NumValue[]): void {
     const at: At = { scope: place.scope, random: new Random(this.seed, path) };
     const made = this.turns(s, at, place);
     if (made === null || this.tooDeep(s.span, place)) return;
@@ -385,7 +437,9 @@ class Expansion {
     const times = s.at?.span ?? s.duration?.span ?? s.until?.span ?? s.span;
     for (const { i, t, values } of turns) {
       this.effort(LINE, s.span);
-      const later = delays?.[i];
+      // In a layout whose children come one after the other, a copy waits for its turn there and in its loop.
+      const [mine, turn] = [delays?.[i], waits.shift()];
+      const later = mine && turn ? add(mine, turn) : (mine ?? turn);
       if (later !== undefined) values.$d = later;
       this.layer(s.span);
       const id = s.id === undefined ? undefined : `${s.id}.${i + 1}`;
@@ -424,12 +478,10 @@ class Expansion {
     return id === undefined ? number : fullId(copy, id);
   }
 
-  /** The group a copy is. `later` is how much later than the loop it starts. */
+  /** The group a copy is. `later` is how much later than the loop, or the layout that it is in, it starts. */
   private group(s: UseStmt | RepeatStmt | EachStmt, id: string | undefined, at: At, place: Place, body: Stmt[], later?: NumValue): ElementStmt {
     const { start: written, ...rest } = this.times(s, at);
-    const start = later === undefined || later.value === 0 ? written
-      : written === undefined ? { base: later, offsets: [], span: later.span }
-      : { ...written, offsets: [...written.offsets, { sign: "+" as const, value: later }] };
+    const start = later === undefined ? written : delayed(written, later);
     return {
       kind: "element", element: "group", args: [], span: s.span,
       ...(id !== undefined && { id, idSpan: s.idSpan }), ...(place.copy !== undefined && { copy: place.copy }), ...((start !== s.at || rest.duration !== s.duration || rest.until !== s.until) && { worked: true as const }),
@@ -446,8 +498,8 @@ class Expansion {
     return true;
   }
 
-  private element(s: ElementStmt, place: Place, path: string): ElementStmt | null {
-    const holds = s.element === "group" || s.element === "panel";
+  private element(s: ElementStmt, place: Place, later: NumValue | undefined, path: string): ElementStmt | null {
+    const holds = holdsOthers(s.element);
     if (holds && this.tooDeep(s.span, place)) return null;
     this.layer(s.span);
     this.unnamed.next(place.scene, place.copy);
@@ -455,11 +507,44 @@ class Expansion {
     const args = mapped(s.args, (a) => this.value(a, at) as Scalar | StrValue);
     for (const a of args) if (a.kind === "str") this.effort(a.value.length / CHARACTERS, s.span);
     const radius = this.optional(s.radius, at);
-    const { start, duration, until } = this.times(s, at);
-    const worked = !(args === s.args && radius === s.radius && start === s.at && duration === s.duration && until === s.until);
-    const body = this.block(s.body, { ...place, path, depth: place.depth + 1, holds }) as BlockStmt[];
-    if (!worked && body === s.body && place.copy === undefined) return s;
-    return this.stamped({ ...s, args, ...(radius && { radius }), ...(start && { at: start }), ...(duration && { duration }), ...(until && { until }), body }, worked, place);
+    const by = s.by && this.sizedBy(s.by, at);
+    const layout = s.layout && this.options(s.layout, at);
+    const { start: written, duration, until } = this.times(s, at);
+    const start = later === undefined ? written : delayed(written, later);
+    const inside: Place = { ...place, path, depth: place.depth + 1, holds };
+    const waits = s.stagger && this.waits(s.stagger, this.slotsIn(s.body, inside), at, inside);
+    const { stagger: _, ...rest } = s;
+    const worked = !(args === s.args && radius === s.radius && by === s.by && layout === s.layout && start === s.at && duration === s.duration && until === s.until);
+    const body = this.block(s.body, inside, waits) as BlockStmt[];
+    if (!worked && body === s.body && place.copy === undefined && waits === undefined) return s;
+    return this.stamped({
+      ...rest, args, ...(by && { by }), ...(radius && { radius }), ...(layout && { layout }), ...(start && { at: start }), ...(duration && { duration }), ...(until && { until }), body,
+    }, worked, place);
+  }
+
+  /** What an element goes round or under may be a name that a part or a loop is given. */
+  private sizedBy(by: SizedBy, at: At): SizedBy {
+    if (by.word === "hug") return by;
+    const name = this.value(by.name, at);
+    if (name === by.name) return by;
+    if (name.kind === "ident") return { ...by, name };
+    if (name.kind !== "lost") this.report("E204", by.name.span, `"${by.word}" takes the name of an element, the ID at the end of its line, and this is ${named(name)}`);
+    return { ...by, name: { ...by.name, name: "" } };
+  }
+
+  private options(options: LayoutOptions, at: At): LayoutOptions {
+    let worked = false;
+    const out: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(options) as [string, Scalar | Scalar[]][]) {
+      out[name] = Array.isArray(value) ? mapped(value, (v) => this.value(v, at) as Scalar) : this.value(value, at);
+      if (out[name] !== value) worked = true;
+    }
+    return worked ? out : options;
+  }
+
+  /** How much later than a layout each of its `n` children starts; none of them, when that has been reported. */
+  private waits(s: Stagger, n: number, at: At, place: Place): NumValue[] {
+    return delaysOf(s, n, this.given(s.by, at, place), s.from && this.given(s.from, at, place), new Random(this.seed, `${place.path} stagger`), this.report) ?? [];
   }
 
   /** When something is there, from its header. */
@@ -475,7 +560,8 @@ class Expansion {
     switch (s.kind) {
       case "prop": {
         const chain = this.chain(s.chain, at);
-        return chain === s.chain ? s : { ...s, chain };
+        const every = this.optional(s.every, at);
+        return chain === s.chain && every === s.every ? s : { ...s, chain, ...(every && { every }) };
       }
       case "moveProp": {
         const amounts = mapped(s.amounts, (v) => this.value(v, at));
@@ -507,6 +593,11 @@ class Expansion {
         const body = this.block(s.body, place) as BlockStmt[];
         return arrival === null && every === s.every && times === s.times && body === s.body ? s : { ...s, ...arrival, every, ...(times && { times }), body };
       }
+      case "cells": {
+        const text = this.value(s.text, at) as typeof s.text;
+        return text === s.text ? s : { ...s, text };
+      }
+      case "key":
       case "paletteLine": {
         const entries = this.entries(s.entries, at);
         return entries === s.entries ? s : { ...s, entries };
@@ -548,6 +639,7 @@ class Expansion {
       }
       case "project":
       case "imageDecl":
+      case "svgDecl":
         return s;
     }
   }

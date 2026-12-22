@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { CSS_COLORS, readColor } from "../../packages/lang/dist/syntax/svg/colors.js";
 import { readSvg, type Drawing } from "../../packages/lang/dist/syntax/svg.js";
+import { compile } from "@videoscript/lang";
+import { fonts, openHarness, renderPicture } from "./helpers.js";
 
 /**
  * What the reader makes of a drawing, held against what the browser draws of
@@ -42,7 +44,7 @@ const compare = (page: Page, svg: string, drawing: Drawing) =>
         c.fill(path, part.rule);
       }
       if (part.stroke) {
-        Object.assign(c, { strokeStyle: part.stroke, lineWidth: part.strokeWidth, lineCap: part.cap, lineJoin: part.join, miterLimit: 10 });
+        Object.assign(c, { strokeStyle: part.stroke, lineWidth: part.strokeWidth, lineCap: part.cap, lineJoin: part.join, miterLimit: 4 });
         c.setLineDash(part.dash ?? []);
         c.stroke(path);
       }
@@ -71,6 +73,60 @@ for (const name of readdirSync(FOLDER).filter((f) => f.endsWith(".svg"))) {
     expect(share).toBeLessThan(0.001);
   });
 }
+
+const FRAME = { w: 480, h: 400 };
+
+/** How many times as large the browser draws a file whose edges are to be exact. */
+const FINE = 4;
+
+/**
+ * What the browser makes of a file in a white frame. It draws it larger, and every pixel is the mean of what is then in
+ * it: at its own size the edges of a thick line are up to a third of a pixel off, even those that lie on whole ones.
+ */
+const drawnByBrowser = (page: Page, svg: string, box: { left: number; top: number; w: number; h: number }): Promise<number[]> =>
+  page.evaluate(async ({ svg, box: { left, top, w, h }, frame, fine }) => {
+    const sized = new DOMParser().parseFromString(svg, "image/svg+xml");
+    sized.documentElement.setAttribute("width", `${w * fine}`);
+    sized.documentElement.setAttribute("height", `${h * fine}`);
+    const image = new Image();
+    image.src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(sized)], { type: "image/svg+xml" }));
+    await image.decode();
+    const c = new OffscreenCanvas(frame.w * fine, frame.h * fine).getContext("2d")!;
+    c.fillStyle = "white";
+    c.fillRect(0, 0, frame.w * fine, frame.h * fine);
+    c.drawImage(image, left * fine, top * fine, w * fine, h * fine);
+    const large = c.getImageData(0, 0, frame.w * fine, frame.h * fine).data;
+    const mean = new Array<number>(frame.w * frame.h * 4).fill(0);
+    for (let y = 0; y < frame.h * fine; y++) for (let x = 0; x < frame.w * fine; x++) {
+      const at = (Math.floor(y / fine) * frame.w + Math.floor(x / fine)) * 4;
+      for (let k = 0; k < 4; k++) mean[at + k]! += large[(y * frame.w * fine + x) * 4 + k]! / fine ** 2;
+    }
+    return mean;
+  }, { svg, box, frame: FRAME, fine: FINE });
+
+test("in a piece a drawing looks as the browser draws the file, holes, dashes and all", async ({ page }) => {
+  await openHarness(page);
+  for (const name of readdirSync(FOLDER).filter((f) => f.endsWith(".svg"))) {
+    const svg = readFileSync(`${FOLDER}${name}`, "utf8");
+    const { width, height } = readSvg(svg);
+    const w = 2 * Math.floor(Math.min(440, (360 * width) / height) / 2);
+    const h = (w * height) / width;
+    // On whole pixels: between two of them every edge that lies flat would be softer than the browser's.
+    const [left, top] = [(FRAME.w - w) / 2, Math.floor((FRAME.h - h) / 2)];
+    const { timeline, diagnostics } = compile({
+      file: "t.vs", text: `project "t" ${FRAME.w}x${FRAME.h} @30\nsvg logo = "${name}"\nscene s for 1s:\n  bg white\n  svg logo ${w}:\n    pos ${left + w / 2}px ${top + h / 2}px\n`, sources: {}, fonts, drawings: { [name]: svg },
+    });
+    expect(diagnostics, name).toEqual([]);
+    const [ours, theirs] = [(await renderPicture(page, timeline!, 0)).bytes, await drawnByBrowser(page, svg, { left, top, w, h })];
+    let [far, ink] = [0, 0];
+    for (let i = 0; i < ours.length; i += 4) {
+      if ([0, 1, 2].some((k) => Math.abs(ours[i + k]! - theirs[i + k]!) > 40)) far++;
+      if ([0, 1, 2].some((k) => theirs[i + k]! < 240)) ink++;
+    }
+    expect(ink / (FRAME.w * FRAME.h), name).toBeGreaterThan(0.03);
+    expect(far / ink, name).toBeLessThan(0.004);
+  }
+});
 
 test("knows CSS's colours as the browser does", async ({ page }) => {
   const words = [...CSS_COLORS.keys(), "transparent", "#abc", "#abcd", "#12345678", "rgb(1 2 3 / 40%)", "rgb(10%, 20%, 30%)", "hsl(210 50% 40%)", "hsl(-30, 100%, 50%)", "hsla(400, 20%, 70%, .3)"];

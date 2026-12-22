@@ -40,7 +40,8 @@ scene pour for 3s intent "the cup arrives":
 | `palette NAME COLOR, …` | Names for colours. A built-in colour's name (`white`, `red`, …) is taken. In a scene it gives them other colours (see [Colours that change](#colours-that-change)). |
 | `tempo BPM [offset T]` | Makes beats and bars usable. A bar is four beats. |
 | `music "PATH" [from T] [gain DB]` | One audio file, from the start of the piece. |
-| `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. SVG, video and paths on the network cannot be used. |
+| `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. Video and paths on the network cannot be used. |
+| `svg NAME = "PATH"` | A drawing, by its path: an SVG file, drawn as shapes, so it is sharp at every size |
 | `let NAME = VALUE` | A value to use by name. |
 | `mark NAME at TIME` | A moment to use by name. |
 | `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
@@ -175,13 +176,63 @@ rect 300 300:
 | `poly SIDES R` | a square of twice R, first corner at the top |
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside. Without a `pos` it lies where its points say, counted from the frame's top left or, in a group, from the group |
+| `burst COUNT INNER OUTER` | a square of twice the larger radius: so many lines around a middle, the first one up, from INNER to OUTER. Stroke it |
 | `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
+| `pixels SIZE` | a picture in rows, in square cells of SIZE px (see below) |
 | `text "…"` | the longest line by 1.2 times the size a line (`leading`) |
 | `image NAME` | the picture's own size |
+| `svg NAME [WIDTH]` | the size that the drawing has in its file, or as wide as `WIDTH` |
 | `group` | none: it carries its children |
 | `panel W H [radius R]` | W by H: a group with a box, for a card, a window or a screen |
+| `panel hug X [Y] [radius R]` | as large as what is in it, and X more to the sides and Y above and below: a button, a label |
+| `row`, `stack`, `grid N`, `ring R` | as large as what is in it: groups that place their children (see below) |
+| `rect around NAME [X [Y]] [radius R]`, `ellipse around …` | that of another element, or of a word of a text (`title.2`), and X and Y more on each side |
+| `line under NAME [GAP]` | as long as the letters of an element or a word, GAP below the line they stand on |
 
 Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
+
+**Layouts.** A layout is a group that gives each child a place of its own, so no `pos` has to be worked out. It stands in the middle of the frame like everything else, or where its `pos` or `pin` puts it.
+
+| Header | Where its children are |
+|---|---|
+| `row [gap G] [align W]` | side by side, G from edge to edge; less than nothing makes them overlap. `align` is `center`, `start` for the tops, `end`, or `baseline` for texts of several sizes on one line |
+| `stack [gap G] [align W]` | one under the other. `align start` lines up their left edges |
+| `grid N [gap X [Y]] [cell W H]` | N columns, filled row by row. A cell is as large as the largest child, or as `cell` says |
+| `ring R [start A] [arc A] [face W]` | evenly around a circle, clockwise from the top. `start 0deg` begins at the right, `arc 180deg` takes that much of the circle. `face out` points their heads away from the middle; `face camera` has cards look at the camera in a ring that is tilted. Its `radius` and its `turn` can move |
+
+- Each copy of a loop is a child. `stagger 3f` or `spread 1s` in the header of a layout starts its children one after the other, as in a [loop](#parts-and-copies).
+- A child's `pos` is an offset from its place: `pos 0px 40px -> 0px 0px` brings it in from below. No move and no `scale` of a child pushes the others: places go by how large things are, and stand still.
+
+```vs-scene
+row gap 24px align end stagger 3f:  #bars
+  pin bottom 200px
+  each h in 120, 260, 180, 340:
+    rect 90 h radius 18:
+      fill sun
+      pos 0px 60px -> 0px 0px ease arriveSoft over 20f
+      opacity 0% -> 100% over 8f
+panel hug 48px 28px radius 60:  #buy
+  pin bottom right 64px
+  fill sun
+  text "Order now":
+    size 56px
+    color ink
+```
+
+**Pinned to an edge.** `pin POINT [X [Y]]` puts the element's own corner, or the middle of its side, on that of the frame, or of the panel it is in, and X and Y inwards from the edges it touches: `pin top left 48px`, `pin bottom 120px`, `pin center`. The points are `center`, `top`, `bottom`, `left`, `right` and the corners. It takes the place of `pos` and `anchor`, for groups and layouts too. A `pos` next to it is an offset from there: `pos 0px 200px -> 0px 0px` slides it in. In a layout or a panel that hugs, what is pinned takes up no room.
+
+**Around and under.** What goes round something, or runs under it, stands where that stands, in the same plane, and goes along with every move of it. Its own `pos` is an offset from there. Write it before the thing to have it behind. It goes round the letters as they are drawn, not round their lines, and has a margin that suits them when none is written.
+
+```vs-scene
+rect around title.2 24px 10px radius 12:
+  fill sun
+  scale 0% 100% -> 100% 100% over 12f
+text "make it bright":  #title
+  size 120px
+line under title 14px at 10f:
+  stroke ink 8px
+  trim 0% 0% -> 0% 100% over 14f
+```
 
 **In a panel.** What is in a panel is cut to its box, round corners and all, and is placed from the middle of it. A percent in a `pos` or a `size` in there is of the panel, through any groups between: `size 100% 100%` fills it, `size (100% - 80px) 40%` leaves 40 px on each side, `pos -50% -50%` is its top left corner. When its `size` moves, what is in it keeps its own, unless it was given in percent. A panel is one flat picture: it tilts like a sheet and fades as a whole. It has no fill until you give it one.
 
@@ -204,6 +255,31 @@ rect 900 500:
   mask word
 text "COFFEE":  #word
   size 200px
+```
+
+**Pictures in rows.** Under `pixels SIZE`, each `row "…"` is a line of cells, one to a character. A dot or a space is empty, `#` has the `fill`, and `key LETTER COLOR, …` says what other letters and digits stand for. It is one element: it moves, scales and fades as a whole. Only the `fill` can change; a key takes a palette name, so it can change with the `palette`.
+
+```vs-scene
+pixels 24px:
+  fill ink
+  key a sun, b white
+  row "..####.."
+  row ".#aaaa#."
+  row "#ab##ba#"
+  row ".######."
+  scale 0% -> 100% ease spring.stiff over 14f
+```
+
+**Drawings.** An `svg` is one element, and everything in it is a shape: it takes what a shape takes. A `fill` on it is for the parts that are filled in the file and a `stroke` for those that are lines, or for all of them when there is no such part; `trim`, `cap`, `join`, `dash`, `taper` and `wobble` are for all. A line keeps the ends, corners and dashes it has in the file until you write others. With `fill none` a `stroke` is for every part, so that and a `trim` draw a logo as if by hand. `logo.2` is its second part, for `around`. Texts, masks and filters in the file are left out (`W410`); turn them into paths first. What sticks out over the edge of the drawing is drawn too: a `panel` around it cuts that off.
+
+```vs-scene
+svg logo 480:  #mark
+  fill none
+  stroke ink 6px
+  trim 0% 0% -> 0% 100% ease pro over 1b
+  opacity 100% -> 0% over 6f at 1b
+svg logo 480 at 1b:
+  scale 104% -> 100% ease arrive over 10f
 ```
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
@@ -246,8 +322,8 @@ scene list for 3s:
     scale 0% -> 100% ease spring.stiff over 30f
     use chip("No. " + pad($i + 1, 2))
   each word, x in "in" 300px, "out" 780px:
+    pos x 1400px
     text word:
-      pos x 1400px
       use quiet
 ```
 
@@ -264,6 +340,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 `stagger 3f` starts each copy three frames after the one before; `spread 1s` starts the last a second after the first, and the others evenly between. `from end`, `from center`, `from edges` or `from random` after it changes the order from `from start`. `$d` is how much later than the loop a copy starts, so `at (1s - $d)` in a copy is the same moment for all of them.
 
 - A property directly under a loop is of the group each copy is, so times in a copy count from that copy.
+- Place the copy, and not what is in it: `pos` right under the loop is a place in the frame. The `pos` of an element in the copy counts from the copy's own place, which is the middle of the frame when it has none.
 - IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
 - A loop makes no group around its copies. To move them all, write the loop in a `group`.
 - A piece has at most 20,000 layers, copies and what is in them included, and 200,000 letters. Parts go 16 deep.
@@ -273,6 +350,8 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | Property | Value | Without it | Moves |
 |---|---|---|---|
 | `pos` | `X Y [Z]` | the middle of the frame; in a group, `0px 0px`; a `line`, where its points are | yes |
+| `pin` | `POINT [X [Y]]`: a point of the frame or the panel, and how far in from it | none | the distances |
+| `turn` | degrees, clockwise; ring: takes its children around, and leaves them upright | `0deg` | yes |
 | `scale` | `S` or `SX SY`; negative mirrors | `100%` | yes |
 | `rotate` | degrees, clockwise | `0deg` | yes |
 | `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |
@@ -281,15 +360,19 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `blend` | `normal`, `add`, `screen`, `multiply`; of a group, of all in it as one | `normal` | no |
 | `mask` | `NAME [invert]`: another element that this one is cut to | none | no |
 | `clip` | `on` or `off`: whether a panel cuts what is in it to its box | `on` | no |
-| `flat` | `on` or `off`; group: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
+| `flat` | `on` or `off`; groups and layouts: on, all in it is pressed into one flat picture that tilts like a sheet, as a panel is | `off` | no |
 | `blur` | px, up to `200px`: soft focus. An edge fades over that far on both sides, and is gone at twice as far. It comes after the effects below; a mask stays sharp | `0px` | yes |
 | `motionblur` | `on` or `off`. Not on a group | `on` | no |
 | `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
 | `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | yes |
-| `dash` | `ON OFF` in px; shapes | none | no |
-| `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
+| `cap` | `butt`, `round` or `square`: the ends of a line and of its dashes; shapes and text | `butt`; `round` on text | no |
+| `join` | `miter` or `round`: the corners of a stroke; shapes and text | `miter`; `round` on text | no |
+| `dash` | `ON OFF` in px; shapes and text | none | no |
+| `taper` | `START END` percent of the line's length, over which its stroke grows from nothing and goes back to it: `taper 10% 35%` is the stroke of a brush. A closed outline has no ends to taper; shapes and text | `0% 0%` | no |
+| `wobble` | `AMOUNT [SIZE] [every D]`: the outline bent by up to `AMOUNT` px, in bends about `SIZE` px long, `120px` when left out. With an `every` it is drawn again that often, as by hand: `wobble 4px 90px every 6f`; shapes and text | none | no |
+| `trim` | `START END` percent of the outline, or of each line of a `burst`; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
-| `radius` | px; rect and panel | from the header, else `0px` | yes |
+| `radius` | px; rect, panel and ring | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
 | `glow` | `R [STRENGTH] [COLOR]`: light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given. `STRENGTH` is `100%` when left out | none | yes, with a colour at both ends or at neither |
 | `step` | pictures a second: `12fps` | every frame | no |
@@ -303,7 +386,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
+A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
 
 `shadow` and `glow` are effects. They act in the order they are written, each on what the one before it left: a glow after a shadow lights the shadow's edge too. With one value and an `at`, as in `glow 40px at hit`, an effect begins then. A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
 

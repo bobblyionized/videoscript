@@ -1,23 +1,24 @@
 /**
  * The statements: which one a line is, whether it may stand where it does, and
- * the reading of all but those in elements.ts and parts.ts.
+ * the reading of all but those in elements.ts, parts.ts and layouts.ts.
  *
- * Built on parts.ts, as one of the classes that make up the parser
+ * Built on layouts.ts, as one of the classes that make up the parser
  * (parser.ts lists them). The way in is `statement`, which reads one line.
  */
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
-import type {
-  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteEntry, PaletteLineStmt, PaletteStmt, PalettesStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
+import {
+  isLayout, type BgStmt, type CellsStmt, type ImageDeclStmt, type KeyStmt, type SvgDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type NoteStmt, type PaletteEntry, type PaletteLineStmt, type PaletteStmt,
+  type PalettesStmt, type ProjectStmt, type SceneStmt, type SeedStmt, type Stmt, type TempoStmt,
 } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
 import { ELEMENTS, PROPERTIES } from "./elements.js";
-import { Parts } from "./parts.js";
+import { Layouts } from "./layouts.js";
 
 /** Every word that can start a line, in the order suggestions are tried. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway", "key",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
@@ -28,12 +29,12 @@ const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times",
 const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
 
 /**
- * Where a line sits; `def` is a group that may turn out to be a style, and `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
+ * Where a line sits; `def` is a group that may turn out to be a style, `palettes` is a row of them, and `pixels` a picture in rows. `lost` is a block whose header could not be trusted: anything is accepted
  * there, so one mistake is not reported again on every line under it.
  */
-export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "lost";
+export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "pixels" | "lost";
 
-export class Statements extends Parts {
+export class Statements extends Layouts {
   protected statement(context: Context): Stmt {
     const t = this.tok;
     if (t.kind === "blank") {
@@ -65,11 +66,19 @@ export class Statements extends Parts {
       case "use": return this.use(t);
       case "wiggle":
       case "sway": return this.moveProp(t, t.name);
+      case "wobble": return this.wobble(t);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
       case "each": this.holdsElements(t, context); return this.each(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
+      case "row":
+        if (context !== "pixels" && this.peek(1).kind !== "str") break;
+        if (context !== "pixels" && !lost) this.fail(t.span, 'a row in quotes is a line of a picture in rows: it goes under a "pixels", as in "pixels 10px:"');
+        return this.cells(t);
+      case "key":
+        if (context !== "pixels" && !lost) this.fail(t.span, '"key" says what the letters in the rows of a "pixels" stand for, and goes under one', "E212");
+        return this.key(t);
       case "em": this.only(t, context === "text" || context === "def" || lost, "directly under a text"); return this.em(t);
       case "image":
         // `image NAME = "PATH"` declares a file; `image NAME` draws one.
@@ -78,11 +87,17 @@ export class Statements extends Parts {
           return this.imageDecl(t);
         }
         break;
+      case "svg":
+        if (isPunct(this.peek(2), "=")) {
+          if (!atTop) this.fail(t.span, "a drawing is declared at the top level, not inside a block");
+          return this.svgDecl(t);
+        }
+        break;
     }
     const element = ELEMENTS.get(t.name);
     if (element !== undefined) {
       this.holdsElements(t, context);
-      return this.element(t, element.kind, element.args);
+      return isLayout(element.kind) ? this.layout(t, element.kind) : this.element(t, element.kind, element.args);
     }
     // A property never ends with a colon, so an unknown word on a line that opens a block is a mistyped statement.
     if (!PROPERTIES.has(t.name) && (context === "top" || this.opensBlock())) {
@@ -93,7 +108,7 @@ export class Statements extends Parts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text") this.fail(t.span, "only a group or a panel can contain other elements");
+    if (context === "leaf" || context === "text" || context === "pixels") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 
@@ -150,6 +165,26 @@ export class Statements extends Parts {
       const name = this.name("a colour name");
       entries.push({ name: name.name, nameSpan: name.span, color: this.color(`a colour for "${name.name}"`) });
       if (!isPunct(this.tok, ",")) return entries;
+      this.pos++;
+    }
+  }
+
+  private cells(first: Token): CellsStmt {
+    this.pos++;
+    return this.finish({ kind: "cells", text: this.words('the cells of the row in quotes, as in row "..##.."'), span: first.span }, first);
+  }
+
+  /** `key LETTER COLOR, …`. */
+  private key(first: Token): KeyStmt {
+    this.pos++;
+    const entries: PaletteEntry[] = [];
+    for (;;) {
+      const t = this.tok;
+      if (t.kind !== "ident" && t.kind !== "num") return this.expected("the letter that has a colour, as in: key a red, b white");
+      if ([...t.text].length !== 1) this.fail(t.span, `a key is one letter or one digit, the one that stands in the rows: "${t.text}" has ${[...t.text].length}`, "E209");
+      this.pos++;
+      entries.push({ name: t.text, nameSpan: t.span, color: this.color(`a colour for "${t.text}"`) });
+      if (!isPunct(this.tok, ",")) return this.finish({ kind: "key", entries, span: first.span }, first);
       this.pos++;
     }
   }
@@ -240,6 +275,13 @@ export class Statements extends Parts {
     const name = this.name("a name for the image");
     this.pos++; // the "=" that made this a declaration
     return this.finish({ kind: "imageDecl", name: name.name, nameSpan: name.span, path: this.string("the path of the image in quotes"), span: first.span }, first);
+  }
+
+  private svgDecl(first: Token): SvgDeclStmt {
+    this.pos++;
+    const name = this.name("a name for the drawing");
+    this.pos++; // the "=" that made this a declaration
+    return this.finish({ kind: "svgDecl", name: name.name, nameSpan: name.span, path: this.string("the path of the drawing in quotes"), span: first.span }, first);
   }
 
   private letDecl(first: Token): LetStmt {

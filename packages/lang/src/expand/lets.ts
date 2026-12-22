@@ -22,6 +22,7 @@ function knownNames(file: File): Record<string, string> {
   for (const s of file.body) {
     if (s.kind === "mark") put(known, s.name, "a mark");
     else if (s.kind === "imageDecl") put(known, s.name, "an image");
+    else if (s.kind === "svgDecl") put(known, s.name, "a drawing");
     else if (s.kind === "palette") for (const { name } of s.entries) put(known, name, "a colour");
   }
   return known;

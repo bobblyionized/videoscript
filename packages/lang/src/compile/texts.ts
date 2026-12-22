@@ -57,7 +57,7 @@ export class Texts extends Effects {
     return {
       words: (words === undefined ? undefined : this.string(words, "a text")) ?? "",
       look: { family: DEFAULT_FONT, weight: DEFAULT_WEIGHT, size: tidy((DEFAULT_TEXT_PERCENT * this.height) / 100), tracking: 0, tabular: false },
-      align: "center", leading: DEFAULT_LEADING, wrap: null, fit: null, em: null,
+      align: "center", leading: DEFAULT_LEADING, wrap: null, fit: null, line: { ...LETTER_LINE }, em: null,
     };
   }
 
@@ -144,6 +144,7 @@ export class Texts extends Effects {
     const marks = this.emphasis(stmt, layer, block);
     this.findings.back(stmt.span, stmt.copy);
     text.em = marks?.em ?? null;
+    if (marks !== null && marks.em.paint.stroke !== null) Object.assign(marks.em.paint.stroke, text.line);
     layer.words = text.words;
     const fonts = this.input.fonts;
     if (fonts.families.length === 0) {

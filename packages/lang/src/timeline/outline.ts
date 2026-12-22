@@ -27,6 +27,58 @@ const same = (a: [number, number], b: [number, number]): boolean => Math.abs(a[0
 
 const finite = (...values: number[]): boolean => values.every(Number.isFinite);
 
+/**
+ * The edge around the cells of a picture in rows, all of them together: there is no line where two of them meet. What is
+ * in it lies on the right of the way it runs, so that a hole is left free by the nonzero rule. Two cells that only touch at
+ * a corner are apart.
+ */
+function cellsOutline({ size, runs, cols, rows }: Extract<ShapeSpec, { kind: "cells" }>): Polyline[] {
+  if (!finite(size, cols, rows)) return [];
+  const width = cols + 1;
+  const full = new Set<number>();
+  for (const [x, y, w] of runs) for (let i = 0; i < w; i++) full.add(y * width + x + i);
+  const has = (x: number, y: number): boolean => x >= 0 && x < cols && full.has(y * width + x);
+  /** The edges that begin at each corner of the grid, by their ways: 0 to the right, 1 down, 2 to the left, 3 up. */
+  const edges = new Map<number, boolean[]>();
+  const add = (x: number, y: number, way: number): void => {
+    const at = y * width + x;
+    const own = edges.get(at) ?? [];
+    own[way] = true;
+    edges.set(at, own);
+  };
+  for (const cell of full) {
+    const [x, y] = [cell % width, Math.floor(cell / width)];
+    if (!has(x, y - 1)) add(x, y, 0);
+    if (!has(x + 1, y)) add(x + 1, y, 1);
+    if (!has(x, y + 1)) add(x + 1, y + 1, 2);
+    if (!has(x - 1, y)) add(x, y + 1, 3);
+  }
+  const step = [1, width, -1, -width];
+  const lines: Polyline[] = [];
+  for (const start of edges.keys()) {
+    for (;;) {
+      const first = edges.get(start)!.findIndex(Boolean);
+      if (first < 0) break;
+      const points: [number, number][] = [];
+      let [at, way, before] = [start, first, -1];
+      while (way >= 0) {
+        edges.get(at)![way] = false;
+        if (way !== before) points.push([(at % width) * size, Math.floor(at / width) * size]);
+        before = way;
+        at += step[way]!;
+        // Where two cells touch, the turn to the right stays with the one it is on.
+        const on = edges.get(at)!;
+        const right = (before + 1) % 4;
+        way = at === start && right === first ? -1 : ([right, before, (before + 3) % 4].find((next) => on[next]) ?? -1);
+      }
+      // It may have begun in the middle of a side.
+      if (before === first) points.shift();
+      lines.push({ points, closed: true });
+    }
+  }
+  return lines;
+}
+
 /** `count` points on circles about (r, r), starting at the top and running clockwise; `radius(i)` is the circle point `i` is on. */
 function ring(count: number, r: number, radius: (i: number) => number): Polyline {
   const points: [number, number][] = [];
@@ -93,6 +145,19 @@ export function shapeOutline(shape: ShapeSpec, tolerance = 0.25, glyphs: Readonl
       // Outer and inner vertices alternate, an outer one first, at the top.
       return [ring(2 * points, shape.r, (i) => (i % 2 === 0 ? shape.r : shape.inner))];
     }
+    case "burst": {
+      const { inner, outer } = shape;
+      const count = Math.min(MAX_VERTICES, Math.floor(shape.count));
+      if (!(count >= 1) || !finite(inner, outer)) return [];
+      const middle = Math.max(inner, outer);
+      return Array.from({ length: count }, (_, i): Polyline => {
+        const way = -Math.PI / 2 + (i * 2 * Math.PI) / count;
+        const at = (far: number): [number, number] => [middle + far * Math.cos(way), middle + far * Math.sin(way)];
+        return { points: [at(inner), at(outer)], closed: false };
+      });
+    }
+    case "cells":
+      return cellsOutline(shape);
     case "line": {
       const { x1, y1, x2, y2 } = shape;
       if (!finite(x1, y1, x2, y2)) return [];

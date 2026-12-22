@@ -26,7 +26,7 @@
  */
 import { correction } from "../diagnostics.js";
 import { partsOf } from "../expand/sums.js";
-import type { BesideValue, MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
+import type { BesideValue, ElementKind, MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
 import type { SceneInfo } from "../timeline/ir.js";
 import { lineOf } from "./findings.js";
 import type { Added, Motion } from "./motion.js";
@@ -82,7 +82,7 @@ export interface Block {
   scene: SceneRec | null;
   kind: "piece" | "scene" | "element";
   /** For an element with others in it: which one it is, for messages. */
-  holder?: "group" | "panel";
+  holder?: ElementKind;
   /** Inside a panel, near or far: the size of its box where that is largest. A percent in a place or a size is a share of the box. */
   panel?: { w: number; h: number } | undefined;
   /** False when the bounds are a stand-in after a problem, or the block is empty: then nothing inside is blamed for not fitting. */

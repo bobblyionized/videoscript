@@ -1255,7 +1255,7 @@ describe("diagnostics", () => {
     });
     test("in a scene", () => {
       expect(diag(scene("zom 120%"), "E202").suggestion).toBe("zoom");
-      expect(diag(scene("wobble 3"), "E202").suggestion).toBeUndefined();
+      expect(diag(scene("frobnicate 3"), "E202").suggestion).toBeUndefined();
     });
   });
 
@@ -1574,7 +1574,7 @@ describe("diagnostics", () => {
         ["star 5 10 4", ["size 1 1"]],
         ["line 0 0 1 1", ["size 1 1", "radius 1"]],
         ['path "M0 0 L1 1"', ["size 1 1"]],
-        ['text "x"', ["fill red", "dash 1 1", "trim 0% 50%", "radius 2"]],
+        ['text "x"', ["fill red", "clip on", "trim 0% 50%", "radius 2"]],
       ];
       for (const [header, props] of wrong) for (const prop of props) expect(codes(scene(`${header}:`, `  ${prop}`)), `${header}: ${prop}`).toEqual(["E212"]);
       expect(codes(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    fill red\n    stroke red 1\n    radius 2\n    trim 0% 1%\n    color red\n`)).toEqual(["E212", "E212", "E212", "E212", "E212"]);
@@ -2147,16 +2147,16 @@ scene s for 1s:
     text "c":
       font "Inter"
 `, "t.vs");
-    expect(collectRefs(ast)).toEqual({ sources: ["assets/bed.wav", "assets/odd name ünï.png", "b.png"], fonts: ["Instrument Serif", "Inter", "Anton"], includes: [] });
+    expect(collectRefs(ast)).toEqual({ sources: ["assets/bed.wav", "assets/odd name ünï.png", "b.png"], drawings: [], fonts: ["Instrument Serif", "Inter", "Anton"], includes: [] });
   });
 
   test("an empty file has no refs", () => {
-    expect(collectRefs(parse("", "t.vs").ast)).toEqual({ sources: [], fonts: [], includes: [] });
+    expect(collectRefs(parse("", "t.vs").ast)).toEqual({ sources: [], drawings: [], fonts: [], includes: [] });
   });
 
   test("works on a tree with syntax errors in it", () => {
     const { ast } = parse(`${P30}\nimage a = "a.png"\nwibble\nimage b = \n`, "t.vs");
-    expect(collectRefs(ast)).toEqual({ sources: ["a.png"], fonts: [], includes: [] });
+    expect(collectRefs(ast)).toEqual({ sources: ["a.png"], drawings: [], fonts: [], includes: [] });
   });
 });
 

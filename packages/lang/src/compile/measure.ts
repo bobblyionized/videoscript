@@ -9,8 +9,9 @@ import type { Layer, Source, Track } from "../timeline/ir.js";
 import { multiply, rotationZ, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
 import type { Box } from "../timeline/path.js";
 import { around, isPanel } from "../timeline/picture.js";
-import { placement, restPosition, shapeBox, type Share } from "../timeline/placement.js";
+import { hasShares, placement, restPosition, shapeBox, type Share } from "../timeline/placement.js";
 import { restValue } from "../timeline/tracks.js";
+import { unitsOf } from "./pieces.js";
 import type { TextLayout } from "./text.js";
 
 /** To a thousandth of a pixel, as the letters of a text are placed, and never "-0". */
@@ -20,11 +21,21 @@ const tidy = (value: number): number => Math.round(value * 1000) / 1000 + 0;
 const largest = (track: Track | undefined, still: number): number =>
   track === undefined ? still : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
 
+/** Whether something has its place from an edge of the frame or of a panel. It has no slot in a layout then, and what is as large as its children is no larger for it. */
+export const isPinned = (layer: Layer): boolean => layer.tracks.pinX !== undefined;
+
 /** The box that some points lie in, whatever their depth. */
 function boundsOf(points: readonly Vec3[]): Box {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of points) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** The box around several, to a thousandth of a pixel; null when there is none. */
+export function boxAround(boxes: readonly Box[]): Box | null {
+  if (boxes.length === 0) return null;
+  const { x, y, w, h } = boundsOf(boxes.flatMap(cornersOf));
+  return { x: tidy(x), y: tidy(y), w: tidy(w), h: tidy(h) };
 }
 
 const cornersOf = ({ x, y, w, h }: Box): Vec3[] => [[x, y, 0], [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0]];
@@ -36,6 +47,10 @@ export class LayerTree {
    * knows its box, its words and its baselines.
    */
   readonly texts = new Map<string, TextLayout>();
+  /** How large the layouts are, by their IDs: as their slots make them, wherever in those the children stand. */
+  readonly laid = new Map<string, Box>();
+  /** How large the drawings are that are drawn in several layers, by the IDs of their elements. */
+  readonly drawings = new Map<string, { w: number; h: number }>();
   private readonly inside = new Map<string, Layer[]>();
 
   /** `sources` has the sizes of the pictures. It may grow, as the layers do. */
@@ -58,6 +73,8 @@ export class LayerTree {
   sizeOf(layer: Layer): { w: number; h: number } | null {
     const text = this.texts.get(layer.id);
     if (text !== undefined) return { w: text.width, h: text.height };
+    const drawing = this.drawings.get(layer.id);
+    if (drawing !== undefined) return drawing;
     const { shape, source, tracks: { w, h, wShare, hShare } } = layer;
     if (shape === null && layer.kind !== "image") return null;
     const file = source === null ? undefined : this.sources[source];
@@ -70,33 +87,59 @@ export class LayerTree {
    * The box of an element from the point it is placed by, without its own scale and its own turn: what a layout keeps free
    * for it. A size is its largest. What is in a group counts where it stands longest, turned and scaled as it is there and
    * seen from straight ahead, and on a ring that turns all the way round. `null` for a group with nothing in it, and for a
-   * background, which is everywhere.
+   * background, which is everywhere. With `ink` a text is as large as its letters are drawn, and not as its lines.
    */
-  measure(layer: Layer): Box | null {
+  measure(layer: Layer, ink = false): Box | null {
+    const text = ink ? this.texts.get(layer.id) : undefined;
+    if (text !== undefined) {
+      const letters = boxAround(unitsOf(text, "line").map((line) => line.ink));
+      if (letters !== null) return boxAround([{ ...letters, x: letters.x - layer.anchorX * text.width, y: letters.y - layer.anchorY * text.height }]);
+    }
+    // A drawing has a margin in its file more often than not.
+    if (ink && this.drawings.has(layer.id)) {
+      const drawn = this.contents(layer, true);
+      if (drawn !== null) return drawn;
+    }
     const size = this.sizeOf(layer);
-    const boxes = size !== null ? [{ x: -layer.anchorX * size.w, y: -layer.anchorY * size.h, ...size }] : this.childrenOf(layer).flatMap((child) => {
-      const own = this.measure(child);
-      return own === null ? [] : [this.settled(child, layer, own)];
-    });
-    if (boxes.length === 0) return null;
-    const { x, y, w, h } = boundsOf(boxes.flatMap(cornersOf));
-    return { x: tidy(x), y: tidy(y), w: tidy(w), h: tidy(h) };
+    if (size !== null) return boxAround([{ x: -layer.anchorX * size.w, y: -layer.anchorY * size.h, ...size }]);
+    return (ink ? undefined : this.laid.get(layer.id)) ?? this.contents(layer, ink);
+  }
+
+  /** The box of what is in a group, from the group's own point, or in a panel from the panel's middle. What is pinned there does not count. */
+  contents(group: Layer, ink = false): Box | null {
+    return boxAround(this.childrenOf(group).flatMap((child) => {
+      const own = isPinned(child) ? null : this.measure(child, ink);
+      return own === null ? [] : [this.settled(child, group, own)];
+    }));
+  }
+
+  /** From the point an element is placed by down to the line that its first letters stand on; null for what has none. */
+  baseline(layer: Layer): number | null {
+    const text = this.texts.get(layer.id);
+    if (text !== undefined) return tidy((text.lines[0]?.baseline ?? 0) - layer.anchorY * text.height);
+    for (const child of this.childrenOf(layer)) {
+      const own = isPinned(child) ? null : this.baseline(child);
+      if (own === null) continue;
+      // What is in a panel stands from the middle of its box.
+      const middle = (0.5 - layer.anchorY) * (this.sizeOf(layer)?.h ?? 0);
+      return tidy(this.settled(child, layer, { x: 0, y: own, w: 0, h: 0 }).y + middle);
+    }
+    return null;
   }
 
   /** The box of the nearest panel around a layer that has a share of one. */
   private panelOf(layer: Layer): Share {
-    const { posXShare, posYShare, wShare, hShare } = layer.tracks;
-    const shares = posXShare !== undefined || posYShare !== undefined || wShare !== undefined || hShare !== undefined;
-    const panel = shares ? around(layer, this.byId, isPanel) : null;
+    const panel = hasShares(layer) ? around(layer, this.byId, isPanel) : null;
     const size = panel === null ? null : this.sizeOf(panel);
     return { width: size?.w ?? 0, height: size?.h ?? 0 };
   }
 
   /** Where the box of something in a group lies in that group. */
-  private settled(child: Layer, group: Layer, box: Box): Box {
+  settled(child: Layer, group: Layer, box: Box): Box {
     const own = placement(child, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
-    const corners = cornersOf(box).map((corner) => transformPoint(own, corner));
     const { slot } = child;
+    const [dx, dy] = slot !== null && "ring" in slot ? [slot.x ?? 0, slot.y ?? 0] : [0, 0];
+    const corners = cornersOf(box).map((corner) => transformPoint(own, corner)).map(([x, y, z]): Vec3 => [x + dx, y + dy, z]);
     if (slot === null) return boundsOf(corners);
     const at = (x: number, y: number, turn: number): Box => {
       const m = multiply(translation(x, y, 0), rotationZ(turn));

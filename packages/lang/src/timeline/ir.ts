@@ -97,14 +97,27 @@ export type Paint<C = Color> =
   | { kind: "solid"; color: C }
   | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> };
 
+export type CellRun = [x: number, y: number, w: number];
+
 export type ShapeSpec =
   | { kind: "rect"; w: number; h: number; radius: number }
   | { kind: "ellipse"; w: number; h: number }
   | { kind: "poly"; sides: number; r: number }
   | { kind: "star"; points: number; r: number; inner: number }
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
-  /** `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline goes round it. */
-  | { kind: "path"; d: string; evenodd?: true }
+  /** So many lines around a middle, the first of them upwards: from the one distance to the other. */
+  | { kind: "burst"; count: number; inner: number; outer: number }
+  /**
+   * What a picture in rows has of one colour: from which column of which row on, and how many cells to the right. Its box is
+   * that of the whole picture. `under` are cells of other colours around these that are drawn over them later: the edge that
+   * both have is no gap when this one goes on a little below it.
+   */
+  | { kind: "cells"; size: number; cols: number; rows: number; runs: CellRun[]; under?: CellRun[] }
+  /**
+   * `evenodd`: it is filled where a line out of it crosses the outline an odd number of times, and not wherever the outline
+   * goes round it. A part of a drawing says with `at` where the corner of its box is in the whole, as a piece of a text does.
+   */
+  | { kind: "path"; d: string; evenodd?: true; at?: { x: number; y: number } }
   /**
    * Letters: the text of a layer, or the piece of it that the layer is. `size` is the font size in output pixels, `w` and `h`
    * the box, and each glyph is an outline of `Timeline.glyphs`, by its key, with the place of its origin in the box: on
@@ -143,9 +156,10 @@ export type Slot =
   /**
    * On the ring that its parent is, whose tracks `radius` and `turn` say how wide it is and how far it has gone round.
    * `ring` is the child's angle on it in degrees, clockwise from the right. With `up` the child stays upright, with
-   * `out` its head points away from the middle, and with `camera` it faces the camera, however the ring lies.
+   * `out` its head points away from the middle, and with `camera` it faces the camera, however the ring lies. `x` and `y`
+   * are how far its own point is from there, in its own directions, when its middle is another point.
    */
-  | { ring: number; face: "up" | "out" | "camera" };
+  | { ring: number; face: "up" | "out" | "camera"; x?: number; y?: number };
 
 /** What can be done to a finished picture. */
 export type EffectKind = "shadow" | "glow";
@@ -171,10 +185,12 @@ export interface Effect {
  * Track names on a layer:
  *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity blur
  *   inside a panel also: posXShare posYShare wShare hShare, shares of the panel's box, added to posX posY w h
+ *   for what is pinned to a point of the frame or of a panel: pinX pinY, how far that point is, and in a panel
+ *     pinXShare pinYShare, the part of it that is a share of the panel's box; all added to its place
  *   added to those: dx dy dz dRotate dTiltX dTiltY dBlur, and multiplied with them: dScale dOpacity
  *   with a `wipe`: wipeIn wipeOut, how far across the layer's box each of its edges has come, 0 to 1
  *   a panel, which is a group with a shape, also: w h radius
- *   shapes also: w h radius trimStart trimEnd
+ *   shapes also: w h radius trimStart trimEnd; for a line `w` is how far to the right it goes
  *   a ring, which is a group: radius turn
  *   a gradient: fill.angle, or fill.x fill.y fill.r, and fill.at.0 fill.at.1 ... for the places of its stops
  *   a stroke: strokeWidth
@@ -298,6 +314,16 @@ export interface StatementInfo {
   became?: string;
   /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. `d` is how much later than the loop it starts, as it is written, when the loop has a stagger. */
   copy?: { part?: string; i?: number; n?: number; t?: number; d?: string };
+  /** For a layout: how many children have a slot in it, and how large they make it. */
+  layout?: { kind: "row" | "stack" | "grid" | "ring"; of: number; w: number; h: number };
+  /** For a child of a layout: which slot it has, counted from 1, and how far the middle of that is from the middle of the layout. On a ring it is an angle, as in `Slot`. */
+  slot?: { n: number; x: number; y: number } | { n: number; ring: number };
+  /** For what is pinned: the point it is pinned by, as in "top left". */
+  pin?: string;
+  /** For what goes round or under something: the ID of that, or `ID.N` for a word of it. */
+  beside?: { word: "around" | "under"; of: string };
+  /** For a drawing: its name, how large it is, and how many parts it has. */
+  drawing?: { name: string; w: number; h: number; parts: number };
 }
 
 /** One of the things the camera is focused on, and how much it counts among them at a time. */

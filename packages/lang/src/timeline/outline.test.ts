@@ -30,6 +30,59 @@ test("trim cuts by length", () => {
   expect(trimPolylines(line, 0.5, 0.5)).toEqual([]);
 });
 
+describe("the outline of a burst", () => {
+  test("is a line for each ray, evenly around the middle, the first one up", () => {
+    const rays = shapeOutline({ kind: "burst", count: 4, inner: 10, outer: 50 });
+    const at = [[[50, 40], [50, 0]], [[60, 50], [100, 50]], [[50, 60], [50, 100]], [[40, 50], [0, 50]]];
+    expect(rays.map((r) => r.points.map((p) => p.map((v) => Math.round(v * 1e6) / 1e6 + 0)))).toEqual(at);
+    expect(rays.every((r) => !r.closed)).toBe(true);
+  });
+  test("runs inwards when it begins outside, and is nothing without lines", () => {
+    expect(shapeOutline({ kind: "burst", count: 1, inner: 50, outer: 10 })[0]!.points).toEqual([[50, 0], [50, 40]]);
+    for (const [count, inner] of [[0, 5], [NaN, 5], [3, NaN]] as const) expect(shapeOutline({ kind: "burst", count, inner, outer: 9 })).toEqual([]);
+  });
+});
+
+describe("the outline of cells", () => {
+  const cells = (...rows: string[]): ShapeSpec => ({
+    kind: "cells", size: 10, cols: Math.max(0, ...rows.map((r) => r.length)), rows: rows.length,
+    runs: rows.flatMap((row, y) => [...row.matchAll(/#+/g)].map((m): [number, number, number] => [m.index, y, m[0].length])),
+  });
+  const area = ({ points }: Polyline): number => points.reduce((sum, [x, y], i) => sum + (x * points[(i + 1) % points.length]![1] - points[(i + 1) % points.length]![0] * y) / 2, 0);
+
+  test("goes round all that hang together, without a line between them", () => {
+    expect(shapeOutline(cells("##", "##"))).toEqual([{ points: [[0, 0], [20, 0], [20, 20], [0, 20]], closed: true }]);
+    expect(shapeOutline(cells("#.", "##"))).toEqual([{ points: [[0, 0], [10, 0], [10, 10], [20, 10], [20, 20], [0, 20]], closed: true }]);
+  });
+  test("keeps apart what only touches at a corner", () => {
+    for (const picture of [["#.", ".#"], [".#", "#."]]) {
+      const outline = shapeOutline(cells(...picture));
+      expect(outline.map((l) => l.points.length)).toEqual([4, 4]);
+      expect(outline.map(area)).toEqual([100, 100]);
+    }
+  });
+  test("runs the other way round a hole, which begins with a corner", () => {
+    const outline = shapeOutline(cells("####", "#..#", "####"));
+    expect(outline.map(area)).toEqual([1200, -200]);
+    expect(outline[1]!.points).toHaveLength(4);
+  });
+  test("has the area of its cells, whatever they are, and is nothing for none", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      let n = seed;
+      const rows = Array.from({ length: 9 }, () => Array.from({ length: 11 }, () => ((n = (n * 48271) % 2147483647) % 5 < 3 ? "#" : ".")).join(""));
+      const outline = shapeOutline(cells(...rows));
+      expect(outline.reduce((sum, l) => sum + area(l), 0)).toBe(100 * rows.join("").replaceAll(".", "").length);
+      // Every point is a corner.
+      for (const { points } of outline) points.forEach(([x, y], i) => {
+        const [[ax, ay], [bx, by]] = [points.at(i - 1)!, points[(i + 1) % points.length]!];
+        expect((x - ax) * (by - y) - (bx - x) * (y - ay)).not.toBe(0);
+      });
+    }
+    expect(shapeOutline(cells())).toEqual([]);
+    expect(shapeOutline(cells("..", ""))).toEqual([]);
+  });
+});
+
 describe("shapeOutline", () => {
   test("every outline lies in the shape's box, with the box's top left at the origin", () => {
     const shapes: ShapeSpec[] = [

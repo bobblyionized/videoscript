@@ -10,18 +10,18 @@
  *
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
- *   - `project`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`, `seed`,
+ *   - `project`, `tempo`, `music`, `imageDecl`, `svgDecl`, `let`, `mark`, `lens`, `seed`,
  *     `scene`, `def` and `include` appear only in `File.body`.
  *   - `note` and `palettes` appear only directly in a scene's body, and
  *     `paletteLine` only in that of a `palettes`, where nothing else can but
  *     `blank` and `comment`.
  *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
  *     scene's body, and a `palette` says when and how only in a scene.
- *   - an element has other elements in its body only when it is a `group` or a
- *     `panel`; so has a `def`, a `repeat` and an `each`, and they count as
- *     elements here.
+ *   - an element has other elements in its body only when it is a `group`, a
+ *     `panel` or a layout (`holdsOthers`); so has a `def`, a `repeat` and an
+ *     `each`, and they count as elements here.
  *   - `em` appears only directly in the body of a text, or of a `def` that is
- *     used in one.
+ *     used in one, and `cells` and `key` only directly in that of a `pixels`.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
  *     `use` and of an `em` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
@@ -352,6 +352,16 @@ export interface ImageDeclStmt extends StmtBase {
   used?: true;
 }
 
+/** `svg NAME = "PATH"`. */
+export interface SvgDeclStmt extends StmtBase {
+  kind: "svgDecl";
+  name: string;
+  nameSpan: Span;
+  path: StrValue;
+  /** As that of a let. */
+  used?: true;
+}
+
 /** `let NAME = VALUE`. */
 export interface LetStmt extends StmtBase {
   kind: "let";
@@ -418,7 +428,7 @@ export interface Timed {
   until?: TimeExpr;
 }
 
-/** `stagger D [from WORD]`: each copy starts `D` later than the one before. `spread D` says how much later the last one does. */
+/** `stagger D [from WORD]`: each copy of a loop, or each child of a layout, starts `D` later than the one before. `spread D` says how much later the last one does. */
 export interface Stagger {
   /** True for `spread`. */
   total: boolean;
@@ -429,13 +439,42 @@ export interface Stagger {
   span: Span;
 }
 
-export type ElementKind = "group" | "panel" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
+/** The groups that give each child a place. */
+export type LayoutKind = "row" | "stack" | "grid" | "ring";
+export type ElementKind = "group" | "panel" | LayoutKind | "rect" | "ellipse" | "poly" | "star" | "line" | "burst" | "path" | "pixels" | "text" | "image" | "svg";
+
+export const isLayout = (kind: string): kind is LayoutKind => kind === "row" || kind === "stack" || kind === "grid" || kind === "ring";
+/** Whether other elements can stand in it. */
+export const holdsOthers = (kind: ElementKind): boolean => kind === "group" || kind === "panel" || isLayout(kind);
+
+/** What the header of a layout says by name, each at most once. */
+export interface LayoutOptions {
+  /** `gap G`, and of a grid `gap GX GY` too. */
+  gap?: Scalar[];
+  /** `align WORD`, of a row and a stack. */
+  align?: IdentValue;
+  /** `cell W H`, of a grid. */
+  cell?: Scalar[];
+  /** `start A`, `arc A` and `face WORD`, of a ring. */
+  start?: Scalar;
+  arc?: Scalar;
+  face?: IdentValue;
+}
+
+/** What an element is as large as in place of a size of its own. */
+export type SizedBy =
+  /** `panel hug PX [PY]`: by what is in it. */
+  | { word: "hug" }
+  /** `rect around NAME [PX [PY]]`, and the same with `ellipse`; `line under NAME [GAP]`. */
+  | { word: "around" | "under"; name: IdentValue };
 
 /**
  * An element header and its body. `args` are the values after the keyword, in
  * the order of the grammar:
  *   group (none) · panel W H · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
- *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
+ *   line X1 Y1 X2 Y2 · burst COUNT INNER OUTER · path "data" · pixels SIZE · text "…" · image NAME · svg NAME [WIDTH] ·
+ *   row (none) · stack (none) · grid COLUMNS · ring R
+ * With `by` they are the distances that go with that, as many as are written.
  * Numbers may be names or calculations (`Scalar`), and so may the string of
  * `path` and `text`; the argument of `image` is always a name.
  */
@@ -443,8 +482,13 @@ export interface ElementStmt extends StmtBase, Timed {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
+  by?: SizedBy;
   /** `radius R` in the header of a `rect` or a `panel`. */
   radius?: Scalar;
+  /** What a layout says of its slots; absent when it says nothing. */
+  layout?: LayoutOptions;
+  /** Of a layout: its children come one after the other. */
+  stagger?: Stagger;
   body: BlockStmt[];
 }
 
@@ -457,6 +501,8 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
+  /** What is no part of its steps: for how long each drawing of a `wobble` is there. */
+  every?: Scalar;
 }
 
 /**
@@ -473,6 +519,18 @@ export interface MovePropStmt extends StmtBase {
   every: Scalar;
   seed?: Scalar;
   at?: TimeExpr;
+}
+
+/** `row "…"` under a `pixels`: one line of its picture, a character for each cell. */
+export interface CellsStmt extends StmtBase {
+  kind: "cells";
+  text: StrValue | IdentValue | ExprValue;
+}
+
+/** `key LETTER COLOR, …` under a `pixels`: what the letters in its rows stand for. */
+export interface KeyStmt extends StmtBase {
+  kind: "key";
+  entries: PaletteEntry[];
 }
 
 /** `em:` under a text: how the words between stars in it look. */
@@ -562,12 +620,12 @@ export interface CommentStmt extends StmtBase {
 
 /** What can stand at the top level of a file. */
 export type TopStmt =
-  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
+  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | SvgDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | CellsStmt | KeyStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

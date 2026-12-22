@@ -16,7 +16,7 @@ function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
   const m = identity();
   return {
     id: "a", kind: "shape", opacity: 1, blend: "normal",
-    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null,
+    shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null, wobble: null,
     paintBox: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
     ...over,
   };
@@ -113,6 +113,8 @@ describe("contentKey", () => {
       "no fill": { fill: null },
       stroke: { stroke: strokeOf(BLACK, 4) },
       trim: { trim: [0, 0.5] },
+      wobble: { wobble: { amount: 4, size: 120, seed: 1 } },
+      "another drawing of it": { wobble: { amount: 4, size: 120, seed: 2 } },
       letters: { shape: { kind: "glyphs", size: 40, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 60 }] } },
       source: { source: "badge" },
       width: { width: 120 },
@@ -291,6 +293,22 @@ describe("contentBox of images and text", () => {
     expect(contentKey(piece)).toBe(contentKey(text()));
   });
 
+  test("a part of a drawing begins where the texels of the drawing have it, as a piece of a text does", () => {
+    const part = (x: number, wobble: DrawLayer["wobble"] = null) => layerOf({ wobble, shape: { kind: "path", d: "M0 0H9V9Z", at: { x, y: 2.5 } } });
+    expect([gridShift(part(4.25), 1), gridShift(part(4.25), 2)]).toEqual([[0.25, 0.5], [0.5, 0]]);
+    expect([rasterSize(part(4.25), 1).width, rasterSize(part(4), 1).width]).toEqual([103, 102]);
+    expect(contentKey(part(4))).toBe(contentKey(part(300)));
+    const wobble = { amount: 4, size: 120, seed: 1 };
+    expect(contentKey(part(4, wobble))).not.toBe(contentKey(part(300, wobble)));
+  });
+
+  test("a piece of a text that is bent is another picture in another place, for it bends as it would in the whole", () => {
+    const piece = (x: number, wobble: DrawLayer["wobble"]) => contentKey(layerOf({ kind: "text", wobble, shape: { kind: "glyphs", size: 40, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 60 }], at: { x, y: 0 } } }));
+    const wobble = { amount: 4, size: 120, seed: 1 };
+    expect(piece(0, null)).toBe(piece(300, null));
+    expect(piece(0, wobble)).not.toBe(piece(300, wobble));
+  });
+
   test("a number that is not finite has no key", () => {
     expect(() => contentKey(text({ glyphs: [{ g: "h", x: Number.NaN, y: 0 }] }))).toThrow();
   });
@@ -361,6 +379,14 @@ describe("spill", () => {
     expect([line({}), line({ cap: "round" }), line({ cap: "square" })]).toEqual([5, 5, 5 * Math.SQRT2]);
     const pointed = (over: Partial<Stroke<RGBA>>) => spill(layerOf({ ...star(), stroke: strokeOf(BLACK, 10, over) }));
     expect([pointed({}), pointed({ cap: "square" }), pointed({ join: "round" }), pointed({ join: "round", cap: "square" })]).toEqual([20, 20, 5, 5 * Math.SQRT2]);
+  });
+
+  test("an outline that is bent goes that much farther, and its corners may be sharper than they were", () => {
+    const wobble = { amount: 7, size: 120, seed: 1 };
+    expect(spill(layerOf({ wobble }))).toBe(7);
+    expect(spill(layerOf({ wobble, stroke: strokeOf(BLACK, 10, { join: "round" }) }))).toBe(12);
+    expect(spill(layerOf({ wobble, stroke: stroke(10) }))).toBe(27);
+    expect(spill(layerOf({ kind: "image", shape: null, source: "a", wobble }))).toBe(0);
   });
 
   test("a stroke that cannot be seen takes no room", () => {

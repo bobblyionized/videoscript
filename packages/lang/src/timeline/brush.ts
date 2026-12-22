@@ -8,6 +8,9 @@
  * corner is filled. Every area turns the same way, so that all of them
  * together, filled as one path by the nonzero rule, are the line, also where
  * it crosses itself: there is no seam, and no place is painted twice.
+ *
+ * How far along the line something is goes by the line as it was before it was
+ * bent, where the line knows that (`Polyline.along`).
  */
 import type { Polyline } from "./path.js";
 
@@ -37,8 +40,8 @@ interface Edge {
   open: number;
 }
 
-/** A corner sharper than this many times the width is cut off, as on the canvas. */
-const MITER_LIMIT = 10;
+/** A corner whose tip would be longer than this many times the width is cut off, as that of an ordinary stroke is. */
+const MITER_LIMIT = 4;
 /** Turns smaller than this are those of a curve: their tip is as good as an arc. */
 const SMALL_TURN = 0.2;
 /** Pieces are no shorter than this, in pixels. */
@@ -57,8 +60,9 @@ function dabs(line: Polyline, brush: Brush, tolerance: number): Dab[] {
   const places = path.flatMap(([x, y], i) => {
     const [px, py] = path[i - 1] ?? [x, y];
     const step = Math.hypot(x - px, y - py);
-    length += step;
-    return i === 0 || step > 0 ? [{ x, y, s: length }] : [];
+    const before = length;
+    length = line.along?.[i] ?? length + step;
+    return i === 0 || (step > 0 && length > before) ? [{ x, y, s: length }] : [];
   });
   if (!(length > 0) || !Number.isFinite(length)) return [];
 

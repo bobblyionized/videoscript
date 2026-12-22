@@ -43,6 +43,8 @@ export interface Drawing {
   parts: DrawingPart[];
   /** What the file has and the drawing has not, in the order in which it was met: "text", "images". */
   left: string[];
+  /** Whether a group that is see-through as a whole has parts that may lie over each other: here each of them is see-through by itself. */
+  showsThrough: boolean;
   /** Why there is nothing to draw, as a sentence without its full stop. With one there are no parts. */
   problem: string | null;
 }
@@ -89,6 +91,7 @@ const SHAPES: ReadonlySet<string> = new Set(["path", "rect", "circle", "ellipse"
 class Reader {
   readonly parts: Part[] = [];
   readonly left = new Set<string>();
+  showsThrough = false;
   private readonly byId = new Map<string, XmlElement>();
   private readonly styles: Styles;
   private elements = 0;
@@ -115,7 +118,14 @@ class Reader {
   /** What stands in an element, after what the element itself says about it. */
   private inside(element: XmlElement, around: Around): void {
     const own = this.own(element, around);
-    if (own) for (const child of element.children) this.element(child, own);
+    if (own) this.together(own, around, () => element.children.forEach((child) => this.element(child, own)));
+  }
+
+  /** Draws what an element hands its opacity on to, and looks whether that is the same as fading it as one. */
+  private together(own: Around, around: Around, draw: () => void): void {
+    const first = this.parts.length;
+    draw();
+    if (own.opacity < around.opacity && !this.showsThrough) this.showsThrough = areStacked(this.parts.slice(first));
   }
 
   /** What an element hands on to what is in it, or null when it is not drawn at all. */
@@ -145,7 +155,7 @@ class Reader {
     else if (name === "use") this.use(element, around);
     else if (name === "svg") {
       const own = this.own(element, around);
-      if (own) this.frame(element, element, own);
+      if (own) this.together(own, around, () => this.frame(element, element, own));
     } else if (name === "switch") {
       const own = this.own(element, around);
       const first = element.children.find((c) => nameOf(c) !== "foreignObject" && !c.attributes.has("requiredExtensions"));
@@ -169,10 +179,11 @@ class Reader {
     const [x, y] = [this.length(element, "x", own) ?? 0, this.length(element, "y", own) ?? 0];
     const there: Around = { ...own, matrix: within(own.matrix, [1, 0, 0, 1, x, y]), using: [...own.using, target.name] };
     const name = nameOf(target.element);
-    if (name === "symbol" || name === "svg") {
+    this.together(own, around, () => {
+      if (name !== "symbol" && name !== "svg") return this.element(target.element, there);
       const inner = this.own(target.element, there);
-      if (inner) this.frame(target.element, element, inner);
-    } else this.element(target.element, there);
+      if (inner) this.together(inner, there, () => this.frame(target.element, element, inner));
+    });
   }
 
   /** What stands in a symbol or in a drawing within the drawing: it has a frame of its own, whose size `sized` gives. */
@@ -319,10 +330,26 @@ function dashes(text: string, scale: number): number[] | null {
   return n.length % 2 === 1 ? [...n, ...n] : n;
 }
 
-const listed = (words: string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+/** The box of a part, line and all, as its left, top, right and bottom edge. */
+function edgesOf({ segs, strokeWidth }: Part): [number, number, number, number] {
+  const { x, y, w, h } = pathBounds(writePath(segs, 6));
+  const edge = strokeWidth / 2;
+  return [x - edge, y - edge, x + w + edge, y + h + edge];
+}
+
+/** Whether the boxes of two of these lie over each other, by more than a rounding. */
+function areStacked(parts: readonly Part[]): boolean {
+  const boxes = parts.map(edgesOf).sort((a, b) => a[0] - b[0]);
+  return boxes.some(([, top, right, bottom], i) => {
+    for (let k = i + 1; k < boxes.length && boxes[k]![0] < right - 1e-3; k++) if (boxes[k]![1] < bottom - 1e-3 && boxes[k]![3] > top + 1e-3) return true;
+    return false;
+  });
+}
+
+export const listed = (words: readonly string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
 export function readSvg(text: string): Drawing {
-  const nothing = (problem: string, left: string[] = []): Drawing => ({ width: 0, height: 0, parts: [], left, problem });
+  const nothing = (problem: string, left: string[] = []): Drawing => ({ width: 0, height: 0, parts: [], left, showsThrough: false, problem });
   if (text.length > MAX_CHARACTERS) return nothing(`it is larger than ${MAX_CHARACTERS / 1e6} MB`);
   const { root, problem } = readXml(text);
   if (!root) return nothing(problem!);
@@ -345,14 +372,13 @@ export function readSvg(text: string): Drawing {
   let matrix = HERE;
   if (!size) {
     const [x, y, x2, y2] = reader.parts.reduce(([x0, y0, x1, y1], part) => {
-      const b = pathBounds(writePath(part.segs, 6));
-      const edge = part.strokeWidth / 2;
-      return [Math.min(x0, b.x - edge), Math.min(y0, b.y - edge), Math.max(x1, b.x + b.w + edge), Math.max(y1, b.y + b.h + edge)];
+      const [left, top, right, bottom] = edgesOf(part);
+      return [Math.min(x0, left), Math.min(y0, top), Math.max(x1, right), Math.max(y1, bottom)];
     }, [Infinity, Infinity, -Infinity, -Infinity] as [number, number, number, number]);
     size = { w: x2 - x, h: y2 - y };
     matrix = [1, 0, 0, 1, -x, -y];
   }
   // A drawing 24 pixels wide may be shown a hundred times as large: it is its size that says which digits count.
   const digits = Math.min(12, Math.max(2, 5 - Math.floor(Math.log10(Math.max(size.w, size.h)))));
-  return { width: size.w, height: size.h, parts: reader.parts.map(({ segs, ...part }) => ({ d: writePath(place(segs, matrix), digits), ...part })), left, problem: null };
+  return { width: size.w, height: size.h, parts: reader.parts.map(({ segs, ...part }) => ({ d: writePath(place(segs, matrix), digits), ...part })), left, showsThrough: reader.showsThrough, problem: null };
 }
