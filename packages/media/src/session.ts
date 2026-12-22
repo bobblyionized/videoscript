@@ -21,8 +21,8 @@
  * `sourcePath` is the only way from an id back to a file.
  */
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { BUNDLED_FONTS, Project, collectRefs, formatDiagnostic, parse, type ExportSettings, type ProjectState, type SourceMeta, type Timeline } from "@videoscript/lang";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { BUNDLED_FONTS, Project, formatDiagnostic, type ExportSettings, type ProjectState, type SourceMeta, type Timeline } from "@videoscript/lang";
 import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
 import { HashCache, sourceId } from "./hashes.js";
 import { probe } from "./probe.js";
@@ -36,8 +36,6 @@ import { VsError, type Toolchain } from "./toolchain.js";
  */
 export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
 
-/** A font named by the path of its file ends in one of these. */
-const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
 
 /** What a remembered probe is trusted on. */
 interface Stamp {
@@ -105,13 +103,6 @@ export function compiled(session: Session): Timeline {
   throw new VsError("X006", `the file has errors: ${errors[0] === undefined ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
 }
 
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
-}
 
 export class Session {
   /** Absolute path of the `.vs` file. */
@@ -250,15 +241,11 @@ export class Session {
     const io: LoaderIO = {
       fonts: [...BUNDLED_FONTS],
       readFile: async (path) => {
-        let text: string;
         try {
-          text = await readFile(path, "utf8");
+          return await readFile(path, "utf8");
         } catch (error) {
           throw new EntryUnreadable(error);
         }
-        // The loader takes the fonts after it has read the entry, so they can be decided from its text.
-        io.fonts = [...BUNDLED_FONTS, ...(await this.fontFiles(text))];
-        return text;
       },
       probe: (path) => this.probeSource(path),
     };
@@ -270,23 +257,6 @@ export class Session {
     return next;
   }
 
-  /** A path the script names, as an absolute path: the loader's rule, so both look in the same place. */
-  private locate(written: string): string {
-    return isAbsolute(written) ? normalize(written) : join(this.folder, written);
-  }
-
-  /**
-   * The fonts the script names by the path of a font file that is there. They
-   * are usable under the name the script gives them, beside the bundled
-   * families; a font file that is missing is an unknown font.
-   */
-  private async fontFiles(text: string): Promise<string[]> {
-    const found: string[] = [];
-    for (const name of collectRefs(parse(text, basename(this.entry)).ast).fonts) {
-      if (FONT_FILE.test(name) && (await isFile(this.locate(name)))) found.push(name);
-    }
-    return found;
-  }
 
   /**
    * How a file is named in a timeline: its path from the entry's folder, with

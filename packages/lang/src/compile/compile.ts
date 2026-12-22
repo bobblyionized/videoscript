@@ -39,6 +39,7 @@ import type {
   AudioClip, EaseSpec, GradientStop, Key, Layer, Paint, RGBA, SceneInfo, Source, StatementInfo, Timeline, Tracks,
 } from "../timeline/ir.js";
 import { nearest } from "./names.js";
+import { isFontFile, isNetworkPath } from "./paths.js";
 import {
   ALIGNMENTS, BLEND_MODES, CAMERA_TRACKS, FINISH_TRACKS, LAYER_TRACKS, PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf,
   type PropertyPlace, type PropertySpec,
@@ -46,6 +47,11 @@ import {
 import {
   COLOR_NAMES, convert, describeKind, durationFrames, hexColor, namedColor, positionFrames, tidy, type NumberKind, type Tempo,
 } from "./units.js";
+
+/** Why a file that is there cannot be used, as a sentence without its full stop: "it is a video, and …". */
+export interface SourceProblem {
+  problem: string;
+}
 
 /** What the caller found out about one file a script names. The fields are those of a timeline `Source`. */
 export interface SourceMeta {
@@ -69,7 +75,7 @@ export interface CompileInput {
   file: string;
   text: string;
   /** What is known about each file the script names. The key is the path as written; `null`, or no entry, means the file was not found. */
-  sources: Record<string, SourceMeta | null>;
+  sources: Record<string, SourceMeta | SourceProblem | null>;
   /** The font families that can be used. */
   fonts: string[];
 }
@@ -459,21 +465,31 @@ class Compiler {
   }
 
   /** What is known about a file, or `null` when it was not found. A path is looked up as a key of its own, so `constructor` is just a path. */
-  private lookUp(path: string): SourceMeta | null {
+  private lookUp(path: string): SourceMeta | SourceProblem | null {
     const sources = this.input.sources;
     return sources != null && Object.hasOwn(sources, path) ? (sources[path] ?? null) : null;
+  }
+
+  /** Whether a path leads to another machine, which is reported here. No file and no font is taken from there. */
+  private elsewhere(path: string, span: Span): boolean {
+    if (!isNetworkPath(path)) return false;
+    this.report("E213", span, `${quoteString(path)} is on the network, and a script names files on this machine only: copy the file into the project`);
+    return true;
   }
 
   /** The source an image name stands for. A file that is missing, or is not an image, becomes a placeholder: a storyboard can be made before the assets exist. */
   private imageSource(stmt: ImageDeclStmt): Source {
     const path = stmt.path.value;
     const meta = this.lookUp(path);
-    if (meta !== null && meta.kind === "image") {
-      return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+    if (!this.elsewhere(path, stmt.path.span)) {
+      if (meta !== null && "kind" in meta && meta.kind === "image") {
+        return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+      }
+      this.report("W405", stmt.path.span, meta === null
+        ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder`
+        : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the image "${stmt.name}" is drawn as a placeholder`
+        : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     }
-    this.report("W405", stmt.path.span, meta === null
-      ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder`
-      : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     return { id: `missing:${stmt.name}`, kind: "image", path, duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE };
   }
 
@@ -502,7 +518,7 @@ class Compiler {
       else {
         this.width = w;
         this.height = h;
-      } else this.report("E209", p.size.span, `the frame is from 1 to ${MAX_SIDE} pixels on each side`);
+      }
     }
     if (p.fps !== undefined) {
       if (p.fps.value > 0 && p.fps.value <= MAX_FPS) this.fps = p.fps.value;
@@ -557,10 +573,12 @@ class Compiler {
       else gainDb = gain;
     }
     const path = s.path.value;
+    if (this.elsewhere(path, s.path.span)) return;
     const meta = this.lookUp(path);
-    if (meta === null || meta.kind !== "audio") {
+    if (meta === null || !("kind" in meta) || meta.kind !== "audio") {
       this.report("W405", s.path.span, meta === null
         ? `the file ${quoteString(path)} was not found: the piece has no music`
+        : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the piece has no music`
         : `${quoteString(path)} is not a sound file: the piece has no music`);
       return;
     }
@@ -1337,7 +1355,13 @@ class Compiler {
       else this.report("E204", value.span, `"font" is the name of a font in quotes, not ${describeValue(v)}`);
       return undefined;
     }
+    if (this.elsewhere(v.value, v.span)) return undefined;
     const fonts = this.input.fonts ?? [];
+    // Nothing can load one yet, and a family drawn in its place would be a guess that nobody is told of.
+    if (isFontFile(v.value)) {
+      this.report("E208", v.span, `${quoteString(v.value)} is a font file, and font files cannot be used yet: the fonts are ${fonts.join(", ")}`);
+      return undefined;
+    }
     if (fonts.includes(v.value)) return v.value;
     const lower = v.value.toLowerCase();
     const suggestion = fonts.find((f) => f.toLowerCase() === lower) ?? nearest(v.value, fonts);

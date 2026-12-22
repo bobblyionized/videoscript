@@ -64,6 +64,7 @@ const TITLES: Record<string, string> = {
   E210: "beats used without `tempo`",
   E211: "project needs a size and a frame rate",
   E212: "property does not apply to this element",
+  E213: "path on the network",
   E301: "scene needs a duration",
   E302: "element extends past its scene",
   E303: "zero or negative duration",

@@ -453,17 +453,30 @@ describe("check", () => {
     expect(r.lines[0]).toMatch(/^W405 assets\.vs:4:14 /);
   });
 
-  test("a font file the script names is a usable font, when the file is there", async () => {
+  test("a font file the script names is refused, there or not: the engine would draw another font in its place", async () => {
     await mkdir(p("fonts"));
     await writeFile(p("fonts", "Custom Face.ttf"), "not a real font, but a file with a font's name");
     const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
-    expect(await run(["check", await script("font.vs", use("fonts/Custom Face.ttf"))])).toMatchObject({ code: 0, lines: [] });
-    for (const font of ["fonts/Missing.ttf", "Nope Sans", "media/still.png"]) {
+    for (const [font, said] of [["fonts/Custom Face.ttf", "is a font file, and font files cannot be used yet"], ["fonts/Missing.ttf", "is a font file, and font files cannot be used yet"],
+      ["Nope Sans", "unknown font"], ["media/still.png", "unknown font"]] as const) {
       const r = await run(["check", await script("font.vs", use(font))]);
       expect(r.code, font).toBe(1);
-      expect(r.lines[0], font).toMatch(/^E208 font\.vs:4:10 unknown font /);
+      expect(r.lines, font).toHaveLength(1);
+      expect(r.lines[0], font).toMatch(/^E208 font\.vs:4:10 /);
+      expect(r.lines[0], font).toContain(said);
       expect(r.lines[0], font).toContain(`the fonts are ${BUNDLED_FONTS.join(", ")}`);
     }
+  });
+
+  test("a file on another machine is refused, and nobody asks for it", async () => {
+    // Asking is what gives the user away, so it is the asking that is counted here, whoever does it.
+    probed.mockClear();
+    const text = `${P30}image a = "//127.0.0.1/share/a.png"\nimage b = "file://127.0.0.1/share/b.png"\nmusic "//127.0.0.1/share/c.wav"\n`
+      + 'scene s for 1s:\n  image a\n  image b\n  text "x":\n    font "//127.0.0.1/share/d.ttf"\n';
+    const r = await run(["check", await script("far.vs", text)]);
+    expect(r.code).toBe(1);
+    expect(r.lines.map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(["E213 far.vs:2:11", "E213 far.vs:3:11", "E213 far.vs:4:7", "E213 far.vs:9:10"]);
+    expect(probed).not.toHaveBeenCalled();
   });
 });
 
@@ -1178,21 +1191,17 @@ describe("Session", () => {
     expect(hashes(slower)).not.toEqual(hashes(newer));
   });
 
-  test("a font file the script names is offered to the compiler; one that is not there is not", async () => {
+  test("the fonts are the bundled families, and a font file that is there is not one more", async () => {
     await mkdir(p("fonts"));
     await writeFile(p("fonts", "Custom.otf"), "stand-in");
     const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
     const session = await Session.open(await script("font.vs", use("fonts/Custom.otf")), tc);
-    expect(session.state().diagnostics).toEqual([]);
-    expect(session.state().timeline!.layers[0]!.text!.font).toBe("fonts/Custom.otf");
-
-    await rm(p("fonts", "Custom.otf"));
-    const gone = await session.refresh();
-    expect(gone.diagnostics.map((d) => d.code)).toEqual(["E208"]);
-    expect(gone.diagnostics[0]!.message).toBe(`unknown font "fonts/Custom.otf": the fonts are ${BUNDLED_FONTS.join(", ")}`);
+    expect(session.state().diagnostics.map((d) => d.code)).toEqual(["E208"]);
+    expect(session.state().timeline).toBeNull();
 
     await writeFile(session.entry, use("Instrument Serif"));
     expect((await session.refresh()).diagnostics).toEqual([]);
+    expect(session.state().timeline!.layers[0]!.text!.font).toBe("Instrument Serif");
   });
 });
 
