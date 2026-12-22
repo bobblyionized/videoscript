@@ -3,7 +3,9 @@ import {
   type Mat4, type Timeline,
 } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
-import { MAX_BLUR_TAPS, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, tapBounds, tapHomographies } from "./math.js";
+import {
+  MAX_BLUR_TAPS, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
+} from "./math.js";
 
 const W = 1080;
 const H = 1920;
@@ -274,6 +276,173 @@ describe("onScreenScale", () => {
     const h = layerHomography(vp, translation(540, 960, -3000), 1080, 1920)!;
     expect(onScreenScale(h, 100, 100)).toBe(1);
     expect(onScreenScale([Number.NaN, 0, 0, 0, 1, 0, 0, 0, 1], 100, 100)).toBe(1);
+  });
+
+  describe("within a frame", () => {
+    const frame = { width: 1080, height: 1920 };
+
+    /** The largest stretch of the layer anywhere on the frame and in any direction, found by trying: a grid of points, sixteen directions, a small step. */
+    const tried = (h: number[], w: number, hgt: number): number => {
+      let most = 0;
+      for (let i = 0; i <= 40; i++) {
+        for (let j = 0; j <= 40; j++) {
+          const x = (w * i) / 40;
+          const y = (hgt * j) / 40;
+          if (h[6]! * x + h[7]! * y + h[8]! <= 1) continue;
+          const [X, Y] = apply(h, x, y);
+          if (X < 0 || X > frame.width || Y < 0 || Y > frame.height) continue;
+          for (let k = 0; k < 16; k++) {
+            const [X2, Y2] = apply(h, x + 1e-3 * Math.cos((k * Math.PI) / 16), y + 1e-3 * Math.sin((k * Math.PI) / 16));
+            most = Math.max(most, Math.hypot(X2 - X, Y2 - Y) / 1e-3);
+          }
+        }
+      }
+      return most;
+    };
+
+    test("is the scale of the nearest part", () => {
+      // A 900x1600 card tipped towards the camera by 60 degrees: its near edge is 800 sin 60 nearer than its middle, which is 1500 away.
+      const h = centred(rotationX(60), 900, 1600);
+      expect(onScreenScale(h, 900, 1600, frame)).toBeCloseTo(1500 / (1500 - 800 * Math.sin(Math.PI / 3)), 6);
+      expect(onScreenScale(h, 900, 1600)).toBeCloseTo(1, 6);
+    });
+
+    test("leaves no part of a tilted layer stretched by more than a hair, and wastes nothing", () => {
+      const cards: Mat4[] = [rotationX(20), rotationX(40), rotationX(-65), rotationY(50), multiply(rotationY(35), rotationX(35)), multiply(rotationX(55), rotationZ(45))];
+      for (const place of [translation(540, 960, 0), translation(200, 1500, -300), translation(900, 300, 900)]) {
+        for (const turn of cards) {
+          const h = layerHomography(vp, multiply(multiply(place, turn), translation(-450, -400, 0)), 1080, 1920)!;
+          const scale = onScreenScale(h, 900, 800, frame);
+          const most = tried(h, 900, 800);
+          expect(scale).toBeGreaterThan(most / 1.25);
+          expect(scale).toBeLessThan(most * 1.03);
+        }
+      }
+    });
+
+    test("counts only what shows", () => {
+      // A card moved down until its near half has left the frame: the lower edge of the frame is now where it is nearest.
+      const h = layerHomography(vp, multiply(multiply(translation(540, 1900, 0), rotationX(60)), translation(-450, -800, 0)), 1080, 1920)!;
+      const scale = onScreenScale(h, 900, 1600, frame);
+      expect(scale).toBeLessThan(1.2);
+      expect(scale).toBeGreaterThan(tried(h, 900, 1600) / 1.25);
+    });
+
+    test("is that of the centre for a layer seen square on, on the frame or off it", () => {
+      const h = layerHomography(vp, translation(5000, 960, 750), 1080, 1920)!;
+      expect(onScreenScale(h, 100, 100, frame)).toBe(onScreenScale(h, 100, 100));
+      expect(onScreenScale(h, 100, 100, frame)).toBeCloseTo(1500 / 2250, 9);
+    });
+
+    test("is that of the centre for a tilted layer that is off the frame", () => {
+      const h = layerHomography(vp, multiply(translation(5000, 960, 0), rotationX(60)), 1080, 1920)!;
+      expect(onScreenScale(h, 100, 100, frame)).toBe(onScreenScale(h, 100, 100));
+    });
+
+    test("stays finite for a floor that runs under the camera", () => {
+      const floor = layerHomography(vp, multiply(translation(540, 1400, 0), multiply(rotationX(90), translation(-2000, -4000, 0))), 1080, 1920)!;
+      const scale = onScreenScale(floor, 4000, 8000, frame);
+      // It is seen from 440 above it: at the lower edge of the frame, 960 px under the horizon, it is 1500 x 440 / 960 away.
+      expect(scale).toBeCloseTo(960 / 440, 1);
+    });
+  });
+});
+
+describe("stretchAt", () => {
+  const centred = (m: Mat4) => layerHomography(vp, multiply(translation(540, 960, 0), m), 1080, 1920)!;
+
+  test("a turn and a scale stretch both ways alike", () => {
+    const both = stretchAt(centred(multiply(rotationZ(37), scaling(3, 3, 1))), 0, 0)!;
+    expect(both.most).toBeCloseTo(3, 6);
+    expect(both.least).toBeCloseTo(3, 6);
+  });
+
+  test("a tilt squeezes one way", () => {
+    const tilted = stretchAt(centred(rotationX(60)), 0, 0)!;
+    expect(tilted.most).toBeCloseTo(1, 6);
+    expect(tilted.least).toBeCloseTo(0.5, 6);
+  });
+
+  test("it is the direction that counts, not the layer's own axes", () => {
+    // Turned by 45 degrees first, neither axis of the layer lies along the squeeze.
+    const turned = stretchAt(centred(multiply(rotationX(60), rotationZ(45))), 0, 0)!;
+    expect(turned.most).toBeCloseTo(1, 6);
+    expect(turned.least).toBeCloseTo(0.5, 6);
+  });
+
+  test("has no answer behind the camera", () => {
+    expect(stretchAt(layerHomography(vp, translation(540, 960, -3000), 1080, 1920)!, 0, 0)).toBeNull();
+  });
+});
+
+describe("shownPart", () => {
+  const sorted = (points: [number, number][]) => points.map(([x, y]) => [Math.round(x * 1e3) / 1e3, Math.round(y * 1e3) / 1e3]).sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
+
+  test("a layer inside the frame shows whole", () => {
+    const h = layerHomography(vp, translation(100, 810, 0), 1080, 1920)!;
+    expect(sorted(shownPart(h, 400, 300, 0, 1080, 1920))).toEqual([[0, 0], [0, 300], [400, 0], [400, 300]]);
+    expect(sorted(shownPart(h, 400, 300, 5, 1080, 1920))).toEqual([[-5, -5], [-5, 305], [405, -5], [405, 305]]);
+  });
+
+  test("it is cut at the edges of the frame", () => {
+    const h = layerHomography(vp, translation(-100, 1800, 0), 1080, 1920)!;
+    expect(sorted(shownPart(h, 400, 300, 0, 1080, 1920))).toEqual([[100, 0], [100, 120], [400, 0], [400, 120]]);
+  });
+
+  test("nothing shows off the frame or behind the camera", () => {
+    expect(shownPart(layerHomography(vp, translation(2000, 960, 0), 1080, 1920)!, 100, 100, 0, 1080, 1920)).toEqual([]);
+    expect(shownPart(layerHomography(vp, translation(540, 960, -3000), 1080, 1920)!, 100, 100, 0, 1080, 1920)).toEqual([]);
+  });
+
+  test("a floor under the camera is cut where it leaves the frame", () => {
+    const floor = layerHomography(vp, multiply(translation(540, 1400, 0), multiply(rotationX(90), translation(-2000, -4000, 0))), 1080, 1920)!;
+    const part = shownPart(floor, 4000, 8000, 0, 1080, 1920);
+    expect(part.length).toBeGreaterThanOrEqual(4);
+    for (const [x, y] of part) {
+      const [X, Y] = apply(floor, x, y);
+      expect(X).toBeGreaterThan(-0.01);
+      expect(X).toBeLessThan(1080.01);
+      expect(Y).toBeGreaterThan(960);
+      expect(Y).toBeLessThan(1920.01);
+    }
+  });
+});
+
+describe("filterReads", () => {
+  const size = { width: 1080, height: 1920 };
+  const centred = (m: Mat4, w: number, hgt: number) => layerHomography(vp, multiply(multiply(translation(540, 960, 0), m), translation(-w / 2, -hgt / 2, 0)), 1080, 1920)!;
+
+  test("a layer seen square on, from a texture no more than a step too fine, is read as it is", () => {
+    expect(filterReads([centred(identity(), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, levels: false });
+    expect(filterReads([centred(rotationZ(20), 400, 400)], 400, 400, 1, Math.SQRT2, size)).toEqual({ reads: 0, levels: false });
+    expect(filterReads([centred(scaling(0.71, 0.71, 1), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, levels: false });
+  });
+
+  test("a tilted layer is read as many times as a pixel covers texels", () => {
+    // Half as high at 60 degrees, and less at the far edge.
+    const { reads, levels } = filterReads([centred(rotationX(60), 100, 100)], 100, 100, 1, 1, size);
+    expect(reads).toBe(3);
+    expect(levels).toBe(false);
+  });
+
+  test("the reads are limited, and coarser levels take over", () => {
+    const steep = filterReads([centred(rotationX(89), 400, 400)], 400, 400, 1, 1, size);
+    expect(steep).toEqual({ reads: 16, levels: true });
+  });
+
+  test("a blurred layer is read less often at each tap", () => {
+    const taps = Array.from({ length: 12 }, () => centred(rotationX(89), 400, 400));
+    expect(filterReads(taps, 400, 400, 1, 1, size)).toEqual({ reads: 8, levels: true });
+  });
+
+  test("a layer that shrinks on its way through the shutter is read from coarser levels", () => {
+    const { reads, levels } = filterReads([centred(identity(), 400, 400), centred(scaling(0.2, 0.2, 1), 400, 400)], 400, 400, 1, 1, size);
+    expect(levels).toBe(true);
+    expect(reads).toBeLessThanOrEqual(2);
+  });
+
+  test("a layer that is off the frame at every tap needs nothing", () => {
+    expect(filterReads([layerHomography(vp, multiply(translation(5000, 960, 0), rotationX(60)), 1080, 1920)!], 100, 100, 1, 1, size)).toEqual({ reads: 0, levels: false });
   });
 });
 

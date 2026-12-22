@@ -457,8 +457,13 @@ test("a layer that passes the camera plane is cut at it", async ({ page }) => {
     expect(at(bytes, x, 103)).toEqual(navy);
     expect(at(bytes, x, 50)).toEqual(navy);
     expect(at(bytes, x, 0)).toEqual(navy);
+    // The horizon runs through row 106: nine tenths of it are floor.
+    const horizon = at(bytes, x, 106)[0]!;
+    expect(horizon).toBeGreaterThan(215);
+    expect(horizon).toBeLessThan(245);
   }
-  expect(count(bytes, (r, g, b, a) => (r === 255 && g === 255 && b === 255 && a === 255) || (r === 0 && g === 0 && b === 128 && a === 255))).toBe(SIZE * SIZE);
+  // Every other row is all floor or all backdrop.
+  expect(count(bytes, (r, g, b, a) => (r === 255 && g === 255 && b === 255 && a === 255) || (r === 0 && g === 0 && b === 128 && a === 255))).toBe(SIZE * (SIZE - 1));
 });
 
 test("quality.scale sizes the output", async ({ page }) => {
@@ -503,11 +508,25 @@ test("a texture's scale and pad do not move the layer", async ({ page }) => {
   // Two texels per pixel inside an 8-texel transparent margin: the same picture, to the byte.
   expect(differing(await renderFlat(page, tl, 0, { scale: 2, pad: 8 }), plain)).toBe(0);
 
-  // The same at half output size, where a half-density texture is also exact.
+  // The same at half output size.
   const small = await renderFlat(page, tl, 0, { scale: 1, pad: 0 }, { scale: 0.5 });
   expect(count(small, isWhite)).toBe(50 * 30);
   expect(differing(await renderFlat(page, tl, 0, { scale: 2, pad: 8 }, { scale: 0.5 }), small)).toBe(0);
-  expect(differing(await renderFlat(page, tl, 0, { scale: 0.5, pad: 3 }, { scale: 0.5 }), small)).toBe(0);
+
+  // There a half-density texture is as exact for the white box and the red one. The blue one is drawn at
+  // a quarter of its size, so each pixel covers two of its texels and is read from between two levels of
+  // the texture: that may soften its edge by a pixel on either side, by a quarter of its colour, and nothing else.
+  const halved = await renderFlat(page, tl, 0, { scale: 0.5, pad: 3 }, { scale: 0.5 });
+  let [onEdge, elsewhere] = [0, 0];
+  for (let i = 0; i < small.length; i++) {
+    const [x, y] = [Math.floor(i / 4) % (SIZE / 2), Math.floor(i / 4 / (SIZE / 2))];
+    const within = (margin: number) => x >= 30 - margin && x < 50 + margin && y >= 50 - margin && y < 70 + margin;
+    const off = Math.abs(halved[i]! - small[i]!);
+    if (within(1) && !within(-1)) onEdge = Math.max(onEdge, off);
+    else elsewhere = Math.max(elsewhere, off);
+  }
+  expect(onEdge).toBeLessThanOrEqual(128 / 4);
+  expect(elsewhere).toBe(0);
 
   // A half-density texture at full size has soft edges, but the box is still in the same place
   // and the margin stays clear.

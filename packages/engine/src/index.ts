@@ -14,7 +14,9 @@ export {
   BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, anchored, finishUniforms, outputSize, textureBox,
   type FinishUniforms, type LayerTexture, type Quality, type TextureLookup,
 } from "./renderer.js";
-export { MAX_BLUR_TAPS, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, tapBounds, tapHomographies } from "./math.js";
+export {
+  MAX_BLUR_TAPS, filterReads, invert3, layerHomography, onScreenScale, quadBounds, shiftHomography, shownPart, stretchAt, tapBounds, tapHomographies,
+} from "./math.js";
 export { isSoftwareRenderer, type Canvas, type GpuInfo } from "./gl/context.js";
 export { createTexture, deleteTexture, type TextureSource } from "./gl/targets.js";
 export { NV12_COLOUR, Nv12Reader, packedNv12 } from "./gl/nv12.js";

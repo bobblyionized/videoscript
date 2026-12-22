@@ -714,8 +714,18 @@ test("a moving layer that passes the camera plane is still cut at it", async ({ 
     expect(at(bytes, x, 50)).toEqual(OPAQUE_NAVY);
     expect(at(bytes, x, 0)).toEqual(OPAQUE_NAVY);
   }
-  expect(count(bytes, (r, g, b, a) => isWhite(r, g, b, a) || isNavy(r, g, b, a))).toBe(SIZE * SIZE);
-  expect(differing(bytes, await render(page, tl, FRAME, SHARP))).toBe(0);
+  // All floor or all backdrop, but for row 106, which the horizon runs through.
+  expect(count(bytes, (r, g, b, a) => isWhite(r, g, b, a) || isNavy(r, g, b, a))).toBe(SIZE * (SIZE - 1));
+  // Sliding along itself changes nothing. (With more taps each takes fewer reads, which on the horizon may tell by a few levels.)
+  const still = await render(page, tl, FRAME, SHARP);
+  let [horizon, elsewhere] = [0, 0];
+  for (let i = 0; i < bytes.length; i++) {
+    const off = Math.abs(bytes[i]! - still[i]!);
+    if (Math.floor(i / 4 / SIZE) === 106) horizon = Math.max(horizon, off);
+    else elsewhere = Math.max(elsewhere, off);
+  }
+  expect(horizon).toBeLessThanOrEqual(12);
+  expect(elsewhere).toBe(0);
 
   // The floor coming towards the camera, in two ways that a layer wholly in front of the camera
   // would not be drawn through:

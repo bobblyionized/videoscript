@@ -38,8 +38,10 @@ export class RasterCache {
    * The texture lookup for one frame, to hand to `Renderer.render` with the
    * same recipe and quality.
    *
-   * Each layer is rasterized at the scale it is shown at: its on-screen scale
-   * in the recipe times `quality.scale`, rounded up to a step (`rasterScale`).
+   * Each layer is rasterized at the scale it is shown at, which for a layer
+   * turned away from the camera is that of its nearest part: its on-screen
+   * scale in the recipe times `quality.scale`, rounded up to a step
+   * (`rasterScale`).
    * A layer with nothing to draw, with content that is not made of finite
    * numbers, or that the camera cannot see as an area gets `null`, and the
    * renderer skips it.
@@ -130,7 +132,8 @@ export class RasterCache {
 
   /**
    * Output pixels per layer pixel in the recipe's frame, before the quality
-   * scale; `null` when the camera cannot see the layer as an area.
+   * scale, where the layer is shown largest; `null` when the camera cannot see
+   * the layer as an area.
    *
    * It is measured where the layer is at the frame time. Across a shutter in
    * which the scale changes, the blurred taps share that one texture.
@@ -142,6 +145,6 @@ export class RasterCache {
     if (!homography) return null;
     // A text's model leaves its anchor out: its box lies where the renderer will shift it to.
     const placed = layer.kind === "text" ? shiftHomography(homography, -layer.ax * box.width, -layer.ay * box.height) : homography;
-    return onScreenScale(placed, box.width, box.height);
+    return onScreenScale(placed, box.width, box.height, recipe);
   }
 }

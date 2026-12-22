@@ -1,8 +1,8 @@
 import type { BlendMode, DrawLayer, FinishDraw, FrameRecipe } from "@videoscript/lang";
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
-import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
-import { MAX_BLUR_TAPS, invert3, shiftHomography, tapBounds, tapHomographies } from "./math.js";
+import { createTarget, deleteTarget, makeLevels, resizeTarget, type Target } from "./gl/targets.js";
+import { MAX_BLUR_TAPS, filterReads, invert3, shiftHomography, tapBounds, tapHomographies } from "./math.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -64,6 +64,13 @@ export interface LayerTexture {
    * rasterized at another scale. So a text's texture carries its measured box.
    */
   box?: { width: number; height: number };
+  /**
+   * Whether the coarser levels of the texture have been made. The renderer
+   * makes them, and notes it here, the first time a layer is squeezed so far
+   * that it needs them: most layers never do, and they take a third more
+   * memory. Who changes the texture's picture has to clear this.
+   */
+  levels?: boolean;
 }
 
 /** The box of the layer a texture was made for, in layer pixels: the one it carries, else the one its size implies. */
@@ -238,6 +245,8 @@ interface PlacedLayer {
   rect: [number, number, number, number];
   /** How many times the layer is sampled across the shutter: 1 when it is not blurred. */
   taps: number;
+  /** How many reads of the texture each of those samples takes along the way the layer is squeezed; 0 for a plain one. */
+  reads: number;
   /** Output pixel to layer pixel for every tap: `taps` 3x3 matrices, each column by column, one after another. */
   inverses: Float32Array;
 }
@@ -430,7 +439,7 @@ export class Renderer {
    * The layer's box is taken from the texture, not from the recipe: the
    * texture is what is drawn, and for text only the rasterizer knows the box.
    */
-  private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "taps" | "inverses"> | null {
+  private cover(homographies: number[][], texture: LayerTexture, size: Size): Pick<PlacedLayer, "rect" | "taps" | "reads" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
     // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
     // every texel that may have ink in it is covered.
@@ -446,9 +455,19 @@ export class Renderer {
       if (!inverse) return null;
       writeNormalized(inverses, i * 9, inverse);
     }
+    const { reads, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
+    if (levels && !texture.levels) {
+      makeLevels(this.gl, texture.tex);
+      texture.levels = true;
+    }
+    // A pixel whose middle lies just outside a squeezed layer still covers a part of it.
+    const spare = reads > 0 ? 1 : 0;
     return {
-      rect: bounds === "full" ? [0, 0, size.width, size.height] : [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+      rect: bounds === "full" ? [0, 0, size.width, size.height] : [
+        Math.max(0, bounds.x0 - spare), Math.max(0, bounds.y0 - spare), Math.min(size.width, bounds.x1 + spare), Math.min(size.height, bounds.y1 + spare),
+      ],
       taps,
+      reads,
       inverses,
     };
   }
@@ -465,13 +484,14 @@ export class Renderer {
     gl.useProgram(program.handle);
     gl.uniform1i(uniform(program, "uTexture"), 0);
     gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
-    for (const { texture, opacity, blend, rect, taps, inverses } of placed) {
+    for (const { texture, opacity, blend, rect, taps, reads, inverses } of placed) {
       const [source, destination] = BLEND_FACTORS[blend] ?? BLEND_FACTORS.normal;
       gl.blendFuncSeparate(gl[source], gl[destination], gl.ZERO, gl.ONE);
       gl.bindTexture(gl.TEXTURE_2D, texture.tex);
       // The first `taps` entries of the shader's array; it reads no further.
       gl.uniformMatrix3fv(uniform(program, "uInverse"), false, inverses);
       gl.uniform1i(uniform(program, "uTaps"), taps);
+      gl.uniform1i(uniform(program, "uReads"), reads);
       gl.uniform4f(
         uniform(program, "uTexel"),
         texture.scale / texture.width, texture.scale / texture.height, texture.pad / texture.width, texture.pad / texture.height,

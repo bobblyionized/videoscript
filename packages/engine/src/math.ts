@@ -221,33 +221,125 @@ export function quadBounds(
 }
 
 /**
- * Output pixels per layer pixel at the centre of the layer's box, along
- * whichever of the layer's two axes is stretched more. The rasterizer uses it
- * to pick the resolution a layer's texture needs.
+ * Output pixels per layer pixel where the layer is shown largest: the scale
+ * its texture has to be made for, so that no part of it is stretched.
  *
- * Where the figure has no meaning (the centre is at or behind the camera, or
+ * With `frame`, the size of the output in pixels, that is the largest scale
+ * over the part of the box that shows (`shownPart`): a card turned away from
+ * the camera is larger at its near edge than in its middle, and a floor much
+ * larger. Without it, or when no part of the box shows, the scale is taken at
+ * the centre of the box.
+ *
+ * Where the figure has no meaning (the point is at or behind the camera, or
  * the numbers are not finite) the answer is 1, the layer's own resolution:
  * always a finite, positive number.
  */
-export function onScreenScale(h: number[], w: number, hgt: number): number {
+export function onScreenScale(h: number[], w: number, hgt: number, frame?: { width: number; height: number }): number {
+  // The scale is the same everywhere on a layer that is seen square on, whatever its place and its turn.
+  if (frame && !squareOn(h)) {
+    let largest = 0;
+    for (const [x, y] of shownPart(h, w, hgt, 0, frame.width, frame.height)) largest = Math.max(largest, scaleAt(h, x, y) ?? 0);
+    if (largest > 0) return largest;
+  }
   return scaleAt(h, w / 2, hgt / 2) ?? 1;
 }
 
-/**
- * Output pixels per layer pixel at the layer point (`x`, `y`), along the more
- * stretched of the layer's two axes; `null` where the figure has no meaning.
- */
-function scaleAt(h: number[], x: number, y: number): number | null {
+/** Whether a layer's plane is parallel to the picture's, so that no part of it is nearer than another. */
+const squareOn = (h: number[]): boolean => h[6] === 0 && h[7] === 0;
+
+/** How the output moves for a step along each of a layer's axes, at a layer point: a 2x2 matrix, row by row. `null` at or behind the camera. */
+function slopeAt(h: number[], x: number, y: number): [number, number, number, number] | null {
   const u = h[0]! * x + h[1]! * y + h[2]!;
   const v = h[3]! * x + h[4]! * y + h[5]!;
   const depth = h[6]! * x + h[7]! * y + h[8]!;
   if (!(depth > MIN_DEPTH)) return null;
-  // Derivatives of X = u / depth and Y = v / depth along the layer's x axis, then its y axis.
+  // Derivatives of X = u / depth and Y = v / depth along the layer's x axis and its y axis.
   const d2 = depth * depth;
-  const alongX = Math.hypot(h[0]! * depth - u * h[6]!, h[3]! * depth - v * h[6]!) / d2;
-  const alongY = Math.hypot(h[1]! * depth - u * h[7]!, h[4]! * depth - v * h[7]!) / d2;
-  const scale = Math.max(alongX, alongY);
+  return [
+    (h[0]! * depth - u * h[6]!) / d2, (h[1]! * depth - u * h[7]!) / d2,
+    (h[3]! * depth - v * h[6]!) / d2, (h[4]! * depth - v * h[7]!) / d2,
+  ];
+}
+
+/**
+ * How the layer is stretched on the screen at the layer point (`x`, `y`), in
+ * output pixels per layer pixel: along the direction in which it is stretched
+ * most, and along the one in which it is stretched least. The two are equal
+ * for a layer that is only moved, turned and scaled; a tilt makes the second
+ * smaller. `null` where the figure has no meaning.
+ */
+export function stretchAt(h: number[], x: number, y: number): { most: number; least: number } | null {
+  const slope = slopeAt(h, x, y);
+  if (!slope) return null;
+  const [xx, xy, yx, yy] = slope;
+  // The singular values of the 2x2 matrix, from their sum and their difference.
+  const sum = Math.hypot(xx + yy, yx - xy);
+  const difference = Math.hypot(xx - yy, yx + xy);
+  const most = (sum + difference) / 2;
+  const least = Math.abs(sum - difference) / 2;
+  return Number.isFinite(most) && most > 0 ? { most, least } : null;
+}
+
+/**
+ * How large the layer is on the screen at the layer point (`x`, `y`), in
+ * output pixels per layer pixel: the larger of the stretch along the line on
+ * which the layer keeps its distance to the camera, and of the stretch square
+ * to that line, straight towards the camera or away from it. For a layer seen
+ * square on it is the larger of the stretches along its own axes. `null` where
+ * the figure has no meaning.
+ *
+ * Towards the corners of a tilted layer the perspective stretches it a little
+ * more still on the diagonal (`stretchAt` has that figure): by less than a
+ * step of the texture's resolution, which is not worth twice the texels.
+ */
+function scaleAt(h: number[], x: number, y: number): number | null {
+  const slope = slopeAt(h, x, y);
+  if (!slope) return null;
+  const [xx, xy, yx, yy] = slope;
+  const steepness = Math.hypot(h[6]!, h[7]!);
+  // The direction on the layer in which it comes nearer fastest.
+  const nx = steepness > 0 ? h[6]! / steepness : 1;
+  const ny = steepness > 0 ? h[7]! / steepness : 0;
+  const scale = Math.max(Math.hypot(xx * nx + xy * ny, yx * nx + yy * ny), Math.hypot(xy * nx - xx * ny, yy * nx - yx * ny));
   return Number.isFinite(scale) && scale > 0 ? scale : null;
+}
+
+/**
+ * The part of a layer's box that shows: the corners of the box, `pad` layer
+ * pixels larger on every side, cut off at the plane of the camera and at the
+ * edges of the frame. In layer pixels, in order round the outline; empty when
+ * nothing of the box shows.
+ *
+ * Depth changes evenly over a plane, so the nearest and the farthest point of
+ * the part that shows are among these corners.
+ */
+export function shownPart(h: number[], w: number, hgt: number, pad: number, frameW: number, frameH: number): [number, number][] {
+  // Each edge is a straight line on the layer too: a x + b y + c >= 0 on the side that shows.
+  const edges: [number, number, number][] = [
+    [h[6]!, h[7]!, h[8]! - 2 * MIN_DEPTH],
+    [h[0]!, h[1]!, h[2]!],
+    [frameW * h[6]! - h[0]!, frameW * h[7]! - h[1]!, frameW * h[8]! - h[2]!],
+    [h[3]!, h[4]!, h[5]!],
+    [frameH * h[6]! - h[3]!, frameH * h[7]! - h[4]!, frameH * h[8]! - h[5]!],
+  ];
+  const near = 0 - pad;
+  let part: [number, number][] = [[near, near], [w + pad, near], [w + pad, hgt + pad], [near, hgt + pad]];
+  for (const [a, b, c] of edges) {
+    const kept: [number, number][] = [];
+    part.forEach((p, i) => {
+      const q = part[(i + 1) % part.length]!;
+      const atP = a * p[0] + b * p[1] + c;
+      const atQ = a * q[0] + b * q[1] + c;
+      if (atP >= 0) kept.push(p);
+      if ((atP > 0 && atQ < 0) || (atP < 0 && atQ > 0)) {
+        const t = atP / (atP - atQ);
+        kept.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+    });
+    part = kept;
+    if (part.length === 0) return part;
+  }
+  return part.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)) ? part : [];
 }
 
 /** Whether no element of two 4x4 matrices differs by more than `STILL`. Matrices that are not made of numbers are never still. */
@@ -392,4 +484,65 @@ export function tapBounds(
       : bounds;
   }
   return union;
+}
+
+/** The most times a layer is read along the way it is squeezed, for one tap. */
+const MAX_READS = 16;
+/** The most times a layer is read for one pixel, over all its taps. */
+const MAX_PIXEL_READS = 96;
+/**
+ * How many texels an output pixel may cover and still be drawn from one read,
+ * with a little room for rounding. Textures come in steps of √2 and are never
+ * coarser than the screen, so a layer that is only moved, turned and scaled
+ * covers at most this many and is drawn as it always was: sharp, and at the
+ * cost of one read.
+ */
+export const PLAIN_READ = Math.SQRT2;
+const READ_SLACK = 1.004;
+
+/**
+ * How a layer's texture is to be read, so that a layer whose texels are
+ * smaller than the output's pixels neither flickers nor breaks up.
+ *
+ * A pixel of the output covers a patch of the texture. On a tilted layer the
+ * patch is long and thin: wide across the way the layer is squeezed, and about
+ * a texel along the other. One read in its middle misses what lies beside it.
+ * So the shader takes several, spread evenly along the patch (see
+ * "layer.frag.ts"), and this says how many: enough for the longest patch on
+ * the part of the layer that shows, over all the `homographies` the layer is
+ * drawn through. Where a patch is wide both ways as well, or longer than that
+ * many reads can cover, each read is taken from a coarser level of the texture.
+ *
+ * `reads` is 0 when one plain read a pixel does everywhere: nothing about the
+ * layer is squeezed. `levels` says whether the coarser levels are needed.
+ *
+ * The box is `w` x `hgt` layer pixels with a margin of `pad`, `scale` is the
+ * texture's texels per layer pixel and `size` the output's size.
+ */
+export function filterReads(
+  homographies: number[][], w: number, hgt: number, pad: number, scale: number, size: { width: number; height: number },
+): { reads: number; levels: boolean } {
+  let longest = 0;
+  let widest = 0;
+  let strips = 1;
+  const note = (stretch: { most: number; least: number } | null): void => {
+    if (!stretch) return;
+    // In texels: how long the patch is, and how wide.
+    const long = scale / Math.max(stretch.least, 1e-9);
+    const wide = scale / stretch.most;
+    longest = Math.max(longest, long);
+    widest = Math.max(widest, wide);
+    strips = Math.max(strips, long / Math.max(1, wide / PLAIN_READ));
+  };
+  for (const h of homographies) {
+    const part = shownPart(h, w, hgt, pad, size.width, size.height);
+    if (part.length === 0) continue;
+    // Square on, every point is like every other.
+    if (squareOn(h)) note(stretchAt(h, w / 2, hgt / 2));
+    else for (const [x, y] of part) note(stretchAt(h, x, y));
+  }
+  if (longest <= PLAIN_READ * READ_SLACK) return { reads: 0, levels: false };
+  const most = Math.max(1, Math.min(MAX_READS, Math.floor(MAX_PIXEL_READS / Math.max(1, homographies.length))));
+  const wanted = strips <= PLAIN_READ * READ_SLACK ? 1 : Math.ceil(strips / READ_SLACK);
+  return { reads: Math.min(most, wanted), levels: widest > PLAIN_READ * READ_SLACK || wanted > most };
 }

@@ -43,6 +43,19 @@ export function createTexture(gl: WebGL2RenderingContext, width: number, height:
   return texture;
 }
 
+/**
+ * Makes the coarser levels of a texture from its picture, each half as large
+ * as the one before, and lets the shader read between them. A read that asks
+ * for the first level finds what it found before.
+ *
+ * Leaves the texture bound to the active unit.
+ */
+export function makeLevels(gl: WebGL2RenderingContext, texture: WebGLTexture): void {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+}
+
 /** Frees a texture made by `createTexture`. */
 export function deleteTexture(gl: WebGL2RenderingContext, texture: WebGLTexture): void {
   gl.deleteTexture(texture);
