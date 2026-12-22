@@ -1,13 +1,13 @@
-import { execFile, spawn as startProcess, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn as startProcess, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { builtEditor } from "../../../tests/helpers/editor.js";
+import { processesWith } from "../../../tests/helpers/processes.js";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { streamInfo } from "../test/segments.js";
 import { openPage } from "./browser.js";
@@ -144,13 +144,6 @@ function difference(a: Buffer, b: Buffer): number {
 let marks = 0;
 /** An argument no other browser on this machine was started with. A browser ignores what it does not know. */
 const mark = (): string => `--vs-test-render=${process.pid}-${++marks}`;
-
-/** The browser processes started with an argument. */
-async function processesWith(argument: string): Promise<number[]> {
-  const query = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${argument}*' } | ForEach-Object { $_.ProcessId }`;
-  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { windowsHide: true });
-  return stdout.split(/\s+/).filter(Boolean).map(Number);
-}
 
 /** Opens a file the way a player does: others may read it, and nobody may replace it. Returns how to let go of it. */
 async function hold(file: string): Promise<() => Promise<void>> {

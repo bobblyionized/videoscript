@@ -21,6 +21,7 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",

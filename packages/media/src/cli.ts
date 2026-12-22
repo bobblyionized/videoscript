@@ -40,6 +40,7 @@ import { Session, unreadable } from "./session.js";
 import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt } from "./sheet.js";
 import { refuseTheirs, writePictures } from "./sheets.js";
 import { StillsPage } from "./stills.js";
+import { prepareProgram } from "./program.js";
 import { openEditor } from "./editors.js";
 import { writeText } from "./textfile.js";
 import { TimeProblem, frameAt, frameIn, shownTime } from "./times.js";
@@ -754,6 +755,7 @@ function isProgram(): boolean {
 }
 
 if (isProgram()) {
+  prepareProgram();
   // A reader that has seen enough ("vs compile f | head") closes the pipe. That is not a failure to report.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") throw error;

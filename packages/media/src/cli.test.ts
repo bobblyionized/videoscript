@@ -1404,15 +1404,19 @@ describe("Session", () => {
 // The package
 // ---------------------------------------------------------------------------
 
-test("the package exports the session and the command line", () => {
+test("the package exports the session, and not the command: whatever imports that would be packed into one file with it", () => {
   expect(api.Session).toBe(Session);
   expect(api.DEFAULT_EXPORT_SETTINGS).toBe(DEFAULT_EXPORT_SETTINGS);
-  expect(api.main).toBe(main);
+  expect(api).not.toHaveProperty("main");
 });
 
 test("the package says where its command is, and the language package can be imported by built code", async () => {
-  const media = JSON.parse(await readFile(join(root, "packages", "media", "package.json"), "utf8")) as { bin: Record<string, string>; dependencies: Record<string, string> };
+  const media = JSON.parse(await readFile(join(root, "packages", "media", "package.json"), "utf8")) as { bin: Record<string, string>; exports: Record<string, unknown>; dependencies: Record<string, string> };
   expect(media.bin).toEqual({ vs: "dist/cli.js" });
+  expect(media.exports).toEqual({
+    ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+    "./cli": { types: "./dist/cli.d.ts", default: "./dist/cli.js" },
+  });
   expect(media.dependencies["@videoscript/lang"]).toBeDefined();
   const lang = JSON.parse(await readFile(join(root, "packages", "lang", "package.json"), "utf8")) as { exports: Record<string, unknown> };
   expect(lang.exports).toEqual({

@@ -11,8 +11,9 @@ You describe a piece, or point at a reference video. Claude writes a `.vs` scrip
 - **A readable language.** Shapes, text, images and groups, placed in 3D space, animated with named easings and springs, seen through a camera. `vs check` answers in a moment and offers fixes.
 - **Storyboard first.** Before anything moves, the real engine draws a sketched storyboard from the script, so the layout can be fixed while it is cheap.
 - **One engine for preview and export.** What you watch is what gets exported, motion blur included, and an edit draws only the two-second parts it touched.
+- **Tools that let Claude see.** An edit is saved only if the script still compiles, and comes back as pictures of the frames it changed, half a second later and without a render.
 - **An editor to watch in.** A page on your own machine shows the piece, its timeline and its storyboard, and follows every save. A save with a mistake in it keeps the last good picture and lists what is wrong.
-- **A finished file.** `vs render` makes an MP4 with your music, without anyone opening the editor.
+- **A finished file.** `vs render` makes an MP4 with your music, without anyone opening the editor: all of it, a part, or a quick draft.
 
 [`examples/m1-cards`](examples/m1-cards) is a ten-second product piece made with it.
 
@@ -68,7 +69,7 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 
 ```
 .claude-plugin/marketplace.json   marketplace entry for this repo
-plugin/                           the Claude Code plugin (manifest, skill, setup script, bundled command and editor)
+plugin/                           the Claude Code plugin (manifest, skill, setup script, and packed: the tools, the command, the editor)
 packages/                         TypeScript: lang, engine, media, editor, mcp
 docs/STATUS.md                    where the build is right now
 docs/superpowers/specs/           the design spec

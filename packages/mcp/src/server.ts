@@ -35,11 +35,14 @@ let work: Promise<Work> | null = null;
 
 /** What does the work, loaded once. */
 const working = (): Promise<Work> =>
-  (work ??= import("./work.js").then(({ Work }) => new Work({
-    data: typeof data === "string" ? data : undefined,
-    // Where the conversation is about. The folder that the program is started in need not be it.
-    home: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
-  })));
+  (work ??= import("./work.js").then(({ Work, prepareProgram }) => {
+    prepareProgram();
+    return new Work({
+      data: typeof data === "string" ? data : undefined,
+      // What the conversation is about. The folder that the program is started in need not be it.
+      home: process.env.CLAUDE_PROJECT_DIR || process.cwd(),
+    });
+  }));
 
 await speak({
   input: process.stdin,

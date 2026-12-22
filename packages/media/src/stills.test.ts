@@ -1,13 +1,12 @@
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { PNG } from "pngjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { builtEditor } from "../../../tests/helpers/editor.js";
+import { processesWith } from "../../../tests/helpers/processes.js";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { openPage } from "./browser.js";
 import { main } from "./cli.js";
@@ -110,13 +109,6 @@ async function stubEditor(code: string): Promise<string> {
 let marks = 0;
 /** An argument no other browser on this machine was started with. A browser ignores what it does not know. */
 const mark = (): string => `--vs-test-run=${process.pid}-stills-${++marks}`;
-
-/** The browser processes started with an argument. */
-async function processesWith(argument: string): Promise<number[]> {
-  const query = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${argument}*' } | ForEach-Object { $_.ProcessId }`;
-  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { windowsHide: true });
-  return stdout.split(/\s+/).filter(Boolean).map(Number);
-}
 
 describe("planSheet", () => {
   const PORTRAIT = { width: 1080, height: 1920 };

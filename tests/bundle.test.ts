@@ -26,8 +26,9 @@ const bundle = (out: string) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [script, "--no-build", "--out", out], { encoding: "utf8", windowsHide: true });
   return { status, said: stdout + stderr };
 };
-const names = async (folder: string) => (await readdir(folder)).sort();
-const WHOLE = ["THIRD-PARTY.md", "bundle.json", "editor", "examples", "fonts", "vs.mjs"];
+/** What is in a folder. The parts that the two programs share are named after what is in them, which is left out here. */
+const names = async (folder: string) => [...new Set((await readdir(folder)).map((name) => name.replace(/-[0-9A-Z]{8}\.mjs$/, "-*.mjs")))].sort();
+const WHOLE = ["THIRD-PARTY.md", "bundle.json", "chunk-*.mjs", "editor", "examples", "fonts", "fonts-*.mjs", "mcp.mjs", "vs.mjs", "work-*.mjs"];
 
 describe.skipIf(!built)("bundle-plugin --out (skipped until `npm run build` has been run)", () => {
   test("fills a folder that is new or empty, and one it has filled before", async () => {
@@ -110,6 +111,29 @@ describe.skipIf(!built)("bundle-plugin --out (skipped until `npm run build` has 
     expect(vs("compile", "b.vs", "-o", "b.json")).toMatchObject({ status: 0, stderr: "" });
     const { glyphs } = JSON.parse(await readFile(join(work, "b.json"), "utf8")) as { glyphs: Record<string, unknown> };
     expect([...new Set(Object.keys(glyphs).map((key) => key.split(":")[0]))].sort()).toEqual(["Anton", "Inter"]);
+  });
+
+  test("the server for Claude has next to nothing with it when it starts, and shares the rest with the command", async () => {
+    const out = join(tmp, "server");
+    expect(bundle(out)).toMatchObject({ status: 0 });
+    /** A program and all that it loads before it does anything. */
+    const atOnce = async (file: string, found = new Map<string, number>()): Promise<Map<string, number>> => {
+      if (found.has(file)) return found;
+      const text = await readFile(join(out, file), "utf8");
+      found.set(file, text.length);
+      for (const [, next] of text.matchAll(/^(?:import|export)\b[^;"]*"\.\/([^"]+)";?$/gm)) await atOnce(next!, found);
+      return found;
+    };
+    const total = (files: Map<string, number>): number => [...files.values()].reduce((sum, length) => sum + length, 0);
+    // It is started with every conversation, also with those that make no video.
+    expect(total(await atOnce("mcp.mjs"))).toBeLessThan(60_000);
+    const work = (await readdir(out)).find((name) => name.startsWith("work-"))!;
+    expect(await readFile(join(out, "mcp.mjs"), "utf8")).toContain(`import("./${work}")`);
+    // The language and the rendering are there once.
+    const [command, tools] = [await atOnce("vs.mjs"), await atOnce(work)];
+    const own = [...tools].filter(([name]) => !command.has(name));
+    expect(total(command)).toBeGreaterThan(200_000);
+    expect(total(new Map(own))).toBeLessThan(100_000);
   });
 
   test("says of everything in it that is the work of others whose it is, with its licence", async () => {

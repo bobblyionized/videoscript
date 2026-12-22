@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Builds plugin/dist: the `vs` command as one file, the editor's pages, the
-// fonts and the example the skill points at. It is committed, so that
-// installing the plugin needs no build.
+// Builds plugin/dist: the `vs` command, the server that Claude Code starts for
+// the plugin's tools, the parts these two share, the editor's pages, the fonts
+// and the example the skill points at. It is committed, so that installing the
+// plugin needs no build.
 //
 //   node scripts/bundle-plugin.mjs [--check] [--no-build] [--out <dir>]
 //
@@ -70,12 +71,12 @@ function sourcesHash() {
     const bytes = readFileSync(at(path));
     hash.update(`${path}\0`).update(TEXT.has(extname(path)) ? bytes.toString("utf8").replaceAll("\r\n", "\n") : bytes).update("\0");
   };
-  for (const name of ["lang", "engine", "media", "editor"]) {
+  for (const name of ["lang", "engine", "media", "mcp", "editor"]) {
     for (const file of filesIn(at("packages", name, "src"))) if (!file.endsWith(".test.ts")) add(`packages/${name}/src/${file}`);
   }
   for (const page of readdirSync(at("packages", "editor")).filter((name) => /\.(html|config\.ts)$/.test(name)).sort()) add(`packages/editor/${page}`);
   for (const folder of ["packages/engine/assets/fonts", "packages/editor/assets/fonts"]) for (const file of filesIn(at(folder))) add(`${folder}/${file}`);
-  for (const name of ["mediabunny", ...IN_COMMAND.keys()]) hash.update(`${name}@${packageOf(name).version}\0`);
+  for (const name of ["mediabunny", ...IN_PROGRAMS.keys()]) hash.update(`${name}@${packageOf(name).version}\0`);
   for (const file of filesIn(at("scripts", "licences"))) add(`scripts/licences/${file}`);
   add(EXAMPLE);
   add("scripts/bundle-plugin.mjs");
@@ -86,11 +87,11 @@ function sourcesHash() {
 const EXAMPLE = "examples/m1-cards/cards.vs";
 
 /**
- * The packages from npm whose code ends up in the command, and the name of the
+ * The packages from npm whose code ends up in the programs, and the name of the
  * licence of each. Its words are in the package's own LICENSE, or in
  * `scripts/licences` for one that brings none. (The pages have Mediabunny.)
  */
-const IN_COMMAND = new Map([
+const IN_PROGRAMS = new Map([
   ["ws", "MIT licence"], ["fontkit", "MIT licence"], ["restructure", "MIT licence"], ["unicode-properties", "MIT licence"],
   ["unicode-trie", "MIT licence"], ["dfa", "MIT licence"], ["clipper-lib", "Boost Software License 1.0"],
 ]);
@@ -133,11 +134,18 @@ const tablesInside = {
   setup: (build) => build.onResolve({ filter: /^#binary-trie$/ }, () => ({ path: at("node_modules", "unicode-properties", "binaryTrie.browser.js") })),
 };
 
-async function bundleCommand(out) {
+/** What is packed, by the name of the file it is started by. The command only runs itself when that is `vs` or `cli`, so nothing may import it. */
+const PROGRAMS = { vs: "packages/media/dist/cli.js", mcp: "packages/mcp/dist/server.js" };
+
+async function bundlePrograms(out) {
   const { metafile } = await build({
-    entryPoints: [at("packages", "media", "dist", "cli.js")],
-    // The command only runs itself when its file is called `vs` or `cli`.
-    outfile: join(out, "vs.mjs"),
+    entryPoints: Object.fromEntries(Object.entries(PROGRAMS).map(([name, path]) => [name, at(path)])),
+    outdir: out,
+    outExtension: { ".js": ".mjs" },
+    // What both need is there once, and what the server needs only when it is asked for something is not read before.
+    // The parts lie beside the programs: the code in them looks for the editor and the fonts beside its own file.
+    splitting: true,
+    chunkNames: "[name]-[hash]",
     absWorkingDir: ROOT,
     bundle: true,
     platform: "node",
@@ -156,8 +164,8 @@ async function bundleCommand(out) {
   });
   // The bundle is public. What is not ours goes into it only with its licence.
   const packed = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.keys(inputs)).map((path) => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1]);
-  const unknown = [...new Set(packed)].filter((name) => name !== undefined && !IN_COMMAND.has(name));
-  if (unknown.length > 0) fail(`${unknown.join(", ")} would be packed without a licence: add it to IN_COMMAND in scripts/bundle-plugin.mjs`);
+  const unknown = [...new Set(packed)].filter((name) => name !== undefined && !IN_PROGRAMS.has(name));
+  if (unknown.length > 0) fail(`${unknown.join(", ")} would be packed without a licence: add it to IN_PROGRAMS in scripts/bundle-plugin.mjs`);
 }
 
 /** The words the licences ask to go along with what is packed. */
@@ -167,9 +175,9 @@ function notices() {
     const own = at("node_modules", name, "LICENSE");
     return readFileSync(existsSync(own) ? own : at("scripts", "licences", `${name}.txt`), "utf8").replaceAll("\r\n", "\n").trim();
   };
-  const inCommand = [...IN_COMMAND].map(([name, under]) => `## ${name} ${packageOf(name).version}
+  const inPrograms = [...IN_PROGRAMS].map(([name, under]) => `## ${name} ${packageOf(name).version}
 
-In \`vs.mjs\`. Under the ${under}:
+In the \`.mjs\` files. Under the ${under}:
 
 ${licence(name).split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}
 `);
@@ -183,7 +191,7 @@ In \`editor/assets/\`. Under the Mozilla Public License 2.0, unmodified. Its sou
 <https://github.com/Vanilagy/mediabunny> and in the npm package \`mediabunny@${mediabunny}\`; the licence is at
 <https://mozilla.org/MPL/2.0/>.
 
-${inCommand.join("\n")}
+${inPrograms.join("\n")}
 ## Fonts
 
 Inter, Anton, Instrument Serif and JetBrains Mono in \`fonts/\`, and Instrument Sans and JetBrains Mono in
@@ -222,10 +230,10 @@ async function main() {
     fail(made === null ? 'there is no bundle: run "npm run bundle"' : 'the bundle is of other sources: run "npm run bundle"');
   }
   if (args.build) run("npm run build");
-  for (const needed of ["packages/media/dist/cli.js", "packages/editor/dist/index.html"]) if (!existsSync(at(needed))) fail(`${needed} is missing: build the packages first`);
+  for (const needed of [...Object.values(PROGRAMS), "packages/editor/dist/index.html"]) if (!existsSync(at(needed))) fail(`${needed} is missing: build the packages first`);
 
   clear(args.out);
-  await bundleCommand(args.out);
+  await bundlePrograms(args.out);
   cpSync(at("packages", "editor", "dist"), join(args.out, "editor"), { recursive: true });
   cpSync(at("packages", "engine", "assets", "fonts"), join(args.out, "fonts"), { recursive: true });
   // Vite packs the fonts of the interface with the pages, and leaves their licences behind.

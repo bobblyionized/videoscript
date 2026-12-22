@@ -24,6 +24,8 @@ import type { Answer, Call, Tool } from "./protocol.js";
 import { TOOLS } from "./tools.js";
 import { MOST_LINES, boardInWords, changesInWords, counted, lengthInWords, limited, linesMoved, listed, problemsInWords } from "./words.js";
 
+export { prepareProgram } from "@videoscript/media";
+
 /** So many frames are on a picture when nobody has said how many. */
 const FRAMES = 12;
 const MOST_FRAMES = 36;
