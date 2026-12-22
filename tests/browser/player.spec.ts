@@ -1022,10 +1022,18 @@ async function playThrough(page: Page): Promise<{ numbers: number[]; took: numbe
   const from = await mark(page);
   await page.evaluate(() => window.vsPlayer.play());
   await page.waitForFunction((n) => window.vsLog.slice(n).some((entry) => entry.event === "state" && entry.data.playing === false), from, { timeout: 15_000 });
+  // The stop has the frame it is on drawn as a still.
+  await page.waitForFunction((n) => {
+    const log = window.vsLog.slice(n);
+    return log.slice(log.findIndex((entry) => entry.event === "state" && entry.data.playing === false)).some((entry) => entry.event === "frame");
+  }, from);
   const log = await page.evaluate((n) => window.vsLog.slice(n), from);
   const states = log.filter((entry) => entry.event === "state");
-  // Up to the stop: the frame drawn after it is the last one again, at final quality.
-  const frames = log.filter((entry) => entry.event === "frame" && entry.at <= states[1]!.at);
+  const stop = states[1]!.at;
+  const frames = log.filter((entry) => entry.event === "frame" && entry.at <= stop);
+  // Most often that is the last one again, better. On a machine that was held up at the very end it is the first time that one is seen.
+  const still = log.find((entry) => entry.event === "frame" && entry.at > stop);
+  if (still !== undefined && still.data.frame !== frames.at(-1)?.data.frame) frames.push(still);
   const numbers = frames.map((entry) => entry.data.frame!);
   let worst = 0;
   let worstAt = 0;

@@ -114,6 +114,7 @@ function ask(port: number, method: string, path: string, body?: string | Buffer,
 interface Begun {
   jobId: string;
   bitrate: number;
+  scale: number;
   revision: number;
   timeline: Timeline;
   all: Segment[];
@@ -191,7 +192,7 @@ describe("an export over HTTP", () => {
     const state = await getState(r);
     const own = state.segments.map(({ cached: _cached, ...s }) => s);
     // The timeline comes with the job: it is what the hashes are of, and what has to be drawn.
-    expect(answer.body).toEqual({ jobId: expect.stringMatching(/^[0-9a-f-]{36}$/), bitrate: 12_000_000, revision: 1, timeline: state.timeline, all: own, missing: own });
+    expect(answer.body).toEqual({ jobId: expect.stringMatching(/^[0-9a-f-]{36}$/), bitrate: 12_000_000, scale: 1, revision: 1, timeline: state.timeline, all: own, missing: own });
 
     const { jobId, timeline, missing } = answer.body;
     for (const [i, s] of missing.entries()) {
@@ -244,6 +245,40 @@ describe("an export over HTTP", () => {
     expect((await begin(r, { bitrate: 8_000_000 })).missing).toHaveLength(1);
   });
 
+  test("a part of the piece has the frames that were asked for, and shares its segments", async () => {
+    const r = await small('project "small" 64x64 @30\nscene one for 4s:\n  rect 10 10:\n    pos 10% 50% -> 90% 50% over 4s ease linear\n');
+    const whole = await drawn(r);
+    const part = await begin(r, { from: 30, to: 120 });
+    expect(part).toMatchObject({ scale: 1, bitrate: 12_000_000, timeline: whole.timeline });
+    expect(part.all.map(({ start, end }) => [start, end])).toEqual([[30, 60], [60, 120]]);
+    expect(part.missing).toEqual([part.all[0]]);
+    expect(part.all[1]!.hash).toBe(whole.all[1]!.hash);
+    expect((await put(r, part.missing[0]!.hash, drawing(part.timeline, part.missing[0]!))).status).toBe(200);
+    const done = await post<object>(r, "/api/export/finish", { jobId: part.jobId });
+    expect(done.body).toEqual({ output: ".videoscript/out/small-30-120.mp4", frames: 90, seconds: 3 });
+    expect(decodedLumas(tc, join(outDir(r), "small-30-120.mp4"))).toEqual(lumas(30, 120));
+    // One end alone will do, and what is stored for a part does not make the state's own segments cached.
+    expect((await begin(r, { from: 60 })).all).toEqual([whole.all[1]]);
+    expect((await begin(r, { to: 60 })).all).toEqual([whole.all[0]]);
+    expect((await getState(r)).segments.map((s) => s.hash)).toEqual(whole.all.map((s) => s.hash));
+  });
+
+  test("a draft is half as wide and high, and nothing of any other size is taken for it", async () => {
+    const r = await small();
+    const whole = await drawn(r);
+    const draft = await begin(r, { scale: 0.5 });
+    expect(draft).toMatchObject({ scale: 0.5, timeline: whole.timeline });
+    expect(draft.missing).toHaveLength(2);
+    expect(whole.all.map((s) => s.hash)).not.toContain(draft.all[0]!.hash);
+    const large = await put(r, draft.all[0]!.hash, drawing(whole.timeline, draft.all[0]!));
+    expect(large.status).toBe(422);
+    expect(large.body).toEqual({ code: "X102", message: expect.stringMatching(/ it is 64x64, not 32x32$/) });
+    for (const s of draft.all) expect((await put(r, s.hash, drawing({ ...draft.timeline, width: 32, height: 32 }, s))).status).toBe(200);
+    const done = await post<object>(r, "/api/export/finish", { jobId: draft.jobId });
+    expect(done.body).toEqual({ output: ".videoscript/out/small-draft.mp4", frames: 120, seconds: 4 });
+    expect(streamInfo(tc, join(outDir(r), "small-draft.mp4"))[0]).toMatchObject({ width: 32, height: 32, nb_read_frames: "120" });
+  });
+
   test("a save while an export runs changes neither what it is of nor what it can fetch", async () => {
     const r = await fixture();
     const begun = await begin(r);
@@ -286,6 +321,8 @@ describe("what is refused, and how", () => {
     const bad: [string, string][] = [
       ["/api/export/begin", "{"], ["/api/export/begin", "[]"], ["/api/export/begin", "null"], ["/api/export/begin", '"x"'], ["/api/export/begin", "12000000"],
       ...["0", "-5", "1.5", '"12000000"', "null", "1e99", "true", "99999", "200000001"].map((b): [string, string] => ["/api/export/begin", `{"bitrate":${b}}`]),
+      ...['"0"', "null", "[0]", "true"].flatMap((b): [string, string][] => [["/api/export/begin", `{"from":${b}}`], ["/api/export/begin", `{"to":${b}}`]]),
+      ...["0", "2", "0.25", '"0.5"', "null", "true"].map((b): [string, string] => ["/api/export/begin", `{"scale":${b}}`]),
       ["/api/export/finish", ""], ["/api/export/finish", "{}"], ["/api/export/finish", '{"jobId":7}'], ["/api/export/finish", "nonsense"],
     ];
     for (const [path, body] of bad) {
@@ -297,6 +334,18 @@ describe("what is refused, and how", () => {
     expect(live.seen.filter((m) => m.type === "export")).toEqual([]);
     expect(await names(outDir(r))).toEqual([]);
     expect((await post(r, "/api/export/finish", { jobId })).status).toBe(200);
+  });
+
+  test("a part with no frame in it, or that the piece does not have, is 400 X104, and nothing is begun", async () => {
+    const r = await small();
+    const live = await listen(r);
+    for (const body of [{ from: 30, to: 30 }, { from: 60, to: 30 }, { from: 120 }, { from: -1 }, { to: 121 }, { to: 0 }, { from: 1.5 }, { to: 1.5 }, { from: 1e99 }]) {
+      const answer = await post<Refused>(r, "/api/export/begin", body);
+      expect(answer.status, JSON.stringify(body)).toBe(400);
+      expect(answer.body, JSON.stringify(body)).toEqual({ code: "X104", message: expect.stringMatching(/^X104 nothing to render: the part (begins|ends) /) });
+    }
+    await sleep(50);
+    expect(live.seen.filter((m) => m.type === "export")).toEqual([]);
   });
 
   test("finish with segments missing is 409 X101; a job that is not open is 404 X103", async () => {

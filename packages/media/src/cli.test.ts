@@ -222,7 +222,7 @@ describe("the command line", () => {
   });
 
   test("a command with no file, or with too many, is a usage error", async () => {
-    for (const args of [["check"], ["fmt"], ["compile"], ["explain"], ["check", entry, entry], ["compile", entry, "extra"], ["explain", entry, "@1s", "@2s"]]) {
+    for (const args of [["check"], ["fmt"], ["compile"], ["explain"], ["check", entry, entry], ["compile", entry, "extra"], ["explain", entry, "#dot", "@1s", "@2s"]]) {
       const r = await run(args);
       expect(r.code, args.join(" ")).toBe(2);
       expect(r.text, args.join(" ")).toMatch(/^usage: vs /m);
@@ -823,6 +823,37 @@ describe("explain FILE @TIME", () => {
   });
 });
 
+describe("explain FILE ID", () => {
+  test("one element over its life, or at a time, with its # or without", async () => {
+    const life = await run(["explain", entry, "#dot"]);
+    expect(life.code).toBe(0);
+    expect(life.lines.slice(0, 3)).toEqual([
+      expect.stringMatching(/^#dot {2}ellipse 400x400 {2}mini\.vs:22$/),
+      "there on frames 120 to 179 (4s to 5.967s), in scene three",
+      expect.stringMatching(/^ {2}frame 120 \(4s\): x \d+ to \d+, y \d+ to \d+; the camera moves until frame 180$/),
+    ]);
+    expect((await run(["explain", entry, "dot"])).lines).toEqual(life.lines);
+
+    const then = await run(["explain", entry, "#dot", "@5s"]);
+    expect(then).toMatchObject({ code: 0 });
+    expect(then.lines[0]).toBe("frame 150 (5s), in scene three");
+    expect((await run(["explain", entry, "dot", "150f"])).lines).toEqual(then.lines);
+    expect((await run(["explain", entry, "#dot", "@1s"])).lines).toEqual(["#dot is not there on frame 30: it is there on frames 120 to 179"]);
+  });
+
+  test("a name that is a mark as well is the mark, unless it has its #", async () => {
+    const path = await script("both.vs", `${TIMES}\n  rect 10 10  #hit\n`);
+    expect((await run(["explain", path, "hit"])).lines[0]).toMatch(/^frame 75 /);
+    expect((await run(["explain", path, "#hit"])).lines[0]).toMatch(/^#hit {2}rect 10x10 {2}both\.vs:/);
+  });
+
+  test("an ID that nothing has, and a time that is none, exit 2 and say what there is", async () => {
+    expect(await run(["explain", entry, "#dott"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^nothing is called #dott → did you mean #dot\?: the IDs are /)] });
+    expect(await run(["explain", entry, "#wibble", "@1s"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^nothing is called #wibble: the IDs are /)] });
+    expect(await run(["explain", entry, "#dot", "@wibble"])).toMatchObject({ code: 2, lines: [expect.stringMatching(/^unknown mark "wibble"/)] });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // compile
 // ---------------------------------------------------------------------------
@@ -1312,18 +1343,19 @@ describe("Session", () => {
   });
 
   test("the export settings are part of every segment's hash, and have defaults", async () => {
-    expect(DEFAULT_EXPORT_SETTINGS).toEqual({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
+    expect(DEFAULT_EXPORT_SETTINGS).toEqual({ codec: "avc", bitrate: 12_000_000, engine: "unversioned", scale: 1 });
     const usual = await Session.open(entry, tc);
     const same = await Session.open(entry, tc, {});
     const explicit = await Session.open(entry, tc, { ...DEFAULT_EXPORT_SETTINGS });
     const undefinedParts = await Session.open(entry, tc, { bitrate: undefined, engine: undefined });
     const slower = await Session.open(entry, tc, { bitrate: 4_000_000 });
     const newer = await Session.open(entry, tc, { engine: "9.9.9" });
+    const smaller = await Session.open(entry, tc, { scale: 0.5 });
     const hashes = (s: Session) => s.state().segments.map((seg) => seg.hash);
     expect(hashes(same)).toEqual(hashes(usual));
     expect(hashes(explicit)).toEqual(hashes(usual));
     expect(hashes(undefinedParts)).toEqual(hashes(usual));
-    for (const other of [slower, newer]) {
+    for (const other of [slower, newer, smaller]) {
       hashes(other).forEach((hash, i) => expect(hash).not.toBe(hashes(usual)[i]));
     }
     expect(hashes(slower)).not.toEqual(hashes(newer));
@@ -1372,15 +1404,19 @@ describe("Session", () => {
 // The package
 // ---------------------------------------------------------------------------
 
-test("the package exports the session and the command line", () => {
+test("the package exports the session, and not the command: whatever imports that would be packed into one file with it", () => {
   expect(api.Session).toBe(Session);
   expect(api.DEFAULT_EXPORT_SETTINGS).toBe(DEFAULT_EXPORT_SETTINGS);
-  expect(api.main).toBe(main);
+  expect(api).not.toHaveProperty("main");
 });
 
 test("the package says where its command is, and the language package can be imported by built code", async () => {
-  const media = JSON.parse(await readFile(join(root, "packages", "media", "package.json"), "utf8")) as { bin: Record<string, string>; dependencies: Record<string, string> };
+  const media = JSON.parse(await readFile(join(root, "packages", "media", "package.json"), "utf8")) as { bin: Record<string, string>; exports: Record<string, unknown>; dependencies: Record<string, string> };
   expect(media.bin).toEqual({ vs: "dist/cli.js" });
+  expect(media.exports).toEqual({
+    ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+    "./cli": { types: "./dist/cli.d.ts", default: "./dist/cli.js" },
+  });
   expect(media.dependencies["@videoscript/lang"]).toBeDefined();
   const lang = JSON.parse(await readFile(join(root, "packages", "lang", "package.json"), "utf8")) as { exports: Record<string, unknown> };
   expect(lang.exports).toEqual({

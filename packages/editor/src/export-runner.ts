@@ -4,6 +4,8 @@
 //   export.html?auto=1&mode=raw      the same, with the frames as they are, for FFmpeg to encode
 //   &software=1                      draws even when it would be done by the CPU
 //   &bitrate=N                       for this many bits per second; the server's own default when left out
+//   &from=N&to=N                     the frames from one up to another; all of them when left out
+//   &scale=0.5                       a draft, half as wide and high
 //
 // How it is getting on is in the page's title: `vs:running`, then `vs:done`, or `vs:error` and the reason. The rest of
 // what the command wants to know is in `window.vsRender`. When it is done all segments are in the cache; to join them
@@ -58,14 +60,14 @@ async function gpuOf(player: Player, softwareToo: boolean): Promise<PlayerInfo> 
 async function render(asked: URLSearchParams): Promise<void> {
   if (!(await fetch("/api/render")).ok) throw new Error('no render is under way on this server: this page works for the command "vs render" only');
   const mode = asked.get("mode") === "raw" ? "raw" : "encode";
-  const bitrate = asked.has("bitrate") ? Number(asked.get("bitrate")) : undefined;
+  const number = (name: string): number | undefined => (asked.has(name) ? Number(asked.get(name)) : undefined);
   const view = document.getElementById("view") as HTMLCanvasElement;
   // Nothing is shown and nothing is played: it is there for its Worker, and is never given a timeline.
   const player = new Player(view, { mediaBase: MEDIA, fontsBase: FONTS, workerUrl: new URL(workerUrl, import.meta.url) });
   try {
     state.gpu = await gpuOf(player, asked.get("software") === "1");
     await drawProject(player, {
-      mode, bitrate,
+      mode, bitrate: number("bitrate"), from: number("from"), to: number("to"), scale: number("scale") === 0.5 ? 0.5 : 1,
       onProgress: ({ phase, fraction }) => {
         state.drawing = phase === "drawing";
         state.fraction = fraction;

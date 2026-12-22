@@ -3,12 +3,13 @@
  * the file is saved, answering with what there is to show and what has to be
  * drawn again.
  *
- * A save goes through four stages:
+ * A save goes through five stages:
  *
  *   text → tree           `parse`, of the file and of each file it includes
  *   tree → plain tree     `expandParsed`, which works out calculations and copies
  *   plain tree → timeline `compileExpanded`, with the sources and the fonts
- *   timeline → segments   `segmentKey` of each two-second range, hashed
+ *   timeline → frames     `frameKeys`, a hash of how each frame looks
+ *   frames → segments     `segmentKey` of each two-second range, hashed
  *
  * Each stage remembers the hash of what it was last given and what it made of
  * it, and does no work when it is given the same again. A stage that does run,
@@ -17,6 +18,9 @@
  * and stops there. So a comment added at the end of a file is parsed and
  * compiled, the timeline comes out the same, and nothing after that runs: the
  * state holds the very timeline object it held before.
+ *
+ * Frames are what takes long: a minute has 3,600 of them. After an edit only
+ * those are worked out of which `mayDiffer` cannot say that they are as before.
  *
  * Two things follow from what the stages read:
  *   - A timeline records the line of each statement, and a frame does not. An
@@ -30,6 +34,9 @@
  * the last timeline that did compile, with its segments, and carries the new
  * diagnostics. The next good save is measured against that timeline.
  *
+ * An update can be tried first (`attempt`): its state is there to be looked at,
+ * and the project takes it over only if it is kept.
+ *
  * Everything here is pure: no clock, no randomness, no file access, no Node
  * API. The hash function is the caller's, so this runs in a browser too.
  */
@@ -38,13 +45,17 @@ import { put } from "./compile/scope.js";
 import type { Diagnostic } from "./diagnostics.js";
 import type { Expanded } from "./expand/expand.js";
 import { parse } from "./syntax/parser.js";
-import type { Timeline } from "./timeline/ir.js";
-import { dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+import { mayDiffer } from "./timeline/differ.js";
+import type { ShapeSpec, Timeline } from "./timeline/ir.js";
+import { dirtySegments, frameKeys, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+
+/** How many frames are worked out between two pauses: a few hundredths of a second for a full piece. */
+const FRAMES_AT_ONCE = 30;
 
 /**
- * What a project is after an update. The timeline, the diagnostics and the
- * segments are shared with the project and with other states: read them, do
- * not change them. `dirty` and `dirtyRanges` belong to the state.
+ * What a project is after an update. The timeline, the diagnostics, the frames
+ * and the segments are shared with the project and with other states: read
+ * them, do not change them. `dirty` and `dirtyRanges` belong to the state.
  */
 export interface ProjectState {
   /**
@@ -58,6 +69,8 @@ export interface ProjectState {
   timeline: Timeline | null;
   /** Of this update's text, also when the timeline is an earlier one. */
   diagnostics: Diagnostic[];
+  /** A hash of how each frame of `timeline` looks, from which the key of any part of it can be made (see `segmentKey`). The same object for as long as they all look the same. A project that works out no hashes has none, no segments and nothing dirty. */
+  frames: string[];
   /** The segments of `timeline`, in order; empty when there is no timeline or it has no length. The same object for as long as no segment changes. */
   segments: Segment[];
   /**
@@ -69,6 +82,18 @@ export interface ProjectState {
   dirty: number[];
   /** The frames of the dirty segments as [start, end) ranges, in order, with segments that touch joined into one range. */
   dirtyRanges: [number, number][];
+}
+
+/** What an update makes of a project. The project is as it was before until this is kept. */
+export interface Attempt {
+  state: ProjectState;
+  /** Makes it the project's state. False, and nothing is done, when the project has taken another one since this was begun. */
+  keep(): boolean;
+}
+
+export interface ProjectOptions {
+  /** False for a project of which nothing is exported: its frames need no hashes then, which for a long piece are most of the work. */
+  hashes?: boolean;
 }
 
 /**
@@ -117,6 +142,7 @@ interface CompileMemo {
 interface Good {
   timeline: Timeline;
   print: Print;
+  frames: string[];
   segments: Segment[];
 }
 
@@ -156,14 +182,6 @@ function exactText(value: unknown): string {
 
 const own = <T>(record: Record<string, T> | undefined, key: string): T | undefined => (record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined);
 
-function sameSegments(a: Segment[], b: Segment[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((s, i) => {
-    const t = b[i]!;
-    return s.index === t.index && s.start === t.start && s.end === t.end && s.hash === t.hash;
-  });
-}
-
 /** The frames of the segments listed in `dirty` (rising indices), with segments that touch joined. */
 function frameRanges(dirty: number[], segments: Segment[]): [number, number][] {
   const out: [number, number][] = [];
@@ -186,11 +204,16 @@ function frameRanges(dirty: number[], segments: Segment[]): [number, number][] {
 export class Project {
   private readonly settings: ExportSettings;
   private readonly hash: (text: string) => string;
+  private readonly hashes: boolean;
   private parsed: ParsedFiles | null = null;
   private expanded: ExpandMemo | null = null;
   private compiled: CompileMemo | null = null;
   private good: Good | null = null;
+  /** The hashes of the letters of texts. A compile hands on those of the scenes that it takes over from the one before. */
+  private readonly letters = new WeakMap<ShapeSpec, string>();
   private revision = 0;
+  /** How many states have been stored. */
+  private taken = 0;
 
   /**
    * `settings` go into every segment's hash and are fixed for the project's
@@ -200,9 +223,10 @@ export class Project {
    * everything the project takes for unchanged, it takes on the word of this
    * function.
    */
-  constructor(settings: ExportSettings, hash: (text: string) => string) {
+  constructor(settings: ExportSettings, hash: (text: string) => string, { hashes = true }: ProjectOptions = {}) {
     this.settings = { ...settings };
     this.hash = hash;
+    this.hashes = hashes;
   }
 
   /**
@@ -218,27 +242,29 @@ export class Project {
     const steps = this.steps(input);
     for (;;) {
       const step = steps.next();
-      if (step.done === true) return step.value;
+      if (step.done !== true) continue;
+      step.value.keep();
+      return step.value.state;
     }
   }
 
   /**
-   * The same, for a caller that has others waiting: `pause` is called after
-   * each segment that is hashed, which is where the time goes in a long piece,
-   * and the work goes on when what it returns has resolved. The project is as
-   * it was until the end, and must not be updated by anyone else before that.
+   * Says what `update` would make of an input, for a caller that wants to see
+   * it first, or that has others waiting: `pause` is called after every few
+   * frames that are worked out, which is where the time goes in a long piece,
+   * and the work goes on when what it returns has resolved.
    */
-  async updateWithPauses(input: CompileInput, pause: () => Promise<void> | undefined): Promise<ProjectState> {
+  async attempt(input: CompileInput, pause?: () => Promise<void> | undefined): Promise<Attempt> {
     const steps = this.steps(input);
     for (;;) {
       const step = steps.next();
       if (step.done === true) return step.value;
-      await pause();
+      await pause?.();
     }
   }
 
-  private *steps(input: CompileInput): Generator<undefined, ProjectState> {
-    // Everything is worked out first and stored at the end, in one go.
+  private *steps(input: CompileInput): Generator<undefined, Attempt> {
+    const { taken } = this;
     const parsed: ParsedFiles = {
       main: this.parseStage(input.text, input.file, false, this.parsed?.main),
       includes: eachInclude(input.includes, (text, path) => this.parseStage(text, path, true, own(this.parsed?.includes, path))),
@@ -252,20 +278,30 @@ export class Project {
     let revision = this.revision;
     let dirty: number[] = [];
     if (timeline !== null && compiled.print !== null && (before === null || timeline !== before.timeline)) {
-      const segments = before !== null && before.print.picture === compiled.print.picture ? before.segments : yield* this.cut(timeline, before);
+      const frames = !this.hashes ? [] : before !== null && before.print.picture === compiled.print.picture ? before.frames : yield* this.draw(timeline, before);
+      // Another picture hash, the same frames: music, a mark, a scene's notes.
+      const segments = !this.hashes ? [] : before !== null && frames === before.frames ? before.segments : this.cut(timeline, frames);
       dirty = dirtySegments(before === null ? [] : before.segments, segments);
-      good = { timeline, print: compiled.print, segments };
+      good = { timeline, print: compiled.print, frames, segments };
       revision++;
     }
-    const segments = good === null ? [] : good.segments;
+    const { timeline: shown, frames, segments }: Pick<ProjectState, "timeline" | "frames" | "segments"> = good ?? { timeline: null, frames: [], segments: [] };
     const dirtyRanges = frameRanges(dirty, segments);
 
-    this.parsed = parsed;
-    this.expanded = expanded;
-    this.compiled = compiled;
-    this.good = good;
-    this.revision = revision;
-    return { revision, timeline: good === null ? null : good.timeline, diagnostics: compiled.out.diagnostics, segments, dirty, dirtyRanges };
+    return {
+      state: { revision, timeline: shown, diagnostics: compiled.out.diagnostics, frames, segments, dirty, dirtyRanges },
+      // Everything has been worked out, and is stored in one go.
+      keep: () => {
+        if (this.taken !== taken) return false;
+        this.taken++;
+        this.parsed = parsed;
+        this.expanded = expanded;
+        this.compiled = compiled;
+        this.good = good;
+        this.revision = revision;
+        return true;
+      },
+    };
   }
 
   /** Text → tree. */
@@ -305,14 +341,25 @@ export class Project {
     return { key, out, print };
   }
 
-  /** Timeline → segments. Run only when the picture's hash has changed; `before` is what it was last cut into. */
-  private *cut(timeline: Timeline, before: Good | null): Generator<undefined, Segment[]> {
-    const segments: Segment[] = [];
-    for (const { index, start, end } of segmentRanges(timeline)) {
-      segments.push({ index, start, end, hash: this.hash(segmentKey(timeline, start, end, this.settings)) });
-      yield;
+  /** Timeline → frames. Run only when the picture's hash has changed; `before` is what it was last. */
+  private *draw(timeline: Timeline, before: Good | null): Generator<undefined, string[]> {
+    const keyOf = frameKeys(timeline, this.hash, this.letters);
+    const was = before === null || before.timeline.fps !== timeline.fps ? [] : before.frames;
+    const frames = was.slice(0, timeline.duration);
+    let left = FRAMES_AT_ONCE;
+    for (const { from, to } of before === null ? [{ from: 0, to: timeline.duration }] : mayDiffer(before.timeline, timeline)) {
+      for (let frame = from; frame < to; frame++) {
+        frames[frame] = keyOf(frame);
+        if (--left > 0) continue;
+        left = FRAMES_AT_ONCE;
+        yield;
+      }
     }
-    // Another picture hash, the same frames: music, a mark, a scene's notes.
-    return before !== null && sameSegments(before.segments, segments) ? before.segments : segments;
+    return frames.length === was.length && frames.every((key, frame) => key === was[frame]) ? was : frames;
+  }
+
+  /** Frames → segments. */
+  private cut(timeline: Timeline, frames: readonly string[]): Segment[] {
+    return segmentRanges(timeline).map(({ index, start, end }) => ({ index, start, end, hash: this.hash(segmentKey(timeline, frames.slice(start, end), this.settings)) }));
   }
 }

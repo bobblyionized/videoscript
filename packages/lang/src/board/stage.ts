@@ -5,7 +5,7 @@
 import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
 import type { ColorTracks, Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
-import { around } from "../timeline/picture.js";
+import { around, isPanel } from "../timeline/picture.js";
 import { layerIndex, layersAt, type LayersAt } from "../timeline/placement.js";
 
 /** The first and the last whole frame of something. */
@@ -86,10 +86,11 @@ export interface Box {
   x1: number;
   y1: number;
 }
-export function boxOf(stage: Stage, layer: Layer, frame: number): Box {
-  const { width, height } = stage.at(frame).box(layer);
+function boxAt(places: LayersAt, layer: Layer): Box {
+  const { width, height } = places.box(layer);
   return { x0: -layer.anchorX * width, y0: -layer.anchorY * height, x1: (1 - layer.anchorX) * width, y1: (1 - layer.anchorY) * height };
 }
+export const boxOf = (stage: Stage, layer: Layer, frame: number): Box => boxAt(stage.at(frame), layer);
 
 /** A picture, as far as places in it go: the frame, or that of a group that is drawn as one. */
 type Size = Pick<Timeline, "width" | "height">;
@@ -158,6 +159,18 @@ export function cutTo(outline: Corner[], by: Corner[]): Corner[] {
     });
   });
   return rest;
+}
+
+/**
+ * What is seen of a layer's box on a frame by a camera: what lies in the picture, without what the panels around the layer
+ * cut off. With `whole`, all of the box that is ahead of the camera.
+ */
+export function outlineOf(tl: Size, places: LayersAt, parentOf: Stage["parentOf"], viewProj: Mat4, layer: Layer, frame: number, whole = false): Corner[] {
+  let outline = outlineIn(tl, viewProj, places.world(layer, frame), boxAt(places, layer), whole);
+  for (let cur = parentOf(layer), i = 0; !whole && cur !== undefined && i < MAX_PARENT_DEPTH; i++, cur = parentOf(cur)) {
+    if (isPanel(cur) && cur.clip) outline = cutTo(outline, outlineIn(tl, viewProj, places.world(cur, frame), boxAt(places, cur), true));
+  }
+  return outline;
 }
 
 /** The area of a flat outline, in square pixels. */

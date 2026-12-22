@@ -59,6 +59,8 @@ type Reply = { status?: number; body?: unknown; text?: string } | Error | Promis
 class FakeServer {
   readonly cached = new Set<string>();
   readonly calls: string[] = [];
+  /** What the exports were begun with. */
+  readonly begun: unknown[] = [];
   over: (route: string, nth: number) => Reply | undefined | Promise<Reply | undefined> = () => undefined;
 
   readonly fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
@@ -75,8 +77,9 @@ class FakeServer {
 
   private answer(route: string, init: RequestInit): Reply {
     if (route === "POST /api/export/begin") {
-      const { bitrate = 12e6 } = JSON.parse(String(init.body)) as { bitrate?: number };
-      return { body: { jobId: `job-${this.calls.length}`, bitrate, revision: 1, timeline, all: segments, missing: segments.filter((s) => !this.cached.has(s.hash)) } };
+      const { bitrate = 12e6, scale = 1 } = JSON.parse(String(init.body)) as { bitrate?: number; scale?: number };
+      this.begun.push(JSON.parse(String(init.body)));
+      return { body: { jobId: `job-${this.calls.length}`, bitrate, scale, revision: 1, timeline, all: segments, missing: segments.filter((s) => !this.cached.has(s.hash)) } };
     }
     if (route.startsWith("PUT /api/export/segment/")) {
       const hash = route.slice("PUT /api/export/segment/".length);
@@ -137,7 +140,30 @@ describe("exportProject", () => {
 
   test("leaves the bitrate to the server when none is given", async () => {
     await exportProject(player);
-    expect(worker.sent.find((m) => m.t === "export")).toMatchObject({ job: { bitrate: 12e6 } });
+    expect(worker.sent.find((m) => m.t === "export")).toMatchObject({ job: { bitrate: 12e6, scale: 1 } });
+    expect(server.begun).toEqual([{}]);
+  });
+
+  test("a part and a draft are asked for at the server, every time it begins, and the Worker is told of the size", async () => {
+    server.over = (route, nth) => {
+      if (route !== "POST /api/export/finish" || nth > 1) return undefined;
+      server.cached.delete(segments[2]!.hash);
+      return X101;
+    };
+    await exportProject(player, { from: 30, to: 90, scale: 0.5 });
+    expect(server.begun).toEqual([{ from: 30, to: 90, scale: 0.5 }, { from: 30, to: 90, scale: 0.5 }]);
+    const jobs = worker.sent.filter((m) => m.t === "export");
+    expect(jobs).toHaveLength(2);
+    for (const job of jobs) expect(job).toMatchObject({ job: { scale: 0.5, timeline } });
+  });
+
+  test("the encoder is asked for the size the video will have", async () => {
+    const asked: [number, number][] = [];
+    vi.stubGlobal("VideoEncoder", { isConfigSupported: async (config: VideoEncoderConfig) => (asked.push([config.width, config.height]), { supported: true, config }) });
+    await exportProject(player);
+    server.cached.clear();
+    await exportProject(player, { scale: 0.5 });
+    expect(new Set(asked.map(String))).toEqual(new Set(["1080,1920", "540,960"]));
   });
 
   test("with nothing missing the Worker is not asked, and no encoder is needed", async () => {

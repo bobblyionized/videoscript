@@ -11,7 +11,7 @@
  * "@videoscript/engine/version".
  */
 export {
-  BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, Renderer, finishUniforms, outputSize,
+  BLEND_FACTORS, ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_DRAFT, QUALITY_FINAL, QUALITY_PLAY, Renderer, finishUniforms, outputSize, stillQuality,
   type FinishUniforms, type Quality,
 } from "./renderer.js";
 export type { LayerTexture, SeenIn, TextureLookup } from "./layer-texture.js";

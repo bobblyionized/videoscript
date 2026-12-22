@@ -7,7 +7,8 @@ import { Project, type ProjectState } from "./pipeline.js";
 import { parse } from "./syntax/parser.js";
 import { inputOf } from "./testing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import { segmentKey, segmentRanges, type ExportSettings } from "./timeline/segments.js";
+import { frameRecipe } from "./timeline/recipe.js";
+import { frameKeys, segmentKey, segmentRanges, type ExportSettings } from "./timeline/segments.js";
 
 // The work of each stage is wrapped so that a test can count how often it was
 // done. The wrappers call straight through: nothing behaves differently.
@@ -19,12 +20,12 @@ vi.mock("./compile/compile.js", async (original) => {
   const real = await original<typeof import("./compile/compile.js")>();
   return { ...real, compileExpanded: vi.fn(real.compileExpanded), expandParsed: vi.fn(real.expandParsed) };
 });
-vi.mock("./timeline/segments.js", async (original) => {
-  const real = await original<typeof import("./timeline/segments.js")>();
-  return { ...real, segmentKey: vi.fn(real.segmentKey) };
+vi.mock("./timeline/recipe.js", async (original) => {
+  const real = await original<typeof import("./timeline/recipe.js")>();
+  return { ...real, frameRecipe: vi.fn(real.frameRecipe) };
 });
 
-const SETTINGS: ExportSettings = { codec: "avc", bitrate: 12e6, engine: "test" };
+const SETTINGS: ExportSettings = { codec: "avc", bitrate: 12e6, engine: "test", scale: 1 };
 const P = 'project "t" 1080x1920 @30\n';
 
 /** 6 s at 30 fps: three scenes of 2 s, one rect each. One scene is one segment. */
@@ -67,17 +68,20 @@ function edit(text: string, from: string, to: string): string {
 const runs = () => ({
   parse: vi.mocked(parse).mock.calls.length,
   compile: vi.mocked(compileExpanded).mock.calls.length,
-  keys: vi.mocked(segmentKey).mock.calls.length,
+  /** Frames that were worked out. */
+  frames: vi.mocked(frameRecipe).mock.calls.length,
 });
 
 /** What must hold for every state, whatever was fed in. */
 function expectConsistent(state: ProjectState): void {
   if (state.timeline === null) {
-    expect(state).toMatchObject({ revision: 0, segments: [], dirty: [], dirtyRanges: [] });
+    expect(state).toMatchObject({ revision: 0, frames: [], segments: [], dirty: [], dirtyRanges: [] });
     return;
   }
+  expect(state.frames).toHaveLength(state.timeline.duration);
+  for (const hash of state.frames) expect(hash).toMatch(/^[0-9a-f]{64}$/);
   expect(state.segments.map(({ index, start, end }) => ({ index, start, end }))).toEqual(segmentRanges(state.timeline));
-  for (const s of state.segments) expect(s.hash).toMatch(/^[0-9a-f]{64}$/);
+  for (const s of state.segments) expect(s.hash).toBe(sha256(segmentKey(state.timeline, state.frames.slice(s.start, s.end), SETTINGS)));
   expect([...state.dirty].sort((a, b) => a - b)).toEqual(state.dirty);
   expect(new Set(state.dirty).size).toBe(state.dirty.length);
   // The ranges cover the dirty segments' frames exactly, in order, with no two touching.
@@ -143,8 +147,12 @@ describe("the first update", () => {
   test("a segment's hash is the hash of its segment key, under the project's settings", () => {
     const s = project.update(input(SRC));
     const tl = s.timeline!;
-    expect(s.segments).toEqual(segmentRanges(tl).map((r) => ({ ...r, hash: sha256(segmentKey(tl, r.start, r.end, SETTINGS)) })));
+    expect(s.segments).toEqual(segmentRanges(tl).map((r) => ({ ...r, hash: sha256(segmentKey(tl, s.frames.slice(r.start, r.end), SETTINGS)) })));
     expect(new Set(hashes(s)).size).toBe(3);
+    // The same frames for other settings are other segments.
+    const smaller = new Project({ ...SETTINGS, scale: 0.5 }, sha256).update(input(SRC));
+    expect(smaller.frames).toEqual(s.frames);
+    expect(hashes(smaller).filter((hash) => hashes(s).includes(hash))).toEqual([]);
   });
 
   test("a broken file: no timeline, revision 0, nothing dirty, and the diagnostics", () => {
@@ -297,6 +305,9 @@ describe("edits and the segments they dirty", () => {
     expect(faster.dirtyRanges).toEqual([[0, 360]]);
     const smaller = project.update(input(edit(SRC, "1080x1920 @30", "720x1280 @60")));
     expect(smaller.dirty).toEqual([0, 1, 2]);
+    // Also when its frames are the very same ones, for another time each.
+    const still = (rate: string): ProjectState => project.update(input(`project "t" 100x100 ${rate}\nscene one for 60f:\n  rect 9 9\n`));
+    expect([still("@30").frames.length, still("@60").dirtyRanges]).toEqual([60, [[0, 60]]]);
   });
 
   test("a piece with no scenes is a timeline of no length: no segments, nothing dirty, no throw", () => {
@@ -440,25 +451,77 @@ describe("edits that change no picture", () => {
 // Broken saves
 // ---------------------------------------------------------------------------
 
-describe("an update that lets others work in between", () => {
-  test("gives what update gives, and pauses between the segments", async () => {
+describe("an attempt", () => {
+  test("gives what update gives, and pauses while it works out frames", async () => {
     const other = new Project(SETTINGS, sha256);
-    for (const text of [SRC, SRC, edit(SRC, "#00ff00", "#00ffff"), "", edit(SRC, "for 2s", "for 1s")]) {
+    for (const [text, frames] of [[SRC, 180], [SRC, 0], [edit(SRC, "#00ff00", "#00ffff"), 60], ["", 0], [edit(SRC, "for 2s", "for 1s"), 90]] as const) {
       let pauses = 0;
-      const state = await project.updateWithPauses(input(text), async () => void pauses++);
+      vi.mocked(frameRecipe).mockClear();
+      const { state, keep } = await project.attempt(input(text), async () => void pauses++);
+      expect(keep()).toBe(true);
+      // Only what is worked out again is paused in: nothing is for the same text, and nothing for a broken one.
+      expect([runs().frames, pauses]).toEqual([frames, frames / 30]);
       expect(state).toEqual(other.update(input(text)));
       expectConsistent(state);
-      // Only what is worked out again is paused in: nothing is for the same text, and nothing for a broken one.
-      expect(pauses).toBe(state.dirty.length === 0 ? 0 : state.segments.length);
     }
   });
 
   test("a pause that fails leaves the project as it was", async () => {
     const before = project.update(input(SRC));
     const longer = input(`${SRC}scene four for 2s:\n  rect 10 10\n`);
-    await expect(project.updateWithPauses(longer, () => Promise.reject(new Error("called off")))).rejects.toThrow("called off");
+    await expect(project.attempt(longer, () => Promise.reject(new Error("called off")))).rejects.toThrow("called off");
     expect(project.update(input(SRC))).toEqual({ ...before, dirty: [], dirtyRanges: [] });
     expect(project.update(longer).dirty).toEqual([3]);
+  });
+
+  test("changes nothing until it is kept, and then the same text is no work any more", async () => {
+    const before = project.update(input(SRC));
+    const text = edit(SRC, "#00ff00", "#00ffff");
+    const attempt = await project.attempt(input(text));
+    expect(attempt.state).toMatchObject({ revision: before.revision + 1, dirty: [1] });
+    const same = project.update(input(SRC));
+    expect(same.timeline).toBe(before.timeline);
+    expect(same.dirty).toEqual([]);
+
+    const again = await project.attempt(input(text));
+    expect(again.keep()).toBe(true);
+    vi.clearAllMocks();
+    const after = project.update(input(text));
+    expect(runs()).toEqual({ parse: 0, compile: 0, frames: 0 });
+    expect(after.timeline).toBe(again.state.timeline);
+    expect(after).toEqual({ ...again.state, dirty: [], dirtyRanges: [] });
+  });
+
+  test("one that was overtaken by an update is not kept", async () => {
+    project.update(input(SRC));
+    const attempt = await project.attempt(input(edit(SRC, "#00ff00", "#00ffff")));
+    const now = project.update(input(edit(SRC, "#0000ff", "#ffff00")));
+    expect(attempt.keep()).toBe(false);
+    expect(project.update(input(edit(SRC, "#0000ff", "#ffff00")))).toEqual({ ...now, dirty: [], dirtyRanges: [] });
+    // Kept once, it is over: what comes after it is measured against it.
+    const next = await project.attempt(input(SRC));
+    expect([next.keep(), next.keep()]).toEqual([true, false]);
+  });
+
+  test("of a text that does not compile has its problems, and the last good timeline", async () => {
+    const good = project.update(input(SRC));
+    const { state } = await project.attempt(input(`${SRC}wibble\n`));
+    expect(codes(state)).toEqual(["E111"]);
+    expect(state.timeline).toBe(good.timeline);
+  });
+});
+
+describe("a project of which nothing is exported", () => {
+  test("works out no frames and has no segments; all the rest is as ever", async () => {
+    const whole = new Project(SETTINGS, sha256);
+    const light = new Project(SETTINGS, sha256, { hashes: false });
+    const without = (state: ProjectState): ProjectState => ({ ...state, frames: [], segments: [], dirty: [], dirtyRanges: [] });
+    for (const text of [SRC, SRC, edit(SRC, "#00ff00", "#00ffff"), `${SRC}wibble\n`, edit(SRC, "for 2s", "for 1s"), `# a line more\n${SRC}`]) {
+      const wanted = without(whole.update(input(text)));
+      vi.mocked(frameRecipe).mockClear();
+      expect(light.update(input(text))).toEqual(wanted);
+      expect(runs().frames).toBe(0);
+    }
   });
 });
 
@@ -736,16 +799,16 @@ describe("source files, fonts, the file name and the settings", () => {
 describe("each stage runs only when what it reads has changed", () => {
   test("the same input twice runs nothing again", () => {
     project.update(input(SRC));
-    expect(runs()).toEqual({ parse: 1, compile: 1, keys: 3 });
+    expect(runs()).toEqual({ parse: 1, compile: 1, frames: 180 });
     project.update(input(SRC));
     project.update(input(SRC));
-    expect(runs()).toEqual({ parse: 1, compile: 1, keys: 3 });
+    expect(runs()).toEqual({ parse: 1, compile: 1, frames: 180 });
   });
 
   test("new text with the same tree is parsed and goes no further", () => {
     const a = project.update(input(edit(SRC, "scene one", "let spare = 3\nscene one")));
     const b = project.update(input(edit(SRC, "scene one", "let spare = 3   \nscene one")));
-    expect(runs()).toEqual({ parse: 2, compile: 1, keys: 3 });
+    expect(runs()).toEqual({ parse: 2, compile: 1, frames: 180 });
     expect(codes(b)).toEqual(["W401"]);
     expect(b.diagnostics).toBe(a.diagnostics);      // the result of the one compile, not of a second
   });
@@ -753,38 +816,39 @@ describe("each stage runs only when what it reads has changed", () => {
   test("a new tree with the same timeline is compiled and goes no further", () => {
     project.update(input(SRC));
     project.update(input(SRC + "# just a note\n"));
-    expect(runs()).toEqual({ parse: 2, compile: 2, keys: 3 });
+    expect(runs()).toEqual({ parse: 2, compile: 2, frames: 180 });
   });
 
   test("a timeline that differs only in line numbers is not cut into segments again", () => {
     project.update(input(SRC));
     project.update(input(edit(SRC, "scene two", "# the middle part\n\nscene two")));
-    expect(runs()).toEqual({ parse: 2, compile: 2, keys: 3 });
+    expect(runs()).toEqual({ parse: 2, compile: 2, frames: 180 });
   });
 
-  test("what that rests on: a segment key never reads the table of statements", () => {
+  test("what that rests on: a frame never reads the table of statements", () => {
     const tl = project.update(media({ "a.png": PIC, "bed.wav": BED })).timeline!;
     expect(Object.keys(tl.statements).length).toBeGreaterThan(0);
     const guarded = { ...tl };
     Object.defineProperty(guarded, "statements", {
       enumerable: true,
       get() {
-        throw new Error("a segment key read the statements");
+        throw new Error("a frame read the statements");
       },
     });
-    for (const r of segmentRanges(tl)) expect(segmentKey(guarded, r.start, r.end, SETTINGS)).toBe(segmentKey(tl, r.start, r.end, SETTINGS));
+    const [of, ofGuarded] = [frameKeys(tl, sha256), frameKeys(guarded, sha256)];
+    for (let f = 0; f < tl.duration; f += 7) expect(ofGuarded(f)).toBe(of(f));
   });
 
   test("a real edit runs every stage once more", () => {
     project.update(input(SRC));
     project.update(input(edit(SRC, "#0000ff", "#ffff00")));
-    expect(runs()).toEqual({ parse: 2, compile: 2, keys: 6 });
+    expect(runs()).toEqual({ parse: 2, compile: 2, frames: 240 });
   });
 
   test("a changed source file compiles again without parsing again", () => {
     project.update(media({ "a.png": PIC, "bed.wav": BED }));
     project.update(media({ "a.png": { ...PIC, id: "cccccccccccccccc" }, "bed.wav": BED }));
-    expect(runs()).toEqual({ parse: 1, compile: 2, keys: 6 });
+    expect(runs()).toEqual({ parse: 1, compile: 2, frames: 240 });
   });
 
   test("a changed source file is not a reason to write the copies out again, and neither is a second look", () => {
@@ -797,15 +861,43 @@ describe("each stage runs only when what it reads has changed", () => {
   test("the same sources and fonts given as new objects, or in another order, run nothing again", () => {
     project.update(media({ "a.png": PIC, "bed.wav": BED }));
     project.update({ fonts: boxFonts([...BUNDLED_FONTS]), sources: { "bed.wav": { ...BED }, "a.png": { height: 1080, width: 1920, duration: 0, kind: "image", path: "a.png", id: PIC.id } }, text: MEDIA, file: "t.vs" });
-    expect(runs()).toEqual({ parse: 1, compile: 1, keys: 3 });
+    expect(runs()).toEqual({ parse: 1, compile: 1, frames: 180 });
   });
 
   test("a broken save cuts nothing into segments, and neither does the good file that follows it", () => {
     project.update(input(SRC));
     project.update(input(SRC + "wibble\n"));
-    expect(runs()).toEqual({ parse: 2, compile: 2, keys: 3 });
+    expect(runs()).toEqual({ parse: 2, compile: 2, frames: 180 });
     project.update(input(SRC));
-    expect(runs()).toEqual({ parse: 3, compile: 3, keys: 3 });
+    expect(runs()).toEqual({ parse: 3, compile: 3, frames: 180 });
+  });
+
+  test("only frames that the edit may have changed are worked out", () => {
+    const long = `${P}${Array.from({ length: 20 }, (_, i) => `scene s${i} for 2s:\n  rect ${100 + i} 300:\n    pos 0px 0px -> 90px 0px over 10f at 1s\n`).join("")}`;
+    project.update(input(long));
+    expect(runs().frames).toBe(1200);
+    const saves: [from: string, to: string, frames: number][] = [
+      // From the frame on whose shutter is open when it sets out, until it is there.
+      ["rect 107 300:\n    pos 0px 0px -> 90px", "rect 107 300:\n    pos 0px 0px -> 95px", 30],
+      ["rect 107 300:\n    pos 0px 0px -> 95px 0px over 10f", "rect 107 300:\n    pos 0px 0px -> 95px 0px over 8f", 30],
+      ["scene s19 for 2s", "scene s19 for 3s", 30],
+      ["scene s3 for", "scene third for", 0],
+    ];
+    let text = long;
+    for (const [from, to, frames] of saves) {
+      text = edit(text, from, to);
+      vi.mocked(frameRecipe).mockClear();
+      const state = project.update(input(text));
+      expect(runs().frames, to).toBeLessThanOrEqual(frames);
+      expect(state, to).toMatchObject({ frames: new Project(SETTINGS, sha256).update(input(text)).frames });
+      expectConsistent(state);
+    }
+  });
+
+  test("the frames are the same list for as long as they look the same", () => {
+    const a = project.update(input(SRC));
+    expect(project.update(input(edit(SRC, "scene one", "scene first"))).frames).toBe(a.frames);
+    expect(project.update(input(edit(SRC, "#0000ff", "#ffff00"))).frames).not.toBe(a.frames);
   });
 
   test("the hash function is asked for each segment key once, and not again while the picture stands", () => {
@@ -815,7 +907,7 @@ describe("each stage runs only when what it reads has changed", () => {
       return sha256(text);
     });
     const a = counted.update(input(SRC));
-    const keys = a.segments.map((s) => segmentKey(a.timeline!, s.start, s.end, SETTINGS));
+    const keys = a.segments.map((s) => segmentKey(a.timeline!, a.frames.slice(s.start, s.end), SETTINGS));
     const askedForKeys = () => asked.filter((text) => keys.includes(text)).length;
     expect(askedForKeys()).toBe(3);
 

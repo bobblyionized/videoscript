@@ -13,6 +13,18 @@ export interface ExportSettings {
   bitrate: number;
   /** Engine version. A new engine may draw the same recipe differently, so it is part of every key. */
   engine: string;
+  /** How large the video is, of the size of the piece. Half of it is a draft, which has less motion blur too. */
+  scale: 1 | 0.5;
+}
+
+/**
+ * The size of a piece's video: that of the piece, or for a draft half of each side. A video has an even number of pixels
+ * both ways, so the half is rounded to one; the whole is left as it is, for whoever encodes it to refuse.
+ */
+export function videoSize({ width, height }: Pick<Timeline, "width" | "height">, scale: ExportSettings["scale"]): { width: number; height: number } {
+  if (scale === 1) return { width, height };
+  const even = (side: number): number => 2 * Math.max(1, Math.round((side * scale) / 2));
+  return { width: even(width), height: even(height) };
 }
 
 export interface Segment {
@@ -23,15 +35,23 @@ export interface Segment {
   hash: string;
 }
 
-/** Cuts the timeline into segments of SEGMENT_SECONDS; the last one may be shorter. */
-export function segmentRanges(tl: Timeline): { index: number; start: number; end: number }[] {
+/**
+ * Cuts the frames from `from` up to `to` into segments of SEGMENT_SECONDS. The cuts are those of the whole piece: only the
+ * first and the last segment may be shorter, and all the others are the very ones that the whole piece has.
+ */
+export function segmentRanges(tl: Pick<Timeline, "fps" | "duration">, from = 0, to = tl.duration): { index: number; start: number; end: number }[] {
   const size = Math.max(1, Math.round(SEGMENT_SECONDS * tl.fps));
   const out: { index: number; start: number; end: number }[] = [];
-  for (let start = 0, index = 0; start < tl.duration; start += size, index++) {
-    out.push({ index, start, end: Math.min(tl.duration, start + size) });
+  for (let start = from; start < to; ) {
+    const index = Math.floor(start / size);
+    const end = Math.min(to, (index + 1) * size);
+    out.push({ index, start, end });
+    start = end;
   }
   return out;
 }
+
+type NameOf = (shape: ShapeSpec) => string;
 
 /**
  * A recipe without the IDs of its layers and without the table of outlines. An
@@ -39,53 +59,46 @@ export function segmentRanges(tl: Timeline): { index: number; start: number; end
  * renaming a scene or writing one more element above the others changes IDs all
  * through a piece, and must not have it all rendered again. The outlines are of
  * all the letters of the piece; a letter that is drawn names its own, by a key
- * with a hash of it.
+ * with a hash of it. And the letters of a text are there by a name: a piece
+ * shows thousands of them on each of its frames, and they are the same on all.
  *
  * This holds because the engine draws nothing from an ID. Whatever it is to
  * draw from (a seed for a layer's own noise, say) has to be in the recipe
  * under another name, or a change of it would leave an old picture in the cache.
  */
-/** The letters of a text as canonical text, each written once: they are the same on every frame, and in every scene that a compile takes over from the one before. */
-const written = new WeakMap<ShapeSpec, string>();
-function lettersOf(shape: ShapeSpec): string {
-  let text = written.get(shape);
-  if (text === undefined) written.set(shape, (text = canonicalJson(shape)));
-  return text;
-}
-
-type ShapeOf = (shape: ShapeSpec) => ShapeSpec | number;
-const recipeWithoutIds = (recipe: FrameRecipe, shapeOf: ShapeOf): object =>
-  ({ ...recipe, glyphs: undefined, picture: pictureWithoutIds(recipe.picture, shapeOf), next: recipe.next && pictureWithoutIds(recipe.next, shapeOf) });
+const recipeWithoutIds = (recipe: FrameRecipe, nameOf: NameOf): object =>
+  ({ ...recipe, glyphs: undefined, picture: pictureWithoutIds(recipe.picture, nameOf), next: recipe.next && pictureWithoutIds(recipe.next, nameOf) });
 
 /** The same for one picture, and the pictures and masks in it at every depth. */
-const pictureWithoutIds = (picture: Picture, shapeOf: ShapeOf): object => ({ ...picture, layers: picture.layers.map((layer) => layerWithoutId(layer, shapeOf)) });
-const layerWithoutId = (layer: DrawLayer, shapeOf: ShapeOf): object => ({
+const pictureWithoutIds = (picture: Picture, nameOf: NameOf): object => ({ ...picture, layers: picture.layers.map((layer) => layerWithoutId(layer, nameOf)) });
+const layerWithoutId = (layer: DrawLayer, nameOf: NameOf): object => ({
   ...layer, id: undefined,
-  shape: layer.shape && shapeOf(layer.shape),
-  picture: layer.picture && pictureWithoutIds(layer.picture, shapeOf),
-  mask: layer.mask && { ...layer.mask, layer: layerWithoutId(layer.mask.layer, shapeOf) },
+  shape: layer.shape?.kind === "glyphs" ? nameOf(layer.shape) : layer.shape,
+  picture: layer.picture && pictureWithoutIds(layer.picture, nameOf),
+  mask: layer.mask && { ...layer.mask, layer: layerWithoutId(layer.mask.layer, nameOf) },
 });
 
 /**
- * Everything that decides how a segment looks, as canonical text: the export
- * settings, the frame format, and the recipe of every frame in the range. The
- * letters of a text stand at the end, once, and a frame has their number there:
- * a piece shows thousands of them on each of its frames.
- * Hash it to get the segment's cache key.
+ * The hashes of a piece's frames: two that have the same one look the same. `names` has the hashes of the letters of texts,
+ * for as long as those are in use: whoever hashes one version of a piece after the other gives the same one every time.
  */
-export function segmentKey(tl: Timeline, start: number, end: number, settings: ExportSettings): string {
-  const frames: string[] = [];
+export function frameKeys(tl: Timeline, hash: (text: string) => string, names = new WeakMap<ShapeSpec, string>()): (frame: number) => string {
   const index = layerIndex(tl);
-  // Numbered by what they say and not by which object says it: that depends on what a compile had in hand.
-  const letters = new Map<string, number>();
-  const shapeOf = (shape: ShapeSpec): ShapeSpec | number => {
-    if (shape.kind !== "glyphs") return shape;
-    const text = lettersOf(shape);
-    if (!letters.has(text)) letters.set(text, letters.size);
-    return letters.get(text)!;
+  const nameOf: NameOf = (shape) => {
+    let name = names.get(shape);
+    if (name === undefined) names.set(shape, (name = hash(canonicalJson(shape))));
+    return name;
   };
-  for (let f = start; f < end; f++) frames.push(canonicalJson(recipeWithoutIds(frameRecipe(tl, f, index), shapeOf)));
-  return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps }) + "[" + frames.join(",") + "][" + [...letters.keys()].join(",") + "]";
+  return (frame) => hash(canonicalJson(recipeWithoutIds(frameRecipe(tl, frame, index), nameOf)));
+}
+
+/**
+ * Everything that decides how a segment looks, as canonical text: the export
+ * settings, the frame format, and the hash of every frame in it (see
+ * `frameKeys`). Hash it to get the segment's cache key.
+ */
+export function segmentKey(tl: Pick<Timeline, "width" | "height" | "fps">, frames: readonly string[], settings: ExportSettings): string {
+  return canonicalJson({ settings, width: tl.width, height: tl.height, fps: tl.fps, frames });
 }
 
 /** Indices of segments in `next` that are new or differ from `prev`. */

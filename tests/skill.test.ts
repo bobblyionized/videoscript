@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
 import { bundledFonts } from "../packages/lang/src/node/fonts.js";
-import { main } from "@videoscript/media";
+import { TOOLS } from "@videoscript/mcp/tools";
+import { main } from "@videoscript/media/cli";
 import { describe, expect, test } from "vitest";
 
 const plugin = fileURLToPath(new URL("../plugin/", import.meta.url));
@@ -112,6 +113,14 @@ describe("what it says", () => {
   test("every diagnostic code it mentions is a real one", () => {
     const real = new Set([...ALL_CODES]);
     for (const page of pages) for (const [code] of read(page).matchAll(/\b[EW]\d{3}\b/g)) expect(real, `${code} in ${page}`).toContain(code);
+  });
+
+  test("it names every tool there is, and none that is not, and may use them all", () => {
+    const named = new Set([...skill.matchAll(/\bvs_[a-z]+/g)].map(([name]) => name));
+    expect([...named].sort()).toEqual(TOOLS.map(({ name }) => name).sort());
+    // Claude Code calls them by the plugin's name and the server's.
+    const [server] = Object.keys((JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers);
+    expect(skill).toMatch(new RegExp(`^allowed-tools: .*\\bmcp__plugin_videoscript_${server}__\\*`, "m"));
   });
 
   test("it names every command there is, and none that is not", async () => {

@@ -1,4 +1,4 @@
-import { frameRecipe, type Segment, type Timeline } from "@videoscript/lang";
+import { frameRecipe, layerIndex, videoSize, type ExportSettings, type Segment, type Timeline } from "@videoscript/lang";
 import { BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat, Output } from "mediabunny";
 import { AssetPool, MISSING_PREFIX, imagesIn } from "./assets.js";
 import { encoderConfig, encoderProblem, sizeProblem } from "./encoder.js";
@@ -7,14 +7,14 @@ import { gpuProblem } from "./gl/context.js";
 import { NV12_COLOUR, Nv12Reader, packedNv12 } from "./gl/nv12.js";
 import { sourceUrl, type ExportJob, type FromWorker } from "./protocol.js";
 import { RasterCache } from "./raster-cache.js";
-import { QUALITY_FINAL, Renderer } from "./renderer.js";
+import { QUALITY_DRAFT, QUALITY_FINAL, Renderer, type Quality } from "./renderer.js";
 
 /**
  * The export's half in the engine's Worker: draws the segments of a job frame
- * by frame at final quality, encodes each into an MP4 file of its own, and
- * hands it over. In the mode "raw" it hands over the frames themselves, for
- * FFmpeg to encode: the same pictures, to the byte, that the browser's encoder
- * would have been given.
+ * by frame at final quality, or as a draft, encodes each into an MP4 file of
+ * its own, and hands it over. In the mode "raw" it hands over the frames
+ * themselves, for FFmpeg to encode: the same pictures, to the byte, that the
+ * browser's encoder would have been given.
  *
  * What is handed over is kept under the segment's hash and trusted from then
  * on, by exports weeks from now. So nothing is made do with: a picture that
@@ -128,19 +128,25 @@ async function fetchSource(tl: Timeline, id: string, mediaBase: string): Promise
 // The pictures
 // ---------------------------------------------------------------------------
 
-/** Draws the frames of a timeline at final quality, on a canvas of its own, and reads them back for an encoder. */
+/** Draws the frames of a timeline for a video of it, on a canvas of its own, and reads them back for an encoder. */
 class FrameDrawer {
   private readonly canvas = new OffscreenCanvas(1, 1);
   private readonly renderer = new Renderer(this.canvas);
   private readonly cache = new RasterCache(this.renderer.gl, TEXTURE_BYTES);
   private readonly reader: Nv12Reader;
+  private readonly quality: Quality;
+  private readonly size: { width: number; height: number };
+  private readonly index;
   /** The images of the segment being drawn, decoded, and which they are. */
   private pool: AssetPool | null = null;
   private pooled: ReadonlySet<string> = new Set();
 
   /** `images` has the address of every image that will be shown, by source ID. */
-  constructor(private readonly tl: Timeline, private readonly images: ReadonlyMap<string, string>) {
-    this.reader = new Nv12Reader(this.renderer.gl, tl.width, tl.height);
+  constructor(private readonly tl: Timeline, scale: ExportSettings["scale"], private readonly images: ReadonlyMap<string, string>) {
+    this.quality = scale === 1 ? QUALITY_FINAL : QUALITY_DRAFT;
+    this.size = videoSize(tl, scale);
+    this.index = layerIndex(tl);
+    this.reader = new Nv12Reader(this.renderer.gl, this.size.width, this.size.height);
   }
 
   get layout(): PlaneLayout[] {
@@ -149,7 +155,7 @@ class FrameDrawer {
 
   /** A copy of a drawn frame, with nothing between its rows. */
   packed(bytes: Uint8Array): ArrayBuffer {
-    return packedNv12(bytes, this.reader.stride, this.tl.width, this.tl.height);
+    return packedNv12(bytes, this.reader.stride, this.size.width, this.size.height);
   }
 
   /** Makes ready for the frames of a segment. Images decoded for the one before are let go of, unless this one has no others: a piece of a hundred pictures never has them all in memory. */
@@ -163,23 +169,23 @@ class FrameDrawer {
 
   /** One frame of the segment as NV12. The bytes are good until the next call. */
   async draw(frame: number): Promise<Uint8Array> {
-    const { tl, pool, renderer, canvas } = this;
+    const { tl, pool, renderer, canvas, quality, size } = this;
     if (!pool) throw new Error("no segment was turned to");
-    const recipe = frameRecipe(tl, frame);
+    const recipe = frameRecipe(tl, frame, this.index);
     await pool.prepare(recipe);
     for (const source of imagesIn(recipe.picture)) {
       if (source.startsWith(MISSING_PREFIX)) continue;
       // The preview draws a placeholder for it. Here it would be in the video for good.
       if (pool.image(source) === null) throw new Error(`The image ${nameOf(tl, source)} cannot be decoded by this browser. Save it as a PNG or a JPEG and export again.`);
     }
-    renderer.render(recipe, this.cache.lookupFor(recipe, QUALITY_FINAL, (id) => pool.image(id)), QUALITY_FINAL);
+    renderer.render(recipe, this.cache.lookupFor(recipe, quality, (id) => pool.image(id)), quality, size);
     const bytes = this.reader.read();
     // Asked last: whatever came of a context that was lost on the way is not the picture.
     if (renderer.gl.isContextLost()) throw new Error(`The GPU was reset while the video was being drawn. ${AGAIN}`);
     // A layer the GPU had no room for is missing from the picture, and nothing else says so.
     const problem = gpuProblem(renderer.gl);
     if (problem) throw new Error(`The GPU ${problem} while the video was being drawn. Close what else uses it (games, other videos). ${AGAIN}`);
-    if (canvas.width !== tl.width || canvas.height !== tl.height) throw new Error(`This GPU cannot draw a picture of ${tl.width}x${tl.height}. Make the piece smaller in the project line and export again.`);
+    if (canvas.width !== size.width || canvas.height !== size.height) throw new Error(`This GPU cannot draw a picture of ${size.width}x${size.height}. Make the piece smaller in the project line and export again.`);
     return bytes;
   }
 
@@ -341,11 +347,13 @@ export async function runExport(job: ExportJob, env: ExportEnv, post: (message: 
   try {
     goOn();
     if (job.mode !== "encode" && job.mode !== "raw") throw new Error(`the engine's Worker cannot export in the mode "${String(job.mode)}"`);
-    // A size that no H.264 video can have is nobody's fault but the piece's, whoever encodes.
+    // A size that no H.264 video can have is nobody's fault but the piece's, whoever encodes. A draft could do with it,
+    // and is no use when the video it is a draft of cannot be made.
     const size = sizeProblem(tl);
     if (size !== null) throw new Error(size);
+    const format = { ...videoSize(tl, job.scale), fps: tl.fps };
     if (job.mode === "encode") {
-      const problem = await encoderProblem(tl, bitrate);
+      const problem = await encoderProblem(format, bitrate);
       if (problem !== null) throw new EncoderFailure(problem);
     }
     // Loaded long ago, when the Worker started; this makes sure.
@@ -357,10 +365,10 @@ export async function runExport(job: ExportJob, env: ExportEnv, post: (message: 
     }
     goOn();
 
-    const config = encoderConfig(tl, bitrate);
+    const config = encoderConfig(format, bitrate);
     const total = segments.reduce((sum, segment) => sum + segment.end - segment.start, 0);
     let done = 0;
-    const pictures = (drawer = new FrameDrawer(tl, images));
+    const pictures = (drawer = new FrameDrawer(tl, job.scale, images));
     /** Draws the frames of a segment one after another and gives each to `take`, whose bytes are good until it resolves. */
     const drawn = async (segment: Segment, take: (bytes: Uint8Array, frame: number) => Promise<void>): Promise<void> => {
       for (let frame = segment.start; frame < segment.end; frame++) {
@@ -382,7 +390,7 @@ export async function runExport(job: ExportJob, env: ExportEnv, post: (message: 
       if (job.mode === "raw") {
         await drawn(segment, async (bytes, frame) => {
           const data = pictures.packed(bytes);
-          post({ t: "exportRaw", job: job.id, index: segment.index, frame, width: tl.width, height: tl.height, data }, [data]);
+          post({ t: "exportRaw", job: job.id, index: segment.index, frame, width: format.width, height: format.height, data }, [data]);
         });
         continue;
       }

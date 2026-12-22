@@ -10,10 +10,36 @@ const after = (source: string, ...edits: Edit[]): string => {
 
 describe("applyEdits", () => {
   it("replaces a line, a block, and what an id names", () => {
-    expect(applyEdits(FILE, [{ op: "replace", at: "4", expect: "fill red", text: "fill blue" }])).toEqual({ text: FILE.replace("red", "blue") });
-    expect(applyEdits(FILE, [{ op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "ellipse 4 4:  #box\n  fill white" }])).toEqual({ text: FILE.replace("rect 10 10:  #box\n    fill red", "ellipse 4 4:  #box\n    fill white") });
-    expect(applyEdits(FILE, [{ op: "delete", at: "#box", expect: "rect 10 10:  #box" }, { op: "insert_after", at: "5", expect: 'text "hi"', text: "rect 1 1" }]))
-      .toEqual({ text: 'project "t" 100x100 @10\nscene a for 1s:\n  text "hi"\n  rect 1 1\n' });
+    expect(after(FILE, { op: "replace", at: "4", expect: "fill red", text: "fill blue" })).toBe(FILE.replace("red", "blue"));
+    expect(after(FILE, { op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "ellipse 4 4:  #box\n  fill white" })).toBe(FILE.replace("rect 10 10:  #box\n    fill red", "ellipse 4 4:  #box\n    fill white"));
+    expect(after(FILE, { op: "delete", at: "#box", expect: "rect 10 10:  #box" }, { op: "insert_after", at: "5", expect: 'text "hi"', text: "rect 1 1" }))
+      .toBe('project "t" 100x100 @10\nscene a for 1s:\n  text "hi"\n  rect 1 1\n');
+  });
+
+  it("leaves the lines under a statement where they are when it is given the head alone", () => {
+    expect(after(FILE, { op: "replace", at: "2", expect: "scene a for 1s:", text: "scene a for 2s:" })).toBe(FILE.replace("for 1s", "for 2s"));
+    expect(after(FILE, { op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "    ellipse 4 4:  #box  # rounder\n" })).toBe(FILE.replace("rect 10 10:  #box", "ellipse 4 4:  #box  # rounder"));
+    expect(after(FILE, { op: "replace", at: "3", expect: "rect 10 10:  #box\n  fill red", text: "rect 1 1\nrect 20 20:  #box" })).toBe(FILE.replace("rect 10 10:  #box", "rect 1 1\n  rect 20 20:  #box"));
+    // The lines under it can be changed at the same time.
+    expect(after(FILE, { op: "replace", at: "2", expect: "scene a for 1s:", text: "scene a for 2s:" }, { op: "delete", at: "#box", expect: "rect 10 10:  #box" })).toBe('project "t" 100x100 @10\nscene a for 2s:\n  text "hi"\n');
+    // No head: a text that ends in a colon, a line that has none, and one that something else is under.
+    const bare = FILE.replace("  rect 10 10:  #box\n    fill red\n", "  text \"now:\":\n    size 10px\n");
+    expect(after(bare, { op: "replace", at: "3", expect: 'text "now:":', text: 'text "then: #1:"' })).toBe(bare.replace('  text "now:":\n    size 10px\n', '  text "then: #1:"\n'));
+    expect(after(FILE, { op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "rect 10 10  #box" })).toBe(FILE.replace("  rect 10 10:  #box\n    fill red\n", "  rect 10 10  #box\n"));
+    expect(after(FILE, { op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "group:\n  rect 1 1:" })).toBe(FILE.replace("  rect 10 10:  #box\n    fill red\n", "  group:\n    rect 1 1:\n"));
+  });
+
+  it("says which lines have another number now", () => {
+    const moved = (...edits: Edit[]): unknown => (applyEdits(FILE, edits) as { moved: unknown }).moved;
+    expect(moved({ op: "replace", at: "4", expect: "fill red", text: "fill blue" })).toEqual([]);
+    expect(moved({ op: "insert_after", at: "1", expect: 'project "t" 100x100 @10', text: "seed 1\nseed 2" })).toEqual([{ from: 2, to: null, by: 2 }]);
+    expect(moved({ op: "delete", at: "#box", expect: "rect 10 10:  #box" })).toEqual([{ from: 5, to: null, by: -2 }]);
+    expect(moved({ op: "delete", at: "5", expect: 'text "hi"' })).toEqual([]);
+    expect(moved({ op: "delete", at: "4", expect: "fill red" }, { op: "insert_after", at: "1", expect: 'project "t" 100x100 @10', text: "seed 1" })).toEqual([{ from: 2, to: 3, by: 1 }]);
+    expect(moved({ op: "insert_after", at: "1", expect: 'project "t" 100x100 @10', text: "seed 1" }, { op: "insert_after", at: "4", expect: "fill red", text: "blur 1px" })).toEqual([{ from: 2, to: 4, by: 1 }, { from: 5, to: null, by: 2 }]);
+    // Nobody names a blank line.
+    const [change] = [{ op: "delete", at: "1", expect: "seed 1" }] as Edit[];
+    expect(applyEdits("seed 1\n\n", [change!])).toEqual({ text: "\n", moved: [] });
   });
 
   it("puts what is inserted after the whole block, as deep as the statement stands", () => {
@@ -65,7 +91,7 @@ describe("applyEdits", () => {
     expect(applyEdits(FILE, [box, fill])).toHaveProperty("refused.edit", 1);
     expect(applyEdits(FILE, [fill, box])).toHaveProperty("refused.edit", 1);
     expect(applyEdits(FILE, [box, box])).toHaveProperty("refused.edit", 1);
-    expect(after(FILE, box, { op: "insert_after", at: "4", expect: "fill red", text: "x" })).toBe('edit 1, line 4 "fill red": edit 0 already changes this line');
+    expect(after(FILE, box, { op: "insert_after", at: "4", expect: "fill red", text: "x" })).toBe('edit 1, line 4 "fill red": edits[0] already changes this line');
     expect(after(FILE, box, { op: "insert_after", at: "#box", expect: box.expect, text: "x" })).toMatch(/^edit 1, line 3/);
   });
 
@@ -77,7 +103,7 @@ describe("applyEdits", () => {
 
   it("changes nothing when one edit of several is refused, or when there is none", () => {
     expect(applyEdits(FILE, [{ op: "replace", at: "4", expect: "fill red", text: "fill blue" }, { op: "delete", at: "5", expect: "no" }])).toHaveProperty("refused.edit", 1);
-    expect(applyEdits(FILE, [])).toEqual({ text: FILE });
+    expect(applyEdits(FILE, [])).toEqual({ text: FILE, moved: [] });
   });
 
   it("keeps Windows line ends and a byte order mark", () => {
@@ -96,7 +122,7 @@ describe("applyEdits", () => {
 
   it("finds an id in a file with a mistake in it, and one that looks like a colour", () => {
     const source = "scene a for 1s:\n  rect 1 1:  #abc\n    fill #abc\n    opacity 50%%\n  rect 2 2:  #b\n";
-    expect(after(source, { op: "replace", at: "#abc", expect: "rect 1 1:  #abc", text: "rect 3 3:  #abc" })).toBe("scene a for 1s:\n  rect 3 3:  #abc\n  rect 2 2:  #b\n");
+    expect(after(source, { op: "replace", at: "#abc", expect: "rect 1 1:  #abc", text: "rect 3 3:  #abc" })).toBe(source.replace("rect 1 1", "rect 3 3"));
     expect(after(source, { op: "delete", at: "b", expect: "rect 2 2:  #b" })).toBe(source.replace("  rect 2 2:  #b\n", ""));
   });
 });

@@ -288,22 +288,27 @@ describe("planSheets", () => {
 
   test("a scene stays in one row when it fits in one, and shares it with the next when that fits too", () => {
     expect(plan(scenes(3, 3), PORTRAIT)).toEqual([["a3", "b3"]]);
-    expect(plan(scenes(1, 3, 2, 2, 1), PORTRAIT)).toEqual([["a1 b3", "c2 d2", "e1"]]);
+    expect(plan(scenes(1, 3, 2, 2), PORTRAIT)).toEqual([["a1 b3", "c2 d2"]]);
+    expect(plan(scenes(1, 2, 2, 1), LANDSCAPE)).toEqual([["a1 b2", "c2 d1"]]);
     expect(plan(scenes(1, 1, 1, 2), LANDSCAPE)).toEqual([["a1 b1 c1", "d2"]]);
   });
 
   test("a scene longer than a row starts one, and goes on in the next", () => {
-    expect(plan(scenes(1, 7, 1), PORTRAIT)).toEqual([["a1", "b4", "+b3 c1"]]);
+    expect(plan(scenes(7, 1), PORTRAIT)).toEqual([["a4", "+a3 b1"]]);
+    expect(plan(scenes(1, 7, 1), PORTRAIT)).toEqual([["a1", "b4"], ["+b3 c1"]]);
     expect(plan(scenes(1, 4), LANDSCAPE)).toEqual([["a1", "b3", "+b1"]]);
   });
 
   test("twelve panels to a sheet at most, and no sheet taller than can be read", () => {
-    expect(plan(scenes(4, 4, 4, 4), PORTRAIT)).toEqual([["a4", "b4", "c4"], ["d4"]]);
-    // Three rows of tall panels, though there are only nine of them.
-    expect(plan(scenes(3, 3, 3, 3, 3), PORTRAIT)).toEqual([["a3", "b3", "c3"], ["d3", "e3"]]);
-    expect(plan(scenes(3, 2, 3, 2, 3, 2, 3, 4), LANDSCAPE)).toEqual([["a3", "b2", "c3", "d2"], ["e3", "f2", "g3", "h3", "+h1"]]);
+    expect(plan(scenes(3, 3, 3, 3, 3), LANDSCAPE)).toEqual([["a3", "b3", "c3", "d3"], ["e3"]]);
+    // Four rows, though there are only ten panels in them; three of square ones, and two of those that are as tall as a phone.
+    expect(plan(scenes(3, 2, 3, 2, 3), LANDSCAPE)).toEqual([["a3", "b2", "c3", "d2"], ["e3"]]);
+    expect(plan(scenes(3, 3, 3, 3), { width: 1080, height: 1080 })).toEqual([["a3", "b3", "c3"], ["d3"]]);
+    expect(plan(scenes(4, 4, 4), PORTRAIT)).toEqual([["a4", "b4"], ["c4"]]);
+    // A picture may be as tall as it likes: there is a row on every sheet.
+    expect(plan(scenes(4, 4), { width: 100, height: 4000 })).toEqual([["a4"], ["b4"]]);
     // A scene that a sheet ends in goes on on the next.
-    expect(plan(scenes(4, 4, 7), PORTRAIT)).toEqual([["a4", "b4", "c4"], ["+c3"]]);
+    expect(plan(scenes(4, 7), PORTRAIT)).toEqual([["a4", "b4"], ["+b3"]]);
   });
 
   test("each sheet knows its number and how many there are; no panels are no sheets", () => {

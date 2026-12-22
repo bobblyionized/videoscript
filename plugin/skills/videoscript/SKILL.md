@@ -1,28 +1,36 @@
 ---
 name: videoscript
 description: Use when the user wants motion graphics or an animated video made or changed (a product, logo or title animation, kinetic type, an explainer, a social clip), or mentions Videoscript, a .vs file, or a storyboard for a piece.
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" *), mcp__plugin_videoscript_videoscript__*
 ---
 
 # Videoscript
 
-You make motion graphics by writing a `.vs` script. A GPU engine turns the script into a sketched storyboard, a live preview and an MP4. You see your own work by opening the pictures it makes: a script that compiles is not yet a piece that looks good.
+You make motion graphics by writing a `.vs` script. A GPU engine turns the script into a sketched storyboard, a live preview and an MP4. You see your own work in the pictures it makes: a script that compiles is not yet a piece that looks good.
 
 ## Running it
 
-There is no `vs` on the PATH. Where this skill says `vs COMMAND FILE`, run this with the Bash tool:
+The plugin brings tools for the everyday work. Load their descriptions before the first use.
+
+| Tool | What it does |
+|---|---|
+| `vs_check` | Lists every problem with its line and what to write instead, or says how long the piece is and which scenes it has. |
+| `vs_apply` | Puts edits into the script, saves it only if it then compiles, and shows what changed: the times, and up to 12 frames from them. |
+| `vs_board` | Draws the storyboard: the panels in words, the first sheet as a picture, the path of every sheet. |
+| `vs_sheet` | Shows frames side by side, exactly as the video will have them, without a render. |
+| `vs_explain` | The numbers behind a frame or one element, or what a problem code means. |
+| `vs_render` | Makes the MP4: all of it, a part, or a draft at half the size. |
+| `vs_editor` | Opens the editor and gives its address, for the user's browser. |
+
+Write a new script with the Write tool. After that change it with `vs_apply`, with all edits that belong together in one call: it is quicker than editing and checking, it cannot save a script that is broken, and it shows you the result.
+
+**Setup.** Before the first piece on a machine, a tool may answer that the toolchain is missing, with the command that installs it. Tell the user what that does: it downloads FFmpeg and a browser driver, about 420 MB on disk, into the plugin's own folder, and it uses the Edge or Chrome that is already installed. With their yes, run it with the Bash tool, in the background or with a timeout of ten minutes, because the downloads can take that long. If it was stopped on the way, run it again: it goes on from where it was.
+
+**On the command line** there is a little more, and it is there when the tools are not. There is no `vs` on the PATH. Where this skill says `vs COMMAND FILE`, run this with the Bash tool:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" COMMAND FILE --data "${CLAUDE_PLUGIN_DATA}"
 ```
-
-Before the first piece on a machine, see whether the tools are there:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs" --data "${CLAUDE_PLUGIN_DATA}" --only ffmpeg,playwright --check
-```
-
-If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a browser driver, about 420 MB on disk, into the plugin's own folder, and it uses the Edge or Chrome that is already installed. With their yes, run the same line without `--check`, in the background or with a timeout of ten minutes, because the downloads can take that long. If it was stopped on the way, run it again: it goes on from where it was.
 
 | Command | What it does |
 |---|---|
@@ -30,10 +38,12 @@ If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a br
 | `vs fmt FILE --write` | Rewrites the file in its one canonical form. |
 | `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
 | `vs render FILE` | Makes the MP4 and prints its path last. It is called after the `project` line, and `-o OUT.mp4` puts it elsewhere. It repeats the warnings of `check`. The first render takes one to seven times as long as the piece lasts; after that, only the two-second parts that changed are drawn again. |
-| `vs sheet FILE` | Lays the frames of the video out on one picture, each with its number, and prints the path. This is how you watch: see below. |
+| `vs frame FILE 2.5s` | Draws that one frame as it will be in the video, at full size, and prints the path of the picture. Nothing has to be rendered first. |
+| `vs sheet FILE` | Lays frames of the finished video out on one picture, each with its number, and prints the path. For the last look, at the file you hand over. |
 | `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
 | `vs explain CODE` | What a problem code means. |
 | `vs explain FILE 2.5s` | What is on screen at that time, with every value and the line that wrote it. |
+| `vs explain FILE "#title"` | One element over its life: when it is there, where on the frame it ends up, what moves it. With a time after it, only then. |
 | `vs compile FILE` | The timeline as JSON. You will rarely need it. |
 
 Exit codes: 0 done, 1 the file needs work, 2 the command could not run, 3 no usable browser or GPU.
@@ -45,11 +55,11 @@ Give each piece a folder of its own. Everything made from it goes into `.videosc
 Work in this order. A mistake costs a minute in the step it belongs to and an hour in the next one.
 
 1. **Concept.** Tell the user in a few sentences: the one idea, what carries the eye from the first scene to the last, the palette (five colours or fewer), the typefaces (two or fewer), the length and the tempo. If they gave a reference, break it down first into scenes, palette, type, layout, motion and transitions. Take its techniques and its level of finish, never its footage, words or artwork. Ask only what you cannot decide well yourself.
-2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing: what lives through a cut gets one still value for each scene, as in `pos 540px 960px at offer.start`. Run `vs check`, `vs fmt --write` and `vs board`, then open the sheet with the Read tool and judge it by the list below. Fix it and board it again until the stills work without any motion.
+2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing: what lives through a cut gets one still value for each scene, as in `pos 540px 960px at offer.start`. Run `vs_check`, then `vs_board`, and judge the sheet by the list below; the other sheets, if there are more, open with the Read tool. Fix it and board it again until the stills work without any motion.
 3. **Show the board.** Give the user the sheet and say in a line or two what will move. Wait for their go before you animate, unless they told you not to.
-4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. Check, and board again: the panels now show start, pose and end, with arrows.
-5. **Watch it.** Render, lay the frames out with `vs sheet`, and look. Write down what is wrong with frame numbers, fix it, render again. Stills hide timing, so go round at least twice, and more for a piece that matters.
-6. **Hand over.** Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
+4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. `vs_apply` shows you the frames of each step. Board it again at the end: the panels now show start, pose and end, with arrows.
+5. **Watch it.** Look at the whole with `vs_sheet`, then at every cut and every fast move frame by frame. Write down what is wrong with frame numbers, fix it, look again. Stills hide timing, so go round at least twice, and more for a piece that matters.
+6. **Hand over.** Run `vs fmt --write`, then `vs_render`. Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
 
 **How to read a board**
 
@@ -60,7 +70,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - Only names that you gave appear. Name what matters (`#knob`), and the board can tell you about it.
 - `also moving:` lists what there was no room for. A long list means that too much moves at once.
 - `on screen:` lists only words that can be seen. A line that is missing there is outside the picture or too faint.
-- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a rendered frame, not on the board, where nothing is blurred.
+- Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a frame of the piece (`vs_sheet` with one time), not on the board, where nothing is blurred.
 - A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes.
 
 **What to look for on a board**
@@ -82,15 +92,15 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - Even spacing between frames, which looks mechanical, and long stretches where only the easing's tail is left.
 - The last frame: it stands for a second, or it hands over to the first.
 
-**Contact sheets.** Open each picture with the Read tool.
+**Contact sheets.** `vs_sheet` takes these:
 
-```bash
-vs sheet PIECE.vs                                  # the whole piece, about 40 frames of it
-vs sheet PIECE.vs --from 108f --to 131f --every 1  # every frame around a cut at frame 120
-vs sheet PIECE.vs --at 245f                        # one frame at full size
+```text
+file: "piece.vs"                                       the 12 frames that say most about the piece
+file: "piece.vs", from: "108f", to: "132f", count: 24  every frame around a cut at frame 120
+file: "piece.vs", at: ["245f"]                         one frame, large
 ```
 
-The first one shows the rhythm and the layouts. It steps over many frames, so a jump that lasts one frame is not on it: make the second one for every cut and every fast move.
+The first one shows the rhythm and the layouts. It leaves out most frames, so a jump that lasts one frame is not on it: make the second one for every cut and every fast move.
 
 ## The language on one page
 

@@ -22,9 +22,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
+import { videoSize, type ExportSettings } from "@videoscript/lang";
 import type { Page } from "playwright-core";
 import { inSeconds, openPage, pageDone, type OpenOptions } from "./browser.js";
-import { ExportStore } from "./export.js";
+import { ExportStore, MIN_BITRATE, type Part } from "./export.js";
 import { assetFolders } from "./folders.js";
 import { chooseRawEncoder, rawEngine, type RawEncoder } from "./rawpipe.js";
 import { startServer } from "./server.js";
@@ -43,13 +44,18 @@ export type RenderProgress =
   | { phase: "fallback"; reason: string };
 
 export interface RenderOptions extends OpenOptions {
-  /** The file, whose name ends in `.mp4`; its folders are made. `.videoscript/out/<project name>.mp4` beside the script when left out. */
+  /** The file, whose name ends in `.mp4`; its folders are made. When left out, `.videoscript/out/<project name>.mp4` beside the script, with the frames of a part and the word "draft" in the name. */
   out?: string;
   /** Draw even when the browser does it with the CPU, which takes many times as long. */
   allowSoftware?: boolean;
   /** Who encodes: the browser ("encode") or FFmpeg ("raw"). When left out the browser does, and FFmpeg if the browser cannot. */
   mode?: "encode" | "raw";
-  /** Bits per second. The session's own when left out, which is the editor's too. */
+  /** The part of the piece that is wanted, from a frame up to another. All of it when left out. */
+  from?: number;
+  to?: number;
+  /** Make it half as wide and high, with less motion blur: quicker, and to look at only. */
+  draft?: boolean;
+  /** Bits per second. The session's own when left out, which is the editor's too; a quarter of that for a draft. */
   bitrate?: number;
   /** Aborting it stops the browser, FFmpeg and the server. The call then rejects with the signal's reason, and what was stored stays. */
   signal?: AbortSignal;
@@ -66,6 +72,9 @@ export interface RenderResult {
   frames: number;
   /** How long the video is. */
   seconds: number;
+  /** How large its picture is: half as large as the piece's, for a draft. */
+  width: number;
+  height: number;
   /** The GPU that drew, by its name; empty when nothing had to be drawn. */
   renderer: string;
   /** How many segments were drawn, and how many were in the cache. */
@@ -82,6 +91,12 @@ const STALL_MS = 2 * 60_000;
 const LOOK_MS = 200;
 /** How many times what is missing is drawn, when segments turn out to be unusable at the end, before it is given up. */
 const ATTEMPTS = 3;
+
+/** What `ExportStore.begin` is asked for. */
+function wantedOf(session: Session, { from, to, draft, bitrate }: RenderOptions): { bitrate: number; part: Part & { scale: ExportSettings["scale"] } } {
+  const usual = session.settings.bitrate;
+  return { bitrate: bitrate ?? (draft === true ? Math.max(MIN_BITRATE, Math.round(usual / 4)) : usual), part: { from, to, scale: draft === true ? 0.5 : session.settings.scale } };
+}
 
 /** What the page says of itself, in `window.vsRender` (packages/editor/src/export-runner.ts). */
 interface PageState {
@@ -168,7 +183,8 @@ async function drawn(page: Page, look: (state: PageState) => void, stallMs: numb
 async function renderAs(session: Session, encoder: RawEncoder | null, opts: RenderOptions): Promise<RenderResult> {
   const { signal, onProgress } = opts;
   const { fontsDir, editorDir } = { ...assetFolders(), ...(opts.editorDir === undefined ? {} : { editorDir: opts.editorDir }) };
-  const bitrate = opts.bitrate ?? session.settings.bitrate;
+  const { bitrate, part } = wantedOf(session, opts);
+  const size = videoSize(compiled(session), part.scale);
   const mode = encoder === null ? "encode" : "raw";
 
   // Any free port: the one of `vs serve` may be in use, by the same project.
@@ -181,14 +197,18 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
     let renderer = "";
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted();
-      const { jobId, all, missing } = server.exports.begin(bitrate);
+      const { jobId, all, missing } = server.exports.begin(bitrate, part);
       if (missing.length > 0) {
         for (const { hash } of missing) lacking.add(hash);
         if (!existsSync(join(editorDir, "export.html"))) {
           throw new VsError("X204", `${FAILED}: the page that draws it is not built (in the repository, "npm run build" builds it)`);
         }
         const frames = missing.reduce((sum, { start, end }) => sum + end - start, 0);
-        const address = `${server.url}/export.html?auto=1&mode=${mode}&bitrate=${bitrate}${opts.allowSoftware === true ? "&software=1" : ""}`;
+        const asked = new URLSearchParams({ auto: "1", mode, bitrate: String(bitrate), scale: String(part.scale) });
+        if (part.from !== undefined) asked.set("from", String(part.from));
+        if (part.to !== undefined) asked.set("to", String(part.to));
+        if (opts.allowSoftware === true) asked.set("software", "1");
+        const address = `${server.url}/export.html?${asked}`;
         const { page, close } = await openPage(session.toolchain, address, opts);
         try {
           let begun = false;
@@ -216,7 +236,7 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
       onProgress?.({ phase: "joining", total: all.length });
       try {
         const { output, frames, seconds } = await server.exports.finish(jobId, opts.out);
-        return { output, frames, seconds, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
+        return { output, frames, seconds, ...size, renderer, rendered: lacking.size, reused: all.length - lacking.size, mode, encoder };
       } catch (error) {
         // Segments of the cache that are no good have been taken out of it. The next attempt draws them.
         if (!(error instanceof VsError) || error.code !== "X101" || attempt === ATTEMPTS) throw error;
@@ -239,8 +259,9 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
  *
  * An output that is there is replaced by a whole new one, or stays as it is.
  *
- * @throws VsError `X006` when the file has errors and `X103` when it has no
- *   scenes, both before a browser is started; `X003` when the output cannot be
+ * @throws VsError `X006` when the file has errors, `X103` when it has no
+ *   scenes and `X104` when there is no such part of it, all before a browser is
+ *   started; `X003` when the output cannot be
  *   written; `X201` when there is no GPU to draw with, `X202` when the browser
  *   is not installed, `X203` when it fails, `X204` when the page does, `X206`
  *   when something in the piece cannot be drawn into a video, `X205`
@@ -252,10 +273,10 @@ export async function renderProject(session: Session, opts: RenderOptions = {}):
   opts.signal?.throwIfAborted();
   const { toolchain, settings, entry } = session;
   const timeline = compiled(session);
-  const bitrate = opts.bitrate ?? settings.bitrate;
+  const { bitrate, part } = wantedOf(session, opts);
   // Asked before anything is started: whether there is something to render, and whether it can be put where it is to go.
   const store = new ExportStore(session, toolchain);
-  await store.checkOutput(store.begin(bitrate).jobId, opts.out);
+  await store.checkOutput(store.begin(bitrate, part).jobId, opts.out);
   if (opts.mode !== "raw") {
     try {
       return await renderAs(session, null, opts);
@@ -264,7 +285,7 @@ export async function renderProject(session: Session, opts: RenderOptions = {}):
       opts.onProgress?.({ phase: "fallback", reason: error.reason });
     }
   }
-  const encoder = await chooseRawEncoder(toolchain, timeline, bitrate, opts.signal);
+  const encoder = await chooseRawEncoder(toolchain, { ...videoSize(timeline, part.scale), fps: timeline.fps }, bitrate, opts.signal);
   const raw = await Session.open(entry, toolchain, { ...settings, engine: rawEngine(encoder) });
   // It has been read again, and may have been saved meanwhile.
   compiled(raw);

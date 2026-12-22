@@ -16,8 +16,18 @@ export interface Edit {
   at: string;
   /** What the first line there says, without the space around it. With more lines than one, each is held against the file. */
   expect: string;
-  /** What to put there, at any depth: it is moved to where the statement stands. */
+  /**
+   * What to put there, at any depth: it is moved to where the statement stands. When it ends with the head of a
+   * statement and nothing under that, the lines under the old one stay: `scene two for 3s:` changes how long it is.
+   */
   text?: string;
+}
+
+/** Lines that have another number now: from which to which as they were counted, `null` for the end of the file, and by how much they are further down. */
+export interface Shift {
+  from: number;
+  to: number | null;
+  by: number;
 }
 
 /** Why nothing was changed. `line` is 0 when it is about no line; `found` is what that line says now. */
@@ -51,6 +61,14 @@ interface Change {
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 const blank = (line: string): boolean => line.trim() === "";
 
+/** Whether a text ends with the head of a statement, that is, with a colon and nothing under it. By itself such a text would not compile. */
+function endsWithHead(text: string): boolean {
+  const lines = text.split(/\r?\n/).filter((line) => !blank(line) && !/^\s*#(\s|$)/.test(line));
+  const last = lines.at(-1);
+  if (last === undefined || indentOf(last) > Math.min(...lines.map(indentOf))) return false;
+  return /:\s*(#.*)?$/.test(last.replace(/"(?:\\.|[^"\\])*"/g, ""));
+}
+
 /** Every statement of a file with an ID, by that ID. */
 function named(source: string): Map<string, Stmt[]> {
   const found = new Map<string, Stmt[]>();
@@ -64,7 +82,7 @@ function named(source: string): Map<string, Stmt[]> {
   return found;
 }
 
-export function applyEdits(source: string, edits: readonly Edit[]): { text: string } | { refused: Refusal } {
+export function applyEdits(source: string, edits: readonly Edit[]): { text: string; moved: Shift[] } | { refused: Refusal } {
   const mark = source.startsWith("\ufeff") ? "\ufeff" : "";
   const lines: Line[] = [...source.slice(mark.length).matchAll(/([^\n]*?)(\r?\n|$)/g)].map((m) => ({ text: m[1]!, end: m[2]! }));
   // The last match is what comes after the last line end: a line only if there is something in it.
@@ -122,7 +140,7 @@ export function applyEdits(source: string, edits: readonly Edit[]): { text: stri
   };
 
   /** The new text, as deep as the statement stands. */
-  const moved = (text: string | undefined, indent: string, at: number): string[] => {
+  const fitted = (text: string | undefined, indent: string, at: number): string[] => {
     const written = (text ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
     if (written.every(blank)) throw new Refused(at, "there is no text to put here");
     const depth = Math.min(...written.filter((l) => !blank(l)).map(indentOf));
@@ -133,27 +151,39 @@ export function applyEdits(source: string, edits: readonly Edit[]): { text: stri
   for (const [i, edit] of edits.entries()) {
     try {
       const first = lineOf(edit);
-      const past = pastBlock(first);
+      const whole = pastBlock(first);
+      const past = edit.op === "replace" && endsWithHead(edit.text ?? "") ? first + 1 : whole;
       const met = changes.find((c) => (c.first < c.past && first >= c.first && first < c.past) || (edit.op !== "insert_after" && c.first < past && c.past > first && c.first < c.past));
-      if (met) throw new Refused(first, `edit ${met.edit} already changes ${first >= met.first ? "this line" : "a line in this block"}`);
-      check(edit, first, past);
+      if (met) throw new Refused(first, `edits[${met.edit}] already changes ${first >= met.first ? "this line" : "a line in this block"}`);
+      check(edit, first, whole);
       const indent = lines[first]!.text.slice(0, indentOf(lines[first]!.text));
       if (edit.op === "delete") changes.push({ edit: i, first, past, lines: [] });
-      else changes.push({ edit: i, first: edit.op === "replace" ? first : past, past, lines: moved(edit.text, indent, first) });
+      else changes.push({ edit: i, first: edit.op === "replace" ? first : past, past, lines: fitted(edit.text, indent, first) });
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       return { refused: { edit: i, line: error.line + 1, found: lines[error.line]?.text.trim() ?? "", why: error.message } };
     }
   }
 
+  changes.sort((a, b) => a.first - b.first || a.past - b.past || a.edit - b.edit);
+  const moved: Shift[] = [];
+  let by = 0;
+  changes.forEach((change, i) => {
+    by += change.lines.length - (change.past - change.first);
+    let [from, to] = [change.past, changes[i + 1]?.first ?? lines.length];
+    while (from < to && blank(lines[from]!.text)) from++;
+    while (from < to && blank(lines[to - 1]!.text)) to--;
+    if (by !== 0 && from < to) moved.push({ from: from + 1, to: i === changes.length - 1 ? null : to, by });
+  });
+
   // From the end to the start, so that the numbers of the lines before stay what they are. Of two in one place the later one written goes in first.
   const open = lines.length > 0 && lines.at(-1)!.end === "";
-  for (const change of [...changes].sort((a, b) => b.first - a.first || b.past - a.past || b.edit - a.edit)) {
+  for (const change of changes.reverse()) {
     lines.splice(change.first, change.past - change.first, ...change.lines.map((text) => ({ text, end: lineEnd })));
   }
   lines.forEach((line, i) => {
     if (i === lines.length - 1) line.end = open ? "" : line.end || lineEnd;
     else line.end ||= lineEnd;
   });
-  return { text: mark + lines.map((l) => l.text + l.end).join("") };
+  return { text: mark + lines.map((l) => l.text + l.end).join(""), moved };
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { workedOn } from "../../../tests/helpers/time.js";
 import { boardPanels, hasMotion, type Panel } from "./board.js";
 import { compile, type SourceMeta } from "./compile/compile.js";
 import { formatDiagnostic } from "./diagnostics.js";
@@ -1126,13 +1127,9 @@ test("a long piece is boarded in well under a second: 40 scenes of 100 layers, a
   }
   const long = timeline(layers, { duration: 9600, fps: 60, scenes });
   boardPanels(tl); // so that the first of all calls is not the one that is timed
-  // The best of eight: whatever else the machine is doing takes its time from some of them. The first that is fast enough will do.
+  // The best of a few: whatever else the machine is doing slows some of them down. The first that is fast enough will do.
   const times: number[] = [];
-  while (times.length < 8 && !(Math.min(...times) < 1000)) {
-    const began = performance.now();
-    expect(boardPanels(long).length).toBeGreaterThanOrEqual(120);
-    times.push(performance.now() - began);
-  }
+  while (times.length < 4 && !(Math.min(...times) < 1000)) times.push(workedOn(() => expect(boardPanels(long).length).toBeGreaterThanOrEqual(120)));
   expect(Math.min(...times)).toBeLessThan(1000);
 });
 

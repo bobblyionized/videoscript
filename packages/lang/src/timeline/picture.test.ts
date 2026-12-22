@@ -5,7 +5,7 @@ import type { Layer, Timeline, Tracks } from "./ir.js";
 import { project, transformPoint } from "./mat.js";
 import type { Picture } from "./picture.js";
 import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
-import { segmentKey } from "./segments.js";
+import { frameKeys } from "./segments.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
 const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });
@@ -449,9 +449,8 @@ describe("a mask", () => {
   });
 });
 
-describe("the key of a segment", () => {
-  const settings = { codec: "avc" as const, bitrate: 1, engine: "e" };
-  const keyOf = (layers: Layer[]): string => segmentKey(timelineOf(layers), 0, 3, settings);
+describe("the key of a frame", () => {
+  const keyOf = (layers: Layer[]): string => frameKeys(timelineOf(layers), (text) => text)(0);
   const piece = (names: [string, string, string, string], x = 5): Layer[] => [
     panel(names[0], { fill: { kind: "solid", color: [1, 1, 1, 1] } }),
     panel(names[1], { parent: names[0], mask: { layer: names[3], invert: false } }),

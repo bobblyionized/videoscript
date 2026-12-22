@@ -13,9 +13,9 @@ import { areaOf, outlineIn, seenAt, type Corner, type Stage } from "./stage.js";
 /** A pose for so many seconds of a scene, and so many at most. */
 const SECONDS_A_POSE = 2.5;
 const MOST_POSES = 5;
-/** A pose falls a little past the middle of its stretch, where things have usually arrived... */
+/** A calm moment is looked for a little past the middle of a stretch, where things have usually arrived... */
 const POSE = 0.6;
-/** ...and is looked for in this part of it: what is calm near the ends is on the panels before and after. */
+/** ...and in this part of it: what is calm near the ends is on the pictures before and after. */
 const MIDDLE = [0.25, 0.85] as const;
 /** So near to where it starts from or goes to, as a part of its way, a thing stands still for the eye. */
 const RESTS = 0.02;
@@ -34,8 +34,8 @@ function onTheWay(ease: EaseSpec | undefined): [number, number] {
 /** Of the finish the pencil drawing has the grade only: the flash, the vignette, the grain and the split hide a layout and are left out of it (see the engine's finish pass, which decides this). */
 const GRADE = ["exposure", "contrast", "saturation", "temperature"] as const;
 
-/** How many things are on their way on each frame of a scene: layers and groups, the camera, the grade, the palette. Each counts once, whatever about it changes. */
-function busyFrames(stage: Stage): number[] {
+/** How many things are on their way on each frame of a scene, from its first: layers and groups, the camera, the grade, the palette. Each counts once, whatever about it changes. */
+export function busyFrames(stage: Stage): number[] {
   const { tl, first, last } = stage;
   const busy = new Array<number>(last - first + 1).fill(0);
   const counted = new Array<number>(busy.length).fill(-1);
@@ -84,30 +84,34 @@ function busyFrames(stage: Stage): number[] {
   return busy;
 }
 
-/** The pose frames of a scene, in order: one for each stretch of about two and a half seconds, the calmest near where it would fall. */
-export function poseFrames(stage: Stage): number[] {
-  const { tl, first, last } = stage;
-  const length = last + 1 - first;
-  const count = Math.min(MOST_POSES, Math.max(1, Math.round(length / tl.fps / SECONDS_A_POSE)));
-  const stretch = length / count;
-  const busy = busyFrames(stage);
-  const poses: number[] = [];
+/** Frames from `from` up to before `to`, in order: that many equal stretches, and of each the calmest near where it would fall. `busy` is what `busyFrames` says of the scene that they are in. */
+export function calmFrames({ first, last }: Stage, busy: readonly number[], from: number, to: number, count: number): number[] {
+  const stretch = (to - from) / count;
+  const end = Math.min(last, to - 1);
+  const calm: number[] = [];
   for (let i = 0; i < count; i++) {
-    const start = first + i * stretch;
-    const middle = Math.min(last, Math.round(start + POSE * stretch));
-    let pose = middle;
+    const start = from + i * stretch;
+    const middle = Math.min(end, Math.round(start + POSE * stretch));
+    let best = middle;
     /** Fewer things on their way, then nearer, then later: what has just arrived says more than what is about to leave. */
     const better = (f: number): boolean => {
-      const [now, then] = [busy[f - first]!, busy[pose - first]!];
+      const [now, then] = [busy[f - first]!, busy[best - first]!];
       if (now !== then) return now < then;
-      const [near, far] = [Math.abs(f - middle), Math.abs(pose - middle)];
-      return near !== far ? near < far : f > pose;
+      const [near, far] = [Math.abs(f - middle), Math.abs(best - middle)];
+      return near !== far ? near < far : f > best;
     };
-    const to = Math.min(last, Math.floor(start + MIDDLE[1] * stretch));
-    for (let f = Math.ceil(start + MIDDLE[0] * stretch); f <= to; f++) if (better(f)) pose = f;
-    if (poses.length === 0 || pose > poses[poses.length - 1]!) poses.push(pose);
+    const until = Math.min(end, Math.floor(start + MIDDLE[1] * stretch));
+    for (let f = Math.ceil(start + MIDDLE[0] * stretch); f <= until; f++) if (better(f)) best = f;
+    if (calm.length === 0 || best > calm[calm.length - 1]!) calm.push(best);
   }
-  return poses;
+  return calm;
+}
+
+/** The pose frames of a scene, in order: one for each stretch of about two and a half seconds. */
+export function poseFrames(stage: Stage): number[] {
+  const { tl, first, last } = stage;
+  const count = Math.min(MOST_POSES, Math.max(1, Math.round((last + 1 - first) / tl.fps / SECONDS_A_POSE)));
+  return calmFrames(stage, busyFrames(stage), first, last + 1, count);
 }
 
 /** What is moved by less than this part of the frame's diagonal looks the same: on a panel it is about a pixel. */

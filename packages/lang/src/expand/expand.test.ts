@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workedOn } from "../../../../tests/helpers/time.js";
 import { collectRefs, compile, type CompileInput } from "../compile/compile.js";
 import { Findings } from "../compile/findings.js";
 import { Declarations } from "../compile/scope.js";
@@ -66,9 +67,7 @@ describe("the plan's tests", () => {
     ["def a:\n  use b\ndef b:\n  use a\n", "use a", "E306"], ["", "repeat 100000:\n    rect 1 1", "E209"],
     ["", "repeat 200:\n    repeat 200:\n      rect 1 1", "E209"], ["", 'use chp("x")', "E201"], [chip, "use chip()", "E110"],
   ])("stops a runaway or broken script quickly: %#", (top, body, code) => {
-    const t0 = performance.now();
-    expect(codesOf(piece(top, body))[0]).toMatch(new RegExp(`^${code} `));
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(workedOn(() => expect(codesOf(piece(top, body))[0]).toMatch(new RegExp(`^${code} `)))).toBeLessThan(1000);
   });
   it("names the included file in a diagnostic", () => {
     const r = compile({ ...input('project "t" 100x100 @10\ninclude "parts.vs"\nscene a for 1s:\n  use dot\n'), includes: { "parts.vs": "def dot:\n  elipse 4 4\n" } });
@@ -330,9 +329,8 @@ describe("putting a word right", () => {
 
 describe("limits", () => {
   const quick = (source: string): { code: string; message: string; line: number }[] => {
-    const t0 = performance.now();
-    const found = errorsOf(source).map(({ code, message, line }) => ({ code, message, line }));
-    expect(performance.now() - t0).toBeLessThan(1000);
+    let found: ReturnType<typeof quick> = [];
+    expect(workedOn(() => void (found = errorsOf(source).map(({ code, message, line }) => ({ code, message, line }))))).toBeLessThan(1000);
     return found;
   };
   it("takes 20,000 layers and not one more", () => {

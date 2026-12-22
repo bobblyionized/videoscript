@@ -2,20 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Videoscript storyboard</title>
+    <title>Videoscript frames</title>
     <link rel="icon" href="data:," />
     <style>
-      html { background: #f3efe6; color: #2a2a2a; font: 15px/1.5 "JetBrains Mono", Consolas, monospace; }
+      html { background: #24262c; color: #e9e7e2; font: 15px/1.5 "JetBrains Mono", Consolas, monospace; }
       body { margin: 0; }
-      #sheets img { display: block; max-width: 100%; }
       #status { margin: 32px; }
-      #status:empty { display: none; }
       /* The player's own canvas: it has to be on the page and there is nothing to see on it. */
       #view { position: absolute; width: 1px; height: 1px; visibility: hidden; }
     </style>
     <script>
-      // Whoever opened this page may be waiting for its title. What goes wrong before the page's own script runs, or
-      // outside of it (a file that does not load, an error nobody caught), is said there too.
+      // Whoever opened this page waits for its title. What goes wrong before the page's own script runs, or outside of
+      // it (a file that does not load, an error nobody caught), is said there too.
       addEventListener("error", function (event) {
         if (/^vs:(done|error)/.test(document.title)) return;
         document.title = "vs:error " + (event.message || "a part of the page could not be loaded");
@@ -23,9 +21,8 @@
     </script>
   </head>
   <body>
-    <p id="status">Drawing the storyboard</p>
-    <div id="sheets"></div>
+    <p id="status">Getting ready</p>
     <canvas id="view" width="16" height="16"></canvas>
-    <script type="module" src="./src/board-runner.ts"></script>
+    <script type="module" src="./src/stills-runner.ts"></script>
   </body>
 </html>

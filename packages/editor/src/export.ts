@@ -1,5 +1,5 @@
 import { encoderProblem, sizeProblem, type ExportJob, type FromWorker, type Player, type ToWorker } from "@videoscript/engine";
-import type { Segment, Timeline } from "@videoscript/lang";
+import { videoSize, type ExportSettings, type Segment, type Timeline } from "@videoscript/lang";
 
 /**
  * Exporting from a page: the steps between the server, which keeps and joins
@@ -50,6 +50,11 @@ export interface ExportResult {
 export interface ExportOptions {
   /** Bits per second; the server's own default when left out. */
   bitrate?: number;
+  /** The part of the piece that is wanted, from a frame up to another; all of it when left out. */
+  from?: number;
+  to?: number;
+  /** A half gives a draft: half as wide and high, with less motion blur. */
+  scale?: ExportSettings["scale"];
   /** Who encodes: the browser ("encode", when left out), or FFmpeg at the server's end ("raw"). */
   mode?: ExportJob["mode"];
   onProgress?(progress: ExportProgress): void;
@@ -70,6 +75,7 @@ const NO_SERVER = "The Videoscript server does not answer. Start it again with v
 interface Begun {
   jobId: string;
   bitrate: number;
+  scale: ExportSettings["scale"];
   timeline: Timeline;
   all: Segment[];
   missing: Segment[];
@@ -206,7 +212,7 @@ function draw(worker: Worker, begun: Begun, mode: ExportJob["mode"], signal: Abo
     worker.addEventListener("messageerror", onUnreadable);
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) return onAbort();
-    post({ t: "export", job: { id: job, timeline: begun.timeline, segments: begun.missing, bitrate: begun.bitrate, mode } });
+    post({ t: "export", job: { id: job, timeline: begun.timeline, segments: begun.missing, bitrate: begun.bitrate, scale: begun.scale, mode } });
   });
 }
 
@@ -349,7 +355,8 @@ class Teller {
 /** What one export has to go by, over all its attempts. */
 interface Work {
   player: Player;
-  bitrate: number | undefined;
+  /** What the server is asked for. */
+  wanted: Pick<ExportOptions, "bitrate" | "from" | "to" | "scale">;
   mode: ExportJob["mode"];
   teller: Teller;
   signal: AbortSignal;
@@ -358,23 +365,23 @@ interface Work {
 }
 
 /** Why a piece cannot be exported in this mode; null when it can. Asked before anything is drawn. */
-async function obstacle(mode: ExportJob["mode"], timeline: Timeline, bitrate: number): Promise<Error | null> {
+async function obstacle(mode: ExportJob["mode"], { timeline, bitrate, scale }: Begun): Promise<Error | null> {
   // A size that no video can have is the piece's fault, and the same for every encoder.
   const size = sizeProblem(timeline);
   if (size !== null) return new Error(size);
-  const problem = mode === "raw" ? null : await encoderProblem(timeline, bitrate);
+  const problem = mode === "raw" ? null : await encoderProblem({ ...videoSize(timeline, scale), fps: timeline.fps }, bitrate);
   return problem === null ? null : new EncoderFailure(problem);
 }
 
 /** Begins an export and draws what it lacks. `reused` are the segments that were there before all of this. */
-async function drawMissing({ player, bitrate, mode, teller, signal, rendered }: Work): Promise<{ begun: Begun; reused: number }> {
+async function drawMissing({ player, wanted, mode, teller, signal, rendered }: Work): Promise<{ begun: Begun; reused: number }> {
   signal.throwIfAborted();
-  const begun = await ask<Begun>("POST", "/api/export/begin", JSON.stringify(bitrate === undefined ? {} : { bitrate }), signal);
-  const { all, missing, timeline } = begun;
+  const begun = await ask<Begun>("POST", "/api/export/begin", JSON.stringify(wanted), signal);
+  const { all, missing } = begun;
   const lacking = new Set(missing.map((segment) => segment.hash));
   const reused = all.filter(({ hash }) => !rendered.has(hash) && !lacking.has(hash)).length;
   if (missing.length === 0) return { begun, reused };
-  const problem = await obstacle(mode, timeline, begun.bitrate);
+  const problem = await obstacle(mode, begun);
   signal.throwIfAborted();
   if (problem !== null) throw problem;
   const before = teller.done;
@@ -465,7 +472,8 @@ async function alone<T>(player: Player, options: ExportOptions, task: (work: Wor
   // Whatever the work is waiting for, the caller is told of an abort now.
   const aborted = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true }));
   try {
-    const work: Work = { player, bitrate: options.bitrate, mode: options.mode ?? "encode", teller: new Teller(options.onProgress), signal: stop.signal, rendered: new Set() };
+    const { bitrate, from, to, scale } = options;
+    const work: Work = { player, wanted: { bitrate, from, to, scale }, mode: options.mode ?? "encode", teller: new Teller(options.onProgress), signal: stop.signal, rendered: new Set() };
     return await Promise.race([task(work), aborted]);
   } finally {
     options.signal?.removeEventListener("abort", onAbort);

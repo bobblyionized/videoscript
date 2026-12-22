@@ -11,6 +11,8 @@
     "paths": {
       "@videoscript/lang/*": ["../packages/lang/src/*"],
       "@videoscript/engine/*": ["../packages/engine/src/*"],
+      "@videoscript/media/*": ["../packages/media/src/*"],
+      "@videoscript/mcp/*": ["../packages/mcp/src/*"],
       "@videoscript/*": ["../packages/*/src/index.ts"]
     }
   },

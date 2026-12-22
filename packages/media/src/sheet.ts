@@ -10,14 +10,15 @@
  * in the file. Sheets carry this tool's mark, and no picture without it is
  * replaced or deleted (`sheets.ts`).
  */
-import { mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { clearAway, discard, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
+import { tile } from "@videoscript/lang";
+import { discard, remove, temporaryIn } from "./disk.js";
 import { complaint, run } from "./export.js";
 import { ffFile } from "./ffpath.js";
 import { assetFolders } from "./folders.js";
 import { fileProblem, unreadable } from "./session.js";
-import { madeBy, marked, refuseTheirs } from "./sheets.js";
+import { madeBy, refuseTheirs, writePictures } from "./sheets.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 /** The most tiles on a sheet: with more of them, a tile is too small to see anything in. */
@@ -87,21 +88,6 @@ export async function lookAt(tc: Toolchain, path: string, signal: AbortSignal): 
 /** How many frames those are. */
 export const countOf = ({ from, to, every }: Shown): number => Math.floor((to - from) / every) + 1;
 
-/** The rows and columns that make the tiles of this shape largest, and that size. */
-function layout(tiles: number, { width, height }: Video): { columns: number; rows: number; width: number; height: number } {
-  const enlarged = Math.max(1, MIN_TILE / width);
-  let best = { columns: 1, rows: tiles, width: 0, height: 0 };
-  for (let columns = 1; columns <= tiles; columns++) {
-    const rows = Math.ceil(tiles / columns);
-    const room = (n: number) => (MAX_SIDE - GAP * (n + 1)) / n;
-    const scale = Math.min(enlarged, room(columns) / width, room(rows) / height);
-    const size = { columns, rows, width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
-    // Of two that are as large, the wider one: a sheet is read along its rows.
-    if (size.width >= best.width) best = size;
-  }
-  return best;
-}
-
 const SIGNATURE_LENGTH = 8;
 
 /** The pictures of a file that has several PNGs one after another. */
@@ -122,18 +108,14 @@ function pictures(bytes: Buffer): Buffer[] {
 /** Has FFmpeg put a video through these filters, and gives these files the pictures that come out. */
 async function take(tc: Toolchain, video: Video, filters: string, targets: readonly string[], signal: AbortSignal): Promise<void> {
   const folder = dirname(targets[0]!);
-  const writing = async <T>(path: string, change: () => Promise<T>): Promise<T> => {
-    try {
-      return await change();
-    } catch (error) {
-      if (error instanceof VsError || signal.aborted) throw error;
-      throw new VsError("X003", `cannot write "${path}": ${fileProblem(error)}`);
-    }
-  };
-  await writing(targets[0]!, () => mkdir(folder, { recursive: true }));
+  try {
+    await mkdir(folder, { recursive: true });
+  } catch (error) {
+    throw new VsError("X003", `cannot write "${targets[0]}": ${fileProblem(error)}`);
+  }
+  // Said before a long video is gone through.
   for (const target of targets) await refuseTheirs(target, "vs sheet");
 
-  const parts = targets.map(() => temporaryIn(folder));
   const together = temporaryIn(folder);
   try {
     const { code, stderr } = await run("ffmpeg", tc.ffmpeg, [
@@ -147,13 +129,11 @@ async function take(tc: Toolchain, video: Video, filters: string, targets: reado
       cwd: assetFolders().fontsDir,
     });
     if (code === null) throw none(`FFmpeg was not done with "${basename(video.path)}" after ${DECODE_TIMEOUT_MS / 60_000} minutes`);
-    const made = code === 0 ? pictures(await writing(targets[0]!, () => readFile(together))) : [];
+    const made = code === 0 ? pictures(await readFile(together)) : [];
     if (made.length !== targets.length) throw none(`FFmpeg cannot read "${basename(video.path)}" to its end${complaint(stderr, [video.path, together])}`);
-    for (const [i, target] of targets.entries()) await writing(target, () => writeThrough(parts[i]!, marked(made[i]!)));
-    for (const [i, target] of targets.entries()) await writing(target, () => patiently(() => rename(parts[i]!, target), signal));
+    await writePictures(targets.map((path, i) => ({ path, png: made[i]! })), "vs sheet", { signal });
   } finally {
-    for (const part of [...parts, together]) await discard(part);
-    await clearAway(folder);
+    await discard(together);
   }
 }
 
@@ -181,7 +161,7 @@ export async function drawSheets(tc: Toolchain, video: Video, shown: Shown, out:
   const sheets = Math.ceil(count / MAX_TILES);
   // Spread evenly: a last sheet with one tile on it is easily missed.
   const tiles = Math.ceil(count / sheets);
-  const { columns, rows, width, height } = layout(tiles, video);
+  const { columns, rows, width, height } = tile(tiles, video, { side: MAX_SIDE, gap: GAP, strip: 0, largest: Math.max(1, MIN_TILE / video.width) });
   const target = out ?? join(pictureFolder(video.path), `${stemOf(video.path)}-sheet.png`);
   const stem = stemOf(target);
   const numbered = (sheet: number) => join(dirname(target), `${stem}-${String(sheet).padStart(2, "0")}${extname(target)}`);

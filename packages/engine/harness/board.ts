@@ -1,7 +1,8 @@
-// The page the storyboard's browser tests drive (tests/browser/board.spec.ts). It is the player's page
-// (player.ts, with all that it puts on `window`) and two functions more:
+// The page that the browser tests of the storyboard and of single frames drive (tests/browser/board.spec.ts and
+// stills.spec.ts). It is the player's page (player.ts, with all that it puts on `window`) and three functions more:
 //
 //   vsBoard(panels)                  the Player's `renderBoard`, its bitmaps packed and closed
+//   vsStills(frames, width?)         the same of its `renderStills`
 //   vsSheets(panels, piece, fill?)   `composeSheets` with bitmaps for those panels: the Player's own, or with `fill`
 //                                    (a CSS colour) flat ones of the size a panel is drawn at. Each sheet comes packed,
 //                                    with where its panels are.
@@ -21,6 +22,7 @@ interface PackedPicture {
 declare global {
   interface Window {
     vsBoard(panels: Panel[]): Promise<PackedPicture[]>;
+    vsStills(frames: number[], width?: number): Promise<PackedPicture[]>;
     vsSheets(panels: Panel[], piece: PieceFacts, fill?: string): Promise<(PackedPicture & { rects: Sheet["rects"] })[]>;
   }
 }
@@ -51,12 +53,14 @@ function flat(frame: { width: number; height: number }, fill: string): ImageBitm
   return canvas.transferToImageBitmap();
 }
 
-window.vsBoard = async (panels) => {
-  const bitmaps = await window.vsPlayer.renderBoard(panels);
-  const packed = bitmaps.map(pack);
+function packed(bitmaps: readonly ImageBitmap[]): PackedPicture[] {
+  const pictures = bitmaps.map(pack);
   for (const bitmap of bitmaps) bitmap.close();
-  return packed;
-};
+  return pictures;
+}
+
+window.vsBoard = async (panels) => packed(await window.vsPlayer.renderBoard(panels));
+window.vsStills = async (frames, width) => packed(await window.vsPlayer.renderStills(frames, width));
 
 window.vsSheets = async (panels, piece, fill) => {
   const bitmaps = fill === undefined ? await window.vsPlayer.renderBoard(panels) : panels.map(() => flat(piece, fill));

@@ -17,14 +17,17 @@
  *     each font file that the script names, for as long as it stands as it is;
  *   - where on this machine each source id lives.
  *
- * The last one never leaves the session. A timeline is shown, saved and sent
+ * A text can be tried before it is saved (`attempt`): the session says what it
+ * would make of the project, and is as it was until the attempt is kept.
+ *
+ * Where a source lives never leaves the session. A timeline is shown, saved and sent
  * to a browser, so the `path` of a source in it is the path from the entry's
  * folder, as the script would write it, and never a path on this machine.
  * `sourcePath` is the only way from an id back to a file.
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Project, formatDiagnostic, type ExportSettings, type ProjectState, type FontBook, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
+import { Project, formatDiagnostic, type Attempt, type ExportSettings, type FontBook, type ProjectOptions, type ProjectState, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
 import { fontTools, loadProject, sha256, type FontRef, type LoaderIO } from "@videoscript/lang/node";
 import { assetFolders } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
@@ -37,7 +40,7 @@ import { VsError, type Toolchain } from "./toolchain.js";
  * export passes the real one, so that segments drawn by an older engine are
  * not taken for current.
  */
-export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
+export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned", scale: 1 });
 
 /** How long the segments of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
 const LONGEST_TURN_MS = 20;
@@ -136,16 +139,16 @@ export class Session {
   private source = "";
   private named: string[] = [];
   private unread: string | null = null;
-  /** The refresh that is running or was last asked for, so that two never overlap. */
+  /** The refresh or attempt that is running or was last asked for, so that two never overlap. */
   private tail: Promise<unknown> = Promise.resolve();
 
-  private constructor(entry: string, tc: Toolchain, settings: ExportSettings) {
+  private constructor(entry: string, tc: Toolchain, settings: ExportSettings, options: ProjectOptions) {
     this.entry = entry;
     this.folder = dirname(entry);
     this.cacheDir = join(this.folder, ".videoscript", "cache");
     this.toolchain = tc;
     this.settings = Object.freeze({ ...settings });
-    this.project = new Project(settings, sha256);
+    this.project = new Project(settings, sha256, options);
     this.hashes = new HashCache(this.cacheDir);
   }
 
@@ -154,17 +157,20 @@ export class Session {
    * any other: its state has diagnostics and no timeline.
    *
    * `settings` fill in for `DEFAULT_EXPORT_SETTINGS` and are fixed for the
-   * session's life; they are part of every segment's hash.
+   * session's life; they are part of every segment's hash. With `hashes: false`
+   * there are none, and nothing can be exported: that is for whoever only
+   * looks at the piece, since they are most of the work for a long one.
    *
    * @throws VsError `X002` when the entry cannot be read, and `X001` when a
    *   file it names has to be probed and ffprobe cannot be started.
    */
-  static async open(entry: string, tc: Toolchain, settings: Partial<ExportSettings> = {}): Promise<Session> {
+  static async open(entry: string, tc: Toolchain, settings: Partial<ExportSettings> = {}, options: ProjectOptions = {}): Promise<Session> {
     const full: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS };
     if (settings.codec !== undefined) full.codec = settings.codec;
     if (settings.bitrate !== undefined) full.bitrate = settings.bitrate;
     if (settings.engine !== undefined) full.engine = settings.engine;
-    const session = new Session(resolve(entry), tc, full);
+    if (settings.scale !== undefined) full.scale = settings.scale;
+    const session = new Session(resolve(entry), tc, full, options);
     try {
       await session.load();
     } catch (error) {
@@ -190,7 +196,25 @@ export class Session {
    * `X001` when ffprobe cannot be started.
    */
   refresh(): Promise<ProjectState> {
-    const run = this.tail.then(() => this.reload());
+    return this.inTurn(() => this.reload());
+  }
+
+  /**
+   * What the project would be with this text in the script. The files that it
+   * names are read from the disk; the script is not, and is not written.
+   *
+   * Once the text has been saved, `keep` spares the next refresh from working
+   * all of it out again. It answers false, and changes nothing, when the
+   * session has taken another state since the attempt began.
+   *
+   * Rejects as `refresh` does.
+   */
+  attempt(text: string): Promise<Attempt> {
+    return this.inTurn(() => this.compile(text));
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(work);
     this.tail = run.catch(() => undefined);
     return run;
   }
@@ -255,9 +279,18 @@ export class Session {
   }
 
   private async load(): Promise<ProjectState> {
+    const { keep } = await this.compile();
+    // Not kept when an attempt was, meanwhile: that is what is on the disk by now.
+    keep();
+    return this.current;
+  }
+
+  /** What the project is with the script as it is on the disk, or with `text` in its place. */
+  private async compile(text?: string): Promise<Attempt> {
     const io: LoaderIO = {
       fonts: (files) => this.openFonts(files),
       readFile: async (path) => {
+        if (text !== undefined && resolve(path) === this.entry) return text;
         try {
           return await readFile(path, "utf8");
         } catch (error) {
@@ -268,7 +301,7 @@ export class Session {
     };
     const input = await loadProject(this.entry, io);
     let since = performance.now();
-    const next = await this.project.updateWithPauses(input, () => {
+    const attempt = await this.project.attempt(input, () => {
       if (performance.now() - since < LONGEST_TURN_MS) return undefined;
       // Whatever has come in meanwhile gets its turn: a request, a socket, a signal to stop.
       return new Promise<void>((resume) => setImmediate(() => {
@@ -276,11 +309,17 @@ export class Session {
         resume();
       }));
     });
-    this.source = input.text;
-    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
-    this.unread = null;
-    this.current = next;
-    return next;
+    return {
+      state: attempt.state,
+      keep: () => {
+        if (!attempt.keep()) return false;
+        this.source = input.text;
+        this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
+        this.unread = null;
+        this.current = attempt.state;
+        return true;
+      },
+    };
   }
 
   /**

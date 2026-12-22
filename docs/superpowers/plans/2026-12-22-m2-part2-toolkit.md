@@ -636,6 +636,18 @@ it.each(EXAMPLES)("finds the same frames as the exact way: %s", (file) => { for 
 - [ ] **Step 4:** Run everything, `claude plugin validate plugin`, and the plugin in a fresh `claude --plugin-dir` session: the server connects and `vs_check` answers. Expected: PASS.
 - [ ] **Step 5:** Commit.
 
+**As built.** What later tasks use, and where it is other than planned:
+
+- **Segments** lie on the piece's own two-second grid, not from `from` on: a range, one that overlaps it and the whole film share what they have in common. `segmentRanges(tl, from, to)`, `frameKeys(tl, hash)`, `segmentKey(tl, frames, settings)`: a segment is known by the hashes of its frames. A part's music is cut out of the whole mix. A draft keeps the full motion blur, because four taps saved no time worth having.
+- **What an edit changes** is `changedFrames(before, after)`, fast now, over `differ.ts` (`mayDiffer`, which only leaves out frames that cannot have changed) and `movedScenes`. A minute with 855 layers takes 55 to 370 ms. Whoever gives a layer something new that depends on time adds it to `later()` in `changes.ts` and to the piece `EVERYTHING` in `differ.test.ts`.
+- **Pictures without a render**: `StillsPage` (`packages/media/src/stills.ts`) with `frames`, `sheet` and `board`, all from one page, `packages/editor/stills.html`. It has its turn-taking, gives up when it is told to, and closes its browser after a minute of rest. `tellingFrames(tl, runs, most)` picks the frames that say most, `tile(...)` lays them out. `vs frame FILE @TIME [-o PNG]`. A sheet larger than 1 MB as a PNG is a JPEG. No sheet is longer than 2000 px on a side, storyboards included (eight portrait panels each), because Claude is shown nothing larger.
+- **Trying a text before it is saved**: `Session.attempt(text)` gives an `Attempt { state, keep() }`, and `keep` refuses when the file is not what the text was made from. Sessions that make no video leave the hashes out (`{ hashes: false }`).
+- **One element over its life**: `explainElement(tl, id, frame?)`, on the command line `vs explain FILE "#ID" [@TIME]`.
+- **The server** (`packages/mcp/src/{server,protocol,work,pieces,tools,words,apply}.ts`) speaks the protocol by hand, about 200 lines; the SDK is only the client of `tests/mcp.test.ts`. Calls about one script take turns in the order they came, two scripts stay open, and a call that is cancelled is over at once. `detail` is an argument only of the tools where it changes something. In `vs_apply`, a `replace` with only the head of a statement keeps the lines under it, and the answer says which line numbers moved. `vs_editor` finds an editor that another program has open.
+- **The bundle** is two programs, `vs.mjs` and `mcp.mjs`, that share their code in chunks; the server loads 11 KB at its start and the rest at the first call. It added 40 KB. Nothing but `cli.ts` itself may import `cli.ts`.
+- **What a program leaves behind**: each has a temp folder of its own (`prepareProgram`), and the next one clears what one that was killed has left. Its browser goes with it.
+- **Measured** on the busy laptop, a piece of a minute with 855 layers: one word changed with `vs_apply`, saved, and 12 frames of it back in 0.4 to 0.7 s from the second time on (3.2 s the first time, when the browser starts); a colour of the palette 1.2 s; a sheet of the whole piece 0.2 s.
+
 ### Task 20: The four studies, finished, and the skill that teaches from them
 
 **Files:**

@@ -237,7 +237,7 @@ export function explainCode(code: string): string | null {
 // ---------------------------------------------------------------------------
 
 /** A number as it is shown: three decimals at most, in plain digits. */
-function show(n: number): string {
+export function show(n: number): string {
   if (!Number.isFinite(n)) return String(n);
   return plainNumber(Math.round(n * 1000) / 1000);
 }
@@ -290,10 +290,10 @@ function quoted(text: string): string {
 }
 
 /** An ID as it would be written in the script: one the author gave has its `#`; a generated one (`logo/2`, `title:1`) could not be written, and is shown bare. */
-const name = (id: string): string => (isGiven(id) ? `#${id}` : id);
+export const name = (id: string): string => (isGiven(id) ? `#${id}` : id);
 
 /** Inclusive: `[0, 60)` is "frames 0 to 59". */
-const frames = (start: number, end: number): string => `frames ${show(start)} to ${show(end - 1)}`;
+export const frames = (start: number, end: number): string => `frames ${show(start)} to ${show(end - 1)}`;
 
 /**
  * The frame at which a move that is under way at `frame` arrives, or `null`
@@ -506,6 +506,14 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   return out;
 }
 
+/** What is told of one element or group: its line, what the line of the script came to, its values one by one, and what is to be said of parts of it. */
+export interface Described {
+  head: string;
+  became: string | undefined;
+  values: readonly string[];
+  more: readonly string[];
+}
+
 /**
  * What is on screen at a frame, and which line of the script put it there:
  * the scene and what it makes of the palette, the camera, the finish, every layer that is drawn (back to
@@ -518,9 +526,13 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
  * A frame outside the piece, and a piece with no frames, get one line that
  * says so.
  */
-export function explainAt(tl: Timeline, frame: number): string {
+export const explainAt = (tl: Timeline, frame: number): string => describedAt(tl, frame).text;
+
+/** The same, and besides the text what it says of each element and group, by its ID. */
+export function describedAt(tl: Timeline, frame: number): { text: string; of: ReadonlyMap<string, Described> } {
   const lines: string[] = [];
-  const done = (): string => lines.map((l) => `${l}\n`).join("");
+  const of = new Map<string, Described>();
+  const done = (): ReturnType<typeof describedAt> => ({ text: lines.map((l) => `${l}\n`).join(""), of });
   const seconds = (f: number): string => `${show(f / tl.fps)}s`;
 
   if (!(tl.duration > 0)) {
@@ -595,8 +607,10 @@ export function explainAt(tl: Timeline, frame: number): string {
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
     const parts = [name(layer.id), kind, layer.parent === null ? "" : `in ${name(layer.parent)}`, where(tl, layer.id)];
-    lines.push(`  ${parts.filter((p) => p !== "").join("  ")}`);
+    const head = parts.filter((p) => p !== "").join("  ");
+    lines.push(`  ${head}`);
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
+    of.set(layer.id, { head, became, values, more });
     if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
     for (const line of more) lines.push(`    ${line}`);

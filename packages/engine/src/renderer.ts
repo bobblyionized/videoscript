@@ -50,10 +50,23 @@ export interface Quality {
 
 /** Export, and the preview when paused. */
 export const QUALITY_FINAL: Quality = Object.freeze({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
+/** The export of a draft: half as wide and high, and otherwise the video as it will be. At this size its motion blur costs next to nothing. */
+export const QUALITY_DRAFT: Quality = Object.freeze({ scale: 0.5, blurTaps: 64, grain: true, look: "normal" });
 /** The preview while playing or scrubbing. */
 export const QUALITY_PLAY: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
 /** Storyboard panels. */
 export const QUALITY_BOARD: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
+
+/**
+ * A single frame to look at: as it is in the video, or, when `width` is less
+ * than the piece's, that many pixels wide and as it looks from farther away.
+ * From there its grain is too fine to be seen, and at full strength in fewer
+ * pixels it would be coarser than it is.
+ */
+export function stillQuality(piece: { width: number }, width?: number): Quality {
+  if (width === undefined || !(width > 0 && width < piece.width)) return QUALITY_FINAL;
+  return { ...QUALITY_FINAL, scale: width / piece.width, grain: false };
+}
 
 /**
  * The passes of one frame, in order. Layers are composited into the scene
@@ -196,7 +209,8 @@ export class Renderer {
 
   /**
    * Draws a frame onto the canvas, which is resized to the recipe's size times
-   * `quality.scale`.
+   * `quality.scale`, or to the size `wanted`: a draft's canvas has to have an
+   * even number of pixels both ways, and half of the frame need not have.
    *
    * Layers are drawn in the recipe's order (backdrops, then far to near). A
    * layer is skipped when it has no opacity, when `textures` has nothing for
@@ -215,10 +229,10 @@ export class Renderer {
    * camera during it, or changes size out of all proportion is skipped
    * (`tapHomographies` has the rules).
    */
-  render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality): void {
+  render(recipe: FrameRecipe, textures: TextureLookup, quality: Quality, wanted?: { width: number; height: number }): void {
     this.assertAlive();
     const gl = this.gl;
-    const size = outputSize(recipe.width, recipe.height, quality.scale, this.maxSize);
+    const size = wanted === undefined ? outputSize(recipe.width, recipe.height, quality.scale, this.maxSize) : outputSize(wanted.width, wanted.height, 1, this.maxSize);
     // Only when it changes: assigning a canvas size throws its contents away.
     if (this.canvas.width !== size.width) this.canvas.width = size.width;
     if (this.canvas.height !== size.height) this.canvas.height = size.height;

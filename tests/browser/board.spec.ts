@@ -1,25 +1,16 @@
-import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { PieceFacts, Player, Quality } from "@videoscript/engine";
 import { boardPanels, frameRecipe, type FrameRecipe, type Layer, type Panel, type RGBA, type SceneInfo, type Timeline, type Track } from "@videoscript/lang";
-// By file, not by package: the package's index also loads the command line, which nothing here needs.
-import { startServer, type ServerHandle } from "../../packages/media/src/server.js";
-import { Session } from "../../packages/media/src/session.js";
-import { findToolchain } from "../../packages/media/src/toolchain.js";
-import { builtEditor } from "../helpers/editor.js";
-import { tempProject } from "../helpers/project.js";
 import {
   backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, glowOf, key, openHarness, pngOf, px, rect, renderPicture, rgb, shadowOf, source, sources, text, tlOf, tracksOf, image,
   type GpuInfo, type PackedPicture, type Picture,
 } from "./helpers.js";
 
-// The storyboard, from the shader to the page: the sketch look of the finish pass, the panels the
-// Worker draws (`Player.renderBoard`), the sheets they are laid out on (`composeSheets`), and
-// board.html, which does all of it by itself. The command that opens that page is tested in
-// packages/media/src/board.test.ts.
+// The storyboard, from the shader to the sheet: the sketch look of the finish pass, the panels the
+// Worker draws (`Player.renderBoard`), and the sheets they are laid out on (`composeSheets`). The
+// page that does all of it for a project is tested in packages/media/src/stills.test.ts, and the
+// command that opens the page in board.test.ts there.
 
 /** QUALITY_BOARD, spelled out: the engine is not loaded in the test process. packages/engine/src/renderer.test.ts holds the preset to it. */
 const BOARD: Quality = { scale: 0.5, blurTaps: 1, grain: false, look: "sketch" };
@@ -454,7 +445,7 @@ test.describe("renderBoard", () => {
       window.vsPlayer.on("frame", (data) => order.push(`frame ${(data as { frame: number }).frame}`));
       let arrived = 0;
       window.vsPlayer.worker.addEventListener("message", (event) => {
-        if (event.data.t === "boardPanel" && ++arrived === 5) window.vsPlayer.seek(150);
+        if (event.data.t === "picture" && ++arrived === 5) window.vsPlayer.seek(150);
       });
       const bitmaps = await window.vsPlayer.renderBoard(panels);
       order.push(`board of ${bitmaps.length}`);
@@ -525,7 +516,7 @@ test.describe("renderBoard", () => {
       };
       window.vsPlayer.worker.addEventListener("message", (event) => {
         // Called off with some panels here and more on their way.
-        if (event.data.t === "boardPanel" && ++came === 3) window.vsPlayer.renderBoard([]).catch(() => undefined);
+        if (event.data.t === "picture" && ++came === 3) window.vsPlayer.renderBoard([]).catch(() => undefined);
       });
       const said = await window.vsPlayer.renderBoard([...panels, ...panels, ...panels]).then(() => "drawn", (error: Error) => error.name);
       // The Worker stops too: long after, no more has come.
@@ -708,27 +699,27 @@ test.describe("sheets", () => {
     return tops.map((y) => sheet.rects.filter((r) => r.y === y).length);
   }
 
-  /** The rule over the scene of a panel: its row, and how far it goes to the right from the panel's left edge. */
+  /** The rule over the scene of a panel: its row, and how far it goes to the right from the panel's left edge. On a sheet that is drawn smaller it may lie between two rows, and is not quite as dark. */
   function ruleOver({ bytes, width }: SheetPicture, r: Rect): { y: number; length: number } {
     for (let y = r.y - 30; y >= 0; y--) {
       let x = r.x;
-      while (x < width && px(bytes, width, x, y)[0]! < 60) x++;
+      while (x < width && px(bytes, width, x, y)[0]! < 140) x++;
       if (x > r.x + 200) return { y: y - 1, length: x - r.x };
     }
     throw new Error(`no rule over panel ${r.index}`);
   }
 
-  test("sheets: four columns for portrait, three for landscape, twelve panels at most", async ({ page }) => {
+  test("sheets: four columns for portrait, three for landscape, twelve panels at most, and never taller than 2000 px", async ({ page }) => {
     const cases: [string, PieceFacts, number, number[][]][] = [
       ["no panels", PORTRAIT, 0, []],
       ["one", PORTRAIT, 1, [[1]]],
       ["seven portrait", PORTRAIT, 7, [[4, 3]]],
-      ["twelve portrait", PORTRAIT, 12, [[4, 4, 4]]],
-      ["thirteen portrait", PORTRAIT, 13, [[4, 4, 4], [1]]],
-      ["thirty portrait", PORTRAIT, 30, [[4, 4, 4], [4, 4, 4], [4, 2]]],
+      ["eight portrait", PORTRAIT, 8, [[4, 4]]],
+      ["nine portrait", PORTRAIT, 9, [[4, 4], [1]]],
+      ["thirty portrait", PORTRAIT, 30, [[4, 4], [4, 4], [4, 4], [4, 2]]],
       ["five landscape", LANDSCAPE, 5, [[3, 2]]],
       ["thirteen landscape", LANDSCAPE, 13, [[3, 3, 3, 3], [1]]],
-      ["five square", SQUARE, 5, [[3, 2]]],
+      ["ten square", SQUARE, 10, [[3, 3, 3], [1]]],
     ];
     for (const [name, frame, n, layout] of cases) {
       const sheets = await flatSheets(page, panels(n), frame);
@@ -736,6 +727,7 @@ test.describe("sheets", () => {
       // Every panel once, in order, 320 px wide in the shape of the frame, inside its sheet and clear of the others.
       expect(sheets.flatMap((sheet) => sheet.rects.map((r) => r.index)), name).toEqual(Array.from({ length: n }, (_, i) => i));
       for (const sheet of sheets) {
+        expect(sheet.height, name).toBeLessThanOrEqual(2000);
         for (const [i, r] of sheet.rects.entries()) {
           expect([r.w, r.h], name).toEqual([320, Math.round((320 * frame.height) / frame.width)]);
           expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= sheet.width && r.y + r.h <= sheet.height, name).toBe(true);
@@ -790,7 +782,7 @@ test.describe("sheets", () => {
 
   test("the words of a scene stand once, over all of its panels", async ({ page }) => {
     // In a row of four: two scenes beside each other. In the next: a long one, that goes on in the third.
-    const [sheet] = await flatSheets(page, scenes(3, 1, 6), PORTRAIT);
+    const [sheet] = await flatSheets(page, scenes(3, 1, 6), pieceOf(1000, 1010));
     const { bytes, width, rects } = sheet!;
     expect(rows(sheet!)).toEqual([4, 4, 2]);
     const across = (n: number): number => n * 320 + (n - 1) * 28;
@@ -828,19 +820,28 @@ test.describe("sheets", () => {
     for (const frame of [PORTRAIT, LANDSCAPE]) {
       const [sheet] = await flatSheets(page, long, frame);
       const { bytes, width, height, rects } = sheet!;
+      // With so many words over them, two rows of tall panels would be taller than a sheet may be: all of it is drawn smaller.
+      const scale = rects[0]!.w / 320;
+      expect(scale, `${frame.width}x${frame.height}`).toBeGreaterThan(0.75);
+      if (frame === PORTRAIT) expect(scale).toBeLessThan(0.95);
+      expect(height).toBeLessThanOrEqual(2000);
+      /** A distance on a sheet that is not drawn smaller, on this one. */
+      const s = (n: number): number => n * scale;
+      // Whole pixels of what is between two edges: where a sheet is drawn smaller, an edge may lie inside of one, and is told rounded.
       const clear = (x0: number, y0: number, x1: number, y1: number, what: string): void => {
-        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (!isPaper(px(bytes, width, x, y))) throw new Error(`${what}: ink at (${x}, ${y})`);
+        const inside = scale === 1 ? 0 : 1.5;
+        for (let y = Math.ceil(y0 + inside); y < y1 - inside; y++) for (let x = Math.ceil(x0); x < x1 - inside; x++) if (!isPaper(px(bytes, width, x, y))) throw new Error(`${what}: ink at (${x}, ${y}), which should be clear from (${x0}, ${y0}) to (${x1}, ${y1})`);
       };
-      const top = Math.min(...rects.map((r) => r.y)) - 26;
+      const top = Math.min(...rects.map((r) => r.y)) - s(26);
       // Between the columns, from the first row to the bottom of the sheet, but for the one pixel of an outline.
-      for (const x of new Set(rects.map((r) => r.x))) clear(x + 321, top, Math.min(width, x + 320 + 27), height, `right of the column at ${x}`);
+      for (const x of new Set(rects.map((r) => r.x))) clear(x + s(321) + (scale === 1 ? 0 : 1), top, Math.min(width, x + s(320 + 27)), height, `right of the column at ${x}`);
       clear(0, top, Math.min(...rects.map((r) => r.x)) - 1, height, "left of the first column");
       // Between the words of a scene and its panels, between a row and the rule of the next, and under the last.
       for (const r of rects) {
-        clear(0, r.y - 26 - 8, width, r.y - 26, `over the strip of panel ${r.index}`);
-        clear(0, ruleOver(sheet!, r).y - 26, width, ruleOver(sheet!, r).y, `over the rule of panel ${r.index}`);
+        clear(0, r.y - s(26 + 8), width, r.y - s(26), `over the strip of panel ${r.index}`);
+        clear(0, ruleOver(sheet!, r).y - s(26), width, ruleOver(sheet!, r).y, `over the rule of panel ${r.index}`);
       }
-      clear(0, height - 24, width, height, "under the last row");
+      clear(0, height - s(24), width, height, "under the last row");
       // And yet every scene has its words over its panel, and every panel its own under it: the camera's, and what else moves.
       for (const r of rects) {
         const top = ruleOver(sheet!, r).y + 4;
@@ -915,77 +916,5 @@ test.describe("sheets", () => {
   test("a frame without a size is refused", async ({ page }) => {
     const said = await page.evaluate((list) => window.vsSheets(list, { name: "t", width: 0, height: 100, fps: 30, duration: 1 }, "red").then(() => "", (e: Error) => e.message), panels(1));
     expect(said).toMatch(/0x100/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// The page: board.html, as it is built, on the real server
-// ---------------------------------------------------------------------------
-
-test.describe("board.html", () => {
-  const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-  let editorDir: string;
-  let project: { dir: string; entry: string };
-  let server: ServerHandle | null = null;
-
-  test.beforeAll(() => {
-    test.setTimeout(120_000);
-    editorDir = builtEditor("board.html");
-  });
-  test.beforeEach(async () => {
-    project = await tempProject();
-  });
-  test.afterEach(async () => {
-    await server?.close();
-    server = null;
-    await rm(project.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
-  /** Serves the project the way `vs serve` does: with nobody waiting for a storyboard. */
-  async function serve(): Promise<string> {
-    const dataDir = process.env.VIDEOSCRIPT_DATA || process.env.CLAUDE_PLUGIN_DATA || join(ROOT, ".vsdata");
-    const session = await Session.open(project.entry, findToolchain(dataDir));
-    server = await startServer({ session, port: 0, watch: false, editorDir, fontsDir: join(ROOT, "packages", "engine", "assets", "fonts") });
-    return server.url;
-  }
-
-  test("shows the sheets of the project to whoever opens it", async ({ page }) => {
-    await page.goto(`${await serve()}/board.html`);
-    await expect(page).toHaveTitle("vs:done", { timeout: 20_000 });
-    const sheet = page.locator("#sheets img");
-    await expect(sheet).toHaveCount(1);
-    // Six portrait panels of three scenes: two and one beside each other, and three in a row under them.
-    await expect.poll(() => sheet.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1080);
-    await expect(page.locator("#status")).toBeHidden();
-  });
-
-  test("hands nothing in to a server that expects nothing, and says so", async ({ page }) => {
-    await page.goto(`${await serve()}/board.html?auto=1`);
-    await expect(page).toHaveTitle(/^vs:error sheet 1 was not taken: no storyboard is being drawn/, { timeout: 20_000 });
-  });
-
-  test("a project with no scenes, and one that does not compile, are said in words", async ({ page }) => {
-    await writeFile(project.entry, 'project "t" 1080x1920 @30\n');
-    await page.goto(`${await serve()}/board.html`);
-    await expect(page).toHaveTitle("vs:done", { timeout: 20_000 });
-    await expect(page.locator("#status")).toHaveText("No scenes: nothing to board");
-    await server!.close();
-    await writeFile(project.entry, "wibble\n");
-    await page.goto(`${await serve()}/board.html`);
-    await expect(page).toHaveTitle(/^vs:error the file does not compile/, { timeout: 20_000 });
-  });
-
-  test("a part of the page that does not load is an error, not a wait", async ({ page }) => {
-    const url = await serve();
-    await page.route("**/assets/board-*.js", (route) => route.fulfill({ status: 404, body: "" }));
-    await page.goto(`${url}/board.html?auto=1`);
-    await expect(page).toHaveTitle(/^vs:error /);
-  });
-
-  test("a Worker that does not load is an error, not a wait", async ({ page }) => {
-    const url = await serve();
-    await page.route("**/assets/worker-*.js", (route) => route.fulfill({ status: 404, body: "" }));
-    await page.goto(`${url}/board.html?auto=1`);
-    await expect(page).toHaveTitle(/^vs:error .*Worker/);
   });
 });

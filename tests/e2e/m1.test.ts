@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardPanels } from "@videoscript/lang";
-import { Session, boardFile, findToolchain, main, renderFile, resolveDataDir, type Toolchain } from "@videoscript/media";
+import { Session, boardFile, findToolchain, renderFile, resolveDataDir, type Toolchain } from "@videoscript/media";
+import { main } from "@videoscript/media/cli";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { builtEditor } from "../helpers/editor.js";
 import { tempProject } from "../helpers/project.js";
@@ -24,7 +25,7 @@ beforeAll(async () => {
   // The track the piece is cut to is generated, and never committed.
   const track = spawnSync(process.execPath, [join(root, "scripts", "demo.mjs"), "--track-only", "--data", tc.dataDir], { encoding: "utf8", windowsHide: true });
   if (track.status !== 0) throw new Error(`the click track could not be made: ${track.stdout}${track.stderr}`);
-  builtEditor("board.html");
+  builtEditor("stills.html");
   builtEditor("export.html");
   dir = await mkdtemp(join(tmpdir(), "vs-e2e-"));
   const from = join(root, "examples", "m1-cards");

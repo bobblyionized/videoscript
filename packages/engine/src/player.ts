@@ -1,6 +1,6 @@
 import type { AudioClip, Panel, Timeline } from "@videoscript/lang";
 import { MISSING_PREFIX } from "./assets.js";
-import { clampFrame, sourceUrl, type FromWorker, type ToWorker } from "./protocol.js";
+import { CALLED, clampFrame, sourceUrl, type FromWorker, type PictureKind, type ToWorker } from "./protocol.js";
 
 /**
  * The preview: a canvas that shows one frame of a timeline, and a playhead
@@ -155,10 +155,13 @@ const describe = (err: unknown): string => (err instanceof Error ? err.message :
 /** The error of work that was called off, not one that failed: its name is "AbortError", as it is of a fetch that was stopped. */
 const calledOff = (message: string): DOMException => new DOMException(message, "AbortError");
 
-/** A storyboard on its way from the Worker. */
-interface BoardJob {
+/** What a call for pictures is overtaken by. */
+const OVERTAKEN: Readonly<Record<PictureKind, string>> = { board: "another one was asked for before it was done", stills: "others were asked for before they were done" };
+
+/** Pictures on their way from the Worker. */
+interface PictureJob {
   job: number;
-  /** The panels that have come, each at its place in the list. */
+  /** Those that have come, each at its place in the list. */
   bitmaps: (ImageBitmap | null)[];
   /** How many have not. */
   left: number;
@@ -189,6 +192,8 @@ export class Player {
 
   /** Where sources are fetched from, as an absolute address. */
   private readonly mediaBase: string;
+  /** Whether the playhead's frame is drawn, and the music loaded. */
+  private readonly preview: boolean;
   private readonly listeners: Record<PlayerEvent, Set<(data: unknown) => void>> = { frame: new Set(), state: new Set(), error: new Set() };
   private readonly whenReady: Promise<PlayerInfo>;
   /** How to settle `whenReady`; null once it is settled. */
@@ -206,10 +211,10 @@ export class Player {
   private animation = 0;
   private disposed = false;
 
-  /** The storyboard being drawn; null when none is. */
-  private board: BoardJob | null = null;
-  /** Counts the storyboards asked for. */
-  private boards = 0;
+  /** The pictures being drawn: of each kind those last asked for. */
+  private readonly pictures = new Map<PictureKind, PictureJob>();
+  /** Counts the calls for pictures. */
+  private jobs = 0;
   /** Why the Worker will never answer anything: its script could not be loaded. Null while it might. */
   private deaf: string | null = null;
 
@@ -230,9 +235,15 @@ export class Player {
    *
    * `mediaBase` is the address a source's ID is appended to and `fontsBase`
    * the folder of the bundled fonts; both may be relative to the page.
+   *
+   * `preview: false` is for a page that is there for its pictures
+   * (`renderBoard`, `renderStills`): the canvas stays empty and no music is
+   * loaded. A frame nobody sees can cost more than all the pictures, since it
+   * is drawn at the full size of the piece.
    */
-  constructor(canvas: HTMLCanvasElement, opts: { mediaBase: string; fontsBase: string; workerUrl: URL }) {
+  constructor(canvas: HTMLCanvasElement, opts: { mediaBase: string; fontsBase: string; workerUrl: URL; preview?: boolean | undefined }) {
     this.mediaBase = new URL(opts.mediaBase, document.baseURI).href;
+    this.preview = opts.preview !== false;
     const fontsBase = new URL(opts.fontsBase, document.baseURI).href;
     this.whenReady = new Promise<PlayerInfo>((resolve, reject) => {
       this.answer = { resolve, reject };
@@ -291,13 +302,13 @@ export class Player {
    */
   setTimeline(tl: Timeline): void {
     if (this.disposed) return;
-    this.dropBoard(calledOff("the storyboard was called off: the timeline was replaced while it was being drawn"));
+    this.callOff("the timeline was replaced");
     const before = this.timeline;
     const kept = this.current;
     this.timeline = tl;
     this.current = clampFrame(this.current, tl.duration);
     this.post({ t: "timeline", timeline: tl });
-    this.loadMusic(tl);
+    if (this.preview) this.loadMusic(tl);
     if (this.clock) {
       if (!playable(tl)) {
         this.halt();
@@ -372,26 +383,17 @@ export class Player {
    * by `dispose`. Rejects with any other error when the panels cannot be
    * drawn. It always settles, and a rejected call leaves no bitmap behind.
    */
-  renderBoard(panels: Panel[]): Promise<ImageBitmap[]> {
-    if (this.disposed) return Promise.reject(calledOff("the player has been disposed of"));
-    const overtook = this.dropBoard(calledOff("the storyboard was called off: another one was asked for before it was done"));
-    const job = ++this.boards;
-    if (panels.length === 0) {
-      // Nothing to draw; but the Worker may still be at the one before.
-      if (overtook) this.post({ t: "board", job, panels });
-      return Promise.resolve([]);
-    }
-    if (this.deaf !== null) return Promise.reject(new Error(this.deaf));
-    if (!this.timeline) return Promise.reject(new Error("there is no timeline to draw a storyboard of"));
-    return new Promise((resolve, reject) => {
-      this.board = { job, bitmaps: panels.map(() => null), left: panels.length, resolve, reject };
-      try {
-        this.post({ t: "board", job, panels });
-      } catch (err) {
-        // Something in the panels that cannot be sent.
-        this.dropBoard(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
+  renderBoard(panels: readonly Panel[]): Promise<ImageBitmap[]> {
+    return this.draw("board", panels.map((panel) => panel.frame));
+  }
+
+  /**
+   * Draws single frames as the video has them, or, when `width` is less than
+   * the piece's, that many pixels wide. Otherwise it is as `renderBoard`, and
+   * the two do not get in each other's way.
+   */
+  renderStills(frames: readonly number[], width?: number): Promise<ImageBitmap[]> {
+    return this.draw("stills", [...frames], width);
   }
 
   /** Calls `cb` with the event's data (see `PlayerEvent`) every time the event happens. Returns a function that stops it. */
@@ -406,7 +408,7 @@ export class Player {
 
   /**
    * Stops everything: playback, the music, the Worker. Listeners hear nothing
-   * more, and whoever waits on `ready` or on a storyboard is answered.
+   * more, and whoever waits on `ready` or on pictures is answered.
    * Harmless when called again; every other method does nothing afterwards.
    */
   dispose(): void {
@@ -426,7 +428,7 @@ export class Player {
     this.worker.terminate();
     this.answer?.reject(new Error("the player was disposed of before it was ready"));
     this.answer = null;
-    this.dropBoard(calledOff("the storyboard was called off: the player was disposed of"));
+    this.callOff("the player was disposed of");
     for (const listeners of Object.values(this.listeners)) listeners.clear();
   }
 
@@ -436,7 +438,7 @@ export class Player {
 
   /** Asks the Worker for the playhead's frame, at the quality the state calls for. */
   private request(): void {
-    if (!this.timeline) return;
+    if (!this.timeline || !this.preview) return;
     this.post({ t: "seek", frame: this.current, quality: this.clock ? "play" : "final" });
   }
 
@@ -453,27 +455,55 @@ export class Player {
     }
   }
 
-  /** Ends the storyboard being drawn, if there is one, with this reason. True when there was. */
-  private dropBoard(reason: Error): boolean {
-    const board = this.board;
-    if (!board) return false;
-    this.board = null;
-    for (const bitmap of board.bitmaps) bitmap?.close();
-    board.reject(reason);
+  private draw(kind: PictureKind, frames: number[], width?: number): Promise<ImageBitmap[]> {
+    if (this.disposed) return Promise.reject(calledOff("the player has been disposed of"));
+    const overtook = this.drop(kind, calledOff(`${CALLED[kind]} called off: ${OVERTAKEN[kind]}`));
+    const job = ++this.jobs;
+    const wanted: ToWorker = { t: "pictures", kind, job, frames, ...(width !== undefined && { width }) };
+    if (frames.length === 0) {
+      // Nothing to draw; but the Worker may still be at those before.
+      if (overtook) this.post(wanted);
+      return Promise.resolve([]);
+    }
+    if (this.deaf !== null) return Promise.reject(new Error(this.deaf));
+    if (!this.timeline) return Promise.reject(new Error("there is no timeline to draw"));
+    return new Promise((resolve, reject) => {
+      this.pictures.set(kind, { job, bitmaps: frames.map(() => null), left: frames.length, resolve, reject });
+      this.post(wanted);
+    });
+  }
+
+  /** Ends the pictures of a kind that are being drawn, if any are, with this reason. True when some were. */
+  private drop(kind: PictureKind, reason: Error): boolean {
+    const mine = this.pictures.get(kind);
+    if (!mine) return false;
+    this.pictures.delete(kind);
+    for (const bitmap of mine.bitmaps) bitmap?.close();
+    mine.reject(reason);
     return true;
   }
 
-  /** A panel has come. One of a storyboard that was called off is let go of. */
-  private takePanel(job: number, index: number, bitmap: ImageBitmap): void {
-    const board = this.board;
-    if (!board || board.job !== job || board.bitmaps[index] !== null) {
+  /** Ends all pictures that are being drawn because of something that has happened. */
+  private callOff(why: string): void {
+    for (const kind of [...this.pictures.keys()]) this.drop(kind, calledOff(`${CALLED[kind]} called off: ${why}`));
+  }
+
+  /** The kind and the job that a number is of, while it is being drawn. */
+  private jobOf(job: number): [PictureKind, PictureJob] | undefined {
+    return [...this.pictures].find(([, mine]) => mine.job === job);
+  }
+
+  /** A picture has come. One of a job that was called off is let go of. */
+  private takePicture(job: number, index: number, bitmap: ImageBitmap): void {
+    const [kind, mine] = this.jobOf(job) ?? [];
+    if (!kind || !mine || mine.bitmaps[index] !== null) {
       bitmap.close();
       return;
     }
-    board.bitmaps[index] = bitmap;
-    if (--board.left > 0) return;
-    this.board = null;
-    board.resolve(board.bitmaps as ImageBitmap[]);
+    mine.bitmaps[index] = bitmap;
+    if (--mine.left > 0) return;
+    this.pictures.delete(kind);
+    mine.resolve(mine.bitmaps as ImageBitmap[]);
   }
 
   /** Something failed. Before the Worker is ready, that is why it will not be. */
@@ -496,12 +526,14 @@ export class Player {
       case "error":
         this.fail(message.message);
         break;
-      case "boardPanel":
-        this.takePanel(message.job, message.index, message.bitmap);
+      case "picture":
+        this.takePicture(message.job, message.index, message.bitmap);
         break;
-      case "boardFailed":
-        if (this.board?.job === message.job) this.dropBoard(new Error(message.message));
+      case "picturesFailed": {
+        const [kind] = this.jobOf(message.job) ?? [];
+        if (kind) this.drop(kind, new Error(message.message));
         break;
+      }
       default:
         // The answers to an export are for whoever posted the job.
         break;
@@ -512,14 +544,14 @@ export class Player {
     const message = event.message ? `the engine's Worker failed: ${event.message}` : "the engine's Worker could not be started";
     // Before it was ready, a failure like this is of its script: nothing in it is listening.
     if (this.answer) this.deaf = message;
-    this.dropBoard(new Error(message));
+    for (const kind of [...this.pictures.keys()]) this.drop(kind, new Error(message));
     this.fail(message);
   };
 
   private readonly onMessageError = (): void => {
     const message = "a message from the engine's Worker could not be read";
-    // It may have been a panel: one that never comes would be waited for without end.
-    this.dropBoard(new Error(message));
+    // It may have been a picture: one that never comes would be waited for without end.
+    for (const kind of [...this.pictures.keys()]) this.drop(kind, new Error(message));
     this.fail(message);
   };
 

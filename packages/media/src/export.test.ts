@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { AudioClip, ProjectState, Segment } from "@videoscript/lang";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { H264, boxes, decodedLumas, encodeSegment, loudness, lumas, samples, shownAt, streamInfo, type Shape } from "../test/segments.js";
-import { ExportStore, MAX_BITRATE, MIN_BITRATE, exportFileName, segmentFile } from "./export.js";
+import { ExportStore, MAX_BITRATE, MIN_BITRATE, exportFileName, segmentFile, type Part } from "./export.js";
 import * as api from "./index.js";
 import { DEFAULT_EXPORT_SETTINGS, Session } from "./session.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
@@ -119,8 +119,8 @@ async function draw(p: Opened, segments: readonly Segment[], shape: Partial<Shap
 }
 
 /** Begins, draws what is missing and gives the job back. */
-async function drawn(p: Opened, shape: Partial<Shape> = {}): Promise<string> {
-  const { jobId, missing } = p.store.begin(12e6);
+async function drawn(p: Opened, shape: Partial<Shape> = {}, part?: Part): Promise<string> {
+  const { jobId, missing } = p.store.begin(12e6, part);
   await draw(p, missing, shape);
   return jobId;
 }
@@ -757,6 +757,137 @@ describe("the music", () => {
 });
 
 // ---------------------------------------------------------------------------
+// A part of the piece, and a draft
+// ---------------------------------------------------------------------------
+
+describe("a part of the piece", () => {
+  const at = (segments: readonly Segment[]) => segments.map((s) => [s.index, s.start, s.end]);
+
+  test("shares what it has in common with the whole piece, and with every other part", async () => {
+    const p = await small("scene one for 6s:\n  rect 10 10:\n    pos 10% 50% -> 90% 50% over 6s ease linear");
+    const whole = p.store.begin(12e6);
+    const part = p.store.begin(12e6, { from: 45, to: 150 });
+    expect(at(part.all)).toEqual([[0, 45, 60], [1, 60, 120], [2, 120, 150]]);
+    expect(part.missing).toEqual(part.all);
+    expect(part.all[1]).toEqual(whole.all[1]);
+    // A shorter piece of a segment is not the segment.
+    expect(new Set([...whole.all, ...part.all].map((s) => s.hash)).size).toBe(5);
+
+    await draw(p, part.missing);
+    expect(at(p.store.begin(12e6).missing)).toEqual([[0, 0, 60], [2, 120, 180]]);
+    expect(at(p.store.begin(12e6, { from: 60, to: 180 }).missing)).toEqual([[2, 120, 180]]);
+    expect(p.store.begin(12e6, { from: 45, to: 120 }).missing).toEqual([]);
+    expect(at(p.store.begin(12e6, { to: 60 }).all)).toEqual([[0, 0, 60]]);
+    expect(at(p.store.begin(12e6, { from: 120 }).all)).toEqual([[2, 120, 180]]);
+  });
+
+  test("has its own frames, from the first one on, and its own name", async () => {
+    const p = await fixture();
+    const { output, frames, seconds } = await p.store.finish(await drawn(p, {}, { from: 45, to: 150 }));
+    expect(output).toBe(join(outDir(p), "mini-45-150.mp4"));
+    expect([frames, seconds]).toEqual([105, 3.5]);
+    expect(decodedLumas(tc, output)).toEqual(lumas(45, 150));
+    for (const [i, t] of shownAt(tc, output).entries()) expect(Math.abs(t - i / 30), `frame ${i}`).toBeLessThan(0.0005);
+    expect((await p.store.finish(await drawn(p, {}, { from: 0, to: 180 }))).output).toBe(join(outDir(p), "mini.mp4"));
+    expect((await p.store.finish(await drawn(p, {}, { from: 120 }), join(p.dir, "end.mp4"))).output).toBe(join(p.dir, "end.mp4"));
+    expect(await names(outDir(p))).toEqual(["mini-45-150.mp4", "mini.mp4"]);
+  });
+
+  test("has the music that the whole piece has there, to the sample", async () => {
+    // Every moment of it sounds different: a tone that rises all the time.
+    const rising = wav("0.5*sin(2*PI*(200+150*t)*t)", 12);
+    const p = await small(`music "rising.wav" from 1s\nscene one for 8s:\n  rect 10 10`, { files: { "rising.wav": rising } });
+    const whole = samples(tc, (await p.store.finish(await drawn(p))).output);
+    const { output, seconds } = await p.store.finish(await drawn(p, {}, { from: 77, to: 200 }));
+    expect(seconds).toBeCloseTo(123 / 30, 5);
+    const part = samples(tc, output);
+    const [picture, sound] = streamInfo(tc, output);
+    expect(Math.abs(Number(sound!.duration) - Number(picture!.duration))).toBeLessThan(0.001);
+    const first = (77 * 48000) / 30;
+    /** How much louder the part is than what is left when the whole is taken from it, so many samples off. */
+    const off = (by: number): number => {
+      let left = 0;
+      let all = 0;
+      for (let i = 4800; i < 4800 * 30; i++) {
+        left += (part[i]! - whole[first + i + by]!) ** 2;
+        all += part[i]! ** 2;
+      }
+      return Math.sqrt(left / all);
+    };
+    // What AAC makes of the same sound in another place differs a little.
+    expect(off(0)).toBeLessThan(0.02);
+    for (const by of [-1, 1]) expect(off(by), String(by)).toBeGreaterThan(2 * off(0));
+  });
+
+  test("has a clip that begins in it, one that ended before it, and one that comes after it", async () => {
+    const p = await small(`music "tone.wav"\nscene one for 8s:\n  rect 10 10`, { files: { "tone.wav": wav("0.5*sin(2*PI*440*t)", 1) } });
+    const real = p.session.state();
+    const clip = real.timeline!.audio[0]!;
+    const session = Object.create(p.session) as Session;
+    session.state = () => ({ ...real, timeline: { ...real.timeline!, audio: [clip, { ...clip, start: 90 }, { ...clip, start: 210 }] } });
+    const store = storeOf(session);
+    const { output } = await store.finish(await drawn({ ...p, session, store }, {}, { from: 60, to: 180 }));
+    const sound = samples(tc, output);
+    expect(loudness(sound, 0, 0.9)).toBeLessThan(0.001);
+    expect(loudness(sound, 1.05, 1.95) / (0.5 / Math.SQRT2)).toBeCloseTo(1, 1);
+    expect(loudness(sound, 2.1, 3.9)).toBeLessThan(0.001);
+    expect(Number(streamInfo(tc, output)[1]!.duration)).toBeCloseTo(4, 3);
+  });
+
+  test("has at least one frame, and none that the piece has not: X104", async () => {
+    const p = await small(FOUR_SECONDS);
+    const said = (part: Part): string => {
+      try {
+        p.store.begin(12e6, part);
+      } catch (error) {
+        expect(error).toBeInstanceOf(VsError);
+        return (error as VsError).message;
+      }
+      return "nothing";
+    };
+    expect(said({ from: 30, to: 30 })).toBe("X104 nothing to render: the part begins at frame 30 and ends before frame 30, so there is no frame in it");
+    expect(said({ from: 60, to: 30 })).toBe("X104 nothing to render: the part begins at frame 60 and ends before frame 30, so there is no frame in it");
+    expect(said({ from: 120 })).toBe("X104 nothing to render: the part begins at frame 120, and the piece has the frames 0 to 119");
+    expect(said({ from: 0, to: 121 })).toBe("X104 nothing to render: the part ends before frame 121, and the piece has the frames 0 to 119");
+    expect(said({ from: -1 })).toBe("X104 nothing to render: the part begins at frame -1, and the piece has the frames 0 to 119");
+    for (const part of [{ from: 0.5 }, { to: 59.5 }, { from: NaN }]) expect(said(part)).toMatch(/^X104 /);
+    expect(p.store.begin(12e6, { from: 119, to: 120 }).all).toHaveLength(1);
+  });
+});
+
+describe("a draft", () => {
+  test("is half as large, has segments of its own and never ends up in the video", async () => {
+    const p = await fixture();
+    const whole = p.store.begin(12e6);
+    const draft = p.store.begin(12e6, { scale: 0.5 });
+    expect(draft.missing.map((s) => [s.index, s.start, s.end])).toEqual([[0, 0, 60], [1, 60, 120], [2, 120, 180]]);
+    expect(draft.all.some((s) => whole.all.some((w) => w.hash === s.hash))).toBe(false);
+
+    // Neither is taken for the other.
+    const full = encodeSegment(tc, { frames: 60 });
+    expect((await failure(p.store.putSegment(draft.all[0]!.hash, full))).message).toMatch(/^X102 .*it is 1080x1920, not 540x960$/);
+    await draw(p, draft.missing, { width: 540, height: 960 });
+    const { output, frames } = await p.store.finish(draft.jobId);
+    expect(output).toBe(join(outDir(p), "mini-draft.mp4"));
+    expect(frames).toBe(180);
+    expect(streamInfo(tc, output)[0]).toMatchObject({ width: 540, height: 960 });
+    expect(await streams(tc, output)).toEqual(["h264", "aac"]);
+    expect(p.store.begin(12e6).missing).toHaveLength(3);
+
+    const { jobId, missing } = p.store.begin(12e6, { from: 90, to: 120, scale: 0.5 });
+    await draw(p, missing, { width: 540, height: 960 });
+    expect(basename((await p.store.finish(jobId)).output)).toBe("mini-90-120-draft.mp4");
+  });
+
+  test("of a piece whose half is no even number", async () => {
+    const p = await small("scene one for 1s:\n  rect 10 10", { head: 'project "odd" 66x70 @30' });
+    const { jobId, missing } = p.store.begin(12e6, { scale: 0.5 });
+    await draw(p, missing, { width: 34, height: 36 });
+    expect(streamInfo(tc, (await p.store.finish(jobId)).output)[0]).toMatchObject({ width: 34, height: 36 });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // finish: the file
 // ---------------------------------------------------------------------------
 
@@ -794,6 +925,17 @@ describe("the output file", () => {
       expect(Buffer.byteLength(cut), letter).toBeLessThanOrEqual(200);
       expect(Buffer.byteLength(cut), letter).toBeGreaterThan(150);
       expect(cut.slice(0, -4).replaceAll(letter, ""), letter).toBe("");
+    }
+    // What tells a part or a draft from the whole is never cut off, so it is never written over the whole.
+    expect(exportFileName("mini", "-45-150-draft")).toBe("mini-45-150-draft.mp4");
+    expect(exportFileName("con", "-draft")).toBe("con-draft.mp4");
+    expect(exportFileName("nul.", "-1-2")).toBe("nul-1-2.mp4");
+    expect(exportFileName("nul.x", "-1-2")).toBe("_nul.x-1-2.mp4");
+    for (const letter of ["x", "字"]) {
+      const cut = exportFileName(letter.repeat(400), "-45-150-draft");
+      expect(cut.endsWith("-45-150-draft.mp4"), letter).toBe(true);
+      expect(Buffer.byteLength(cut), letter).toBeLessThanOrEqual(200);
+      expect(Buffer.byteLength(cut), letter).toBeGreaterThan(190);
     }
     // A name made safe is safe: making it again changes nothing.
     for (const [name] of cases) expect(exportFileName(exportFileName(name).slice(0, -4)), JSON.stringify(name)).toBe(exportFileName(name));

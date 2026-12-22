@@ -56,6 +56,8 @@ interface MountOptions {
   latency?: number;
   /** Mount on the canvas of the Player before, which keeps it: a canvas can be handed over once, so this throws. */
   sameCanvas?: boolean;
+  /** False for a Player that shows nothing. */
+  preview?: boolean;
 }
 
 interface LogEntry {
@@ -214,7 +216,7 @@ function mount(options: MountOptions = {}): void {
   canvas.width = 16;
   canvas.height = 16;
   stage.append(canvas);
-  const player = new Player(canvas, { mediaBase, fontsBase: options.fontsBase ?? FONTS, workerUrl: address });
+  const player = new Player(canvas, { mediaBase, fontsBase: options.fontsBase ?? FONTS, workerUrl: address, preview: options.preview });
   window.vsLog = [];
   const log = window.vsLog;
   for (const event of ["frame", "state", "error"] as const) player.on(event, (data) => log.push({ event, data, at: performance.now() }));

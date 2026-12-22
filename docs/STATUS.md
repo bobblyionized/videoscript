@@ -52,7 +52,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - [ ] 16 Lines
 - [ ] 17 Space and scenes
 - [ ] 18 `expect`
-- [ ] 19 Ranges, drafts, single frames, and the MCP server
+- [x] 19 Ranges, drafts, single frames, and the MCP server
 - [ ] 20 The four studies, finished, and the skill that teaches from them
 - [ ] 21 The two demos
 - [ ] 22 Speed, review, close
@@ -75,13 +75,16 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-21: Small modules that depend on nothing were built ahead of their tasks, while Task 1 held the compiler: fonts and text layout (Task 7), colour mixing (6), smooth lines, staggers, seeded chance, and tracks that follow a curve, sway or wiggle (2, 3 and 5). The same was done for Part 2 while the three streams ran: layouts, the units of a text, the ready-made moves, patterns, bent and thin-ended lines, drawings, edits, which frames a change touches, the print and glitch effects, and the transitions between scenes. What uses them comes with their tasks.
 - 2026-12-21: A scene has a camera and a finish of its own, over those of the piece. So a scene may set what the piece animates, and only two animations in one block can still overlap (`E305`). The plan's Task 2 lists what else was settled.
 - 2026-12-22: Motion blur takes as many samples as the way a layer goes needs, one for every 1.25 px up to 64, in place of 12 for everything. Fast things have no steps in them any more, slow ones cost almost nothing, and the dearest frame of Milestone 1 takes little more than half as long (`docs/perf.md`).
+- 2026-12-22: Claude works through seven tools of its own (`vs_check`, `vs_apply`, `vs_board`, `vs_sheet`, `vs_explain`, `vs_render`, `vs_editor`) and has the command line for the rest. The main one is `vs_apply`: edits go in together, are saved only if the script then compiles, and what they changed comes back as pictures, in about half a second for a piece of a minute. What the plan had otherwise is written under Task 19 there.
+- 2026-12-22: The server speaks the protocol by hand instead of through the SDK, which would have been a third of the bundle for a few messages. The SDK's own client tests it.
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
 
 ## Known limits
 
 - A flat group that is shown several times its size and tilted by 50 degrees or more has a softer edge than a layer by itself: 0.4 of 255 levels on average, 33 in the worst pixel found.
 - Groups inside groups inside groups, each shown several times its size, take a great deal of graphics memory. They are drawn smaller when it runs short.
-- A save has every frame of a piece worked out and hashed again, whatever changed in it: 0.84 s for 60 seconds with 16 layers a scene. Task 19 changes that.
+- What is saved while the editor is open is hashed for the export: 0.2 s for an edit in one scene of a minute with 855 layers, 1.7 s for one that moves all that comes after it, 3.5 s for a colour of the palette. Claude's own tools leave the hashes out until a render.
+- The graphics process takes about twice the memory that the engine counts: 1.2 to 1.7 GB with a full cache of textures, on a laptop with 8 GB. An editor, a sheet for Claude and a render at once are too much for that. For Task 22.
 
 ## For the owner to check when convenient
 

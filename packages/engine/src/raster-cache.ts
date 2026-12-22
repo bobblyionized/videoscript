@@ -22,19 +22,18 @@ const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
  * one raster per frame it changes in.
  *
  * Textures are held up to a budget in bytes; past it the least recently used
- * go. The cache belongs to one WebGL context, the renderer's.
+ * go, but none that the frame being drawn has used. So a frame that needs more
+ * than the budget has all it needs, and so has the next one like it. The cache
+ * belongs to one WebGL context, the renderer's.
  */
 export class RasterCache {
   private readonly textures: Lru<string, LayerTexture>;
-  /** Evicted textures the frame being drawn may still be using. Freed when the next frame starts. */
-  private retired: WebGLTexture[] = [];
   private rasters = 0;
   private disposed = false;
 
   /** `maxBytes` is the budget for the textures kept, at four bytes a texel. */
   constructor(private readonly gl: WebGL2RenderingContext, maxBytes = DEFAULT_MAX_BYTES) {
-    // Evicting must not free: the texture may have been handed to the frame being drawn.
-    this.textures = new Lru<string, LayerTexture>(maxBytes, (texture) => this.retired.push(texture.tex));
+    this.textures = new Lru<string, LayerTexture>(maxBytes, ({ tex }) => deleteTexture(gl, tex));
   }
 
   /**
@@ -55,14 +54,12 @@ export class RasterCache {
    * long as the cache lives.
    *
    * Every texture a lookup returns stays alive until the next call of
-   * `lookupFor` (or `dispose`), even when the budget has pushed it out of the
-   * cache meanwhile: a frame whose layers do not all fit the budget is still
-   * drawn whole. So use a lookup for the frame it was made for, and make a new
-   * one for the next.
+   * `lookupFor` (or `dispose`), whatever the budget says. So use a lookup for
+   * the frame it was made for, and make a new one for the next.
    */
   lookupFor(recipe: FrameRecipe, quality: Quality, images: (id: string) => ImageBitmap | null): TextureLookup {
     this.assertAlive();
-    this.release();
+    this.textures.begin();
     const qualityScale = quality.scale > 0 && Number.isFinite(quality.scale) ? quality.scale : 1;
 
     const { picture } = recipe;
@@ -125,17 +122,10 @@ export class RasterCache {
     if (this.disposed) return;
     this.disposed = true;
     this.textures.clear();
-    this.release();
   }
 
   private assertAlive(): void {
     if (this.disposed) throw new Error("this RasterCache has been disposed");
-  }
-
-  /** Frees the textures evicted since the last frame started. */
-  private release(): void {
-    for (const texture of this.retired) deleteTexture(this.gl, texture);
-    this.retired = [];
   }
 
   /**

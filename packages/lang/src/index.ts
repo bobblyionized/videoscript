@@ -15,13 +15,15 @@ export {
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
-export { cameraAt } from "./timeline/camera.js";
-export { shapeBox } from "./timeline/placement.js";
+export { cameraAt, sceneAt } from "./timeline/camera.js";
+export { layerIndex, shapeBox, type LayerIndex } from "./timeline/placement.js";
 export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";
 export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";
 export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe, type TransitionDraw } from "./timeline/recipe.js";
 export { canonicalJson } from "./timeline/canonical.js";
-export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
+export { changedFrames, movedScenes } from "./timeline/changes.js";
+export { mayDiffer, type Run } from "./timeline/differ.js";
+export { SEGMENT_SECONDS, dirtySegments, frameKeys, segmentKey, segmentRanges, videoSize, type ExportSettings, type Segment } from "./timeline/segments.js";
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
 export type * from "./syntax/ast.js";
 export type { FontBook, FontFace, GlyphOutline, ShapedGlyph, ShapeOptions } from "./fonts/types.js";
@@ -33,5 +35,8 @@ export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type S
 export { format } from "./fmt.js";
 export { applyFixes } from "./fix.js";
 export { explainAt, explainCode } from "./explain.js";
-export { Project, type ProjectState } from "./pipeline.js";
+export { explainElement, unknownElement } from "./explain-element.js";
+export { Project, type Attempt, type ProjectOptions, type ProjectState } from "./pipeline.js";
 export { boardPanels, hasMotion, type Panel } from "./board.js";
+export { evenFrames, tellingFrames } from "./board/telling.js";
+export { tile, type Room, type Tiling } from "./board/tiles.js";

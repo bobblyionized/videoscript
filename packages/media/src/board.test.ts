@@ -11,17 +11,19 @@ import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { PNG } from "pngjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { builtEditor } from "../../../tests/helpers/editor.js";
+import { processesWith } from "../../../tests/helpers/processes.js";
 import { tempProject } from "../../../tests/helpers/project.js";
-import { SheetStore, boardFile } from "./board.js";
+import { boardFile, boardProject } from "./board.js";
 import { loadDriver, openPage } from "./browser.js";
 import { main } from "./cli.js";
 import * as api from "./index.js";
-import { startServer, type ServerHandle } from "./server.js";
-import { Session } from "./session.js";
+import { Session, compiled } from "./session.js";
+import { writePictures } from "./sheets.js";
+import { StillsPage } from "./stills.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 // `vs board`, with the installed Edge, the built page and the real engine; and what it is made of: the browser that is
-// opened and closed (browser.ts), the sheets on the disk (`SheetStore`) and the server's route for them.
+// opened and closed (browser.ts) and the pictures on the disk (sheets.ts). The page itself is in stills.test.ts.
 
 // The real one, with its calls counted: some boards must never open a browser.
 vi.mock("./browser.js", async (importOriginal) => {
@@ -37,13 +39,12 @@ let dataDir: string;
 let dir: string;
 let entry: string;
 const made: string[] = [];
-const servers: ServerHandle[] = [];
 const saved = { ...process.env };
 
 beforeAll(() => {
   dataDir = resolveDataDir(process.env.VIDEOSCRIPT_DATA || join(root, ".vsdata"));
   tc = findToolchain(dataDir);
-  builtEditor("board.html");
+  builtEditor("stills.html");
 }, 120_000);
 
 beforeEach(async () => {
@@ -59,7 +60,6 @@ afterEach(async () => {
     if (saved[name] === undefined) delete process.env[name];
     else process.env[name] = saved[name];
   }
-  for (const server of servers.splice(0)) await server.close();
 });
 
 afterAll(async () => {
@@ -105,24 +105,17 @@ async function errorOf(work: Promise<unknown>): Promise<VsError> {
   return error as VsError;
 }
 
-/** An editor folder whose board.html is this script and nothing else. */
+/** An editor folder whose stills.html is this script and nothing else. */
 async function stubEditor(code: string): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "vs-stub-"));
   made.push(folder);
-  await writeFile(join(folder, "board.html"), `<!doctype html><title>stub</title><script type="module">${code}</script>`);
+  await writeFile(join(folder, "stills.html"), `<!doctype html><title>stub</title><script type="module">${code}</script>`);
   return folder;
 }
 
 let marks = 0;
 /** An argument no other browser on this machine was started with. A browser ignores what it does not know. */
 const mark = (): string => `--vs-test-run=${process.pid}-${++marks}`;
-
-/** The browser processes started with an argument. */
-async function processesWith(argument: string): Promise<number[]> {
-  const query = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${argument}*' } | ForEach-Object { $_.ProcessId }`;
-  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { windowsHide: true });
-  return stdout.split(/\s+/).filter(Boolean).map(Number);
-}
 
 // ---------------------------------------------------------------------------
 // The tests of the plan
@@ -200,9 +193,8 @@ describe("vs board", () => {
     expect(first.code).toBe(0);
     expect(await listing(out)).toEqual(["board-01.png", "board-02.png"]);
     const before = await readFile(join(out, "board-01.png"));
-    // Thirteen panels: twelve in three rows of four, and a sheet with one.
-    expect((await pngSize(first.lines[0]!)).width).toBe(1428);
-    expect((await pngSize(first.lines[1]!)).width).toBe(384);
+    // Thirteen panels: eight in two rows of four, and a sheet with a row of four and one more.
+    for (const path of first.lines) expect((await pngSize(path)).width).toBe(1428);
 
     // What is in the folder by the user's own hand stays, whatever it is called.
     const theirs = ["board-1.png", "board-03.jpg", "my-board-02.png", "board-003.png", "board-00.png", "notes.txt", "Board-04.png", "board-05.png"];
@@ -290,6 +282,33 @@ describe("vs board", () => {
     expect((await run(["explain", "X001"])).text).toContain("playwright-core");
   });
 
+  test("one that is stopped says so and leaves what was there, and no browser", async () => {
+    await mkdir(outDir(), { recursive: true });
+    await writeFile(join(outDir(), "board-01.png"), "the last good one");
+    const stop = new AbortController();
+    const lines: string[] = [];
+    const work = main(["board", entry], (line) => lines.push(line), { signal: stop.signal });
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+    stop.abort();
+    expect(await work).toBe(2);
+    expect(lines).toEqual(["stopped: no sheet was written"]);
+    expect(await listing(outDir())).toEqual(["board-01.png"]);
+    expect(await readFile(join(outDir(), "board-01.png"), "utf8")).toBe("the last good one");
+  }, 60_000);
+
+  test("a page that is open already draws it, and stays open", async () => {
+    const session = await Session.open(entry, tc);
+    const stills = new StillsPage(session);
+    try {
+      await stills.frames(compiled(session), [0], { width: 90 });
+      expect(await boardProject(session, { stills })).toEqual([join(outDir(), "board-01.png")]);
+      expect(await stills.frames(compiled(session), [1], { width: 90 })).toHaveLength(1);
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      await stills.close();
+    }
+  }, 60_000);
+
   test("a machine without a GPU makes a board too", async () => {
     const paths = await boardFile(await script("one.vs", still(1)), tc, { extraArgs: ["--disable-gpu"] });
     expect(paths.map((path) => basename(path))).toEqual(["board-01.png"]);
@@ -335,19 +354,20 @@ describe("when the page fails", () => {
     expect(files).toEqual(["board-01.png"]);
   }, 60_000);
 
-  test("one that is done without a sheet, or with one missing, has failed", async () => {
+  test("one that is ready and has nothing to draw with, or fails at it, has failed", async () => {
     const none = await failing(`document.title = "vs:done";`);
     expect(none.error.code).toBe("X204");
-    // A sheet 2 and no sheet 1. What was handed in is not kept.
+    expect(none.files).toEqual(["board-01.png"]);
+    // What came before the sheet that failed is not kept.
     opened.mockClear();
-    const bytes = `Uint8Array.from(atob("${png().toString("base64")}"), (c) => c.charCodeAt(0))`;
-    const gap = await failing(`await fetch("/api/board/sheet/2", { method: "PUT", body: ${bytes} }); document.title = "vs:done";`);
-    expect(gap.error.code).toBe("X204");
-    expect(gap.error.message).toMatch(/sheet 1/);
-    expect(gap.files).toEqual(["board-01.png"]);
+    const half = await failing(`
+      window.vsStills = { board: async (piece, sheet) => { if (sheet === 2) throw new Error("the GPU ran out of memory"); return { data: "${png().toString("base64")}", of: 2 }; } };
+      document.title = "vs:done";`);
+    expect(half.error.message).toBe("X204 the storyboard could not be drawn: the GPU ran out of memory");
+    expect(half.files).toEqual(["board-01.png"]);
   }, 60_000);
 
-  test("a sheet that cannot be written is X003 and says why, wherever it was noticed", async () => {
+  test("a sheet that cannot be written is X003 and says why", async () => {
     // A file where the folder would have to be.
     const blocked = join(dir, "blocked");
     await writeFile(blocked, "a file");
@@ -512,133 +532,46 @@ describe("openPage", () => {
 // The sheets on the disk
 // ---------------------------------------------------------------------------
 
-describe("SheetStore", () => {
-  test("nothing has a sheet's name until all of them are there", async () => {
-    const folder = join(dir, "sheets");
-    const store = new SheetStore(folder);
-    expect(existsSync(folder)).toBe(false); // nothing is made before there is something to keep
-    await store.put(2, png(2, 2));
-    await store.put(1, png(1, 1));
-    await store.put(1, png(3, 3)); // a second try takes the place of the first
-    expect((await listing(folder)).every((name) => name.endsWith(".part"))).toBe(true);
-    expect(await listing(folder)).toHaveLength(2);
-    expect(store.open).toBe(true);
-    expect(await store.commit()).toEqual([join(folder, "board-01.png"), join(folder, "board-02.png")]);
-    expect(await listing(folder)).toEqual(["board-01.png", "board-02.png"]);
-    expect(await pngSize(join(folder, "board-01.png"))).toEqual({ width: 3, height: 3 });
-    expect(store.open).toBe(false);
-    await expect(store.put(3, png())).rejects.toThrow();
-    expect(await listing(folder)).toEqual(["board-01.png", "board-02.png"]);
+describe("writePictures", () => {
+  const sheets = (folder: string, ...made: Buffer[]) => made.map((bytes, i) => ({ path: join(folder, `board-0${i + 1}.png`), png: bytes }));
+
+  test("writes all of them, in a folder that it makes, over those of an earlier run", async () => {
+    const folder = join(dir, "sheets", "deep");
+    await writePictures(sheets(folder, png(1, 1), png(2, 2), png(3, 3)), "vs board");
+    await writePictures(sheets(folder, png(4, 4), png(5, 5)), "vs board");
+    expect(await listing(folder)).toEqual(["board-01.png", "board-02.png", "board-03.png"]);
+    for (const [name, side] of [["board-01.png", 4], ["board-02.png", 5], ["board-03.png", 3]] as const) expect(await pngSize(join(folder, name)), name).toEqual({ width: side, height: side });
+    await writePictures([], "vs board");
   });
 
   test("a name that is taken by someone else's picture stops all of them, before any is there", async () => {
     const folder = join(dir, "sheets");
     await mkdir(folder);
     await writeFile(join(folder, "board-02.png"), png(9, 9));
-    const store = new SheetStore(folder);
-    await store.put(1, png());
-    await store.put(2, png());
-    await expect(store.commit()).rejects.toThrow(/^X003 .*board-02\.png.*did not make/);
+    await expect(writePictures(sheets(folder, png(), png()), "vs board")).rejects.toThrow(/^X003 .*board-02\.png.*did not make/);
     expect(await listing(folder)).toEqual(["board-02.png"]);
     expect(await pngSize(join(folder, "board-02.png"))).toEqual({ width: 9, height: 9 });
+    // In a folder that is the project's own there is no one else.
+    await writePictures(sheets(folder, png(), png()), "vs board", { own: true });
+    expect(await pngSize(join(folder, "board-02.png"))).toEqual({ width: 4, height: 3 });
   });
 
   test("the mark that tells a sheet from other pictures is in the picture, and changes nothing of it", async () => {
     const folder = join(dir, "sheets");
-    for (const side of [3, 5]) {
-      const store = new SheetStore(folder);
-      await store.put(1, png(side, side)); // over its own: no one's else
-      await store.commit();
-      const made = await readFile(join(folder, "board-01.png"));
-      expect(PNG.sync.read(made).data).toEqual(PNG.sync.read(png(side, side)).data);
-      expect(made.includes("Software\0Videoscript")).toBe(true);
-    }
+    await writePictures(sheets(folder, png(5, 5)), "vs board");
+    const made = await readFile(join(folder, "board-01.png"));
+    expect(PNG.sync.read(made).data).toEqual(PNG.sync.read(png(5, 5)).data);
+    expect(made.includes("Software\0Videoscript")).toBe(true);
   });
 
-  test("one that is given up leaves nothing, and what was there before as it was", async () => {
+  test("one that is called off leaves nothing, and what was there before as it was", async () => {
     const folder = join(dir, "sheets");
-    await mkdir(folder);
-    await writeFile(join(folder, "board-02.png"), "old");
-    const store = new SheetStore(folder);
-    await store.put(1, png());
-    await store.discard();
-    await store.discard();
-    expect(await listing(folder)).toEqual(["board-02.png"]);
-    await expect(store.put(1, png())).rejects.toThrow();
-    // A sheet that was being written when it was given up is taken away too.
-    const late = new SheetStore(folder);
-    const writing = late.put(1, png()).catch(() => undefined);
-    await late.discard();
-    await writing;
-    expect(await listing(folder)).toEqual(["board-02.png"]);
-  });
-});
-
-describe("PUT /api/board/sheet/:n", () => {
-  async function serve(board?: SheetStore): Promise<string> {
-    const session = await Session.open(entry, tc);
-    const server = await startServer({ session, port: 0, editorDir: dir, fontsDir: dir, watch: false, board });
-    servers.push(server);
-    return server.url;
-  }
-  const put = (url: string, n: string, body: Buffer | string, headers: Record<string, string> = {}) =>
-    fetch(`${url}/api/board/sheet/${n}`, { method: "PUT", body: typeof body === "string" ? body : new Uint8Array(body), headers });
-  const said = async (answer: Response): Promise<[number, string]> => [answer.status, ((await answer.json()) as { code: string }).code];
-
-  test("takes a sheet while a board is expected, and tells nobody where it went", async () => {
-    const store = new SheetStore(join(dir, "sheets"));
-    const url = await serve(store);
-    const answer = await put(url, "1", png());
-    expect(answer.status).toBe(200);
-    expect(await answer.json()).toEqual({ sheet: 1 });
-    expect((await put(url, "99", png())).status).toBe(200);
-    expect((await listing(store.dir)).filter((name) => name.endsWith(".png"))).toEqual([]);
-    await store.discard();
-  });
-
-  test("a server that expects no board writes nothing, ever", async () => {
-    const before = await listing(dir);
-    const url = await serve();
-    expect(await said(await put(url, "1", png()))).toEqual([409, "no-board"]);
-    // And one whose board is over takes no more.
-    const store = new SheetStore(join(dir, "sheets"));
-    const after = await serve(store);
-    expect((await put(after, "1", png())).status).toBe(200);
-    await store.commit();
-    expect(await said(await put(after, "1", png(9, 9)))).toEqual([409, "no-board"]);
-    expect(await listing(store.dir)).toEqual(["board-01.png"]);
-    expect(await pngSize(join(store.dir, "board-01.png"))).toEqual({ width: 4, height: 3 });
-    expect((await listing(dir)).filter((name) => name !== ".videoscript" && name !== "sheets")).toEqual(before.filter((name) => name !== ".videoscript"));
-  });
-
-  test("only a whole PNG, only a number from 1 to 99, and only so large", async () => {
-    const store = new SheetStore(join(dir, "sheets"));
-    const url = await serve(store);
-    const whole = png(40, 40);
-    for (const [what, body] of [
-      ["nothing", ""], ["text", "not a picture"], ["a JPEG", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46])], ["a PNG's first bytes", whole.subarray(0, 8)],
-      ["a PNG cut short", whole.subarray(0, whole.length - 5)], ["a page that starts like one", Buffer.concat([whole.subarray(0, 8), Buffer.from("<script>")])],
-    ] as const) {
-      expect(await said(await put(url, "1", body as Buffer)), what).toEqual([422, "not-png"]);
-    }
-    for (const n of ["0", "100", "01", "-1", "1.5", "1e1", "one", "%31%30%30", "..%2F..%2Fout", "1%00"]) {
-      const answer = await put(url, n, whole);
-      expect([400, 404], n).toContain(answer.status);
-    }
-    const large = await put(url, "1", Buffer.concat([whole, Buffer.alloc(40 * 1024 * 1024)])).catch(() => null);
-    if (large !== null) expect(await said(large)).toEqual([413, "too-large"]);
-    expect(await listing(store.dir)).toEqual([]);
-    await store.discard();
-  });
-
-  test("another website cannot hand one in, and nothing but PUT is answered", async () => {
-    const store = new SheetStore(join(dir, "sheets"));
-    const url = await serve(store);
-    expect((await put(url, "1", png(), { Origin: "https://evil.example" })).status).toBe(403);
-    for (const method of ["GET", "POST", "DELETE"]) expect((await fetch(`${url}/api/board/sheet/1`, { method })).status, method).toBe(405);
-    expect((await fetch(`${url}/api/board/sheet`, { method: "PUT" })).status).toBe(404);
-    expect(await listing(store.dir)).toEqual([]);
-    await store.discard();
+    await writePictures(sheets(folder, png(7, 7)), "vs board");
+    const gone = new AbortController();
+    gone.abort(new Error("no longer wanted"));
+    await expect(writePictures(sheets(folder, png(), png()), "vs board", { signal: gone.signal })).rejects.toThrow("no longer wanted");
+    expect(await listing(folder)).toEqual(["board-01.png"]);
+    expect(await pngSize(join(folder, "board-01.png"))).toEqual({ width: 7, height: 7 });
   });
 });
 
