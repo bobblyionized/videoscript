@@ -22,6 +22,7 @@ const MAX_PARENT_DEPTH = 64;
 
 /** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
+  /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
   id: string;
   kind: "shape" | "text" | "image" | "backdrop";
   opacity: number;
