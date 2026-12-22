@@ -1,0 +1,69 @@
+// The runs of frames in which nothing moves, held against the slow way to find them: every recipe, one after the other.
+import { describe, expect, it } from "vitest";
+import { frameRecipe } from "../timeline/recipe.js";
+import type { Picture } from "../timeline/picture.js";
+import type { Timeline } from "../timeline/ir.js";
+import { compileOk } from "../testing.js";
+import { Stills, type Still } from "./still.js";
+
+/** All that a recipe says of what is seen, and nothing of its grain. */
+function shown(tl: Timeline, frame: number): string {
+  const { picture, next, transition, finish } = frameRecipe(tl, frame);
+  const seen = (p: Picture): unknown => ({ ...p, layers: p.layers.filter((l) => l.opacity > 0).map(({ id: _, ...l }) => (l.picture === null ? l : { ...l, picture: seen(l.picture) })) });
+  return JSON.stringify([seen(picture), next && seen(next), transition, { ...finish, seed: 0, grain: 0 }]);
+}
+
+function slowly(tl: Timeline, most: number): Still[] {
+  const runs: Still[] = [];
+  const all = Array.from({ length: tl.duration }, (_, f) => shown(tl, f));
+  for (let from = 0, f = 1; f <= all.length; f++) {
+    if (f < all.length && all[f] === all[from]) continue;
+    if (f - from > most) runs.push({ from, to: f });
+    from = f;
+  }
+  return runs;
+}
+
+const piece = (...lines: string[]): Timeline => compileOk(['project "t" 200x200 @10', "scene a for 4s:", ...lines.map((l) => `  ${l}`), "scene b for 2s:", "  rect 30 30", ""].join("\n"));
+
+const PIECES: Record<string, string[]> = {
+  "nothing": ["rect 10 10"],
+  "a move and a pause": ["rect 10 10:", "  pos 0px 0px -> 90px 90px over 0.7s", "  rotate 0deg -> 40deg over 0.5s at 2s"],
+  "a jump": ["rect 10 10:", "  scale 100%", "  scale 150% at 1.5s"],
+  "something that comes by itself": ["rect 10 10", "ellipse 20 20 at 1.3s for 1s"],
+  "something nobody sees": ["rect 10 10", "rect 9 9:", "  opacity 0%", "  rotate 0deg -> 90deg over 3s", "group:", "  opacity 0%", "  rect 8 8:", "    sway pos 9px 0px every 1s"],
+  "something that is seen for a while": ["rect 9 9:", "  opacity 0% -> 100% over 0.5s at 1s", "  opacity 100% -> 0% over 0.5s at 2s", "  rotate 0deg -> 90deg over 4s"],
+  "a sway": ["rect 10 10:", "  sway rotate 5deg every 2s"],
+  "a camera": ["rect 10 10", "zoom 100% -> 120% over 1s at 1s", "look 100px 100px -> 90px 100px over 0.5s at 3s"],
+  "a colour and an effect": ["rect 10 10:", "  fill white -> black over 0.5s at 1s", "  shadow black 0px 4px 9px -> black 0px 9px 9px over 0.5s at 2.5s"],
+  "grain and a finish": ["rect 10 10", "grain 20%", "vignette 0% -> 40% over 1s at 2s"],
+  "steps": ["rect 10 10:", "  step 4", "  rotate 0deg -> 90deg over 1.5s", "group:", "  step 5", "  rect 4 4:", "    pos 0px 0px -> 50px 0px over 1s at 2s"],
+  "letters": ['text "Hello you":', "  size 20px", "  in rise 4f by letter stagger 2f", "  out fade 4f by letter"],
+  "typed, found and counted": ['text "typed":', "  type 2f cursor bar", 'text "found" at 2s:', "  decode 5f", 'text "{}":', "  count 0 -> 3 over 1s"],
+  "flat things and masks": ["ellipse 40 40:  #m", "  pos 50px 50px -> 90px 50px over 1s", "rect 60 60:", "  mask m", "panel 90 90:", '  text "in"', "  rect 5 5:", "    pos 0px 0px -> 9px 0px over 0.5s at 2s"],
+};
+
+describe("the runs in which nothing moves", () => {
+  it.each(Object.entries(PIECES))("are those that every frame's recipe says: %s", (_, lines) => {
+    const tl = piece(...lines);
+    for (const most of [1, 3, 10]) {
+      const found = new Stills(tl).longer(most, { from: 0, to: tl.duration });
+      expect([...found].sort((a, b) => a.from - b.from), `more than ${most}`).toEqual(slowly(tl, most));
+      expect(found.map((r) => r.to - r.from)).toEqual(found.map((r) => r.to - r.from).sort((a, b) => b - a));
+    }
+  });
+
+  it("are looked for between two frames", () => {
+    const tl = piece("rect 10 10:", "  rotate 0deg -> 90deg over 1s");
+    expect(new Stills(tl).longer(5, { from: 15, to: 30 })).toEqual([{ from: 15, to: 30 }]);
+    expect(new Stills(tl).longer(5, { from: 0, to: 14 })).toEqual([]);
+    expect(new Stills(tl).longer(5, { from: 30, to: 30 })).toEqual([]);
+  });
+
+  it("are found in little time where something moves that nobody sees", () => {
+    const tl = compileOk(['project "t" 200x200 @60', "scene a for 60s:", "  rect 9 9:", "    opacity 0%", "    rotate 0deg -> 90deg over 60s", ...Array.from({ length: 300 }, (_, i) => `  rect 10 ${i + 1}`), ""].join("\n"));
+    const began = performance.now();
+    expect(new Stills(tl).longer(60, { from: 0, to: tl.duration })).toEqual([{ from: 0, to: 3600 }]);
+    expect(performance.now() - began).toBeLessThan(500);
+  });
+});

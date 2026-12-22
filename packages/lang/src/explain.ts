@@ -6,9 +6,9 @@
  */
 import { EFFECTS } from "./compile/effects.js";
 import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
-import { COLOR_NAMES } from "./compile/units.js";
+import { COLOR_NAMES, hexOf as hex } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
-import { quoteString } from "./syntax/lexer.js";
+import { quoted, quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
@@ -83,7 +83,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E206", "duplicate name or ID",
-        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; a palette in a scene names each colour once; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
+        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; a palette in a scene names each colour once; and a file has one project, one tempo, one music, one lens and one seed line, and each kind of "expect" once for the piece and once in a scene. Rename or remove the second definition: the message gives the line of the first.',
       ],
       [
         "E208", "unknown font",
@@ -203,7 +203,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W502", "more colours than expected",
-        '"expect palette <= N" counts the colours that are seen: the names of the palette, and every colour that is written in place. Two that can hardly be told apart count as one, and one that is made with "mix" or "alpha" counts as what it is made from. The message lists what was counted. A piece holds together by its few colours, and the one too many is mostly a grey or a tint that was typed by eye: take one from the palette instead, or raise the number when the colour is meant.',
+        '"expect palette <= N" counts the colours that are seen: the names of the palette, and every colour that is written in place. Two that can hardly be told apart count as one, and one that is made with "mix" or "alpha" counts as what it is made from. The colour of a shadow does not count, and neither does what never shows. The message lists what was counted. A piece holds together by its few colours, and the one too many is mostly a grey or a tint that was typed by eye: take one from the palette instead, or raise the number when the colour is meant.',
       ],
       [
         "W503", "more fonts than expected",
@@ -246,13 +246,6 @@ const px = (n: number): string => `${show(n)}px`;
 const deg = (n: number): string => `${show(n)}deg`;
 const percent = (ratio: number): string => `${show(ratio * 100)}%`;
 
-/** A colour as the language writes it: `#rrggbb`, or `#rrggbbaa` when it is not opaque. */
-function hex(color: RGBA): string {
-  const byte = (v: number): string => Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)) * 255).toString(16).padStart(2, "0");
-  const alpha = byte(color[3]);
-  return `#${byte(color[0])}${byte(color[1])}${byte(color[2])}${alpha === "ff" ? "" : alpha}`;
-}
-
 /** A paint as the language writes it. The stops of a gradient say where they are unless they are spaced evenly, and its numbers are left out where they are what they always are. */
 function paint(p: Paint<RGBA> | null): string {
   if (p === null) return "none";
@@ -282,12 +275,6 @@ function partsAt(track: ColorTrack | undefined, still: Color, frame: number): Co
   if (frame >= keys[keys.length - 1]!.f) return [keys[keys.length - 1]!.c];
   const next = nextKey(keys, frame);
   return keys[next]!.ease?.kind === "hold" ? [keys[next - 1]!.c] : [keys[next - 1]!.c, keys[next]!.c];
-}
-
-/** A string in quotes, cut short when it is long: a line of the answer is one layer. */
-function quoted(text: string): string {
-  const MOST = 40;
-  return quoteString(text.length > MOST ? `${text.slice(0, MOST - 3)}...` : text);
 }
 
 /** So many ways that the words of a text look are told of one by one: with a colour of its own every letter is another. */

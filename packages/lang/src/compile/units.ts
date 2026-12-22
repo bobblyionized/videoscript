@@ -182,6 +182,13 @@ export function namedColor(name: string): RGBA | undefined {
   return color === undefined ? undefined : [color[0], color[1], color[2], color[3]];
 }
 
+/** A colour as the language writes it: `#rrggbb`, or `#rrggbbaa` when it is not opaque. */
+export function hexOf(color: RGBA): string {
+  const byte = (v: number): string => Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)) * 255).toString(16).padStart(2, "0");
+  const alpha = byte(color[3]);
+  return `#${byte(color[0])}${byte(color[1])}${byte(color[2])}${alpha === "ff" ? "" : alpha}`;
+}
+
 /** A colour from the 3, 6 or 8 hex digits after a `#`; `undefined` for anything else. */
 export function hexColor(hex: string): RGBA | undefined {
   if (!/^[0-9a-fA-F]+$/.test(hex)) return undefined;

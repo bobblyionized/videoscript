@@ -49,6 +49,7 @@ scene pour for 3s intent "the cup arrives":
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
 | `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
+| `expect …` | What the piece, or in a scene that scene, has to keep to (see [Expectations](#expectations)). |
 
 Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
 
@@ -447,6 +448,21 @@ In a scene or at the top level. All of them move.
 Three are given numbers, with the bracket right after the name. `spring(DAMPING)`: from 0.05, which swings for long, to 1, which does not go past; 0.36 goes 30% past, 0.5 goes 16%. `bezier(X1, Y1, X2, Y2)`: the curve of CSS. `steps(N)`: N jumps, the last one at the end.
 
 A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
+
+## Expectations
+
+What you want to be true of the finished piece. `vs check` measures it and warns where it is not so, with the line, the time and the number. Nothing is drawn differently.
+
+| Line | Asks | Warns |
+|---|---|---|
+| `expect text readable` | that a text stays 0.25 s for each word, and at least 0.6 s, from its last letter in to its first one out | `W501` |
+| `expect palette <= 5` | for no more colours than that. Shadows do not count, and a `mix` or `alpha` of a colour is that colour | `W502` |
+| `expect fonts <= 2` | for no more families than that | `W503` |
+| `expect contrast >= 4.5` | that a text at rest stands out from what is behind it, from 1 to 21. Over an image nothing is said | `W504` |
+| `expect margin >= 4%` | that a text at rest keeps this share of the frame's shorter side to every edge | `W505` |
+| `expect still <= 1s` | that there is no longer time in which nothing moves | `W506` |
+
+At the top level they are about the whole piece, in a scene about that scene. There `text`, `contrast`, `margin` and `still` take the place of the piece's own; colours and fonts are counted for both. Each is written once in a place, and its number can be worked out like any other.
 
 ## Limits
 

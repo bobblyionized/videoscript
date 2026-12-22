@@ -203,6 +203,9 @@ function settleUnits(file: File): void {
         case "music":
           settle(s.gain, "gain");
           break;
+        case "expect":
+          if (s.what === "margin") settle(s.bound?.value, "percent");
+          break;
         case "scene":
           // The compiler reads an origin as it reads a position.
           if (s.origin !== undefined) (["lengthX", "lengthY", "length"] as const).forEach((kind, i) => settle(s.origin![i], kind));
@@ -370,6 +373,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `seed ${value(s.value)}`;
     case "lens":
       return `lens ${value(s.value)}`;
+    case "expect":
+      return s.bound === undefined ? "expect text readable" : `expect ${s.what} ${s.bound.op} ${value(s.bound.value)}`;
     case "bg":
       return `bg ${chain(s.chain)}`;
     case "scene": {

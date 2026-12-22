@@ -7,8 +7,9 @@
  */
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
+import { EXPECTATIONS } from "../ast.js";
 import type {
-  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteEntry, PaletteLineStmt, PaletteStmt, PalettesStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
+  BgStmt, Expectation, ExpectStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteEntry, PaletteLineStmt, PaletteStmt, PalettesStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
 } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
@@ -17,10 +18,19 @@ import { Moves } from "./moves.js";
 
 /** Every word that can start a line at the top level or open a block, in the order suggestions are tried. How something comes and goes is said on lines that do neither. */
 const KEYWORDS: readonly string[] = [
-  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
+  "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "expect", "use", "repeat", "each", "def", "include", "wiggle", "sway",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
+
+/** For each expectation with a bound, which way round it is, what the bound is, and one to begin with. */
+const BOUNDS: Readonly<Record<Exclude<Expectation, "text">, { op: "<=" | ">="; what: string; say: string }>> = {
+  palette: { op: "<=", what: "how many colours there may be", say: "5" },
+  fonts: { op: "<=", what: "how many fonts there may be", say: "2" },
+  contrast: { op: ">=", what: "how much a text has to stand out, from 1 to 21", say: "4.5" },
+  margin: { op: ">=", what: "how far a text has to stay from the edge, as a share of the frame's shorter side", say: "4%" },
+  still: { op: "<=", what: "for how long nothing may move", say: "1s" },
+};
 
 /** The words with which a row of palettes says how it goes. Such a line ends with a colon; a colour may have one of these names. */
 const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times", "at"]);
@@ -85,6 +95,7 @@ export class Statements extends Moves {
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
+      case "expect": this.only(t, inSceneOrTop, "at the top level, for the piece, or directly inside a scene, for that scene"); return this.expect(t);
       case "em": this.only(t, context === "text" || context === "def" || lost, "directly under a text"); return this.em(t);
       case "image":
         // `image NAME = "PATH"` declares a file; `image NAME` draws one.
@@ -281,6 +292,26 @@ export class Statements extends Moves {
   private seed(first: Token): SeedStmt {
     this.pos++;
     return this.finish({ kind: "seed", value: this.scalar("a whole number"), span: first.span }, first);
+  }
+
+  private expect(first: Token): ExpectStmt {
+    this.pos++;
+    const t = this.tok;
+    if (t.kind !== "ident") return this.expected("what is expected of the piece, as in: expect text readable");
+    const what = EXPECTATIONS.find((name) => name === t.name);
+    if (what === undefined) return this.fail(t.span, `"${t.name}" is nothing that can be expected: it is text, palette, fonts, contrast, margin or still`, "E201", correction(t.span, suggest(t.name, EXPECTATIONS)));
+    this.pos++;
+    const next = this.tok;
+    if (what === "text") {
+      if (next.kind === "ident" && next.name !== "readable") this.fail(next.span, `a text can be expected to be readable, and not "${next.name}": write "expect text readable"`, "E110", correction(next.span, suggest(next.name, ["readable"])));
+      if (next.kind !== "ident") this.expected('"readable" after "expect text"');
+      this.pos++;
+      return this.finish({ kind: "expect", what, span: first.span }, first);
+    }
+    const { op, what: bound, say } = BOUNDS[what];
+    if (!isPunct(next, op)) this.fail(next.span, `after "expect ${what}" stands "${op}" and ${bound}, as in: expect ${what} ${op} ${say}`);
+    this.pos++;
+    return this.finish({ kind: "expect", what, bound: { op, value: this.scalar(bound) }, span: first.span }, first);
   }
 
   private bg(first: Token): BgStmt {

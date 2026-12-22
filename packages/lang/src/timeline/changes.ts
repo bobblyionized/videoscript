@@ -7,7 +7,7 @@ import { frameRecipe } from "./recipe.js";
 const APART = 6;
 
 /** Whether two recipes draw the same. An ID is what a thing is called, not how it looks. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;

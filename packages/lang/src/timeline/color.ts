@@ -4,12 +4,16 @@ import { nextKey, wayBetween } from "./tracks.js";
 
 type Three = [number, number, number];
 
-const toLight = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+/** How much light a number of a colour stands for, 0 to 1. */
+export const toLight = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const fromLight = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
 const clamp = (v: number): number => Math.min(1, Math.max(0, v));
 
 /** To OKLab: how light a colour looks, how red or green, how yellow or blue. Equal steps there look equal. (B. Ottosson, 2020.) */
-function toLab([r, g, b]: Three): Three {
+/** Names a colour without its alpha. */
+export const colourKey = ([r, g, b]: RGBA): string => `${r} ${g} ${b}`;
+
+export function toLab([r, g, b]: Three): Three {
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);

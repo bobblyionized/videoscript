@@ -192,8 +192,14 @@ function printText(text: string, out: Out): void {
   for (const line of lines) out(line);
 }
 
+/** What the piece does not keep of its own expectations (W501 to W506) comes last: it is about the whole, and is looked at when the rest is right. */
+const judgedLast = (diagnostics: readonly Diagnostic[]): Diagnostic[] => {
+  const judges = (d: Diagnostic): boolean => d.code.startsWith("W5");
+  return [...diagnostics.filter((d) => !judges(d)), ...diagnostics.filter(judges)];
+};
+
 function printDiagnostics(diagnostics: readonly Diagnostic[], out: Out): void {
-  for (const d of diagnostics) out(formatDiagnostic(d));
+  for (const d of judgedLast(diagnostics)) out(formatDiagnostic(d));
 }
 
 const hasErrors = (diagnostics: readonly Diagnostic[]): boolean => diagnostics.some((d) => d.severity === "error");
@@ -225,7 +231,7 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
     }
     if (rewritten && !flags.json) out(`fixed ${basename(session.entry)}`);
   }
-  if (flags.json) out(JSON.stringify(state.diagnostics));
+  if (flags.json) out(JSON.stringify(judgedLast(state.diagnostics)));
   else printDiagnostics(state.diagnostics, out);
   return hasErrors(state.diagnostics) ? 1 : 0;
 }

@@ -472,6 +472,18 @@ describe("animations", () => {
   });
 
   test.each([
+    ["expect   text  readable   #r", "expect text readable  #r"],
+    ["expect palette<=5", "expect palette <= 5"],
+    ["expect fonts <=  (1+1)", "expect fonts <= (1 + 1)"],
+    ["expect contrast>= 4.50", "expect contrast >= 4.5"],
+    ["expect margin >= .04", "expect margin >= 4%"],
+    ["expect still <= .5b", "expect still <= 0.5b"],
+  ])("what is expected: %s", (src, expected) => {
+    expect(format(`${src}\n`, "t.vs")).toBe(`${expected}\n`);
+    expect(format(`scene a for 1s:\n    ${src}\n`, "t.vs")).toBe(`scene a for 1s:\n  ${expected}\n`);
+  });
+
+  test.each([
     ["rect 1 1 until   9f at 3f", "rect 1 1 at 3f until 9f"],
     ["rect 1 1 until next.end - 5f", "rect 1 1 until next.end-5f"],
     ["rect 1 1 for 2f at >", "rect 1 1 at > for 2f"],
@@ -1193,6 +1205,8 @@ function generate(seed: number): string {
   emit(0, `def quiet${pick([" ( o=50% )", "(o = 0.5)"])}:${tail()}`);
   emit(first, words("opacity", "o") + tail());
   if (chance(0.5)) emit(0, words("lens", pick(["35", "50", "85"])) + tail());
+  const expected = (): string => words("expect", ...pick([["text", "readable"], ["palette", "<=", "5"], ["fonts<=2"], ["contrast", ">=", pick(["4.5", "(3*1.5)"])], ["margin", ">=", pick([".04", "4%", "(2%*2)"])], ["still<=", pick(["1s", "0.5b", "(1s+4f)"])]]));
+  if (chance(0.5)) emit(0, expected() + tail());
   const paper = PROPERTIES.find((p) => p.name === "fill")!;
   if (chance(0.5)) emit(0, property({ ...paper, name: "bg" }).replace(/ at \S+$/, "") + tail());
   for (let n = int(1, 3), i = 1; i <= n; i++) {
@@ -1203,6 +1217,7 @@ function generate(seed: number): string {
     const inner = int(1, 4);
     if (chance(0.4)) emit(inner, words("note", '"remember this"') + tail());
     if (chance(0.3)) emit(inner, words("bg", colour()) + tail());
+    if (chance(0.3)) emit(inner, expected() + tail());
     if (chance(0.4)) {
       const entries = (): string => ["c1", "c2"].slice(int(0, 1)).map((name) => words(name, chance(0.7) ? colour() : pick(["mix(c1,white,20%)", "alpha( c2, .5)", "(red)"]))).join(pick([",", ", ", " , "]));
       const over = chance(0.5) ? shuffle([words("over", pick(["3f", "0.1s", "(1f+2f)"])), ...(chance(0.5) ? [words("ease", pick(["linear", "spring(.4)", "bezier(.2, 0,1 ,1.5)"]))] : [])]) : [];

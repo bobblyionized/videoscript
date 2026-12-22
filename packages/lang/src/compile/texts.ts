@@ -115,6 +115,7 @@ export class Texts extends Lettering {
     const { family, weight } = text.look;
     this.capitals.set(layer.id, (fonts.face(family, weight, layout.size) ?? fonts.face(fonts.families[0]!, weight, layout.size)!).capHeight);
     this.undrawn(stmt, text);
+    this.facts.fonts.set(layer.id, [...new Set(layout.letters.flatMap(({ blank, run }) => (blank ? [] : [(marked[run] ? text.em?.look.family : undefined) ?? family])))]);
     layer.words = words;
     if (marks !== null && !marked.includes(true)) this.report("W401", marks.stmt.span, 'no word of this text is marked, so "em" changes nothing: put stars around one, as in "one *word*"');
     for (const letter of layout.letters) for (const { key, d } of letter.glyphs) if (d !== "") this.keep(key, d);
@@ -207,13 +208,13 @@ export class Texts extends Lettering {
 
     if (all.length > 0 && typing !== null) {
       const [first, last] = [starts[0]!.t0, starts.at(-1)!.t0].map((t) => block.t0 + (t - block.t0) * scale) as [number, number];
-      this.told(whole.id, { line: "type", start: tidy(first), end: tidy(last), does: `${all.length === 1 ? "one letter" : `${all.length} letters one after the other, the last of them after ${framesOf(last - first)}`}` });
+      this.told(whole.id, { line: "type", start: tidy(first), end: tidy(last), way: "in", does: `${all.length === 1 ? "one letter" : `${all.length} letters one after the other, the last of them after ${framesOf(last - first)}`}` });
     }
     if (all.length > 0 && lands !== null) {
       const found = lands.map((land, i) => (starts[i]!.t0 + land - starts[0]!.t0) * scale);
       const last = found.reduce((a, b) => Math.max(a, b), 0);
       const first = block.t0 + (starts[0]!.t0 - block.t0) * scale;
-      this.told(whole.id, { line: "decode", start: tidy(first), end: tidy(first + last), does: `each letter shows others until it is found, ${found.length === 1 ? `after ${framesOf(last)}` : `the first after ${framesOf(found[0]!)} and the last after ${framesOf(last)}`}` });
+      this.told(whole.id, { line: "decode", start: tidy(first), end: tidy(first + last), way: "in", does: `each letter shows others until it is found, ${found.length === 1 ? `after ${framesOf(last)}` : `the first after ${framesOf(found[0]!)} and the last after ${framesOf(last)}`}` });
     }
 
     const made: Made = { pieces: [], overs: [] };

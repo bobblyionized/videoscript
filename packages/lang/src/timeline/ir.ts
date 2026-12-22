@@ -313,6 +313,8 @@ export interface MoveInfo {
   /** When it is on, for all of its letters, words or lines. Frames, [start, end). */
   start: number;
   end: number;
+  /** Whether the element comes by it or goes. */
+  way: "in" | "out";
   /** What that comes to: for the element, or for the first of its units, whose ID is `of`. */
   does: string;
   of?: string;

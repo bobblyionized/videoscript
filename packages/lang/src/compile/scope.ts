@@ -8,6 +8,7 @@
  * timeline. A let, a colour or a mark is only written down here; what its value
  * stands for is worked out in values.ts and times.ts.
  */
+import type { Facts } from "../check/expect.js";
 import { correction, type Diagnostic } from "../diagnostics.js";
 import {
   isHeader, type Copy, type IdentValue, type ImageDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type PaletteEntry, type ProjectStmt,
@@ -16,7 +17,7 @@ import {
 import { written } from "../fmt.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { FontBook } from "../fonts/types.js";
-import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
+import type { Color, RGBA, Source, StatementInfo } from "../timeline/ir.js";
 import { lineOf, type Findings } from "./findings.js";
 import { fullId } from "./ids.js";
 import { suggest } from "./names.js";
@@ -138,6 +139,8 @@ export class Declarations {
 
   protected readonly sources: Record<string, Source> = {};
   protected readonly statements: Record<string, StatementInfo> = {};
+  /** What a check needs to know that the timeline does not say (check/expect.ts). */
+  protected readonly facts = { written: new Map<string, { span: Span; copy?: string }>(), fonts: new Map<string, readonly string[]>(), colours: { written: new Map<string, Span>(), mixed: new Map<string, Color[]>() } } satisfies Facts;
 
   constructor(
     protected readonly input: Omit<CompileInput, "text">,
@@ -175,6 +178,7 @@ export class Declarations {
     const copy = Object.hasOwn(this.copies, key) ? this.copies[key] : undefined;
     if (copy !== undefined) info.copy = { ...(copy.part !== undefined && { part: copy.part }), ...(copy.n !== undefined && { i: copy.i, n: copy.n, t: copy.t }), ...(copy.d !== undefined && { d: copy.d }) };
     put(this.statements, key, info);
+    this.facts.written.set(key, { span: stmt.span, ...(stmt.copy !== undefined && { copy: stmt.copy }) });
   }
 
   // ---- declarations ----

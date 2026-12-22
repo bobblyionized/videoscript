@@ -3,9 +3,10 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
+import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, explainCode, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
 import { MOVES, MOVE_NAMES } from "../packages/lang/src/compile/moves.js";
 import { bundledFonts } from "../packages/lang/src/node/fonts.js";
+import { EXPECTATIONS } from "../packages/lang/src/syntax/ast.js";
 import { main } from "@videoscript/media";
 import { describe, expect, test } from "vitest";
 
@@ -112,6 +113,16 @@ describe("what it says", () => {
       [...names!.matchAll(/`(\w+)( \[?[A-Z]+\]?)?`/g)].map(([, name, takes]) => [name!, takes === undefined ? null : takes.replace(/\W/g, "").toLowerCase(), Number(frames)] as const));
     expect(rows.map(([name]) => name).sort()).toEqual([...MOVE_NAMES].sort());
     for (const [name, takes, frames] of rows) expect([takes, frames], name).toEqual([MOVES[name as keyof typeof MOVES].takes, Math.round(MOVES[name as keyof typeof MOVES].seconds * 60)]);
+  });
+
+  test("the reference has everything that can be expected, as it is written and with the warning that comes of it", () => {
+    const table = language.slice(language.indexOf("## Expectations"), language.indexOf("## Limits"));
+    const rows = [...table.matchAll(/^\| `expect (.+?)` \| .+ \| `(W\d+)` \|$/gm)].map(([, line, code]) => ({ line: line!, code: code! }));
+    expect(rows.map(({ line }) => line.split(" ")[0])).toEqual([...EXPECTATIONS]);
+    // All of them at once, so that none is read otherwise than the others and all of them compile.
+    const compiled = compile({ file: "t.vs", text: `project "t" 100x100 @10\n${rows.map(({ line }) => `expect ${line}\n`).join("")}scene a for 1s:\n  bg white\n`, sources: {}, fonts });
+    expect(compiled.diagnostics).toEqual([]);
+    for (const { line, code } of rows) expect(explainCode(code), line).toContain(`"expect ${line.replace(/[\d.]+%?s?$/, "").trim()}`);
   });
 
   test("the reference has every bundled font", () => {

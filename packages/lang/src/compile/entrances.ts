@@ -199,7 +199,7 @@ export class Entrances extends Each {
       const { stmt: { by }, name, args } = first.entry;
       const line = written({ kind: "move", way, name: { kind: "ident", name, span: first.entry.stmt.span }, args, ...(by !== undefined && { by }), span: first.entry.stmt.span }, "text");
       const [start, end] = [all.reduce((a, { from }) => Math.min(a, from), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0)];
-      const move: MoveInfo = { line: isMarked ? `em: ${line}` : line, start: tidy(start), end: tidy(end), does: "", ...more };
+      const move: MoveInfo = { line: isMarked ? `em: ${line}` : line, start: tidy(start), end: tidy(end), way, does: "", ...more };
       this.untold.set(first, move);
       this.told(id, move);
     };

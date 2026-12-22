@@ -139,7 +139,7 @@ describe("layerRows", () => {
         layer("card"), layer("card/in", { of: "card", end: 10, tracks: { wipeIn: { keys: [{ f: 0, v: 0 }, { f: 10, v: 1 }] } } }),
         layer("t", { kind: "group", words: "ab" }), layer("t.1", { kind: "text", parent: "t", of: "t", words: "a" }), layer("t.2", { kind: "text", parent: "t", of: "t", words: "b", start: 4 }), layer("t/cursor", { parent: "t", of: "t" }),
       ],
-      statements: { t: { file: "t.vs", line: 3, start: 0, end: 90, moves: [{ line: "type", start: 0, end: 4, does: "" }] } },
+      statements: { t: { file: "t.vs", line: 3, start: 0, end: 90, moves: [{ line: "type", start: 0, end: 4, way: "in", does: "" }] } },
     }));
     expect(rows.map((r) => [r.id, r.moves])).toEqual([["card", [[0, 10]]], ["t", [[0, 4]]]]);
   });

@@ -574,6 +574,11 @@ class Expansion {
         const value = this.value(s.value, at) as Scalar;
         return value === s.value ? s : { ...s, value };
       }
+      case "expect": {
+        if (s.bound === undefined) return s;
+        const value = this.value(s.bound.value, at) as Scalar;
+        return value === s.bound.value ? s : { ...s, bound: { ...s.bound, value } };
+      }
       case "tempo": {
         const bpm = this.value(s.bpm, at) as Scalar;
         const offset = this.time(s.offset, at);

@@ -66,6 +66,8 @@ const BAD = `${P30}scene s for 1s:\n  rect 10 10:\n    scale 1 -> 2 ease snapp\n
 const BAD_FIXED = BAD.replace("snapp", "snap");
 /** One warning and nothing else: the image is used, and its file is not there. */
 const WARN = `${P30}image ghost = "media/ghost.png"\nscene s for 1s:\n  image ghost\n`;
+/** What it expects of itself is not so, in the second line of the piece already, and further down an image is missing. */
+const EXPECTS = `${P30}expect palette <= 1\nimage ghost = "media/ghost.png"\nscene s for 1s:\n  expect still <= 0.5s\n  rect 10 10:\n    fill red\n  rect 20 20:\n    fill blue\n  image ghost\n`;
 /** One error that no fix can be offered for. */
 const NO_FIX = `${P30}scene s:\n  rect 10 10\n`;
 /** Reads, and is not in canonical form (the text of the plan's formatter test). */
@@ -108,6 +110,15 @@ afterAll(async () => {
 describe("the plan's tests", () => {
   test("check passes on the fixture", async () => {
     expect(await main(["check", entry])).toBe(0);
+  });
+
+  test("check prints what the piece expects of itself last, and it is no error", async () => {
+    const path = await script("expects.vs", EXPECTS);
+    const { code, lines } = await run(["check", path]);
+    expect(code).toBe(0);
+    expect(lines.map((line) => line.split(" ").slice(0, 2))).toEqual([["W405", "expects.vs:3:15"], ["W502", "expects.vs:2:1"], ["W506", "expects.vs:5:3"]]);
+    const json = JSON.parse((await run(["check", path, "--json"])).text) as { code: string }[];
+    expect(json.map((d) => d.code)).toEqual(["W405", "W502", "W506"]);
   });
 
   test("check prints diagnostics and exits 1 on errors", async () => {

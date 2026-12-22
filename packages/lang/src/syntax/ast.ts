@@ -15,7 +15,7 @@
  *   - `note` and `palettes` appear only directly in a scene's body, and
  *     `paletteLine` only in that of a `palettes`, where nothing else can but
  *     `blank` and `comment`.
- *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
+ *   - `palette`, `bg`, `flash` and `expect` appear only in `File.body` or directly in a
  *     scene's body, and a `palette` says when and how only in a scene.
  *   - an element has other elements in its body only when it is a `group` or a
  *     `panel`; so has a `def`, a `repeat` and an `each`, and they count as
@@ -389,6 +389,21 @@ export interface SeedStmt extends StmtBase {
   value: Scalar;
 }
 
+/** What can be expected of a piece. */
+export const EXPECTATIONS = ["text", "palette", "fonts", "contrast", "margin", "still"] as const;
+export type Expectation = (typeof EXPECTATIONS)[number];
+
+/**
+ * `expect text readable`, `expect palette <= N`: what the author wants to be
+ * told of when it is not so. At the top level it is for the piece, and in a scene for that
+ * scene. All but `text` have a bound.
+ */
+export interface ExpectStmt extends StmtBase {
+  kind: "expect";
+  what: Expectation;
+  bound?: { op: "<=" | ">="; value: Scalar };
+}
+
 /** `bg PAINT`, which can change over time as a property does. Every value in the chain is one paint. */
 export interface BgStmt extends StmtBase {
   kind: "bg";
@@ -623,11 +638,11 @@ export interface CommentStmt extends StmtBase {
 export type TopStmt =
   | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
   | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
-  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | ExpectStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
 export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UnitsStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | MoveStmt | TypeStmt | DecodeStmt
-  | FlashStmt | BlankStmt | CommentStmt;
+  | FlashStmt | ExpectStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 
