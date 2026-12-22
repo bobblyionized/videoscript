@@ -1,5 +1,5 @@
 /** Mixing colours the way they are seen, and what a colour that has a name in it is on a frame. */
-import type { Color, ColorKey, ColorTrack, Key, RGBA, SceneInfo, Timeline } from "./ir.js";
+import type { Color, ColorKey, ColorTrack, Key, Paint, RGBA, SceneInfo, Timeline } from "./ir.js";
 import { nextKey, wayBetween } from "./tracks.js";
 
 type Three = [number, number, number];
@@ -9,10 +9,13 @@ export const toLight = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 
 const fromLight = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
 const clamp = (v: number): number => Math.min(1, Math.max(0, v));
 
-/** To OKLab: how light a colour looks, how red or green, how yellow or blue. Equal steps there look equal. (B. Ottosson, 2020.) */
 /** Names a colour without its alpha. */
 export const colourKey = ([r, g, b]: RGBA): string => `${r} ${g} ${b}`;
 
+/** The colours of a paint, in the order of their tracks: `fill` for the only one, or else `fill.0`, `fill.1` and so on. */
+export const coloursOf = <C>(paint: Paint<C>): C[] => (paint.kind === "solid" ? [paint.color] : "colors" in paint ? paint.colors : paint.stops.map(({ color }) => color));
+
+/** To OKLab: how light a colour looks, how red or green, how yellow or blue. Equal steps there look equal. (B. Ottosson, 2020.) */
 export function toLab([r, g, b]: Three): Three {
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);

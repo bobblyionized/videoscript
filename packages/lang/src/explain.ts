@@ -5,16 +5,16 @@
  * question always gets the same answer.
  */
 import { EFFECTS } from "./compile/effects.js";
-import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
+import { PAINT_NUMBERS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES, hexOf as hex } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoted, quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
-import { isMove, meaningAt } from "./timeline/color.js";
+import { coloursOf, isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { entryAt } from "./timeline/film.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stroke, Timeline, Track } from "./timeline/ir.js";
+import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stroke, Timeline, Track } from "./timeline/ir.js";
 import { isPanel, type EffectDraw } from "./timeline/picture.js";
 import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
@@ -103,7 +103,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and its place cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, nor one of the camera or the finish under an element. The code is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" next to a "pin", or a "size" on what hugs its content; under "em" and "each letter" for what is about a whole text; for "type" and "decode" under anything but a text; and for "in draw" under what has no outline. The message says which it is. The colour of a text is "color", and of a shape "fill".',
+        'The property exists, and its place cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, except for an effect: all but "shadow", "grit" and "reflect", since a scene has no edge. One of the camera or the finish cannot stand under an element. It is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" next to a "pin"; under "em" and "each letter" for what is about a whole text; for "type" and "decode" under anything but a text; and for "in draw" under what has no outline. The colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -115,7 +115,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E215", "two paints that cannot turn into each other",
-        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
+        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, a gradient into one of its own kind with as many colours, and a pattern into one of its own kind: each colour, its place and the numbers of the gradient or the pattern then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor "rings(...)" into "dots(...)", nor two colours into three, nor a "glow" that shines in the colours of what it is on into one with a colour of its own. The same holds for all the lines about one paint, or one effect, of an element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
       ],
       [
         "E216", "nothing to count in this text",
@@ -203,7 +203,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W502", "more colours than expected",
-        '"expect palette <= N" counts the colours that are seen: the names of the palette, and every colour that is written in place. Two that can hardly be told apart count as one, and one that is made with "mix" or "alpha" counts as what it is made from. The colour of a shadow does not count, and neither does what never shows. The message lists what was counted. A piece holds together by its few colours, and the one too many is mostly a grey or a tint that was typed by eye: take one from the palette instead, or raise the number when the colour is meant.',
+        '"expect palette <= N" counts the colours that are seen: the names of the palette, and every colour that is written in place. Two that can hardly be told apart count as one, and one that is made with "mix" or "alpha" counts as what it is made from. The colour of a shadow does not count, and neither does what never shows. A duotone, a gradientmap, a threshold and a halftone give everything they are on new colours, and those count in place of the old ones. The message lists what was counted. A piece holds together by its few colours, and the one too many is mostly a grey or a tint that was typed by eye: take one from the palette instead, or raise the number when the colour is meant.',
       ],
       [
         "W503", "more fonts than expected",
@@ -211,7 +211,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W504", "a text too close in colour to what is behind it",
-        '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them.',
+        '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter, and neither is one whose colours are changed by an effect or a blend mode. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them.',
       ],
       [
         "W505", "a text too close to the edge",
@@ -246,16 +246,21 @@ const px = (n: number): string => `${show(n)}px`;
 const deg = (n: number): string => `${show(n)}deg`;
 const percent = (ratio: number): string => `${show(ratio * 100)}%`;
 
-/** A paint as the language writes it. The stops of a gradient say where they are unless they are spaced evenly, and its numbers are left out where they are what they always are. */
+/** The stops of a gradient, which say where they are unless they are spaced evenly. */
+function stopsOf(stops: readonly GradientStop<RGBA>[]): string[] {
+  const even = stops.every((s, i) => Math.abs(s.at - i / (stops.length - 1)) < 1e-6);
+  return stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
+}
+
+/** A paint as the language writes it. Its numbers are left out where they are what they always are. */
 function paint(p: Paint<RGBA> | null): string {
   if (p === null) return "none";
   if (p.kind === "solid") return hex(p.color);
-  const even = p.stops.every((s, i) => Math.abs(s.at - i / (p.stops.length - 1)) < 1e-6);
-  const inside = p.stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
-  for (const [name, { kind, default: usual }] of Object.entries(GRADIENTS[p.kind])) {
+  const inside = "colors" in p ? p.colors.map(hex) : stopsOf(p.stops);
+  for (const [name, { kind, default: usual }] of Object.entries(PAINT_NUMBERS[p.kind])) {
     const v = p.values[name]!;
-    if (kind === "angle") inside.push(deg(v));
-    else if (v !== usual) inside.push(`${name}=${percent(v)}`);
+    if (p.kind === "linear") inside.push(deg(v));
+    else if (v !== usual) inside.push(`${name}=${kind === "percent" ? percent(v) : kind === "angle" ? deg(v) : kind === "length" ? px(v) : plainNumber(v)}`);
   }
   return `${p.kind}(${inside.join(", ")})`;
 }
@@ -463,6 +468,7 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   if (layer.kind === "group" && layer.shape === null && t.radius) out.push(entry(`radius ${px(at(t.radius, 0))}`, [t.radius], frame));
   if (t.turn) out.push(entry(`turn ${deg(at(t.turn, 0))}`, [t.turn], frame));
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
+  if (layer.echo !== null) out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
   return out;
 }
 
@@ -491,9 +497,10 @@ function filled(as: "fill" | "color", { fill, tracks, colors }: Layer, now: Pain
   const what = `${as} ${paint(now)}`;
   if (fill === null) return painted(what, []);
   if (fill.kind === "solid") return painted(what, [[colors.fill, fill.color]]);
+  const still = coloursOf(fill);
   return painted(
-    what, fill.stops.map((s, i) => [colors[`fill.${i}`], s.color] as const),
-    [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...fill.stops.map((_, i) => tracks[`fill.at.${i}`])],
+    what, still.map((color, i) => [colors[`fill.${i}`], color] as const),
+    [...Object.keys(fill.values).map((n) => tracks[`fill.${n}`]), ...still.map((_, i) => tracks[`fill.at.${i}`])],
   );
 }
 
@@ -513,14 +520,16 @@ const bent = ({ wobble }: Layer): string[] =>
   wobble === null ? [] : [`wobble ${px(wobble.amount)} ${px(wobble.size)}${wobble.every > 0 ? ` every ${show(wobble.every)}f` : ""}`];
 
 /** An effect as it would be written with what it has `now`. */
-function effect({ effects }: Layer, { kind, values, colors }: EffectDraw, painted: Painted): string {
+function effect(effects: readonly Effect[], { kind, values, colors }: EffectDraw, painted: Painted): string {
   const [numbers, paints] = [[...values], [...colors]];
   const parts = EFFECTS[kind].slots.map((slot) => {
+    if (slot.kind === "map") return colors.map((color, i) => `${hex(color)} ${percent(values[i]!)}`).join(", ");
     if (slot.kind === "color") return paints.length === 0 ? "" : hex(paints.shift()!);
     const v = numbers.shift() ?? 0;
-    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : show(v);
+    return slot.kind === "percent" ? percent(v) : slot.kind === "length" ? px(v) : slot.kind === "angle" ? deg(v) : show(v);
   });
   const own = effects.find((other) => other.kind === kind);
+  if (own !== undefined && own.every > 0) parts.push(`every ${show(own.every)}f`);
   return painted([kind, ...parts].filter((part) => part !== "").join(" "), (own?.colors ?? []).map((still, i) => [own!.colorTracks[i], still] as const), Object.values(own?.tracks ?? {}));
 }
 
@@ -635,7 +644,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
   const stroke = draw.picture?.edge?.stroke ?? draw.stroke;
   if (stroke !== null && draw.kind !== "text") out.push(edged(layer, stroke, painted));
   if (draw.kind !== "text") out.push(...bent(layer));
-  for (const e of draw.effects) out.push(effect(layer, e, painted));
+  for (const e of draw.effects) out.push(effect(layer.effects, e, painted));
   if (draw.blur !== 0) out.push(entry(`blur ${px(draw.blur)}`, [t.blur, t.dBlur], frame));
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
@@ -740,6 +749,9 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
   if (fin.rgbsplit !== 0) finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
   if (fin.flash !== 0) finish.push(`flash ${percent(fin.flash)} ${hex([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
   lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
+  if (scene !== null && recipe.picture.effects.length > 0) {
+    lines.push(`effects on the scene: ${recipe.picture.effects.map((e) => effect(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
+  }
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
   const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);

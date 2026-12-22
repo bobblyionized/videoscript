@@ -7,6 +7,7 @@
  * as a `Problem`, which `evaluate` reports.
  */
 import type { NumValue, Span, Unit, Value } from "../syntax/ast.js";
+import { isPattern } from "../compile/patterns.js";
 import { MAX_NUMBER } from "../syntax/lexer.js";
 import { plainNumber } from "../fmt.js";
 
@@ -69,7 +70,7 @@ export function named(v: Value): string {
     case "ident":
       return `"${v.name}"`;
     case "paint":
-      return "a gradient";
+      return isPattern(v.paint) ? "a pattern" : "a gradient";
     case "size":
       return "a frame size";
     case "fps":

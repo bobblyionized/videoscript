@@ -42,8 +42,8 @@ export class Passes {
   private readonly programs = new Map<string, { program: Program; types: Map<string, number> }>();
   /** Whether a target can have half floats, for what is to be blurred without steps. */
   private readonly fine: boolean;
-  /** Whether what is drawn is for the storyboard, whose pencil wants no pattern in what is soft: see `dithered`. */
-  even = false;
+  /** How far apart the reads are that make a photograph calm on the storyboard, in pixels; 0 in a video. The pencil wants no pattern in what is soft (see `dithered`), and no more than it can draw. */
+  calm = 0;
   private readonly rows = new Map<string, WebGLTexture>();
 
   /** Whoever draws has the unit square bound. */
@@ -111,7 +111,7 @@ export class Passes {
     gl.useProgram(program.handle);
     gl.uniform2f(uniform(program, "uSize"), onto.width, onto.height);
     gl.uniform4f(uniform(program, "uRect"), 0, 0, onto.width, onto.height);
-    gl.uniform1i(uniform(program, "uEven"), this.even ? 1 : 0);
+    gl.uniform1i(uniform(program, "uEven"), this.calm > 0 ? 1 : 0);
     Object.entries(read).forEach(([input, stage], unit) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, stage.tex);

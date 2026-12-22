@@ -7,7 +7,8 @@
  * (`MEANS_FRAG`), and then the cells are drawn from that.
  */
 import { DOTS } from "../dots.glsl.js";
-import { HERE, from } from "../pass.glsl.js";
+import { HERE, KEPT, from } from "../pass.glsl.js";
+import { MIRROR } from "./frame.glsl.js";
 
 /** `uMiddle` is where the middle cell has its own, in the texels of what is read; `uTurn` the cosine and the sine of the grid's angle; `uSide` how wide a cell is. */
 const GRID = `
@@ -25,6 +26,17 @@ vec2 fromCells(vec2 q) {
 }
 `;
 
+/** A picture half as large. One read on the corner of four texels is their mean. */
+export const HALF_FRAG = `#version 300 es
+precision highp float;
+${from("Source")}
+${HERE}
+${KEPT}
+uniform vec2 uCorner;
+out vec4 outColor;
+void main() { outColor = kept(readSource(2.0 * here() + uCorner)); }
+`;
+
 /** The mean of each cell, from `uTaps` reads each way; or with `uDots` the radius, in cells, of a dot that covers as much of it as the mean is dark. */
 export const MEANS_FRAG = `#version 300 es
 precision highp float;
@@ -34,6 +46,7 @@ ${HERE}
 ${GRID}
 uniform int uTaps;
 uniform bool uDots;
+${MIRROR}
 out vec4 outColor;
 
 const float PI = 3.141592653589793;
@@ -54,8 +67,9 @@ float radiusFor(float share) {
 void main() {
   vec2 cell = uFirst + here() - 0.5;
   vec4 sum = vec4(0.0);
-  for (int j = 0; j < uTaps; j++) for (int i = 0; i < uTaps; i++) sum += readSource(fromCells(cell + (vec2(i, j) + 0.5) / float(uTaps) - 0.5));
-  sum /= float(uTaps * uTaps);
+  for (int j = 0; j < uTaps; j++) for (int i = 0; i < uTaps; i++) sum += readSource(inFrame(fromCells(cell + (vec2(i, j) + 0.5) / float(uTaps) - 0.5)));
+  // On a frame there is nothing but the frame, also where its last texel is only half there.
+  sum /= uFrame.x > 0.0 ? sum.a : float(uTaps * uTaps);
   if (!uDots) outColor = sum;
   else outColor = vec4(sum.a > 0.0 ? radiusFor(1.0 - min(dot(sum.rgb, vec3(0.2126, 0.7152, 0.0722)) / sum.a, 1.0)) : 0.0, 0.0, 0.0, 1.0);
 }
@@ -77,11 +91,30 @@ void main() {
 }
 `;
 
+/**
+ * The four dots that can be seen in the square between the middles of four cells, as one texel: the radii they are drawn
+ * with, in texels. So `DOTS_FRAG`, which is run for every pixel, reads once what it needs.
+ */
+export const FOUR_FRAG = `#version 300 es
+precision highp float;
+${from("Cells")}
+${HERE}
+${KEPT}
+uniform float uSide;
+out vec4 outColor;
+${DOTS}
+void main() {
+  vec4 four;
+  for (int i = 0; i < 4; i++) four[i] = drawn(readCells(here() + vec2(i & 1, i >> 1)).r * uSide);
+  outColor = kept(four);
+}
+`;
+
 /** Black dots on white. The layer keeps its edge, and the dots are cut by it. */
 export const DOTS_FRAG = `#version 300 es
 precision highp float;
 ${from("Source")}
-${from("Cells")}
+${from("Four")}
 ${HERE}
 ${GRID}
 uniform vec2 uCorner;
@@ -91,15 +124,16 @@ ${DOTS}
 void main() {
   vec4 own = readSource(here() + uCorner);
   if (!(own.a > 0.0)) { outColor = vec4(0.0); return; }
-  vec2 q = inCells(here() + uCorner);
-  vec4 radii;
-  for (int i = 0; i < 4; i++) radii[i] = readCells(floor(q) + vec2(i & 1, i >> 1) - uFirst + 0.5).r;
-  float both = shared(0.5 * (radii.x + radii.y + radii.z + radii.w)), share = 0.0;
-  for (int i = 0; i < 4; i++) {
-    share = joined(share, covered(distance(q, floor(q) + vec2(i & 1, i >> 1)) * uSide, radii[i] * uSide), both);
-  }
+  vec2 q = inCells(here() + uCorner), cell = floor(q), at = q - cell;
+  vec4 four = readFour(cell - uFirst + 0.5);
+  vec4 x = vec4(at.x, 1.0 - at.x, at.x, 1.0 - at.x), y = vec4(at.yy, 1.0 - at.yy);
+  vec4 away = uSide * sqrt(x * x + y * y);
+  // Hardly any of them reach each other but where it is dark.
+  float both = dot(four, vec4(0.5)) > uSide - 1.0 ? shared(dot(sqrt(four * four + 1.0 / 12.0), vec4(0.5)) / uSide) : 0.0;
+  float share = together(covered(away, four), both);
   // Finer than three texels it cannot be shown: it goes over into the grey that it stands for.
-  float dark = 1.0 - min(dot(own.rgb, vec3(0.2126, 0.7152, 0.0722)) / own.a, 1.0);
-  outColor = vec4(vec3((1.0 - mix(share, dark, smoothstep(1.0 / 3.0, 0.5, 1.0 / uSide))) * own.a), own.a);
+  float fine = smoothstep(1.0 / 3.0, 0.5, 1.0 / uSide);
+  if (fine > 0.0) share = mix(share, 1.0 - min(dot(own.rgb, vec3(0.2126, 0.7152, 0.0722)) / own.a, 1.0), fine);
+  outColor = vec4(vec3((1.0 - share) * own.a), own.a);
 }
 `;

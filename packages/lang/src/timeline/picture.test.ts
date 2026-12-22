@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { layerOf, strokeOf, timelineOf } from "../testing.js";
 import { EASINGS } from "./easing.js";
-import type { Layer, Timeline, Tracks } from "./ir.js";
+import type { EffectKind, Layer, Timeline, Tracks } from "./ir.js";
 import { project, transformPoint } from "./mat.js";
 import type { Picture } from "./picture.js";
 import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
@@ -362,6 +362,15 @@ describe("what moves in a picture that moves itself", () => {
     // It goes as fast one way as the group goes the other, and so it is sharp.
     const [open, close] = [onFrame(against, ["g", "a"], 0, 0, "open"), onFrame(against, ["g", "a"], 0, 0, "close")];
     near(open, close, 4);
+  });
+
+  test("one that is broken into dots or rows takes them along, whatever moves in it", () => {
+    const moving = { posX: ramp(100, 700, 0, 20)! };
+    const slides = child("a", "g", {}, { ...small, tracks: { posX: ramp(0, 90, 0, 20)! } });
+    const holds = (...kinds: EffectKind[]): boolean =>
+      named(at([group("g", { tracks: moving, effects: kinds.map((kind) => ({ ...shadow.effects[0]!, kind, values: [5, 10, 0] })) }), slides], 10).picture, "g").picture!.holdsMotion;
+    for (const kind of ["shadow", "glow", "gradientmap", "duotone", "invert", "tint", "rgbsplit", "zoomblur"] as const) expect(holds(kind), kind).toBe(true);
+    for (const kind of ["threshold", "posterize", "halftone", "pixelate", "scramble", "displace", "grit"] as const) expect(holds("glow", kind), kind).toBe(false);
   });
 
   test("a group in which nothing moves is moved as a whole, and one that stands holds what moves in it", () => {

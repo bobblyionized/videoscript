@@ -19,9 +19,9 @@ const messagesOf = (text: string): string[] => compile(inputOf(text)).diagnostic
 function paintOf(recipe: FrameRecipe, id: string): RGBA {
   const { fill, stroke } = recipe.picture.layers.find((l) => l.id === id)!;
   if (fill === null) return stroke!.color;
-  return fill.kind === "solid" ? fill.color : fill.stops[0]!.color;
+  return fill.kind === "solid" ? fill.color : (fill as Gradient).stops[0]!.color;
 }
-type Gradient = Exclude<Paint<RGBA>, { kind: "solid" }>;
+type Gradient = Extract<Paint<RGBA>, { stops: unknown }>;
 /** The layer of a rect with these lines in it. */
 const rectWith = (...lines: string[]): Layer => compileOk(scene(["rect 10 10:", ...lines.map((l) => `    ${l}`)].join("\n"))).layers[0]!;
 const fillOf = (paint: string): Gradient => rectWith(`fill ${paint}`).fill as Gradient;

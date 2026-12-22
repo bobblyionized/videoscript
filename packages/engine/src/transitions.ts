@@ -10,7 +10,7 @@ import type { RGBA, TransitionDraw, TransitionKind } from "@videoscript/lang";
 import { soften } from "./blur.js";
 import type { Lent, Passes, Stage } from "./passes.js";
 import { GATHER_FRAG } from "./shaders/blur.frag.js";
-import { ZOOM_FRAG, ZOOM_READS } from "./shaders/effects/moves.frag.js";
+import { zoomFrag } from "./shaders/effects/moves.frag.js";
 import { BLOCKS_FRAG, DISSOLVE_FRAG, FADE_FRAG, GLOW_THROUGH_FRAG, MOST_BARS, SCRAMBLE_THROUGH_FRAG, WIPE_FRAG } from "./shaders/transitions.frag.js";
 
 /** The two pictures, and what onto. All three are as large as the frame. */
@@ -29,6 +29,9 @@ const OPEN = 1 / 24;
 /** The old picture grows to so many times its size, and the new one begins at this much of its own. */
 const GROWN = 3;
 const SMALL = 0.4;
+/** So many reads one of the two passes of a zoom takes. */
+const ZOOM_READS = 12;
+const ZOOM_FRAG = zoomFrag(ZOOM_READS);
 
 const clamp = (v: number, lo = 0, hi = 1): number => Math.min(hi, Math.max(lo, v));
 const smooth = (from: number, to: number, v: number): number => { const t = clamp((v - from) / (to - from)); return t * t * (3 - 2 * t); };
@@ -54,11 +57,11 @@ function rushing(passes: Passes, frame: Stage, onto: Lent, times: number, pace: 
   // The first pass shows the frame at its size. The target's middle is put on the middle of what is read.
   passes.draw("zoom", ZOOM_FRAG, between, { Source: source }, {
     uCorner: [(width * size - width) / 2, (height * size - height) / 2], uMiddle: [(width * size) / 2, (height * size) / 2],
-    uFrom: (part(fine / 2) * size) / times, uRatio: part(fine), uLast: 0, uMirror: [width * size, height * size],
+    uFrom: (part(fine / 2) * size) / times, uRatio: part(fine), uLast: 0, uFrame: [width * size, height * size],
   });
   if (half) passes.giveBack(half);
   const out = passes.lend(place);
-  passes.draw("zoom", ZOOM_FRAG, out, { Source: between }, { uCorner: [0, 0], uMiddle: middle, uFrom: 1, uRatio: part(coarse), uLast: 1, uMirror: [0, 0] });
+  passes.draw("zoom", ZOOM_FRAG, out, { Source: between }, { uCorner: [0, 0], uMiddle: middle, uFrom: 1, uRatio: part(coarse), uLast: 1, uFrame: [0, 0] });
   passes.giveBack(between);
   return out;
 }

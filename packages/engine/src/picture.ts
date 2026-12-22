@@ -26,9 +26,9 @@
  */
 import { MAX_BLUR, type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
 import { common, isEmpty } from "./blur.js";
-import { isSound, isUntouched, neededFor, planEffects, runEffects, treatmentReach, type Plan, type Treatment } from "./effects.js";
+import { isSound, isUntouched, planEffects, runEffects, sketched, treatmentNeeds, treatmentReach, type Plan, type Subject, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
-import { makeLevels, type Target } from "./gl/targets.js";
+import { createTexture, deleteTexture, makeLevels, type Target } from "./gl/targets.js";
 import type { Outlines } from "./letters.js";
 import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
@@ -36,8 +36,10 @@ import {
   type Rect,
 } from "./math.js";
 import { Passes } from "./passes.js";
+import type { Filling } from "./patterns.js";
 import { TargetPool } from "./pool.js";
-import { MAX_TEXTURE_SIDE, contentBox, gridShift, rasterSize, scaleStep, spill } from "./raster.js";
+import { scaleSeen } from "./raster-cache.js";
+import { MAX_TEXTURE_SIDE, contentBox, gridShift, paintedBox, rasterSize, scaleStep, spill } from "./raster.js";
 import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
 import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
@@ -214,7 +216,7 @@ interface Sheet {
 
 /** A texture with something done to it. */
 interface Treated {
-  from: LayerTexture;
+  from: Subject;
   treatment: Treatment;
   /** Which part of it that is. */
   key: string;
@@ -231,6 +233,8 @@ export class Painter {
   private readonly pool: TargetPool;
   private readonly passes: Passes;
   private readonly boxes: Program;
+  /** The mask of what a pattern covers all of. Made when the first of those is drawn. */
+  private filled: WebGLTexture | null = null;
   /** Draws the photographs of a storyboard. Made when the first of them is: an export never needs it. */
   private calmLayers: Program | null = null;
   /** Draws what is out of focus. */
@@ -241,6 +245,7 @@ export class Painter {
   private due: (Sheet | Treated)[] = [];
   private frame = 0;
   private pictures = 0;
+  private treatments = 0;
   /** How many stand-ins have been placed. */
   private standIns = 0;
   private extents = new Map<Picture, Rect | null>();
@@ -274,7 +279,7 @@ export class Painter {
     this.glyphs = glyphs;
     this.textures = textures;
     this.taps = blurTaps;
-    this.passes.even = view.calm > 0;
+    this.passes.calm = view.calm;
     return this.placeOn(view, layers);
   }
 
@@ -287,21 +292,27 @@ export class Painter {
 
   private find(layer: DrawLayer, view: View): Found | null {
     const opacity = Math.min(1, layer.opacity);
-    if (!(opacity > 0) || !isSound(layer)) return null;
+    if (!(opacity > 0) || !isSound({ ...layer, filling: fillingOf(layer) })) return null;
+    if (layer.kind === "backdrop" && fillingOf(layer) !== null) return this.groundIn(layer, view, view.full.width / view.picture.width);
     // One homography for a layer that is still, for a backdrop, and at one tap; one for every tap otherwise.
     const drawn: Rect = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
     const seen = tapHomographies(view.picture, layer, this.taps, view.full, { holds: () => this.holds(layer), drawn });
     if (!seen) return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
     // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
-    const treatment: Treatment = { effects: layer.effects, blur: view.calm > 0 ? 0 : layer.blur };
+    const { blur } = layer;
+    const filling = fillingOf(layer);
+    const treatment: Treatment = view.calm > 0 ? { filling, effects: sketched(layer.effects), blur: 0 } : { filling, effects: layer.effects, blur };
 
     let texture: LayerTexture | null;
     let { edges } = layer;
+    /** Where the layer's box begins, in the pixels that the homographies count. */
+    let [x, y] = [0, 0];
     /** What is drawn in the layer's place begins at another point of it. */
-    const from = ({ x, y }: { x: number; y: number }): void => {
-      homographies = homographies.map((h) => shiftHomography(h, x, y));
-      edges &&= edges.map((edge) => ({ ...edge, d: edge.d - edge.x * x - edge.y * y }));
+    const from = (corner: { x: number; y: number }): void => {
+      homographies = homographies.map((h) => shiftHomography(h, corner.x, corner.y));
+      edges &&= edges.map((edge) => ({ ...edge, d: edge.d - edge.x * corner.x - edge.y * corner.y }));
+      [x, y] = [x - corner.x, y - corner.y];
     };
     if (layer.picture !== null) {
       const sheet = this.sheetOf(layer, layer.picture, homographies, view, treatment);
@@ -314,7 +325,9 @@ export class Painter {
       if (texture.missing) this.standIns++;
     }
     if (!isUntouched(treatment, texture.scale)) {
-      const treated = this.treat(texture, treatment, layer.defocus, homographies, view);
+      // A texture has a largest size. A pattern is drawn as fine as it is seen all the same.
+      const finer = filling === null ? 1 : (scaleSeen(view, layer, layer, this.glyphs) ?? 1) / texture.scale;
+      const treated = this.treat(texture, { x0: x, y0: y, x1: x + layer.width, y1: y + layer.height }, treatment, layer.defocus, homographies, view, finer);
       if (!treated) return null;
       texture = treated.texture;
       from(treated.corner);
@@ -419,11 +432,11 @@ export class Painter {
     const { full } = view;
     const still = layerHomography(cameraOf(view.picture, layer).viewProj, layer.model, full.width, full.height);
     if (!still) return null;
-    const reach = treatmentReach(treatment);
+    const reach = treatmentReach(treatment, all, sizeOf(layer));
     const shown = onScreenScale(shiftHomography(aimHomography(still, view.x, view.y), all.x0, all.y0), width, height, view, reach);
 
     const wanted = worthDrawing(reaching(all, reach), homographies, view, scaleStep(shown, 0, 0), layer.defocus);
-    const part = wanted && common(all, neededFor(wanted, reach));
+    const part = wanted && common(all, treatmentNeeds(treatment, all, sizeOf(layer), wanted));
     if (!part || isEmpty(part)) return null;
 
     let scale = scaleStep(shown, part.x1 - part.x0, part.y1 - part.y0);
@@ -468,25 +481,28 @@ export class Painter {
     return sheet;
   }
 
-  /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies. */
-  private treat(texture: LayerTexture, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View): Treated | null {
+  /** A texture with its effects and its blur done to it: one that is there already, or a new one. `homographies` say where it lies, and `own` is the layer's box in the pixels they count. */
+  private treat(texture: LayerTexture, own: Rect, treatment: Treatment, defocus: Defocus | null, homographies: number[][], view: View, finer = 1): Treated | null {
     const { scale } = texture;
     const [left, top] = cornerOf(texture);
-    const plan = planEffects(texture, treatment, (all) => {
+    const subject: Subject = { texture, finer: finer > 1.01 ? finer : 1, box: { x0: own.x0 * scale + left, y0: own.y0 * scale + top, x1: own.x1 * scale + left, y1: own.y1 * scale + top } };
+    const plan = planEffects(subject, treatment, (all, drawnAt) => {
       const box: Rect = { x0: (all.x0 - left) / scale, y0: (all.y0 - top) / scale, x1: (all.x1 - left) / scale, y1: (all.y1 - top) / scale };
-      const part = worthDrawing(box, homographies, view, scale, defocus);
+      const part = worthDrawing(box, homographies, view, drawnAt, defocus);
       return part === box ? all : part && { x0: part.x0 * scale + left, y0: part.y0 * scale + top, x1: part.x1 * scale + left, y1: part.y1 * scale + top };
     });
     if (!plan) return null;
     const { x0, y0, x1, y1 } = plan.steps.at(-1)!.part;
-    const key = [x0, y0, x1, y1, plan.smaller, treatment.blur, view.calm > 0].join(" ");
-    const there = this.treated.find((one) => one.from === texture && one.key === key && sameDrawing(one.treatment.effects, treatment.effects));
+    // The box too: a line that is drawn on has a texture as large as all of it, and may be a longer one on the next frame.
+    const key = [x0, y0, x1, y1, plan.smaller, treatment.blur, view.calm > 0, ...Object.values(plan.box)].join(" ");
+    const there = this.treated.find((one) => sameTexture(one.from.texture, texture, this.filled) && one.key === key
+      && sameDrawing(one.treatment.effects, treatment.effects) && sameDrawing(one.treatment.filling, treatment.filling));
     if (there) {
       there.used = this.frame;
       return there;
     }
     const treated: Treated = {
-      from: texture, treatment, key, plan, target: null, used: this.frame,
+      from: subject, treatment, key, plan, target: null, used: this.frame,
       // The texture itself is put in when it has been drawn: what it is drawn in is only known then.
       texture: { ...texture, width: x1 - x0, height: y1 - y0, scale: plan.scale, pad: 0, shift: [0, 0], levels: false },
       corner: { x: (x0 * plan.smaller - left) / scale, y: (y0 * plan.smaller - top) / scale },
@@ -533,10 +549,29 @@ export class Painter {
     return { x, y, column: 0, row: 0 };
   }
 
+  /**
+   * A pattern that covers a whole view, the ground of a frame or of a panel. It
+   * is drawn on the texels of the view, so that each of them is one of its own.
+   * `scale` is how many of them there are to a pixel of the ground.
+   */
+  private groundIn(ground: DrawLayer, view: View, scale: number): Found | null {
+    const filling = fillingOf(ground);
+    if (filling === null || contentBox(ground) === null) return null;
+    this.filled ??= createTexture(this.gl, 1, 1, new Uint8Array([255, 0, 0, 255]));
+    const texture: LayerTexture = { tex: this.filled, width: view.width, height: view.height, scale, pad: 0, shift: [-view.x, -view.y] };
+    const homography = [scale, 0, -view.x, 0, scale, -view.y, 0, 0, 1];
+    const treated = this.treat(texture, sizeOf(ground), { filling, effects: [], blur: 0 }, null, [homography], view);
+    return treated && { texture: treated.texture, homographies: [shiftHomography(homography, treated.corner.x, treated.corner.y)], opacity: Math.min(1, ground.opacity), blend: ground.blend, calm: 0, soft: null, edges: null, mask: null };
+  }
+
   /** The fill of a panel that is not one colour. It reaches a little past the box, so that the box cuts it and not its own end. */
   private groundOf(picture: Picture, view: View): Placed | null {
     const ground = picture.layers.find((layer) => layer.kind === "backdrop");
     if (ground === undefined || picture.clip === null || ground.fill?.kind === "solid" || !(ground.width > 0 && ground.height > 0)) return null;
+    if (fillingOf(ground) !== null) {
+      const found = isSound({ ...ground, filling: fillingOf(ground) }) ? this.groundIn(ground, view, view.scale) : null;
+      return found && this.put(found, view);
+    }
     const texture = this.textures(ground, view);
     if (!texture) return null;
     const all = this.boxesOf(picture.clip);
@@ -575,7 +610,7 @@ export class Painter {
       const box = contentBox(layer);
       own = box && grown({ x0: 0, y0: 0, x1: box.width, y1: box.height }, spill(layer, this.glyphs));
     }
-    return own && reaching(own, treatmentReach(layer));
+    return own && reaching(own, treatmentReach(layer, own, sizeOf(layer)));
   }
 
   /** What a layer can touch of the picture it is in. */
@@ -598,6 +633,27 @@ export class Painter {
   // Drawing
   // -------------------------------------------------------------------------
 
+  /**
+   * Does the effects of a scene to a whole frame that has been drawn onto `frame`. `scale` is how many texels of that there
+   * are to a pixel of the frame, and `size` how much of it the frame takes.
+   */
+  treatFrame(frame: Target, size: Size, scale: number, effects: Treatment["effects"]): void {
+    const treatment: Treatment = { effects: this.passes.calm > 0 ? sketched(effects) : effects, blur: 0 };
+    if (treatment.effects.length === 0 || !isSound(treatment)) return;
+    const all: Rect = { x0: 0, y0: 0, x1: size.width, y1: size.height };
+    const subject: Subject = { texture: { tex: frame.texture, ...size, scale, pad: 0, drawn: { width: frame.width, height: frame.height } }, box: all, whole: true };
+    const plan = planEffects(subject, treatment, () => all);
+    if (!plan) return;
+    const { gl } = this;
+    const { target, ...lent } = runEffects(this.passes, subject, plan);
+    // Back to where it came from, whose last row lies at the bottom. What was drawn may have a row more than the frame.
+    const { smaller } = plan;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame.framebuffer);
+    gl.blitFramebuffer(0, lent.height - Math.ceil(size.height / smaller), Math.ceil(size.width / smaller), lent.height, 0, 0, size.width, size.height, gl.COLOR_BUFFER_BIT, smaller === 1 ? gl.NEAREST : gl.LINEAR);
+    this.pool.giveBack(target);
+  }
+
   /** Draws the sheets that the frame has placed and that are not there yet, and what is done to textures. */
   drawSheets(): void {
     const { gl } = this;
@@ -607,6 +663,7 @@ export class Painter {
         sheet.target = target;
         sheet.texture.tex = target.texture;
         sheet.texture.drawn = { width: target.width, height: target.height };
+        this.treatments++;
         continue;
       }
       const { picture, view, target } = sheet;
@@ -768,18 +825,29 @@ export class Painter {
     this.due = [];
   }
 
-  /** How many pictures have been drawn since the painter was made, and what it holds. */
-  stats(): { pictures: number; targets: number; targetBytes: number; largest: number } {
-    return { pictures: this.pictures, ...this.pool.stats() };
+  /** How many pictures have been drawn since the painter was made, how often something was done to one or to a texture, and what it holds. */
+  stats(): { pictures: number; treated: number; targets: number; targetBytes: number; largest: number } {
+    return { pictures: this.pictures, treated: this.treatments, ...this.pool.stats() };
   }
 
   dispose(): void {
     this.forget();
     this.passes.dispose();
     this.pool.dispose();
+    if (this.filled) deleteTexture(this.gl, this.filled);
     for (const program of [this.boxes, this.calmLayers, this.softLayers]) if (program) deleteProgram(this.gl, program);
   }
 }
+
+/** The pattern that a layer is filled with; null for any other fill, and for none. */
+function fillingOf(layer: DrawLayer): Filling | null {
+  const { fill, stroke } = layer;
+  return fill !== null && "colors" in fill ? { paint: fill, over: paintedBox(layer), stroke: stroke?.color ?? null, strokeUnder: layer.kind === "text" } : null;
+}
+
+/** Whether a texture is another one, or as good as that: `filled` looks the same everywhere, and there is one for every view that needs it. */
+const sameTexture = (a: LayerTexture, b: LayerTexture, filled: WebGLTexture | null): boolean =>
+  a === b || (a.tex === filled && b.tex === filled && a.width === b.width && a.height === b.height && a.scale === b.scale && a.shift?.[0] === b.shift?.[0] && a.shift?.[1] === b.shift?.[1]);
 
 /** Something as it lies on a part of what it lay on. */
 const aimed = (found: Found, x: number, y: number): Found => ({
@@ -791,6 +859,8 @@ const aimed = (found: Found, x: number, y: number): Found => ({
 const rectOf = ({ x, y, w, h }: RoundBox): Rect => ({ x0: x, y0: y, x1: x + w, y1: y + h });
 const grown = ({ x0, y0, x1, y1 }: Rect, by: number): Rect => ({ x0: x0 - by, y0: y0 - by, x1: x1 + by, y1: y1 + by });
 const reaching = ({ x0, y0, x1, y1 }: Rect, [left, top, right, bottom]: readonly [number, number, number, number]): Rect => ({ x0: x0 - left, y0: y0 - top, x1: x1 + right, y1: y1 + bottom });
+/** The box of a layer on its own plane. */
+const sizeOf = ({ width, height }: DrawLayer): Rect => ({ x0: 0, y0: 0, x1: width, y1: height });
 const union = (a: Rect, b: Rect): Rect => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
 
 /** `n`, or one more, so that it is odd when `like` is odd and even when that is even. */

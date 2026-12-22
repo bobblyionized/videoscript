@@ -133,6 +133,32 @@ describe("expect palette", () => {
   it("counts a glow, a stroke, and every colour that something takes on its way", () => {
     expect(counted(piece([PALETTE, "expect palette <= 3"], "rect 10 10:", "  fill flag -> #00ff00 over 1s", "  stroke ink 2px", "  glow 9px #0000ff"))[0]).toContain("4 colours are seen, and no more than 3 are expected: flag, ink, green (line 6), blue (line 8).");
   });
+
+  it("does not count what an effect leaves nothing of", () => {
+    const inside = ["  rect 10 10:", "    fill #00ff00", "    stroke #0000ff 2px"];
+    const both = "2 colours are seen, and no more than 1 is expected: ink, flag.";
+    // Of a group with two colours of its own only these are seen, whatever is in it, and of a scene.
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "group:", "  duotone ink flag", ...inside))[0]).toContain(both);
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "rect 10 10:", "  fill #00ff00", "  gradientmap ink, flag"))[0]).toContain(both);
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "duotone ink flag", "bg paper", "group:", ...inside))[0]).toContain(both);
+    // Dots are black on white, until a treatment after them gives them other colours.
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "bg paper", "halftone 9px"))[0]).toContain("2 colours are seen, and no more than 1 is expected: black, white.");
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "bg paper", "halftone 9px", "duotone ink flag"))[0]).toContain(both);
+    expect(counted(piece([PALETTE, "expect palette <= 1"], "bg paper", "threshold 40%"))[0]).toContain("expected: black, white.");
+    // One before it is among what goes, and one after it is seen.
+    expect(counted(piece([PALETTE, "expect palette <= 2"], "bg paper", "tint #00ff00 20%", "duotone ink flag"))).toEqual([]);
+    expect(counted(piece([PALETTE, "expect palette <= 2"], "bg paper", "duotone ink flag", "tint paper 20%"))[0]).toContain("expected: ink, flag, paper.");
+  });
+
+  it("counts what was there before such an effect began, or is there without it", () => {
+    expect(counted(piece([PALETTE, "expect palette <= 2"], "bg paper", "duotone ink flag at 1s"))[0]).toContain("expected: paper, ink, flag.");
+    // The dots grow from nothing, and what is under them is seen until then.
+    expect(counted(piece([PALETTE, "expect palette <= 2"], "bg paper", "halftone 0px -> 9px over 0.5s"))[0]).toContain("expected: paper, black, white.");
+    // It is on in both scenes, and only one of them does something to it.
+    const two = `project "t" 1000x1000 @10\n${PALETTE}\nexpect palette <= 2\nrect 10 10:\n  fill paper\nscene a for 1s:\n  duotone ink flag\nscene b for 1s:\n`;
+    expect(counted(`${two}  look 9px 9px\n`)[0]).toContain("expected: paper, ink, flag.");
+    expect(counted(`${two}  duotone ink flag\n`)).toEqual([]);
+  });
 });
 
 describe("expect fonts", () => {
@@ -210,6 +236,23 @@ describe("expect contrast", () => {
     // With a plain shape between the two there is one again.
     expect(said(over("rect 300 300:", "  fill #888888"), image)[0]).toContain("#999999 on #888888");
     expect(said(on("rect 400 400:", "  fill #888888", "  blend multiply", 'text "Hi":', "  color #999999"))).toEqual([]);
+  });
+
+  it("has none for a text whose colour is another in the end, nor over such a thing", () => {
+    const grey = (...lines: string[]): string[] => said(on(...lines, 'text "Hi":', "  color #999999"));
+    for (const effect of ["invert 100%", "duotone black white", "tint black 80%", "gradientmap black, white", "threshold 90%", "posterize 2"]) {
+      expect(said(on('text "Hi":', "  color #999999", `  ${effect}`)), effect).toEqual([]);
+      expect(grey("rect 400 400:", "  fill #888888", `  ${effect}`), effect).toEqual([]);
+      expect(grey(effect), effect).toEqual([]);
+      expect(said(on("group:", `  ${effect}`, '  text "Hi":', "    color #999999")), effect).toEqual([]);
+    }
+    expect(said(on('text "Hi":', "  color #999999", "  blend multiply"))).toEqual([]);
+    // These leave it as it is, wherever they put it.
+    for (const effect of ["shadow black 9px 0px 0px", "glow 9px", "reflect 4px", "displace 4px 40px", "scramble 4 9px"]) {
+      expect(said(on('text "Hi":', "  color #999999", `  ${effect}`))[0], effect).toContain("#999999 on #ffffff");
+    }
+    expect(grey("rect 400 400:", "  fill #888888", "  reflect 4px")[0]).toContain("#999999 on #888888");
+    expect(grey("displace 4px 40px")[0]).toContain("#999999 on #ffffff");
   });
 
   it("goes by the worst of its words", () => {

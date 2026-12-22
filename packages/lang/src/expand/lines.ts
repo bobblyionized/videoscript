@@ -109,8 +109,9 @@ export function workedLine(s: Line, w: Working): Line {
   switch (s.kind) {
     case "prop": {
       const chain = workedChain(s.chain, w);
-      const every = scalar(s.every, w);
-      return chain === s.chain && every === s.every ? s : { ...s, chain, ...(every && { every }) };
+      const [every, seed, fade] = [scalar(s.every, w), scalar(s.seed, w), scalar(s.fade, w)];
+      if (chain === s.chain && every === s.every && seed === s.seed && fade === s.fade) return s;
+      return { ...s, chain, ...(every && { every }), ...(seed && { seed }), ...(fade && { fade }) };
     }
     case "moveProp":
       return addition(s, w);

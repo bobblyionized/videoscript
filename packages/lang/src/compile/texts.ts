@@ -238,7 +238,7 @@ export class Texts extends Lettering {
     this.statement(id, unit.marked && marks !== null ? marks.stmt : line, own.start, own.end);
     // For one of them it is told what the lines came to: the others differ from it, and there may be hundreds.
     if (unit.index === 0 && moves.length > 0) this.statements[id]!.became = this.cameTo(moves, turn);
-    const colour = this.colourOf(units?.lines ?? [], turn, own, whole);
+    const colour = this.colourOf(units?.lines ?? [], turn, own, whole, id);
     const letters = (cut: LetterRun, as: { id: string; parent: string; at: Corner; moves: readonly OwnLine[] }): Layer => {
       const layer = this.drawn(whole, layout, cut, { ...as, said: cut.marked ? marks : null, colour, turn, block: own });
       drawn.push({ layer, from: cut.from, to: cut.to });
@@ -373,7 +373,7 @@ export class Texts extends Lettering {
     { id, parent, at, said, colour, turn, block, moves }: { id: string; parent: string; at: Corner; said: Marks | null; colour: Painting | null; turn: Turn; block: Block; moves: readonly OwnLine[] },
   ): Layer {
     const around = colour ?? whole;
-    const fill = (said && this.colourOf(said.lines, turn, block, around)) ?? around;
+    const fill = (said && this.colourOf(said.lines, turn, block, around, id)) ?? around;
     const layer = cutText(whole, layout, cut, { id, parent, at, fill, stroke: said?.em.stroke ?? whole });
     layer.start = block.start;
     layer.tracks = { ...this.movesOf(moves, turn, block, id), ...layer.tracks };
@@ -384,7 +384,7 @@ export class Texts extends Lettering {
   private anyway(lines: readonly OwnLine[], n: Turn["n"], block: Block, whole: Layer): void {
     const own = { ...block, last: { ...block.last } };
     this.movesOf(lines, { i: 0, n, delay: 0 }, own, whole.id);
-    this.colourOf(lines, { i: 0, n, delay: 0 }, own, whole);
+    this.colourOf(lines, { i: 0, n, delay: 0 }, own, whole, whole.id);
   }
 
   /** Whether `count` layers more are too many for the piece, which is reported. */

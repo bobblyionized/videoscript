@@ -84,6 +84,49 @@ describe("where two versions of a piece may differ", () => {
     expect(mayDiffer(echoed(1), echoed(2))).toEqual([{ from: 10, to: 43 }]);
   });
 
+  it("goes on for as long as the copies of copies are behind", () => {
+    const nested = (v: number) => timelineOf([
+      layerOf("g", { kind: "group", shape: null, fill: null, echo: { count: 2, every: 5, fade: 0 } }),
+      layerOf("a", { parent: "g", echo: { count: 3, every: 4, fade: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
+    ]);
+    expect(missed(nested(1), nested(2), mayDiffer(nested(1), nested(2)))).toEqual([]);
+    expect(mayDiffer(nested(1), nested(2))).toEqual([{ from: 10, to: 53 }]);
+    // A mask shows as late as what it is the mask of.
+    const masked = (v: number) => timelineOf([
+      layerOf("a", { mask: { layer: "m", invert: false }, echo: { count: 3, every: 4, fade: 0 }, tracks: { posX: track([0, 0], [80, 80]) } }),
+      layerOf("m", { kind: "group", shape: null, fill: null }),
+      layerOf("in", { parent: "m", echo: { count: 1, every: 9, fade: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
+    ]);
+    expect(missed(masked(1), masked(2), mayDiffer(masked(1), masked(2)))).toEqual([]);
+    expect(mayDiffer(masked(1), masked(2))).toEqual([{ from: 10, to: 52 }]);
+  });
+
+  it("goes on after a thing has gone that the copies of its group still show", () => {
+    const gone = (width: number) => piece(`scene a for 2s:\n  group:\n    echo 2 every 3f fade 0%\n    pos 0px 0px -> 90px 0px ease linear\n    rect ${width} 4 for 5f\n    rect 1 1\n  ellipse 9 9 at 7f\n`);
+    expect(missed(gone(4), gone(5), mayDiffer(gone(4), gone(5)))).toEqual([]);
+    expect(mayDiffer(gone(4), gone(5))).toEqual([{ from: 0, to: 11 }]);
+    // The same when it is only its way that is another, up to the moment it goes.
+    const going = (far: number) => piece(`scene a for 2s:\n  group:\n    echo 2 every 3f fade 0%\n    pos 0px 0px -> 90px 0px ease linear\n    rect 9 4 for 5f:\n      pos 0px 0px -> 0px ${far}px over 5f\n    rect 1 1\n`);
+    expect(missed(going(4), going(5), mayDiffer(going(4), going(5)))).toEqual([]);
+  });
+
+  it("knows from when on it is counted that something is drawn again", () => {
+    // The thing is there on the same frames, in a scene that begins one later.
+    const since = (first: number, line: string, inScene = "") => piece(`scene one for ${first}f:\n  rect 4 4\nscene two for ${30 - first}f:\n${inScene}  rect 40 40 at ${15 - first}f for 6f:\n    ${line}\n`);
+    for (const line of ["wobble 3px 20px every 2f", "scramble 4 9px every 2f"]) {
+      const [a, b] = [since(10, line), since(11, line)];
+      expect(missed(a, b, mayDiffer(a, b)), line).toEqual([]);
+    }
+    const [a, b] = [since(10, "fill red", "  displace 3px 20px every 2f\n"), since(11, "fill red", "  displace 3px 20px every 2f\n")];
+    expect(missed(a, b, mayDiffer(a, b))).toEqual([]);
+  });
+
+  it("is only a part of a scene when it is only for a while that something else is done to that", () => {
+    const tinted = (share: number) => piece(`scene a for 3s:\n  tint red 0% -> red ${share}% over 5f -> red 0% over 5f at 1s\n  rect 4 4\n`);
+    expect(missed(tinted(40), tinted(50), mayDiffer(tinted(40), tinted(50)))).toEqual([]);
+    expect(mayDiffer(tinted(40), tinted(50))).toEqual([{ from: 10, to: 21 }]);
+  });
+
   it("is all that comes after a drift that was changed", () => {
     const drifting = (amount: number) => alone({ tracks: { posX: { keys: [], moves: [{ kind: "sway", amount, period: 20, from: 30, seed: 0 }] } } });
     expect(mayDiffer(drifting(1), drifting(2))).toEqual([{ from: 30, to: 90 }]);

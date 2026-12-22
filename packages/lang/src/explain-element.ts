@@ -12,6 +12,7 @@ import { cameraAtRest, cameraPose, cameraTracks, sceneAt } from "./timeline/came
 import { isMove } from "./timeline/color.js";
 import type { ColorTrack, Layer, Timeline, Track } from "./timeline/ir.js";
 import { isGiven, layerIndex, layersAt, type LayerIndex } from "./timeline/placement.js";
+import { tracksOfLayer } from "./timeline/tracks.js";
 
 /** As deep as the frame recipe follows parents. */
 const MAX_PARENT_DEPTH = 64;
@@ -75,9 +76,6 @@ function movesOf(tracks: readonly (Track | ColorTrack | undefined)[]): Move[] {
   });
 }
 
-const tracksOf = ({ tracks, colors, effects }: Layer): (Track | ColorTrack | undefined)[] =>
-  [...Object.values(tracks), ...Object.values(colors), ...effects.flatMap((e) => [...Object.values(e.tracks), ...Object.values(e.colorTracks)])];
-
 /** Where the things that are drawn of an element are on a frame, in the whole pixels that they reach into, and how much of them can be seen. */
 function whereabouts(tl: Timeline, index: LayerIndex, { drawn }: Element, frame: number): string {
   const scene = sceneAt(tl, frame);
@@ -133,7 +131,7 @@ function overLife(tl: Timeline, index: LayerIndex, element: Element): string[] {
   if (life === null) return [`${name(layer.id)} is not there on any frame`];
 
   /** What else moves it, by who that is; its own moves are under "". */
-  const moves = new Map<string, Move[]>([["", movesOf([...tracksOf(layer), ...(layer.words === null ? [] : drawn.filter((l) => l !== layer).flatMap(tracksOf))])]]);
+  const moves = new Map<string, Move[]>([["", movesOf([...tracksOfLayer(layer), ...(layer.words === null ? [] : drawn.filter((l) => l !== layer).flatMap(tracksOfLayer))])]]);
   for (const group of groups) moves.set(name(group.id), movesOf(Object.values(group.tracks)));
   if (drawn.some((l) => !l.fixed && l.kind !== "backdrop")) {
     const views = new Set(tl.scenes.filter((s) => s.start <= life.last && s.end > life.first).map((s) => cameraTracks(tl, s)));

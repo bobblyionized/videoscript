@@ -74,6 +74,36 @@ test("what is done to a tilted text lies in its plane, whether that is in one pi
   }
 });
 
+/**
+ * Everything that can be done to a picture, on a text of two lines. As a `scramble` has its rows, a halftone its dots and
+ * a pattern its rings, they stand where they stood when the text was in one piece: they go by the text, and not by the
+ * picture that it is put together in, which is as large as the frame.
+ */
+const DONE: Record<string, readonly (readonly string[])[]> = {
+  "in its colours": [["gradientmap #1b0a3a, #d3202a 40%, #ffe27a"], ["duotone #203050 #ffcc88"], ["threshold 50% red white"], ["posterize 3"], ["invert 60%"], ["tint red 50%"]],
+  "that takes it apart": [["halftone 22px 20deg"], ["pixelate 24px"], ["scramble 9 60px"], ["rgbsplit 9px 4px"], ["zoomblur 30%"], ["displace 14px 60px"], ["pixelate 30px", "halftone 20px"]],
+  "around it": [["reflect 20px 50% 100%"], ["glow 40px 100%"], ["shadow #6090d0 30px 40px 6px"], ["blur 14px"]],
+  "by a paint": ["linear(red, blue, 30deg)", "radial(red, blue)", "rings(red, blue, gap=40px)", "burst(red, blue)", "dots(red, blue, gap=30px, fade=80%)", "stripes(red, blue, gap=30px, angle=30deg)", "grid(red, blue, gap=30px)", "checker(red, blue, size=30px)", "paper(#c0a080, amount=100%)", "noise(red, blue, size=60px)"].map((paint) => [`color ${paint}`]),
+};
+for (const [name, all] of Object.entries(DONE)) {
+  test(`what is done to a text in letters is what is done to the text in one piece: ${name}`, async ({ page }) => {
+    const orange = "color #e0a060";
+    const text = (...lines: string[]): Promise<Picture> => frameOf(page, piece('text "Take AVA\\nfjord":  #t', "  size 220px", "  pos 540px 960px", ...lines.map((line) => `  ${line}`)), 30);
+    const plain = await text(orange);
+    for (const lines of all) {
+      const done = lines[0]!.startsWith("color") ? lines : [orange, ...lines];
+      const whole = await text(...done);
+      expect(differing(whole.bytes, plain.bytes, 24), `${lines} can be seen`).toBeGreaterThan(3000);
+      for (const [how, more] of [["in letters", ["each letter:", "  rotate 0deg"]], ["typed", ["type 1f cursor none"]]] as const) {
+        const { most, ink: share } = apart(await text(...done, ...more), whole);
+        const what = `${lines}, ${how}: ${most} levels, ${((share - 1) * 100).toFixed(3)}% ink`;
+        expect(most, what).toBeLessThanOrEqual(24);
+        expect(Math.abs(share - 1), what).toBeLessThan(0.001);
+      }
+    }
+  });
+}
+
 test("a text ends its move as the text in one piece", async ({ page }) => {
   const look = ["  size 120px", "  pos 540px 900px"];
   const moving = piece('text "Take\\nfive":  #t', ...look, "  each letter stagger 1f:", "    pos rand(-300px, 300px) 200px -> 0px 0px ease arrive over 10f", "    rotate 40deg -> 0deg over 10f", "    scale 20% -> 100% over 10f", "    opacity 0% -> 100% over 5f");

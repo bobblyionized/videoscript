@@ -1580,16 +1580,21 @@ describe("diagnostics", () => {
       expect(codes(`${P30}\nimage pic = "a.png"\nscene s for 1s:\n  image pic:\n    fill red\n    stroke red 1\n    radius 2\n    trim 0% 1%\n    color red\n`)).toEqual(["E212", "E212", "E212", "E212", "E212"]);
     });
     test("camera and finish properties do not belong in an element", () => {
-      for (const prop of ["look 0 0", "zoom 1", "orbit 0 0", "roll 0", "exposure 0", "contrast 1", "saturation 1", "temperature 0", "vignette 0", "grain 0", "rgbsplit 0"]) {
+      for (const prop of ["look 0 0", "zoom 1", "orbit 0 0", "roll 0", "exposure 0", "contrast 1", "saturation 1", "temperature 0", "vignette 0", "grain 0"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
+      // The one of the finish that is an effect as well.
+      expect(codes(scene("rect 1 1:", "  rgbsplit 0"))).toEqual([]);
     });
     test("element properties do not belong in a scene or at the top level", () => {
-      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "blur 1", "glow 1", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
+      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "blur 1", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
         "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);
       }
+      // An effect has a scene to act on, and no more than that.
+      expect(codes(scene("glow 1"))).toEqual([]);
+      expect(codes(`${P30}\nglow 1\nscene s for 1s\n`)).toEqual(["E212"]);
     });
     test("a property that cannot change over time", () => {
       for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "motionblur on at 10f", "dash 1 1 -> 2 2"]) {

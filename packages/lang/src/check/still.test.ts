@@ -24,7 +24,7 @@ function slowly(tl: Timeline, most: number): Still[] {
   return runs;
 }
 
-const piece = (...lines: string[]): Timeline => compileOk(['project "t" 200x200 @10', "scene a for 4s:", ...lines.map((l) => `  ${l}`), "scene b for 2s:", "  rect 30 30", ""].join("\n"));
+const piece = (...lines: string[]): Timeline => compileOk(['project "t" 200x200 @10', "palette ink #ff0000", "scene a for 4s:", ...lines.map((l) => `  ${l}`), "scene b for 2s:", "  rect 30 30", ""].join("\n"));
 
 const PIECES: Record<string, string[]> = {
   "nothing": ["rect 10 10"],
@@ -40,6 +40,17 @@ const PIECES: Record<string, string[]> = {
   "steps": ["rect 10 10:", "  step 4", "  rotate 0deg -> 90deg over 1.5s", "group:", "  step 5", "  rect 4 4:", "    pos 0px 0px -> 50px 0px over 1s at 2s"],
   "letters": ['text "Hello you":', "  size 20px", "  in rise 4f by letter stagger 2f", "  out fade 4f by letter"],
   "typed, found and counted": ['text "typed":', "  type 2f cursor bar", 'text "found" at 2s:', "  decode 5f", 'text "{}":', "  count 0 -> 3 over 1s"],
+  "an echo": ["rect 10 10:", "  pos 0px 0px -> 90px 0px over 0.5s", "  echo 3 every 3f"],
+  "echoes of echoes": ["group:", "  rotate 0deg -> 50deg over 0.5s", "  echo 2 every 5f fade 0%", "  rect 10 10:", "    pos 0px 0px -> 90px 0px over 0.5s at 1s", "    echo 2 every 4f fade 0%"],
+  "what the copies of a group still show": ["group:", "  echo 2 every 7f fade 0%", "  pos 0px 0px -> 90px 0px over 0.6s", "  rect 9 9 for 5f", "  rect 5 5 at 1.5s"],
+  "a mask that moves for an echo": ["rect 90 90:", "  mask m", "  echo 2 every 6f fade 0%", "ellipse 40 40:  #m", "  pos 50px 50px -> 90px 50px over 0.5s"],
+  "a palette that copies remember": ["palette ink #0000ff over 0.5s at 1s", "rect 40 40:", "  fill ink", "  echo 2 every 7f fade 0%"],
+  "a focus on what nobody sees": ["dof 9px focus far", "rect 4 4 for 1s:  #far", "  opacity 0%", "  pos 0px 0px 0px -> 0px 0px 90px over 2s", "rect 50 50"],
+  "covers": ["rect 40 40:", "  in cover red 8f", "  echo 1 every 9f fade 0%", "  pos 0px 0px -> 90px 0px over 0.4s"],
+  "drawn again and again": ["rect 40 40 for 1s:", "  scramble 3 5px every 4f", "ellipse 40 40 at 2s for 1s:", "  wobble 3px 30px every 5f"],
+  "effects on the scene": ["rect 10 10", "tint red 0% -> red 50% over 0.5s at 1s", "posterize 4 at 2s"],
+  "a scene that is drawn again and again": ["rect 10 10", "displace 0px 30px -> 5px 30px over 0.5s every 3f at 1s"],
+  "a pattern": ["rect 90 90:", "  fill rings(red, blue, phase=0) -> rings(red, blue, phase=1) over 0.5s at 1s"],
   "flat things and masks": ["ellipse 40 40:  #m", "  pos 50px 50px -> 90px 50px over 1s", "rect 60 60:", "  mask m", "panel 90 90:", '  text "in"', "  rect 5 5:", "    pos 0px 0px -> 9px 0px over 0.5s at 2s"],
 };
 

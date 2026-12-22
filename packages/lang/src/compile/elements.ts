@@ -6,13 +6,15 @@
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
-import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue } from "../syntax/ast.js";
+import { MAX_LAYERS } from "../expand/expand.js";
+import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue, type Value } from "../syntax/ast.js";
 import type { Layer } from "../timeline/ir.js";
+import { goesWith } from "../timeline/echo.js";
 import { around, isPanel, masksOf, pictureKind } from "../timeline/picture.js";
 import { restPosition } from "../timeline/placement.js";
 import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
-import { isEffect } from "./effects.js";
+import { EFFECTS, isEffect } from "./effects.js";
 import { WAYS, isWay, type Body, type Passes, type Ways } from "./entrances.js";
 import { lineOf } from "./findings.js";
 import type { Text } from "./glyphs.js";
@@ -30,6 +32,9 @@ import { describeValue } from "./values.js";
 
 /** With more lines than this a burst is a disc. */
 const MOST_RAYS = 512;
+
+/** How much the last copy of an echo has lost, when it does not say. */
+const FADES = 0.8;
 
 /** What `bg` takes, as if it were a property of what it draws. */
 const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
@@ -83,6 +88,7 @@ export class Elements extends Drawings {
     }
     // `bg none` paints nothing, so it is no layer.
     if (layer.fill === null) return;
+    this.seeded(layer, id);
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
     this.tree.add(layer);
   }
@@ -114,6 +120,8 @@ export class Elements extends Drawings {
     const ways: Ways = { lines: new Map() };
     const point = this.properties(stmt, layer, block, text, lines, ways);
     if (point !== null && Object.hasOwn(this.statements, id)) this.statements[id]!.pin = pointName(point);
+    // Before it is taken apart: every piece has its part of the one paint.
+    this.seeded(layer, id);
     if (text !== null) {
       const { pieces, overs } = this.letters(stmt, text, layer, block, ways);
       pieces.forEach((piece) => this.add(piece));
@@ -188,6 +196,8 @@ export class Elements extends Drawings {
     this.layers = all;
   }
 
+  /** Where the echoes are written. */
+  private readonly echoes = new Map<Layer, PropStmt>();
   /** The masks that were asked for. They are looked up when every element is there, since a mask may be written after what it covers. */
   private readonly masks: { layer: Layer; stmt: PropStmt; name: IdentValue; invert: boolean }[] = [];
 
@@ -195,6 +205,41 @@ export class Elements extends Drawings {
   protected elementNamed(name: IdentValue, by: StmtBase): Layer | undefined {
     const id = this.find(name, by);
     return id === null ? undefined : this.tree.byId.get(id);
+  }
+
+  /**
+   * Tells what a group stands on: how far below its own point the lower edge of all that is in it lies, and how high that
+   * is. Only once everything has its place is it known.
+   */
+  protected readFeet(): void {
+    for (const layer of this.layers) {
+      if (layer.kind !== "group" || isPanel(layer)) continue;
+      for (const { kind, values } of layer.effects) {
+        if (EFFECTS[kind].onFoot !== true) continue;
+        const box = this.tree.measure(layer);
+        values.push(...(box === null ? [0, 0] : [round(box.y + box.h), box.h]));
+      }
+    }
+  }
+
+  /** Sees to it that a piece has no more layers with the copies of its echoes than it may have without. Each copy of a group has all the copies of what is in it. */
+  protected readEchoes(): void {
+    const { byId } = this.tree;
+    let drawn = 0;
+    for (const layer of this.echoes.size === 0 ? [] : this.layers) {
+      let [times, nearest]: [number, Layer | null] = [1, null];
+      for (let one: Layer | undefined = layer; one !== undefined; one = goesWith(one, byId)) {
+        if (one.echo === null) continue;
+        times *= one.echo.count + 1;
+        nearest ??= one;
+      }
+      drawn += times;
+      const stmt = nearest && this.echoes.get(nearest);
+      if (drawn <= MAX_LAYERS || !stmt) continue;
+      this.findings.back(stmt.span, stmt.copy);
+      this.report("E209", stmt.span, "with all the copies of this echo the piece has more than 20,000 layers: each of them has everything again that is in the group");
+      return;
+    }
   }
 
   /** Puts the masks on their layers, those that can be drawn. */
@@ -541,6 +586,10 @@ export class Elements extends Drawings {
           if (rate !== undefined) layer.step = Math.max(1, tidy(this.fps / rate[0]!));
           break;
         }
+        case "echo":
+          layer.echo = this.echo(p, spec, values);
+          this.echoes.set(layer, p);
+          break;
         case "cap":
         case "join":
         case "dash":
@@ -602,7 +651,7 @@ export class Elements extends Drawings {
     if (stmt.element === "ring") layer.tracks.radius ??= { keys: [{ f: block.start, v: this.laidAtRest(layer, "radius", null, block)! }] };
     for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
     if (layer.stroke !== null) Object.assign(layer.stroke, line);
-    layer.effects = this.effects(effects, block);
+    layer.effects = this.effects(effects, block, layer.id);
     return pinned;
   }
 
@@ -614,6 +663,23 @@ export class Elements extends Drawings {
     const what = `what goes ${stmt.by.word} something has its place and its size from that`;
     if (name === "size") return `${what}: the numbers after its name say how much larger it is, as in "${stmt.element} around ${stmt.by.name.name} 20px 10px"`;
     return name === "pin" ? `${what}: a "pos" moves it from there` : undefined;
+  }
+
+  /** `echo N every D [fade P]`: so many copies of the element, each as it was that much earlier than the one before it. */
+  private echo({ every, fade }: PropStmt, spec: PropertySpec, values: readonly Value[]): Layer["echo"] {
+    const [count] = this.numbers(spec, values) ?? [];
+    if (count === undefined || every === undefined) return null;
+    if (!Number.isInteger(count)) {
+      this.report("E209", values[0]!.span, `"echo" is ${spec.rangeText}`);
+      return null;
+    }
+    const apart = this.duration(every, '"every"');
+    const lost = fade === undefined ? FADES : this.number(fade, "percent", '"fade"');
+    if (apart === undefined || lost === undefined) return null;
+    if (!(apart > 0)) this.report("E209", every.span, "each copy of an echo is some time behind the next one: more than zero");
+    else if (lost < 0 || lost > 1) this.report("E209", fade!.span, 'the "fade" of an echo, which is how much of it the last copy has lost, is between 0% and 100%');
+    else return { count, every: tidy(apart), fade: lost };
+    return null;
   }
 
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */

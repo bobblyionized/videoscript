@@ -1242,6 +1242,15 @@ describe("hasMotion", () => {
     expect(hasMotion(solo([rect("r", { tracks: { posX: { keys: [{ f: 0, v: 100 }, { f: 30, v: 100, ease: LINEAR }, { f: 30, v: 500, ease: LINEAR }] } } })]))).toBe(false);
   });
 
+  test("true when an effect changes, on a thing or on a scene; what only chance goes by in, again and again, is a look", () => {
+    const piece = (...lines: string[]): Timeline => compileOk(["", 'project "t" 100x100 @10', "scene a for 2s:", ...lines, ""].join("\n"));
+    for (const line of ["scramble 9 60px -> 9 0px over 1s", "tint red 40% -> blue 40% over 1s"]) {
+      expect(hasMotion(piece("  rect 10 10:", `    ${line}`)), line).toBe(true);
+      expect(hasMotion(piece(`  ${line}`, "  rect 10 10")), line).toBe(true);
+    }
+    expect(hasMotion(piece("  tint red 40%", "  rect 10 10:", "    displace 4px 40px every 4f", "    wobble 3px every 3f"))).toBe(false);
+  });
+
   test("it does not depend on the scenes", () => {
     expect(hasMotion(timeline([rect("m", { scene: null, tracks: { posX: ramp(0, 900, 0, 60) } })], { scenes: [] }))).toBe(true);
     expect(hasMotion(timeline(stillLayers, { scenes: [] }))).toBe(false);
@@ -1541,6 +1550,52 @@ scene one for 2s:
       expect(hasMotion(t), line).toBe(true);
       expect(frames(boardPanels(t)).slice(0, 2), line).toEqual([["one", "start", 0], ["one", "pose", 36]]);
     }
+  });
+
+  describe("what an effect, a paint or a line does to something", () => {
+    /** The panels of a scene of two seconds that has these lines in it, or these on a square that is in it. */
+    const inScene = (...lines: string[]): [string, number][] => frames(boardPanels(ok(["", 'project "t" 1080x1920 @30', "scene one for 2s:", ...lines.map((line) => `  ${line}`), ""].join("\n")))).map(([, label, frame]) => [label, frame]);
+    const onSquare = (...lines: string[]): [string, number][] => inScene("rect 300 300:", ...lines.map((line) => `  ${line}`));
+    /** From frame 30 to 40, which is on its way where the pose would fall. */
+    const change = (from: string, to: string): string => `${from} -> ${to} over 10f ease linear at 1s`;
+    const TWO = [["start", 0], ["pose", 40]];
+    const ONE = [["pose", 40]];
+
+    test("is on its way like any move, and has a panel for before and one for after", () => {
+      for (const [from, to] of [
+        ["shadow black 0px 0px 0px", "black 20px 0px 60px"], ["glow 0px", "80px"], ["gradientmap red, blue", "blue, red"], ["duotone red blue", "blue red"], ["threshold 10%", "90%"],
+        ["posterize 2", "8"], ["invert 0%", "100%"], ["tint red 0%", "red 100%"], ["tint red 50%", "blue 50%"], ["halftone 0px", "20px"], ["pixelate 0px", "40px"], ["scramble 9 60px", "9 0px"], ["scramble 4 60px", "12 60px"],
+        ["displace 0px 40px", "30px 40px"], ["reflect 0px 0%", "0px 50%"],
+        ["fill linear(red, blue)", "linear(blue, red)"], ["fill linear(red, blue, 0deg)", "linear(red, blue, 90deg)"], ["fill linear(red, white 20%, blue)", "linear(red, white 80%, blue)"], ["fill radial(red, blue, r=20%)", "radial(red, blue, r=90%)"],
+        ["fill rings(white, black, phase=0)", "rings(white, black, phase=2.5)"], ["fill stripes(white, black, gap=40px)", "stripes(white, black, gap=90px)"], ["fill burst(white, black, rays=8)", "burst(white, black, rays=20)"], ["fill noise(white, black)", "noise(red, black)"],
+        ["stroke red 2px", "red 30px"], ["stroke red 9px", "blue 9px"],
+      ] as const) expect(onSquare(change(from, to)), from).toEqual(TWO);
+      expect(inScene(change("scramble 9 60px", "9 0px"), "rect 300 300")).toEqual(TWO);
+      expect(inScene(change("tint red 0%", "red 100%"), "rect 300 300")).toEqual(TWO);
+      // Of things in a picture as well.
+      expect(inScene("panel 600 600:", "  rect 300 300:", `    ${change("pixelate 0px", "40px")}`)).toEqual(TWO);
+    });
+
+    test("has none for what the pencil does not draw, or draws the same", () => {
+      for (const [from, to] of [
+        ["zoomblur 0%", "60%"], ["rgbsplit 0px", "30px"], ["grit 0%", "100%"], ["blur 0px", "30px"], ["halftone 8px 0deg", "20px 45deg"],
+        ["fill paper(white, amount=0%)", "paper(white, amount=100%)"], ["fill noise(white, black, phase=0)", "noise(white, black, phase=3)"],
+        // The same again after a whole turn, and what is too little to be seen on a panel.
+        ["fill rings(white, black, phase=0)", "rings(white, black, phase=2)"], ["fill linear(red, blue, 0deg)", "linear(red, blue, 360deg)"], ["scramble 9 0px", "9 2px"], ["tint red 40%", "red 41%"], ["stroke red 9px", "red 10px"],
+      ] as const) expect(onSquare(change(from, to)), from).toEqual(ONE);
+      expect(inScene(change("zoomblur 0%", "60%"), "rect 300 300")).toEqual(ONE);
+      // What only chance goes by in is no other drawing.
+      expect(onSquare("displace 20px 40px every 2f", "wobble 6px 40px every 3f")).toEqual([["pose", 36]]);
+    });
+
+    test("letters that come one by one, that are looked for or that count are on their way from the first to the last", () => {
+      const text = (words: string, ...lines: string[]): [string, number][] => inScene(`text "${words}":`, ...lines.map((line) => `  ${line}`));
+      expect(text("abcdefghijklmnopqrstu", "type 1f at 20f")).toEqual([["start", 0], ["pose", 40]]);
+      expect(text("abcdefghijklmnopqrstu", "each letter stagger 1f:", "  color red")).toEqual([["start", 0], ["pose", 36]]);
+      expect(text("abcdefghijklmnopqrstu", "each letter stagger 2f:", "  color red")).toEqual([["start", 0], ["pose", 40]]);
+      expect(text("a", "decode 40f")).toEqual([["start", 0], ["pose", 40]]);
+      expect(text("{}", "count 0 -> 900 over 40f ease linear")).toEqual([["start", 0], ["pose", 40]]);
+    });
   });
 
   test("an edge half way across something is another picture", () => {

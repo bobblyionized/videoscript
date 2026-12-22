@@ -28,6 +28,7 @@ import { correction } from "../diagnostics.js";
 import { partsOf } from "../expand/sums.js";
 import type { BesideValue, ElementKind, MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
 import type { SceneInfo } from "../timeline/ir.js";
+import type { EffectLines } from "./effect-lines.js";
 import { lineOf } from "./findings.js";
 import type { Added, Motion } from "./motion.js";
 import { suggest } from "./names.js";
@@ -133,6 +134,8 @@ export interface SceneRec {
   motions: Motion[];
   /** What the scene adds to the camera and the finish. */
   added: Added[];
+  /** What is done to the picture of the scene. */
+  effects: EffectLines;
   /** The palette names that have another colour in the scene, at least for a while. */
   changing: ReadonlySet<string>;
   /** The scene after it. */

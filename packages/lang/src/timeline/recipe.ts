@@ -1,16 +1,17 @@
-import { reachOfEffects } from "../compile/effects.js";
+import { halfOf, reachOfEffects, type Sides } from "../compile/effects.js";
 import { bendsAt, type Bends } from "./bend.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
+import { apart, coversOf } from "./echo.js";
 import { edgesAt, edgesOn, type Edge } from "./edges.js";
 import { shownAt } from "./film.js";
+import type { BlendMode, Echo, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
 import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
 import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
-import { layerIndex, layersAt, type LayerIndex } from "./placement.js";
+import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "./placement.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
 
@@ -19,6 +20,7 @@ export const SHUTTER = 0.25;
 
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
+
 /** One layer of one frame, with every number and every colour resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
   /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
@@ -115,6 +117,30 @@ interface Placed {
   layer: Layer;
   draw: DrawLayer;
   item: OrderItem;
+  moment: Moment;
+}
+
+/** Layers as they are at one time: all of them on the frame, or those of one copy of an echo at some time before it. */
+interface Moment {
+  frame: number;
+  places: LayersAt;
+  /** What its layers have behind their IDs: they are layers of their own, and an author's have no such ID. */
+  mark: string;
+  meaningIn(scene: string | null): Meaning;
+  /** For a copy, what it is a copy of. */
+  copy: {
+    of: Layer;
+    /** How many copies there are between it and the thing. */
+    back: number;
+    layers: ReadonlySet<Layer>;
+    /** How much of it the copy has, for its age. */
+    share: number;
+    /** The time from which it is seen as a copy: the frame, or that of the copy of a group that the thing is in. */
+    from: Moment;
+  } | null;
+  byId: Map<string, Placed>;
+  /** What is drawn in each picture; under null, in the frame's own. */
+  inside: Map<Layer | null, Placed[]>;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -131,61 +157,101 @@ function shownAs(shape: ShapeSpec | null, opacity: number): ShapeSpec | null {
  * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
  * part of its size, and one that is larger than the text it stands in by more.
  */
-function reachOf({ shape, wobble }: Layer, { stroke }: Look, { effects, blur }: DrawLayer): number {
-  let reach = Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur + (wobble?.amount ?? 0);
+function reachOf({ shape, wobble }: Layer, { stroke }: Look, draw: DrawLayer): number {
+  let reach = wobble?.amount ?? 0;
   if (stroke) reach += 2 * Math.abs(stroke.width);
   if (shape?.kind === "glyphs") reach += shape.size;
-  return reach;
+  const { left, top } = halfOf(draw.width, draw.height);
+  return reach + treatedBy(draw, { left: left + reach, top: top + reach, right: left + reach, bottom: top + reach });
+}
+/** How much farther it reaches with what is done to it, given how far that goes from its middle to each side. */
+const treatedBy = ({ effects, blur }: DrawLayer, extent: Sides): number => Math.max(...reachOfEffects(effects, extent)) + BLUR_REACH * blur;
+
+/** The box of a panel on its picture's plane, at a time of the shutter. */
+function boxOn(panel: Layer, t: number, { pointOf, box }: LayersAt): RoundBox {
+  const [px, py] = pointOf(panel);
+  const { shape, width, height } = box(panel, t);
+  const [w, h] = [Math.max(0, width), Math.max(0, height)];
+  const radius = shape?.kind === "rect" ? clamp(shape.radius, 0, Math.min(w, h) / 2) : 0;
+  return { x: px - panel.anchorX * w, y: py - panel.anchorY * h, w, h, radius };
+}
+
+const planes = new WeakMap<Layer, Layer>();
+/** Something that lies in the plane of a group, with its point where the group has its own. Made once for each group: what is known of a layer is kept by the layer. */
+function planeIn(group: Layer): Layer {
+  let plane = planes.get(group);
+  if (plane === undefined) planes.set(group, (plane = { ...group, id: `${group.id}/`, kind: "shape", parent: group.id, slot: null, tracks: {}, wipe: null, effects: [], blend: "normal", mask: null, flat: false }));
+  return plane;
+}
+
+/** The copy of a thing with an echo that a moment is of, or that is around it; null when it is of the thing itself. */
+function copyIn(moment: Moment, layer: Layer): Moment["copy"] {
+  let { copy } = moment;
+  while (copy !== null && copy.of !== layer) ({ copy } = copy.from);
+  return copy;
+}
+
+/**
+ * The moment that has the picture which a layer of another one is drawn in, and what is left there of the layer for its
+ * age. A copy is drawn in the picture that the thing is in, but what is in a picture that is copied is in the copy of that,
+ * and fades with it.
+ */
+function holderOf(home: Layer | null, moment: Moment): { holder: Moment; left: number } {
+  let [holder, left] = [moment, 1];
+  while (holder.copy !== null && (home === null || !holder.copy.layers.has(home))) [holder, left] = [holder.copy.from, left * holder.copy.share];
+  return { holder, left };
 }
 
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
 export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = layerIndex(tl)): FrameRecipe {
   const scene = sceneAt(tl, frame);
   const places = layersAt(tl, frame, index, scene);
-  const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = places;
-  const opacityOf = (layer: Layer): number => opacity(layer, true);
 
   const cam = cameraPose(tl, frame, frame, scene);
   const rest = cameraAtRest(tl);
   const backdrops: DrawLayer[] = [];
-  const meanings = new Map<string | null, Meaning>();
-  /** What the palette is for the layers of a scene. What is outside every scene has the palette of the one that is on. */
-  const meaningIn = (name: string | null): Meaning => {
-    let meaning = meanings.get(name);
-    if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? scene, frame)));
-    return meaning;
+  const momentAt = (time: number, at: LayersAt, copy: Moment["copy"] = null): Moment => {
+    const meanings = new Map<string | null, Meaning>();
+    return {
+      frame: time, places: at, copy, mark: copy === null ? "" : `${copy.from.mark}~${copy.back}`, byId: new Map(), inside: new Map(),
+      // What is outside every scene has the palette of the one that is on.
+      meaningIn: (name) => {
+        let meaning = meanings.get(name);
+        if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? (copy === null ? scene : sceneAt(tl, time)), time)));
+        return meaning;
+      },
+    };
   };
-  const byId = new Map<string, Placed>();
-  /** What is drawn in each picture; under null, in the frame's own. */
-  const inside = new Map<Layer | null, Placed[]>();
   /** The pictures of the groups that are pictured as they are seen. */
   const asSeen = new Set<Picture>();
+  let order = 0;
 
-  /** The box of a panel on its picture's plane, at a time of the shutter. */
-  const boxOn = (panel: Layer, t: number): RoundBox => {
-    const [px, py] = pointOf(panel);
-    const { shape, width, height } = boxOf(panel, t);
-    const [w, h] = [Math.max(0, width), Math.max(0, height)];
-    const radius = shape?.kind === "rect" ? clamp(shape.radius, 0, Math.min(w, h) / 2) : 0;
-    return { x: px - panel.anchorX * w, y: py - panel.anchorY * h, w, h, radius };
-  };
-
-  /** What the edges that go over a layer leave of it, on the plane it is drawn on. `reach` is how far it is seen past its box. */
-  const cutBy = (layer: Layer, now: number, { width, height, ax, ay }: Pick<DrawLayer, "width" | "height" | "ax" | "ay">, reach: number): Edge[] | "nothing" | null => {
+  /**
+   * What the edges that go over a layer leave of it at a moment, on the plane it is drawn on. They go over all that is to
+   * be seen of it: `past` is how far its stroke stands out of its box.
+   */
+  const cutBy = (layer: Layer, now: number, { width, height, ax, ay, effects, blur }: Pick<DrawLayer, "width" | "height" | "ax" | "ay" | "effects" | "blur">, past: number, { frame, places }: Moment): Edge[] | "nothing" | null => {
     const { wipe, tracks } = layer;
     const box = wipe!.box ?? { x: -ax * width, y: -ay * height, w: width, h: height };
-    const edges = edgesAt(wipe!, evalTrack(tracks.wipeIn, now, 1), evalTrack(tracks.wipeOut, now, 0), box, reach);
+    const [mx, my] = [(0.5 - ax) * width, (0.5 - ay) * height];
+    const [left, top, right, bottom] = reachOfEffects(effects, { left: mx - box.x + past, top: my - box.y + past, right: box.x + box.w - mx + past, bottom: box.y + box.h - my + past });
+    const all = { x: box.x - left, y: box.y - top, w: box.w + left + right, h: box.h + top + bottom };
+    const edges = edgesAt(wipe!, evalTrack(tracks.wipeIn, now, 1), evalTrack(tracks.wipeOut, now, 0), all, past + BLUR_REACH * blur);
     if (edges === null || edges === "nothing") return edges;
     // The picture of a group that is tilted faces the camera, and the edges are tilted in it.
-    const inside = pictureKind(layer, index.masks) === "seen" ? inPicture({ ...layer, id: `${layer.id}/`, kind: "shape", parent: layer.id, slot: null, tracks: {}, wipe: null, effects: [], blend: "normal", mask: null, flat: false }, frame) : null;
-    if (inside !== null && inside.some((v, i) => i < 12 && v !== (i % 5 === 0 ? 1 : 0))) return edgesOn(edges, inside, before(layer, frame));
-    const [px, py] = layer.kind === "group" ? pointOf(layer) : [ax * width, ay * height];
+    const inside = pictureKind(layer, index.masks) === "seen" ? places.inPicture(planeIn(layer), frame) : null;
+    if (inside !== null && inside.some((v, i) => i < 12 && v !== (i % 5 === 0 ? 1 : 0))) return edgesOn(edges, inside, places.before(layer, frame));
+    const [px, py] = layer.kind === "group" ? places.pointOf(layer) : [ax * width, ay * height];
     return edges.map(({ x, y, d }) => ({ x, y, d: Math.round((d + x * px + y * py) * 1e9) / 1e9 + 0 }));
   };
 
-  tl.layers.forEach((layer, order) => {
+  /** Puts a layer into the picture it is in, as it is at a moment. */
+  const place = (layer: Layer, moment: Moment): void => {
+    const { frame, meaningIn, mark } = moment;
+    const { alive, opacity, stepped, clock, box: boxOf, inPicture, pointOf, before } = moment.places;
     if ((layer.kind === "group" && pictureKind(layer, index.masks) === null) || !alive(layer)) return;
     const home = index.home(layer);
+    const { holder, left } = holderOf(home, moment);
     const tr = layer.tracks;
     /** When it is for the layer: earlier than the frame, for one whose time moves in steps. */
     const now = clock(layer, frame);
@@ -195,7 +261,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     if (layer.kind === "backdrop") {
       const m = identity();
       backdrops.push({
-        id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
+        id: layer.id, kind: "backdrop", opacity: opacity(layer, true), blend: layer.blend,
         shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, wobble: null, edges: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
@@ -227,8 +293,8 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     };
     const { ax, ay } = isPicture && !isPanel(layer) ? { ax: 0.5, ay: 0.5 } : (film ?? { ax: layer.anchorX, ay: layer.anchorY });
     const { width, height } = box;
-    const [effects, blur] = [effectsAt(layer, now, meaning), blurAt(layer, now)];
-    const edges = layer.wipe === null ? null : cutBy(layer, now, { width, height, ax, ay }, Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur + Math.abs(look.stroke?.width ?? 0) / 2);
+    const [effects, blur] = [effectsAt(layer.effects, now, meaning, index.since(layer), isPicture && !isPanel(layer) ? null : height), blurAt(layer, now)];
+    const edges = layer.wipe === null ? null : cutBy(layer, now, { width, height, ax, ay, effects, blur }, Math.abs(look.stroke?.width ?? 0) / 2, moment);
     if (edges === "nothing") return;
     const model = withAnchor(frame);
     const { z, of } = layer;
@@ -239,19 +305,22 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
 
+    // A mask is as much of one for an old copy.
+    const shown = opacity(layer, true) * (index.masks.has(layer.id) ? 1 : left);
+
     const draw: DrawLayer = {
-      id: layer.id,
+      id: layer.id + mark,
       kind: isPicture ? "picture" : (layer.kind as "shape" | "text" | "image"),
-      opacity: opacityOf(layer),
+      opacity: shown,
       blend: layer.blend,
       // A panel's shape, fill and line are in its picture.
-      shape: isPicture ? null : shownAs(box.shape, opacityOf(layer)),
+      shape: isPicture ? null : shownAs(box.shape, shown),
       fill: isPicture ? null : look.fill,
       paintBox: isPicture ? null : film !== null ? film.paintBox : layer.paintBox,
       stroke: isPicture ? null : look.stroke,
       trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
       // All that is in a scene is drawn anew at the same moments, as the drawings of a film are.
-      wobble: layer.wobble && bendsAt(layer.wobble, now - (tl.scenes.find((s) => s.name === layer.scene)?.start ?? 0)),
+      wobble: layer.wobble && bendsAt(layer.wobble, now - index.since(layer)),
       edges,
       source: layer.source,
       picture: null,
@@ -269,53 +338,89 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       fixed,
       depth,
     };
-    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, look, draw), depth, order, z, fixed, of };
-    const placed: Placed = { layer, item, draw };
+    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, look, draw), depth, order: order++, z, fixed, of: of && of + mark };
+    const echoes = index.echoes.around(layer);
+    if (echoes.length > 0) item.copies = echoes.map((one) => ({ of: one.id, back: copyIn(moment, one)?.back ?? 0 }));
+    const placed: Placed = { layer, item, draw, moment };
     if (isPicture) {
       const over = <T>(of: (t: number) => T): { at: T; open: T; close: T } => {
         const at = of(frame);
         return { at, open: blurred ? of(frame - SHUTTER) : at, close: blurred ? of(frame + SHUTTER) : at };
       };
-      draw.picture = pictureWith(layer, look, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t)) : null);
+      draw.picture = pictureWith(layer, look, box, over((t) => before(layer, t)), isPanel(layer) ? over((t) => boxOn(layer, t, moment.places)) : null);
       if (pictureKind(layer, index.masks) === "seen") asSeen.add(draw.picture);
     }
-    byId.set(layer.id, placed);
+    moment.byId.set(layer.id, placed);
     if (index.masks.has(layer.id)) return;
-    const others = inside.get(home);
-    if (others === undefined) inside.set(home, [placed]);
+    const others = holder.inside.get(home);
+    if (others === undefined) holder.inside.set(home, [placed]);
     else others.push(placed);
-  });
+  };
+
+  /** A copy of what has an echo, seen from a moment; null when there is nothing to be seen of it. */
+  const copyOf = (layer: Layer, { count, every, fade }: Echo, back: number, from: Moment): Moment | null => {
+    const late = back * every;
+    const time = from.frame - late;
+    if (time < layer.start || !from.places.alive(layer)) return null;
+    const layers = index.echoes.cast(layer);
+    const at = layersAt(tl, time, index, scene, { late, now: from.places, layers });
+    // Of what is covered while it comes or goes there may be nothing to be seen but that.
+    const there = [layer, ...coversOf(layer, index.byId)];
+    const [then, still] = [at, from.places].map((places) => Math.max(...there.map((one) => (places.alive(one) ? places.opacity(one, true) : 0)))) as [number, number];
+    // It is never more there than the thing: that would fade out, and at its end its copies would be gone from one frame to the next.
+    const share = then > 0 ? (1 - (fade * back) / count) * Math.min(1, still / then) : 0;
+    return share > 0 ? momentAt(time, at, { of: layer, back, layers, share, from }) : null;
+  };
+  /** Puts layers into their pictures as they are at a moment, and before one with an echo all its copies, the oldest first. */
+  const placeAll = (layers: Iterable<Layer>, moment: Moment): void => {
+    for (const layer of layers) {
+      const { echo } = layer;
+      if (echo !== null && !index.masks.has(layer.id) && copyIn(moment, layer) === null) {
+        for (let back = echo.count; back > 0; back--) {
+          const copy = copyOf(layer, echo, back, moment);
+          if (copy !== null) placeAll(index.echoes.cast(layer), copy);
+        }
+      }
+      place(layer, moment);
+    }
+  };
+  const present = momentAt(frame, places);
+  placeAll(tl.layers, present);
 
   const soft = defocusAt(tl, frame, scene, cam, index, places);
   /** How the camera leaves soft what is drawn in a picture; null in the frame's own for the camera itself. */
-  const softIn = (picture: Layer | null): Defocus | null => {
+  const softIn = (picture: Layer | null, inside: Moment): Defocus | null => {
     if (picture === null || soft === null) return soft;
+    const moment = holderOf(picture, inside).holder;
     // What is flat is out of focus as the sheet it is, and what ignores the camera ignores its focus.
     if (picture.fixed || pictureKind(picture, index.masks) === "flat") return null;
-    const around = softIn(index.home(picture));
-    return around && defocusInside(around, inPicture(picture, frame));
+    const around = softIn(index.home(picture), moment);
+    return around && defocusInside(around, moment.places.inPicture(picture, moment.frame));
   };
 
   const finished = new Set<Placed>();
   /** Fills in what a layer is drawn from besides itself: what is in its picture, and its mask. False when nothing is left of it to be seen. */
   const finish = (placed: Placed, masked: readonly Layer[] = []): boolean => {
-    const { layer, draw, item } = placed;
+    const { layer, draw, item, moment } = placed;
     const { picture } = draw;
     // What keeps its depth inside its picture is soft there, each thing by itself.
     const keepsDepth = picture !== null && pictureKind(layer, index.masks) === "seen";
-    if (soft !== null && !draw.fixed && !keepsDepth) draw.defocus = softIn(index.home(layer));
+    if (soft !== null && !draw.fixed && !keepsDepth) draw.defocus = softIn(index.home(layer), moment);
     if (picture !== null) {
       if (!finished.has(placed)) {
         finished.add(placed);
-        const here = before(layer, frame);
-        picture.layers.push(...inOrder(layer, viewBefore(here)));
+        const here = moment.places.before(layer, moment.frame);
+        picture.layers.push(...inOrder(layer, moment, viewBefore(here)));
         if (picture.clip === null) {
           const whole = { x: 0, y: 0, w: draw.width, h: draw.height, radius: 0 };
-          const items = (inside.get(layer) ?? []).map((p) => p.item);
+          const items = (moment.inside.get(layer) ?? []).map((p) => p.item);
           const all = coveredBy(isPanel(layer) ? [...items, { ...item, model: identity(), reach: 0 }] : items, here, whole) ?? whole;
-          const [px, py] = pointOf(layer);
+          const [px, py] = moment.places.pointOf(layer);
           item.model = multiply(draw.model, translation(all.x, all.y, 0));
           [item.width, item.height, item.ax, item.ay] = [all.w, all.h, all.w > 0 ? (px - all.x) / all.w : 0, all.h > 0 ? (py - all.y) / all.h : 0];
+          // Only now it is known how far what is in it goes from its middle.
+          const [mx, my, edge] = [draw.width / 2, draw.height / 2, 2 * (picture.edge?.stroke.width ?? 0)];
+          item.reach = edge + treatedBy(draw, { left: mx - all.x + edge, top: my - all.y + edge, right: all.x + all.w - mx + edge, bottom: all.y + all.h - my + edge });
         }
       }
       if (picture.layers.length === 0 && picture.edge === null) return false;
@@ -324,23 +429,34 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     }
     const { mask } = layer;
     if (mask === null) return true;
-    const other = byId.get(mask.layer);
+    const other = moment.byId.get(mask.layer);
     const there = other !== undefined && other.layer !== layer && index.home(other.layer) === index.home(layer) && !masked.includes(other.layer) && finish(other, [...masked, layer]);
     // What covers nothing hides the whole layer, or turned round nothing of it.
     if (!there) return mask.invert;
     draw.mask = { layer: other.draw, invert: mask.invert };
     return true;
   };
+  /** Leaves of a copy what is to be seen of it for how far it is from the thing. False when that is nothing. */
+  const trails = ({ layer, draw, moment: { copy } }: Placed): boolean => {
+    const home = index.home(layer);
+    // What is in a picture that is copied has nothing beside it that it could be far from.
+    const thing = home !== null && copy?.layers.has(home) ? undefined : copy?.from.byId.get(layer.id);
+    if (thing === undefined) return true;
+    // Whatever is drawn from what is in it has to be there, to be compared.
+    finish(thing);
+    draw.opacity *= apart(draw, thing.draw);
+    return draw.opacity > 0;
+  };
   /** The layers of one picture in the order they are drawn, without those of which nothing is seen. */
-  const inOrder = (picture: Layer | null, view: Mat4, still = view): DrawLayer[] => {
-    const placed = (inside.get(picture) ?? []).filter((p) => finish(p));
+  const inOrder = (picture: Layer | null, moment: Moment, view: Mat4, still = view): DrawLayer[] => {
+    const placed = (moment.inside.get(picture) ?? []).filter((p) => finish(p) && trails(p));
     return drawOrder(placed.map(({ item }) => item), view, still).map((i) => placed[i]!.draw);
   };
 
   const picture: Picture = {
     width: tl.width,
     height: tl.height,
-    layers: [...backdrops, ...inOrder(null, cam.view, rest.view)],
+    layers: [...backdrops, ...inOrder(null, present, cam.view, rest.view)],
     camera: {
       viewProj: cam.viewProj,
       open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
@@ -349,7 +465,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     },
     clip: null,
     edge: null,
-    effects: [],
+    effects: scene === null ? [] : effectsAt(scene.effects, frame, present.meaningIn(scene.name), scene.start, tl.height),
     holdsMotion: false,
   };
   settle(picture, asSeen);

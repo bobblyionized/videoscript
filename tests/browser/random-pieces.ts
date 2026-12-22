@@ -24,7 +24,46 @@ const COLORS = ["#e8432d", "#2d7be8", "#f2c230", "#33a35a", "#eceae4", "#16181d"
 /** What the `svg` in a random piece shows: a hole, two parts that touch, a dashed line and one that is half there. */
 export const DRAWING = `<svg viewBox="0 0 60 40"><path fill="#e8432d" fill-rule="evenodd" d="M0 0H30V40H0Z M8 8H22V32H8Z"/><path fill="#2d7be8" d="M30 0C50 0 60 10 60 20S50 40 30 40Z"/>
 <path fill="none" stroke="#16181d" stroke-width="3" stroke-dasharray="6 4" stroke-linecap="round" d="M4 20H56"/><circle cx="44" cy="20" r="9" fill="#ffffff" opacity=".6"/></svg>`;
+/** Any of the effects that change what is there already, with values from the whole of their range. */
+function randomEffect({ pick, int, some }: Dice): string {
+  const chain = (value: () => string): string => (some(0.4) ? `${value()} -> ${value()}` : value());
+  return pick([
+    () => `gradientmap ${pick(COLORS)}, ${pick(COLORS)} ${int(20, 80)}%, ${pick(COLORS)}`,
+    () => `duotone ${chain(() => `${pick(COLORS)} ${pick(COLORS)}`)}`,
+    () => `threshold ${chain(() => `${int(0, 100)}%`)}`,
+    () => `posterize ${int(2, 6)}`,
+    () => `invert ${chain(() => `${int(0, 100)}%`)}`,
+    () => `tint ${chain(() => `${pick(COLORS)} ${int(0, 100)}%`)}`,
+    () => `halftone ${chain(() => `${int(0, 14)}px ${int(-90, 90)}deg`)}`,
+    () => `pixelate ${chain(() => `${int(0, 40)}px`)}`,
+    () => `scramble ${chain(() => `${int(1, 12)} ${int(0, 50)}px`)}${some(0.5) ? ` every ${int(1, 4)}f` : ""}`,
+    () => `rgbsplit ${chain(() => `${int(-9, 9)}px ${int(-9, 9)}px`)}`,
+    () => `zoomblur ${chain(() => `${int(0, 90)}%`)}`,
+    () => `displace ${chain(() => `${int(0, 20)}px ${int(5, 80)}px`)}`,
+    () => `grit ${chain(() => `${int(0, 100)}%`)}`,
+    () => `reflect ${chain(() => `${int(0, 40)}px ${int(0, 100)}% ${int(0, 100)}%`)}`,
+  ])();
+}
+/** A pattern, or one that turns into another of its kind. Not finer than a few pixels: then it is a grey, and nothing could go wrong with it. */
+function randomPattern({ pick, int, some }: Dice): string {
+  const [ground, marks] = [pick(COLORS), some(0.2) ? `alpha(${pick(COLORS)}, ${int(0, 100)}%)` : pick(COLORS)];
+  const one = pick([
+    () => `rings(${ground}, ${marks}, gap=${int(4, 60)}px, width=${int(0, 100)}%, phase=${int(-9, 9) / 4}, x=${int(0, 100)}%)`,
+    () => `burst(${ground}, ${marks}, rays=${int(1, 40)}, turn=${int(-90, 90)}deg, y=${int(0, 100)}%)`,
+    () => `dots(${ground}, ${marks}, gap=${int(4, 40)}px, size=${int(0, 150)}%, angle=${int(-90, 90)}deg, fade=${int(0, 100)}%)`,
+    () => `stripes(${ground}, ${marks}, gap=${int(4, 60)}px, width=${int(0, 100)}%, angle=${int(-90, 90)}deg, phase=${int(-9, 9) / 4})`,
+    () => `grid(${ground}, ${marks}, gap=${int(6, 60)}px, width=${int(1, 9)}px)`,
+    () => `checker(${ground}, ${marks}, size=${int(4, 60)}px)`,
+    () => `paper(${ground}, amount=${int(0, 100)}%)`,
+    () => `noise(${ground}, ${marks}, size=${int(5, 120)}px, phase=${int(-9, 9) / 4})`,
+  ]);
+  return some(0.4) ? `${one()} -> ${one()}` : one();
+}
 const indented = (lines: readonly string[]): string[] => lines.map((line) => `  ${line}`);
+/** The lines that leave a group what it is: things that are drawn each by themselves, and may have a mask from outside. Any other makes a picture of it. */
+const LOOSE = /^(pos|pin|scale|rotate|tilt|opacity|turn|echo|(in|out) (fade|rise|left|pop|flip|scatter)) /;
+/** The names of the masks that these lines ask for, at every depth. */
+const masksIn = (lines: readonly string[]): string[] => lines.flatMap((line) => /^ *mask (\w+)/.exec(line)?.[1] ?? []);
 
 /**
  * How something comes and goes, and for a text how its letters do: nothing at all for most. `d` is a dice of its own, so that
@@ -34,7 +73,7 @@ const indented = (lines: readonly string[]): string[] => lines.map((line) => `  
  */
 function comings({ pick, int, some }: Dice, kind: string, length: number, never: readonly string[] = []): string[] {
   const isText = kind === "text";
-  const outlined = !["group", "flat", "panel"].includes(kind);
+  const outlined = !["group", "flat", "panel", "row", "ring", "pixels"].includes(kind);
   const unit = pick(["letter", "letter", "word", "line"]);
   const move = (way: string, by: string): string => {
     const name = pick(["fade", "rise", "left", "pop", "focus", "flip", "scatter", "cover", "cover", "uncover", "wipe", "wipe", "wipe", ...(outlined ? ["draw", "draw"] : [])].filter((way) => !never.includes(way)));
@@ -54,13 +93,14 @@ function comings({ pick, int, some }: Dice, kind: string, length: number, never:
 
 /**
  * A second of moving things at 30 fps: panels, flat groups and plain ones up to
- * four deep, rows and rings of things, with shapes and texts in them, lines that are bent and tapered, pictures in rows,
- * drawings, what goes round some of them, what comes and goes, masks, blend modes, shadows, glows, blurs and a camera that
- * may have some of it out of focus. A few of the scripts do not compile: a mask can turn out to lie in another picture than
- * what it cuts.
+ * four deep, rows and rings of things, with shapes and texts in them, patterns, lines that are bent and tapered, pictures in
+ * rows, drawings, what goes round some of them, what comes and goes, masks, blend modes, shadows, glows, other effects,
+ * blurs, echoes and a camera that may have some of it out of focus. One that does not make sense
+ * together does not compile, and is left out: there are few of them.
  */
 export function randomPiece(seed: number, width: number, height: number): string {
-  const { pick, int, some } = dice(seed);
+  const chances = dice(seed);
+  const { pick, int, some } = chances;
   const coming = dice(seed + 70_000);
   /** A value that stays, or a chain to another one. */
   const chain = (value: () => string): string => (some(0.45) ? `${value()} -> ${value()}${some(0.4) ? ` over ${int(3, 20)}f` : ""}` : value());
@@ -73,6 +113,9 @@ export function randomPiece(seed: number, width: number, height: number): string
   if (some(0.3)) camera.push(`orbit ${chain(two(40, 30))}`);
   if (some(0.2)) camera.push(`roll ${chain(() => `${int(-30, 30)}deg`)}`);
   if (some(0.35)) camera.push(`dof ${chain(() => `${int(0, 30)}px`)}`);
+  // What is done to the frame. Its fringes, its grain and its mirror image are no effects like the others: the finish has the ones, and a frame has no edge for the others.
+  const onFrame = some(0.25) ? randomEffect(chances) : "";
+  if (!/^(rgbsplit|grit|reflect|$)/.test(onFrame)) camera.push(onFrame);
 
   let names = 0;
   const things = (depth: number, masks: readonly string[]): string[] => {
@@ -96,14 +139,15 @@ export function randomPiece(seed: number, width: number, height: number): string
       if (some(0.35)) own.push(`tilt ${chain(two(75, 75))}`);
       if (some(0.35)) own.push(`opacity ${chain(percent(0, 100))}`);
       if (some(0.2)) own.push(`blend ${pick(["add", "screen", "multiply"])}`);
-      if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${pick(COLORS)}`);
+      if (kind === "text") own.push(`size ${int(12, 60)}px`, `color ${some(0.25) ? randomPattern(chances) : pick(COLORS)}`);
       else if (kind === "pixels") own.push(`fill ${chain(() => pick(COLORS))}`, `key a ${pick(COLORS)}, b alpha(${pick(COLORS)}, ${pick([40, 100])}%)`, ...["#a.b#", "ab#a", ".##ab"].slice(int(0, 2)).map((row) => `row "${row}"`));
       else if (kind === "svg") own.push(...(some(0.4) ? [`fill ${chain(() => pick(COLORS))}`] : []), ...(some(0.3) ? [`trim ${chain(() => `0% ${int(20, 100)}%`)}`] : []));
       else if (kind === "burst") own.push(`stroke ${pick(COLORS)} ${int(1, 9)}px`, `trim ${chain(() => `0% ${int(20, 100)}%`)}`);
       else if (kind === "flat") own.push("flat on");
       else if (kind === "ring") own.push(`turn ${chain(() => `${int(-180, 180)}deg`)}`);
       else if (kind !== "group" && kind !== "row") {
-        own.push(`fill ${some(0.25) ? `linear(${pick(COLORS)}, alpha(${pick(COLORS)}, ${int(0, 100)}%), ${int(0, 360)}deg)` : chain(() => pick(COLORS))}`);
+        if (some(0.25)) own.push(`fill ${randomPattern(chances)}`);
+        else own.push(`fill ${some(0.25) ? `linear(${pick(COLORS)}, alpha(${pick(COLORS)}, ${int(0, 100)}%), ${int(0, 360)}deg)` : chain(() => pick(COLORS))}`);
         if (some(0.3)) own.push(`stroke ${pick(COLORS)} ${int(1, 9)}px`);
         if (kind === "panel" && some(0.3)) own.push(`size ${int(30, 200)}px ${int(30, 130)}px -> ${int(30, 200)}px ${int(30, 130)}px`);
         if (kind === "panel" && some(0.15)) own.push("clip off");
@@ -114,19 +158,28 @@ export function randomPiece(seed: number, width: number, height: number): string
         const color = some(0.5) ? ` ${pick(COLORS)}` : "";
         own.push(`glow ${chain(() => `${int(0, 40)}px ${int(30, 150)}%${color}`)}`);
       }
+      if (some(0.35)) {
+        const [first, second] = [randomEffect(chances), randomEffect(chances)];
+        own.push(first);
+        // One kind can only be there once.
+        if (some(0.5) && second.split(" ")[0] !== first.split(" ")[0]) own.push(second);
+      }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
+      if (some(0.12)) own.push(`echo ${int(1, 3)} every ${int(1, 5)}f fade ${int(0, 100)}%`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
-      own.push(...comings(coming, kind, 12));
-      if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
-      else if (kind === "group" || kind === "row" || kind === "ring") own.push(...things(depth + 1, known));
+      // How much of an outline is drawn is said once.
+      own.push(...comings(coming, kind, 12, own.some((line) => line.startsWith("trim ")) ? ["draw"] : []));
+      const outer = own.every((line) => LOOSE.test(line)) ? known : [];
+      const inside = ["panel", "flat", "group", "row", "ring"].includes(kind) ? things(depth + 1, outer) : [];
+      own.push(...inside);
       lines.push(`${head}:  #${name}`, ...indented(own));
       if (some(0.12)) lines.push(`rect around ${name} ${int(-4, 20)}px radius ${int(0, 12)}:`, ...indented(["fill none", `stroke ${pick(COLORS)} ${int(1, 5)}px`]));
-      // Something that may be the mask of what comes after it.
-      if (some(0.25)) known.push(name);
+      // Something that may be the mask of what comes after it. A group that is one is a picture as well.
+      if (some(0.25) && !masksIn(inside).some((mask) => outer.includes(mask))) known.push(name);
     }
     return lines;
   };
-  return [`project "random" ${width}x${height} @30`, 'svg drawing = "drawing.svg"', `bg ${pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
+  return [`project "random" ${width}x${height} @30`, 'svg drawing = "drawing.svg"', `bg ${some(0.2) ? randomPattern(chances) : pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
 }
 
 /** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. The frame to look at is the third: some of them are still on their way in, or on their way out already. */
@@ -184,7 +237,8 @@ export function randomGroup(seed: number): { plain: string; picture: string } {
 
 /** Something that adds its light to a black frame: once by itself, and once as two halves, what a mask shows of it and what it hides. The frame to look at is the seventh, in which most of them move. */
 export function randomMask(seed: number): { whole: string; halves: string } {
-  const { pick, int, some } = dice(seed);
+  const chances = dice(seed);
+  const { pick, int, some } = chances;
   const coming = dice(seed + 70_000);
   const thing = (mask: boolean): { head: string; own: string[] } => {
     const kind = pick(["rect", "ellipse", "text", "panel", "flat", "group"]);
@@ -195,13 +249,14 @@ export function randomMask(seed: number): { whole: string; halves: string } {
     if (some(0.4)) own.push(`rotate ${int(-90, 90)}deg -> ${int(-90, 90)}deg`);
     if (some(0.4)) own.push(`scale ${int(30, 100)}% -> ${int(100, 400)}%`);
     if (some(0.3)) own.push(`opacity ${int(20, 100)}%`);
+    if (some(0.3)) own.push(randomEffect(chances));
     if (some(0.3)) own.push(`blur ${int(1, 14)}px`);
     if (!mask && some(0.3)) own.push(`shadow #6090d0 ${int(0, 20)}px ${int(-10, 10)}px 8px`);
     if (kind === "text") own.push(`size ${int(30, 60)}px`, "color #b0d040");
     else if (kind === "panel") own.push("fill linear(#803020, #2040a0, 30deg)", "stroke #40a040 5px", "ellipse 60 60:", "  fill #60a0c0", "  pos 30px 10px");
     // A group that is masked is pressed flat for it, so it is flat without a mask as well.
     else if (kind === "flat" || kind === "group") own.push(...(kind === "flat" || !mask ? ["flat on"] : []), "rect 90 60:", "  fill #7060a0", `  pos -20px 0px ${int(-30, 30)}px`, "ellipse 60 90:", "  fill alpha(#a08030, 60%)", "  pos 20px 0px");
-    else own.push("fill #a06040");
+    else own.push(some(0.4) ? `fill ${randomPattern(chances)}` : "fill #a06040");
     own.push(...comings(coming, kind, 10, ["flip by", "scatter", "decode"]));
     return { head: kind === "text" ? 'text "HELLO"' : kind === "flat" || kind === "group" ? "group" : `${kind} ${int(40, 180)} ${int(30, 110)}`, own };
   };

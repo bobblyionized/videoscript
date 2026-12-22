@@ -19,6 +19,7 @@
  * recipe.ts puts a frame together from this; placement.ts asks where a picture
  * begins.
  */
+import { EFFECTS } from "../compile/effects.js";
 import type { EffectKind, Layer, Mat4, RGBA, Stroke } from "./ir.js";
 import type { Look } from "./look.js";
 import { multiply, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
@@ -258,7 +259,8 @@ const flattened = (m: Mat4): Mat4 => [...m.slice(0, 8), 0, 0, 1, 0, ...m.slice(1
  * twice over. So where there is motion of both kinds, everything in the picture is where the scene has it at each end
  * of the shutter, and the finished picture lies still, where it is at the frame.
  *
- * A flat picture is a sheet of its own, that moves with what moves on it.
+ * A flat picture is a sheet of its own, that moves with what moves on it. So is one that is broken up by an effect, into
+ * dots or rows or grains: they lie on the picture, which has to move for them to go along.
  */
 export function settle(picture: Picture, asSeen: ReadonlySet<Picture>): void {
   for (const layer of allOf(picture)) {
@@ -273,7 +275,7 @@ export function settle(picture: Picture, asSeen: ReadonlySet<Picture>): void {
         // Which way is up from the plane, and how far, depends on where the group is, and nothing is drawn by it.
         for (const thing of things) [thing.model, thing.open, thing.close] = [flattened(thing.model), flattened(thing.open), flattened(thing.close)];
       }
-      holdMotion(picture, layer, inner, things);
+      if (!layer.effects.some(({ kind }) => EFFECTS[kind].once)) holdMotion(picture, layer, inner, things);
     }
     settle(inner, asSeen);
   }

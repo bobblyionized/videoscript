@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
-import { patternUniforms, type PatternKind } from "../../packages/engine/dist/patterns.js";
-import { COVER_VERT } from "../../packages/engine/dist/shaders/nv12.frag.js";
-import { PATTERN_FRAG } from "../../packages/engine/dist/shaders/patterns.frag.js";
+import type { PatternKind } from "@videoscript/lang";
+import type {} from "../../packages/engine/harness/passes.js";
 
 /** One pattern on a page, by the engine's program and by a 2D canvas. */
 
@@ -12,8 +11,12 @@ export interface Look {
   /** How many of the layer's pixels one of the picture's is wide: 0.25 is a zoom of 400%. */
   pixel?: number;
   colors?: Color[];
-  /** The alpha of the shape that is filled, one value for every pixel, or one for all. */
+  /** How much of each pixel is filled, or one value for all of them. */
   mask?: number[];
+  /** A line over it all, or for letters under it, in a colour that is not premultiplied, and how much of each pixel that covers. */
+  stroke?: { color: Color; mask: number[]; under: boolean } | null;
+  /** To find how long it takes it is drawn so often. */
+  times?: number;
 }
 export interface Pixels {
   w: number;
@@ -29,65 +32,10 @@ export const WHITE: Color = [1, 1, 1, 1];
 const unpack = (w: number, h: number, base64: string): Pixels => ({ w, h, bytes: new Uint8Array(Buffer.from(base64, "base64")) });
 export const at = ({ w, bytes }: Pixels, x: number, y: number): number[] => [...bytes.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
 
-/** Draws a pattern over a box of `w` by `h` of the picture's pixels. */
-export async function draw(page: Page, kind: PatternKind, values: Record<string, number>, { w = 200, h = 200, pixel = 1, colors = [[1, 0, 0, 1], [0, 0, 1, 1]], mask = [255] }: Look = {}): Promise<Pixels> {
-  const box = { x: 0, y: 0, w: w * pixel, h: h * pixel };
-  const { kind: number, colors: both, values: sent, from, seed } = patternUniforms({ kind, colors, values }, box, { x: 0, y: 0, pixel });
-  const base64 = await page.evaluate(({ frag, vert, w, h, pixel, number, both, sent, from, seed, mask }) => {
-    const store = window as unknown as { patternGl?: WebGL2RenderingContext; patternProgram?: WebGLProgram };
-    const gl = (store.patternGl ??= new OffscreenCanvas(1, 1).getContext("webgl2")!);
-    if (!store.patternProgram) {
-      const program = gl.createProgram()!;
-      for (const [type, source] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]] as const) {
-        const shader = gl.createShader(type)!;
-        gl.shaderSource(shader, source);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "no log");
-        gl.attachShader(program, shader);
-      }
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "no log");
-      store.patternProgram = program;
-    }
-    const program = store.patternProgram;
-    const texture = (tw: number, th: number, bytes: Uint8Array | null): WebGLTexture => {
-      const t = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-      return t;
-    };
-    const target = texture(w, h, null);
-    const alpha = Uint8Array.from(mask.flatMap((a) => [0, 0, 0, a]));
-    const shape = mask.length === 1 ? texture(1, 1, alpha) : texture(w, h, alpha);
-    const frame = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-    gl.viewport(0, 0, w, h);
-    gl.useProgram(program);
-    const place = (name: string) => gl.getUniformLocation(program, name);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, shape);
-    gl.uniform1i(place("uMask"), 0);
-    gl.uniform1i(place("uKind"), number);
-    gl.uniform2f(place("uFrom"), from[0], from[1]);
-    gl.uniform1f(place("uPixel"), pixel);
-    gl.uniform1fv(place("uValues"), sent);
-    gl.uniform4fv(place("uColors"), both);
-    gl.uniform1ui(place("uSeed"), seed);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const bytes = new Uint8Array(w * h * 4);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-    const trouble = gl.getError();
-    for (const t of [target, shape]) gl.deleteTexture(t);
-    gl.deleteFramebuffer(frame);
-    if (trouble) throw new Error(`WebGL error ${trouble}`);
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    return btoa(text);
-  }, { frag: PATTERN_FRAG, vert: COVER_VERT, w, h, pixel, number, both: [...both], sent: [...sent], from, seed, mask });
-  return unpack(w, h, base64);
+/** Draws a pattern over a box of `w` by `h` of the picture's pixels, on the page made for single passes (packages/engine/harness/passes.ts). */
+export async function draw(page: Page, kind: PatternKind, values: Record<string, number>, { w = 200, h = 200, pixel = 1, colors = [[1, 0, 0, 1], [0, 0, 1, 1]], mask = [255], stroke = null, times = 0 }: Look = {}): Promise<Pixels & { ms: number }> {
+  const drawn = await page.evaluate((job) => window.vsPattern(job), { w, h, scale: 1 / pixel, paint: { kind, colors, values }, mask, stroke, times });
+  return { ...unpack(w, h, drawn.base64), ms: drawn.ms };
 }
 
 /** The same with a 2D canvas: white marks on black, from bars, circles, wedges and squares. */

@@ -1,3 +1,4 @@
+import { olderOf, type Copy } from "./echo.js";
 import type { Mat4 } from "./ir.js";
 import { multiply, transformPoint, type Vec3 } from "./mat.js";
 
@@ -17,9 +18,10 @@ import { multiply, transformPoint, type Vec3 } from "./mat.js";
  * Whatever the planes leave open is far to near, as before.
  *
  * The planes only decide between layers on one level: a `z` comes first, and on
- * the same one what ignores the camera is over what does not. And the layers
+ * the same one what ignores the camera is over what does not. The layers
  * that are pieces of one thing go as that thing for as long as they lie in one
- * plane, so nothing gets between two letters of a word.
+ * plane, so nothing gets between two letters of a word. And the copies of an
+ * echo go behind the thing, the oldest first, wherever they are.
  */
 
 /** What the ordering needs to know about one layer. */
@@ -42,6 +44,8 @@ export interface OrderItem {
   fixed: boolean;
   /** The element that the layer is a piece of. */
   of: string | null;
+  /** The copies of an echo that it belongs to, from the outside in. An older one goes behind a later one, wherever the two are. */
+  copies?: readonly Copy[];
 }
 
 /** Distances below this, in pixels, count as lying on a plane. */
@@ -69,11 +73,13 @@ interface Flat {
   depth: number;
   /** Place in the source: of the first, for several. */
   order: number;
+  copies: readonly Copy[];
 }
+const NO_COPY: readonly Copy[] = [];
 
 function describe(item: OrderItem, view: Mat4): Flat {
   const vm = multiply(view, item.model);
-  const { width: w, height: h, depth, order } = item;
+  const { width: w, height: h, depth, order, copies = NO_COPY } = item;
   const corners: Vec3[] = [transformPoint(vm, [0, 0, 0]), transformPoint(vm, [w, 0, 0]), transformPoint(vm, [w, h, 0]), transformPoint(vm, [0, h, 0])];
   const pos = transformPoint(vm, [item.ax * w, item.ay * h, 0]);
 
@@ -115,7 +121,7 @@ function describe(item: OrderItem, view: Mat4): Flat {
     }
     if (seen && Number.isFinite(left + top + right + bottom)) bounds = [left, top, right, bottom];
   }
-  return { corners, pos, normal, bounds, depth, order };
+  return { corners, pos, normal, bounds, depth, order, copies };
 }
 
 /** Signed distance of a point from a layer's plane: positive on the camera's side. */
@@ -190,6 +196,7 @@ function asOne(flats: Flat[]): Flat {
     bounds,
     depth: mean((f) => f.depth),
     order: first.order,
+    copies: first.copies,
   };
 }
 
@@ -211,7 +218,7 @@ function byPlanes(flats: Flat[]): number[] {
       const i = bySource[x]!;
       const j = bySource[y]!;
       if (!overlap(flats[i]!, flats[j]!)) continue;
-      const rel = relation(flats[i]!, flats[j]!);
+      const rel = olderOf(flats[i]!.copies, flats[j]!.copies) || relation(flats[i]!, flats[j]!);
       if (rel > 0) {
         after[i]!.push(j);
         waiting[j] = waiting[j]! + 1;

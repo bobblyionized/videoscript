@@ -7,8 +7,10 @@
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, NumValue, PropStmt, Scalar, SizedBy, TimeExpr, Timed } from "../ast.js";
+import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, NumValue, PropStmt, Scalar, SizedBy, TimeExpr, Timed, Value } from "../ast.js";
 import { quoteString, type IdentToken, type Token } from "../lexer.js";
+import { suggest } from "../../compile/names.js";
+import { correction } from "../../diagnostics.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
 import { Values, type LastColors } from "./values.js";
@@ -45,6 +47,7 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "cap", "join", "dash", "taper", "wobble", "trim", "size", "radius", "shadow", "glow",
+  "gradientmap", "duotone", "threshold", "posterize", "invert", "tint", "halftone", "pixelate", "scramble", "zoomblur", "displace", "grit", "reflect", "echo",
   "turn", "clip", "flat", "mask", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll", "dof",
@@ -52,10 +55,19 @@ export const PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 
 /** The properties whose last values are colours that may be left out: from which place on one can stand, and how many of them. In these a `#` and digits at the end of the line are a colour, and not an ID. */
-const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1, most: 1 }]]);
+const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1, most: 1 }], ["duotone", { from: 1, most: 1 }], ["threshold", { from: 1, most: 2 }]]);
+
+/**
+ * The effects with words behind their values that are about all of the effect: how often one is drawn again, or how far
+ * apart the copies of an echo are; the seed of its chance; how much the last copy has lost.
+ */
+const OWN_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["echo", new Set(["every", "fade"])]]);
 
 /** The words that can follow the values of a step. */
 const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
+/** The same for an effect that has words of its own. */
+const AFTER_OWN: ReadonlySet<string> = new Set([...AFTER_VALUES, "seed"]);
+const AFTER_ECHO: ReadonlySet<string> = new Set([...AFTER_VALUES, "fade"]);
 /** The same for a motion that is added to a property. */
 const MOVE_WORDS: ReadonlySet<string> = new Set(["every", "seed"]);
 /** The words that say something about a whole line, all of them before its `at`. */
@@ -65,6 +77,9 @@ const AFTER_NUMBERS: readonly string[] = ["radius", "until"];
 
 /** What says that something is as large as something else, by the element it goes with. */
 const SIZED_BY: Readonly<Partial<Record<ElementKind, SizedBy["word"]>>> = { panel: "hug", rect: "around", ellipse: "around", line: "under" };
+
+/** Reads the values of one step, up to one of the words that go on with the line. */
+type Row = (what: string, ends: ReadonlySet<string>) => Value[];
 
 export class Elements extends Values {
   /** Takes `at T`, `for D` or `until T` for the header of something that is there for a time. False when there is none of them here. */
@@ -170,10 +185,38 @@ export class Elements extends Values {
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
     const from = this.pos;
-    const chain = this.steps(`a value for "${first.name}"`, LAST_COLORS.get(first.name));
-    if (first.name === "count") this.keepZeros(chain, from);
-    this.startsAt(chain);
-    return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+    const own = OWN_WORDS.get(first.name);
+    const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start: [], steps: [] }, span: first.span };
+    const row: Row = first.name === "gradientmap" ? (_, ends) => [this.map(ends)] : (what, ends) => this.tuple(what, ends, LAST_COLORS.get(first.name));
+    const ends = own?.has("fade") ? AFTER_ECHO : AFTER_OWN;
+    stmt.chain = own === undefined ? this.steps(`a value for "${first.name}"`, row) : this.steps(`a value for "${first.name}"`, (what) => row(what, ends), () => this.ownWord(stmt, own));
+    if (first.name === "count") this.keepZeros(stmt.chain, from);
+    if (isPunct(this.tok, ",") && !PROPERTIES.has(first.name) && suggest(first.name, [...PROPERTIES])?.suggestion === "gradientmap") {
+      this.fail(first.span, `unknown property "${first.name}"`, "E202", correction(first.span, suggest(first.name, [...PROPERTIES])));
+    }
+    if (first.name === "echo" && stmt.every === undefined) this.expected('"every" and how long each copy is behind the next one, as in: echo 6 every 2f');
+    this.startsAt(stmt.chain);
+    return this.finish(stmt, first);
+  }
+
+  /** Takes one of the `words` that an effect has behind its values, with what it says. False when there is none of them here. */
+  private ownWord(stmt: PropStmt, words: ReadonlySet<string>): boolean {
+    const t = this.tok;
+    if (isWord(t, "every")) {
+      this.once(t, stmt.every);
+      this.pos++;
+      stmt.every = this.scalar('a duration after "every"');
+    } else if (isWord(t, "seed")) {
+      this.once(t, stmt.seed);
+      if (!words.has("seed")) this.fail(t.span, `a "${stmt.name}" has no seed of its own, only a "scramble" has: its chance comes from the "seed" of the piece`);
+      this.pos++;
+      stmt.seed = this.scalar('a number after "seed"');
+    } else if (words.has("fade") && isWord(t, "fade")) {
+      this.once(t, stmt.fade);
+      this.pos++;
+      stmt.fade = this.scalar('after "fade" how much the last copy has lost, as in "fade 80%"');
+    } else return false;
+    return true;
   }
 
   /** `wobble AMOUNT [SIZE] [every D]`. Its `every` says how often the same is drawn again, and starts no steps over. */
@@ -193,15 +236,15 @@ export class Elements extends Values {
     return this.finish(stmt, first);
   }
 
-  /** The values of a chain, its steps and how it starts again: all but its `at`. */
-  protected steps(what: string, colors?: LastColors): Chain {
-    const chain: Chain = { start: this.tuple(what, AFTER_VALUES, colors), steps: [] };
+  /** The values of a chain, its steps and how it starts again: all but its `at`. `own` takes what may stand among the last of that and is no part of it. */
+  protected steps(what: string, row: Row = (what, ends) => this.tuple(what, ends), own?: () => boolean): Chain {
+    const chain: Chain = { start: row(what, AFTER_VALUES), steps: [] };
     while (isPunct(this.tok, "->")) {
       if (chain.smooth) this.fail(this.tok.span, '"smooth" goes after the last value: it makes one move of all the steps');
-      chain.steps.push(this.step(chain, colors));
+      chain.steps.push(this.step(chain, row));
     }
     // Most lines end here, or go on with their "at".
-    if (this.tok.kind === "ident" && this.tok.name !== "at") this.again(chain);
+    if (this.tok.kind === "ident" && this.tok.name !== "at") this.again(chain, own);
     const t = this.tok;
     if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
     return chain;
@@ -226,7 +269,7 @@ export class Elements extends Values {
   }
 
   /** One step from its arrow on: values with their easing and duration, or a time in which nothing changes. */
-  private step(chain: Chain, colors: LastColors | undefined): MoveStep | HoldStep {
+  private step(chain: Chain, row: Row): MoveStep | HoldStep {
     const arrow = this.tok;
     this.pos++;
     if (isWord(this.tok, "hold") && this.isHold(this.peek(1))) {
@@ -236,7 +279,7 @@ export class Elements extends Values {
       if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `nothing changes in a "hold", so it has no "${t.text}": write how long it is, as in "hold 20f"`);
       return { hold, span: join(arrow.span, this.prevSpan()) };
     }
-    const step: MoveStep = { values: this.tuple('a value after "->"', AFTER_VALUES, colors), span: arrow.span };
+    const step: MoveStep = { values: row('a value after "->"', AFTER_VALUES), span: arrow.span };
     for (;;) {
       const t = this.tok;
       if (isWord(t, "ease")) {
@@ -298,9 +341,10 @@ export class Elements extends Values {
   }
 
   /** `every D` or `loop`, and `times N`: how a chain starts again. */
-  private again(chain: Chain): void {
+  private again(chain: Chain, own?: () => boolean): void {
     let limit: Token | undefined;
     for (;;) {
+      if (own?.()) continue;
       const t = this.tok;
       if (isWord(t, "every") || isWord(t, "loop")) {
         this.once(t, isWord(t, "loop") ? chain.loop : chain.every);
@@ -317,7 +361,7 @@ export class Elements extends Values {
       } else break;
     }
     const t = this.tok;
-    if (limit !== undefined && chain.every === undefined && !chain.loop) this.fail(limit.span, '"times" says how often something runs that starts again: it goes with "every" or "loop"');
+    if (limit !== undefined && chain.every === undefined && !chain.loop) this.fail(limit.span, `"times" says how often something runs that starts again: it goes with ${own === undefined ? '"every" or "loop"' : '"loop"'}`);
     if (isWord(t, "smooth")) this.fail(t.span, chain.steps.length === 0 ? '"smooth" makes one curved move through several values, and there is no "->" here' : '"smooth" goes right after the last value');
     if (isWord(t, "hold")) this.fail(t.span, '"hold" is a step of its own: write "-> hold 20f"');
     if (chain.every !== undefined || chain.loop) {

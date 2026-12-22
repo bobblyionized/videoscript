@@ -243,8 +243,8 @@ describe("raw frames", () => {
     expect(taken).toEqual(run(0, taken.length));
     const read = theirs.bytesRead / r.size;
     if (process.env.VS_REPORT) console.log(`${taken.length} of 60 frames taken, ${read.toFixed(1)} read`);
-    // The one that is being passed on, and the beginning of the next.
-    expect(read - taken.length).toBeLessThan(2);
+    // The one that is being passed on, the beginning of the next, and one of which the answer is still on its way here.
+    expect(read - taken.length).toBeLessThan(3);
     client.socket.terminate();
     await vi.waitFor(() => expect(spawned.all.filter(({ child }) => isRunning(child))).toEqual([]), { timeout: 10_000 });
     expect(await names(segmentsDir(r))).toEqual([]);

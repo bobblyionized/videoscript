@@ -144,6 +144,8 @@ class Compiler extends Piece {
     this.readEntrances();
     this.handOn();
     this.readMasks();
+    this.readFeet();
+    this.readEchoes();
     // From here on nothing is about one line of one copy any more.
     this.findings.back(null);
     this.readMusic();

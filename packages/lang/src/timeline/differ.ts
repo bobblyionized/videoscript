@@ -16,7 +16,8 @@
  * named, in `Version`, and has to be something that no frame is drawn from.
  */
 import { cameraTracks, finishTracks, sceneAt } from "./camera.js";
-import type { ColorKey, ColorTrack, Key, Layer, RGBA, SceneInfo, Timeline, Track } from "./ir.js";
+import { echoesOf } from "./echo.js";
+import type { ColorKey, ColorTrack, Effect, Key, Layer, RGBA, SceneInfo, Timeline, Track } from "./ir.js";
 import { masksOf } from "./picture.js";
 import { SHUTTER } from "./recipe.js";
 import { focusOf } from "./soft.js";
@@ -73,6 +74,8 @@ class Version {
   private readonly there: Layer[][];
   /** The longest that something shows a time that has gone, in frames. */
   readonly late: number;
+  /** As much of that as is by the copies of an echo: they also show what has gone. */
+  readonly trail: number;
   /** All that holds for every frame. */
   readonly whole: string;
 
@@ -83,7 +86,9 @@ class Version {
     this.byId = new Map(layers.map((layer) => [layer.id, layer]));
     this.masks = masksOf(layers);
     this.scenes = new Map(scenes.map((scene) => [scene.name, scene]));
-    this.late = layers.reduce((most, { step }) => Math.max(most, step ?? 0), 0) + layers.reduce((most, { echo }) => Math.max(most, echo === null ? 0 : echo.count * echo.every), 0);
+    const { lag } = echoesOf(layers, this.byId);
+    this.trail = layers.reduce((most, layer) => Math.max(most, lag(layer)), 0);
+    this.late = layers.reduce((most, { step }) => Math.max(most, step ?? 0), 0) + this.trail;
 
     const place = new Map(cuts.map((frame, i) => [frame, i]));
     this.there = cuts.map(() => []);
@@ -108,6 +113,14 @@ class Version {
 
   private part(still: unknown, moving: readonly Moving[]): Part {
     return { still: this.words.numberOf(JSON.stringify(still)), moving, moves: moving.length === 0 ? NONE : this.words.numberOf(JSON.stringify(moving)) };
+  }
+
+  /** What is done to a layer or to a scene, that began at `since`: what of it stays, and what moves. */
+  private effectsOf(effects: readonly Effect[], since: number): { still: unknown[]; moving: Moving[] } {
+    return {
+      still: effects.map(({ tracks, colorTracks, ...effect }) => [effect, Object.keys(tracks), Object.keys(colorTracks), effect.every > 0 ? since : null]),
+      moving: effects.flatMap(({ tracks, colorTracks }) => [...Object.values(tracks), ...Object.values(colorTracks)]),
+    };
   }
 
   /** What the names of colours stand for in a scene, with all those that they are made from: a colour that stays, or how it changes. */
@@ -136,22 +149,20 @@ class Version {
     // Its name, what it is called with, and what it says are not seen; what it belongs to is in the ties, and for how long it is there in the stretches.
     const { id, parent: _p, scene: inScene, of: _o, words: _w, start, end, mask, tracks, colors, effects, ...rest } = layer;
     /** What has a time of its own counts it from its start. */
-    const timed = [layer.step, layer.wipe, layer.film, layer.echo, layer.wobble].some((it) => it !== null);
+    const timed = [layer.step, layer.wipe, layer.film, layer.echo].some((it) => it !== null);
     const scene = inScene === null ? undefined : this.scenes.get(inScene);
     const source = layer.source === null ? undefined : this.tl.sources[layer.source];
     const names = [...new Set(namesIn(JSON.stringify([rest, colors, effects])))];
     const own = scene === undefined ? null : this.colorsOf(names, scene);
     const [moved, tinted] = [Object.keys(tracks).sort(), Object.keys(colors).sort()];
+    // What is drawn again and again counts from the start of the scene.
+    const since = scene?.start ?? 0;
+    const done = this.effectsOf(effects, since);
     const still = [
-      rest, timed ? [start, end] : null, mask === null ? null : mask.invert, this.masks.has(id), moved, tinted,
-      effects.map(({ tracks: t, colorTracks: c, ...effect }) => [effect, Object.keys(t), Object.keys(c)]),
-      scene?.origin, source && [source.width, source.height], own?.still,
+      rest, timed ? [start, end] : null, (layer.wobble?.every ?? 0) > 0 ? since : null, mask === null ? null : mask.invert, this.masks.has(id), moved, tinted,
+      done.still, scene?.origin, source && [source.width, source.height], own?.still,
     ];
-    const moving = [
-      ...moved.map((name) => tracks[name]!), ...tinted.map((name) => colors[name]!),
-      ...effects.flatMap((effect) => [...Object.values(effect.tracks), ...Object.values(effect.colorTracks)]),
-      ...(own?.moving ?? []),
-    ];
+    const moving = [...moved.map((name) => tracks[name]!), ...tinted.map((name) => colors[name]!), ...done.moving, ...(own?.moving ?? [])];
     known = { part: this.part(still, moving), free: own === null ? names : [] };
     this.known.set(layer, known);
     return known;
@@ -168,9 +179,9 @@ class Version {
     // Scenes can be on two at a time. What one says of its colours is with whoever has them.
     const on = tl.scenes.filter((s) => s.start <= frame && frame < s.end);
     for (const s of on) {
-      const { name: _n, intent: _i, notes: _o, start, end, camera: _c, finish: _f, colors: _p, focus: _u, ...rest } = s;
-      const colors = this.colorsOf(namesIn(JSON.stringify(rest)), s);
-      parts.push(this.part([rest, rest.transition === null ? null : [start, end], colors.still], colors.moving));
+      const { name: _n, intent: _i, notes: _o, start, end, camera: _c, finish: _f, colors: _p, focus: _u, effects, ...rest } = s;
+      const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([rest, effects])), s), this.effectsOf(effects, start)];
+      parts.push(this.part([rest, rest.transition === null ? null : [start, end], done.still, colors.still], [...done.moving, ...colors.moving]));
     }
     ties.push(on.length);
 
@@ -262,7 +273,7 @@ export function mayDiffer(before: Timeline, after: Timeline): Run[] {
     add(0, duration);
     return runs;
   }
-  const late = Math.max(was.late, is.late);
+  const [late, trail] = [Math.max(was.late, is.late), Math.max(was.trail, is.trail)];
   const parted = new Map<string, readonly [number, number][]>();
   /** When two parts that stay the same move another way. */
   const timesOf = (a: Part, b: Part): readonly [number, number][] => {
@@ -277,10 +288,12 @@ export function mayDiffer(before: Timeline, after: Timeline): Run[] {
     if (from >= before.duration) return add(from, to);
     const [a, b] = [was.stretch(i), is.stretch(i)];
     const still = a.parts.length === b.parts.length && a.parts.every((part, k) => part.still === b.parts[k]!.still) && a.ties.length === b.ties.length && a.ties.every((tie, k) => tie === b.ties[k]);
-    if (!still) return add(from, to);
+    // The copies of a group still show what has gone from it, and what is there from the next cut on is described without that.
+    const end = Math.min(duration, to + trail);
+    if (!still) return add(from, end);
     const times = a.parts.flatMap((part, k) => (part.moves === b.parts[k]!.moves ? [] : timesOf(part, b.parts[k]!)));
     // A frame is seen for as long as its shutter is open, and what goes in steps or leaves an echo shows on it what was before.
-    const frames = times.map(([first, last]): Run => ({ from: Math.max(from, Math.ceil(first - SHUTTER)), to: Math.min(to, Math.floor(last + SHUTTER + late) + 1) }));
+    const frames = times.map(([first, last]): Run => ({ from: Math.max(from, Math.ceil(first - SHUTTER)), to: Math.min(end, Math.floor(last + SHUTTER + late) + 1) }));
     for (const run of frames.sort((x, y) => x.from - y.from)) add(run.from, run.to);
   });
   return runs;

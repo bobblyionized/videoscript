@@ -76,7 +76,7 @@ export class RasterCache {
         // A number in the content is not finite. There is no picture of that to draw.
         return null;
       }
-      const onScreen = this.onScreen(seen, layer, box, recipe.glyphs);
+      const onScreen = scaleSeen(seen, layer, box, recipe.glyphs);
       if (onScreen === null) return null;
       const scale = rasterScale(layer, onScreen, recipe.glyphs);
 
@@ -128,22 +128,24 @@ export class RasterCache {
     if (this.disposed) throw new Error("this RasterCache has been disposed");
   }
 
-  /**
-   * Pixels per layer pixel where the layer is shown largest: anything of it
-   * that may have ink, so its stroke too, or when none of that is in the part
-   * that is drawn, what its effects reach. `null` when the camera cannot see the
-   * layer as an area.
-   *
-   * It is measured where the layer is at the frame time. Across a shutter in
-   * which the scale changes, the blurred taps share that one texture.
-   */
-  private onScreen({ picture, scale, x, y, width, height }: SeenIn, layer: DrawLayer, box: { width: number; height: number }, glyphs: Outlines): number | null {
-    // A backdrop skips the camera: its box is the picture.
-    if (layer.kind === "backdrop") return scale;
-    const homography = layerHomography(cameraOf(picture, layer).viewProj, layer.model, picture.width, picture.height);
-    if (!homography) return null;
-    const past = spill(layer, glyphs);
-    const h = shiftHomography(aimHomography(homography, x / scale, y / scale), -past, -past);
-    return scale * onScreenScale(h, box.width + 2 * past, box.height + 2 * past, { width: width / scale, height: height / scale }, treatmentReach(layer));
-  }
+}
+
+/**
+ * Pixels per layer pixel where the layer is shown largest: anything of it
+ * that may have ink, so its stroke too, or when none of that is in the part
+ * that is drawn, what its effects reach. `null` when the camera cannot see the
+ * layer as an area.
+ *
+ * It is measured where the layer is at the frame time. Across a shutter in
+ * which the scale changes, the blurred taps share that one texture.
+ */
+export function scaleSeen({ picture, scale, x, y, width, height }: SeenIn, layer: DrawLayer, box: { width: number; height: number }, glyphs: Outlines): number | null {
+  // A backdrop skips the camera: its box is the picture.
+  if (layer.kind === "backdrop") return scale;
+  const homography = layerHomography(cameraOf(picture, layer).viewProj, layer.model, picture.width, picture.height);
+  if (!homography) return null;
+  const past = spill(layer, glyphs);
+  const h = shiftHomography(aimHomography(homography, x / scale, y / scale), -past, -past);
+  const reach = treatmentReach(layer, { x0: -past, y0: -past, x1: box.width + past, y1: box.height + past }, { x0: 0, y0: 0, x1: box.width, y1: box.height });
+  return scale * onScreenScale(h, box.width + 2 * past, box.height + 2 * past, { width: width / scale, height: height / scale }, reach);
 }

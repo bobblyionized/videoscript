@@ -83,6 +83,8 @@ export interface Reader<V extends Point> {
   tracks(parts: number): readonly string[];
   /** Whether a part is an angle, which is the same to the eye after a whole turn. */
   isAngle(part: number): boolean;
+  /** After how much another number is the same again to the eye, as an angle is after a whole turn: the phase of a pattern. */
+  period?(part: number): number | undefined;
   /** Whether a tuple of `parts` parts is places or numbers and nothing else, which a smooth line can go through. */
   smooth(parts: number): boolean;
   /** How long a step takes, in seconds, and how it is eased, when that is not said. */
@@ -227,9 +229,13 @@ function lineThrough(places: readonly (readonly number[])[], extra: readonly num
 
 const isNothing = ({ keys, curve }: PointTrack<number>): boolean => (curve === undefined ? keys.every(({ v }) => v === 0) : curve.v.every((v) => v === 0));
 
-/** Whether the eye sees no jump from the end of a chain to its start: every value is the same there, or a whole number of turns further. */
-const isSeamless = <V extends Point>(start: readonly V[], end: readonly V[], isAngle: (part: number) => boolean): boolean =>
-  start.every((v, i) => same(v, end[i]!) || (isAngle(i) && ((end[i] as number) - (v as number)) % 360 === 0));
+/** Whether the eye sees no jump from the end of a chain to its start: every value is the same there, or a whole number of its periods further. */
+const isSeamless = <V extends Point>(start: readonly V[], end: readonly V[], period: (part: number) => number | undefined): boolean =>
+  start.every((v, i) => {
+    if (same(v, end[i]!)) return true;
+    const times = ((end[i] as number) - (v as number)) / (period(i) ?? NaN);
+    return Math.abs(times - Math.round(times)) < 1e-9;
+  });
 
 export class Motions extends Times {
   /** What the random numbers of the piece come from. */
@@ -435,7 +441,7 @@ export class Motions extends Times {
     if (runs === undefined) return undefined;
     if ((runs.count > 1 || curve !== undefined) && !this.room(p.span, runs.count * stops.length, parts, (curve?.at.length ?? 0) * parts)) return undefined;
     const keys: Motion<V>["keys"] = [];
-    const again = runs.count > 1 && isSeamless(start, tuples[tuples.length - 1]!, (i) => reader.isAngle(i)) ? "on" : "cut";
+    const again = runs.count > 1 && isSeamless(start, tuples[tuples.length - 1]!, (i) => (reader.isAngle(i) ? 360 : reader.period?.(i))) ? "on" : "cut";
     for (let run = 0; run < runs.count; run++) {
       let t = t0 + run * runs.period;
       keys.push({ f: tidy(t), v: stops[0]!, ease: undefined, again: run === 0 ? undefined : again });

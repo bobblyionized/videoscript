@@ -27,7 +27,9 @@ const NOTHING: Seen = { color: [0, 0, 0, 0], sure: true };
 /** As good as opaque. */
 const OPAQUE = 0.995;
 /** Effects that leave the colours of what they are on as they are. */
-const HARMLESS: ReadonlySet<string> = new Set(["shadow", "glow"]);
+const HARMLESS: ReadonlySet<string> = new Set(["shadow", "glow", "reflect"]);
+/** And those that only push it about. Another thing may lie at a point then, but a text has its colours, and what is all pushed alike lies on what it lay on. */
+const PUSHING: ReadonlySet<string> = new Set(["displace", "scramble"]);
 
 /** One colour laid over another. */
 export function over(top: RGBA, under: RGBA): RGBA {
@@ -47,7 +49,7 @@ const laid = (top: Seen, under: Seen): Seen =>
  */
 export function behind(recipe: FrameRecipe, ids: ReadonlySet<string>, [x, y]: Point): { color: RGBA; sure: boolean } | null {
   const { seen, found } = through(recipe.picture, [x, y], ids, recipe.glyphs);
-  return found ? { color: over(seen.color, [0, 0, 0, 1]), sure: seen.sure } : null;
+  return found ? { color: over(seen.color, [0, 0, 0, 1]), sure: seen.sure && keepsColours(recipe.picture.effects) } : null;
 }
 
 const isIn = ({ layers }: Picture, ids: ReadonlySet<string>): boolean => layers.some((l) => ids.has(l.id) || (l.picture !== null && isIn(l.picture, ids)));
@@ -68,7 +70,10 @@ function through(picture: Picture, at: Point, ids: ReadonlySet<string> | null, g
   return { seen, found: false };
 }
 
-/** Whether a layer shows its colours as they are. */
+const keepsColours = (effects: DrawLayer["effects"]): boolean => effects.every(({ kind }) => HARMLESS.has(kind) || PUSHING.has(kind));
+/** Whether a layer is seen in the colours that it is said to have, wherever these are. */
+export const hasItsColours = ({ blend, effects }: DrawLayer): boolean => blend === "normal" && keepsColours(effects);
+/** Whether it shows them just where they are. */
 const isPlain = ({ blend, effects }: DrawLayer): boolean => blend === "normal" && effects.every(({ kind }) => HARMLESS.has(kind));
 
 /** Where on a layer, from the left and the top of its box, a point of the picture is that the layer is in. Null when it is edge on or behind the camera. */

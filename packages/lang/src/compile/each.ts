@@ -138,8 +138,8 @@ export class Each extends Entries {
     return this.tracksOf(motions, LAYER_TRACKS, block, atRest, added);
   }
 
-  /** What lines say of the colour of one unit; null when they say nothing. `under` is what it is painted with until they do. */
-  protected colourOf(lines: readonly OwnLine[], turn: Turn, block: Block, under: Painting): Painting | null {
+  /** What lines say of the colour of one unit, the layer `id`; null when they say nothing. `under` is what it is painted with until they do. */
+  protected colourOf(lines: readonly OwnLine[], turn: Turn, block: Block, under: Painting, id: string): Painting | null {
     const colours = lines.filter((s): s is PropStmt => s.kind === "prop" && s.name === "color");
     if (colours.length === 0) return null;
     const out = nothing();
@@ -158,6 +158,7 @@ export class Each extends Entries {
       if (look !== undefined) this.lay(out, look);
     }
     this.paintLayer(out, painted, block, under);
+    this.seeded(out, id);
     return out;
   }
 

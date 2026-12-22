@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
 import { EFFECTS, isEffect } from "./compile/effects.js";
 import { MOVES, MOVE_NAMES } from "./compile/moves.js";
+import { PATTERNS, PATTERN_KINDS, type PatternKind } from "./compile/patterns.js";
 import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
@@ -404,6 +405,7 @@ describe("properties", () => {
     word: { bare: "left", canonical: "left" },
     element: { bare: "cutout", canonical: "cutout" },
     string: { bare: '"Inter"', canonical: '"Inter"' },
+    map: { bare: "#abc 0,#def 1", canonical: "#abc 0%, #def 100%" },
   };
   const place = (spec: PropertySpec): PropertyPlace => spec.elements[0] ?? "scene";
   const header = (kind: ElementKind): string =>
@@ -1011,8 +1013,31 @@ function generate(seed: number): string {
     if (kind === "radial") items.push(...shuffle(["x", "y", "r"]).slice(0, int(0, 3)).map((name) => name + pick(["=", " = ", "= "]) + pick(["30%", ".3", "0.25", "(10% + 5%)", "1"])));
     return `${kind}${pick(["(", "( "])}${items.join(pick([",", ", ", " , "]))}${pick([")", " )"])}`;
   };
+  /** A pattern, with some of its values in any order. */
+  const pattern = (kind: PatternKind): string => {
+    const { colors, values } = PATTERNS[kind];
+    const some = shuffle(Object.entries(values)).slice(0, int(0, Object.keys(values).length));
+    const items = [
+      ...Array.from({ length: colors }, colour),
+      ...some.map(([name, v]) => name + pick(["=", " = ", "= "]) + (v.kind === "percent" ? pick(["30%", ".3", "0.25", "(10% + 5%)", "1"]) : v.kind === "length" ? pick(["40", "54px", "(2 *20px)", "12.5"])
+        : v.kind === "angle" ? pick(["45", "-30deg", "(2*15deg)"]) : v.whole === true ? pick(["12", "(3*4)"]) : pick(["0", ".5", "3", "(1/2)"]))),
+    ];
+    return `${kind}(${items.join(pick([",", ", ", " , "]))}${pick([")", " )"])}`;
+  };
   /** What the paints of one line are: both ends of a move are of one kind. */
   let form: () => string = colour;
+  /** How many colours each map of one line has. */
+  let mapped = 2;
+  /** The colours of a `gradientmap`, which has no brackets of its own: a calculation has to have them. */
+  const map = (): string => {
+    let place = 0;
+    return Array.from({ length: mapped }, () => {
+      const c = chance(0.8) ? colour() : pick([`mix(red, ${colour()},30%)`, "(blue)", "alpha( c1 , .5)"]);
+      if (chance(0.5)) return c;
+      place += int(0, 25);
+      return words(c, pick([`${place}%`, `${place / 100}`, `(${place}% * 1)`]));
+    }).join(pick([",", ", ", " , "]));
+  };
   /** The elements that have been named, by a mask or a focus, and are yet to be written beside whatever names them. */
   const named: string[] = [];
   let names = 0;
@@ -1021,10 +1046,14 @@ function generate(seed: number): string {
   const value = (spec: PropertySpec, kind: SlotKind, slot: number): string => {
     const plain = plainValue(spec, kind, slot);
     // A gradient is no part of a calculation but as a whole, and the name of an element is none at all.
-    return chance(0.8) || kind === "element" || (kind === "paint" && plain.includes("(")) ? plain : calculated(kind, plain);
+    return chance(0.8) || kind === "element" || kind === "map" || (kind === "paint" && plain.includes("(")) ? plain : calculated(kind, plain);
   };
   const plainValue = (spec: PropertySpec, kind: SlotKind, slot: number): string => {
-    const [lo, hi] = (isEffect(spec.name) ? EFFECTS[spec.name].slots[slot]!.range : spec.range) ?? [-Infinity, Infinity];
+    const effect = isEffect(spec.name) ? EFFECTS[spec.name].slots[slot]! : undefined;
+    const [lo, hi] = (effect === undefined ? spec.range : effect.range) ?? [-Infinity, Infinity];
+    // Whole copies, and few: a group with an echo may be in another one, and a piece can only have so many layers.
+    if (spec.name === "echo") return String(int(lo, 3));
+    if (effect?.whole === true) return String(effect.never === undefined ? int(lo, hi) : pick([lo, int(effect.never + 1, hi)]));
     switch (kind) {
       case "percent":
         return percent(lo > 0 ? 1 : Math.max(0, lo * 100), Math.min(200, hi * 100));
@@ -1056,13 +1085,15 @@ function generate(seed: number): string {
         return named.at(-1)!;
       case "string":
         return `"${pick(BUNDLED_FONTS)}"`;
+      case "map":
+        return map();
     }
   };
   /** One property line: a still value, or an animation that fits in twenty frames. */
   const property = (spec: PropertySpec): string => {
     const some = int(spec.min, spec.slots.length);
-    // The word that a name comes after does not stand without it.
-    const count = some > 0 && spec.slots[some] === "element" ? some + 1 : some;
+    // The word that a name comes after does not stand without it, nor one colour of a "threshold" without the other.
+    const count = (some > 0 && spec.slots[some] === "element") || (spec.name === "threshold" && some === 2) ? some + 1 : some;
     const slots = spec.slots.slice(0, count);
     /** The point that something is pinned by, and from how many edges that has a distance. */
     const point = pick([["center"], ["center"], ["top"], ["left"], ["bottom", "right"], ["top", "left"], ["right", "top"]]);
@@ -1070,20 +1101,28 @@ function generate(seed: number): string {
     const pin = spec.name === "pin";
     const moving = (spec.tracks !== null || spec.painted === true) && !(pin && edges === 0) && chance(0.4);
     const [kind, colours] = [pick(["linear", "radial"] as const), int(2, 4)];
-    form = chance(0.5) ? colour : () => gradient(kind, colours);
+    const repeats = pick(PATTERN_KINDS);
+    form = chance(0.4) ? colour : chance(0.5) ? () => gradient(kind, colours) : () => pattern(repeats);
+    mapped = colours;
+    // What says how often something is drawn again, and with which seed, is of the line and not of a step. So is how far apart the copies of an echo are, which has to be there, and how much the last one has lost.
+    const own = [
+      ...(["scramble", "displace", "wobble"].includes(spec.name) && chance(0.4) || spec.name === "echo" ? [words("every", pick(["3f", "100ms", "(1f + 1f)"]))] : []),
+      ...(spec.name === "scramble" && chance(0.4) ? [words("seed", pick(["7", "(1+ 2)"]))] : []),
+      ...(spec.name === "echo" && chance(0.4) ? [words("fade", pick([".4", "80%", "(1 / 2)"]))] : []),
+    ];
     const distances = (least: number): string[] => Array.from({ length: int(least, edges) }, (_, i) => value(spec, i === 0 ? "lengthX" : "lengthY", i + 1));
     const tuple = (): string => (pin ? words(...distances(1)) : words(...slots.map((k, i) => value(spec, k, i))));
     let text = pin ? words("pin", ...point, ...distances(0)) : words(spec.name, tuple());
-    if (spec.name === "wobble" && chance(0.5)) text = words(text, "every", pick(["6f", "(2f*2)", "100ms"]));
-    if (!moving) return text;
+    if (!moving) return words(text, ...shuffle(own));
     const steps = int(1, 3);
     /** So that it is over in eighteen frames. */
     const holds = steps < 3 ? 0.3 : 0;
     const arrow = (): string => pick([" -> ", "->", " ->", "-> "]);
     const ease = (): string => words("ease", chance(0.8) ? pick(Object.keys(EASINGS)) : pick(["spring(.4)", "spring( 1/2 )", "bezier(.2, 0,1 ,1.5)", "steps( 3 )"]));
-    const smooth = !spec.painted && !slots.some((k) => k === "color" || k === "element") && chance(0.15);
+    const smooth = !spec.painted && !slots.some((k) => k === "color" || k === "element" || k === "map") && chance(0.15);
     // What starts again has to be over by then, and has to have an end.
-    const again = chance(0.25) ? pick([["loop"], ["loop", "times 2"], ["every 20f"], ["every (1s - 10f)", "times  1"]]) : [];
+    const starts = [["loop"], ["loop", "times 2"], ["every 20f"], ["every (1s - 10f)", "times  1"]];
+    const again = chance(0.25) ? pick(["scramble", "displace"].includes(spec.name) ? starts.slice(0, 2) : starts) : [];
     for (let i = 1; i <= steps; i++) {
       const clauses: string[] = [];
       const last = i === steps;
@@ -1094,7 +1133,7 @@ function generate(seed: number): string {
       text += arrow() + words(tuple(), ...(smooth && last ? ["smooth"] : []), ...shuffle(clauses));
       if (!smooth && (!last || again[0] === "loop") && chance(holds)) text += arrow() + words("hold", pick(["2f", "(1f+1f)", "50ms"]));
     }
-    text = words(text, ...shuffle([...again]));
+    text = words(text, ...shuffle([...again, ...own]));
     if (chance(0.3)) text = words(text, "at", pick(again.length > 1 ? ["2f", "0.1s"] : ["2f", "0.1s", "end-18f", "end - 19f"]));
     return text;
   };

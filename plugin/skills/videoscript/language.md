@@ -63,7 +63,7 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 | Angle | `15deg`, clockwise |
 | Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
 | Colour | `#rgb`, `#rrggbb`, `#rrggbbaa`, a palette name, or `white black red green blue yellow cyan magenta` |
-| Paint | a colour, `none`, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], C2 [PLACE], …, x=50%, y=50%, r=50%)` |
+| Paint | a colour, `none`, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], C2 [PLACE], …, x=50%, y=50%, r=50%)`, or a pattern (see [Patterns](#patterns)) |
 | Text | `"…"`, with `\n` for a new line, `\"` and `\\` |
 
 ### Calculations
@@ -98,6 +98,34 @@ rect (2 * 180) max(40, 24):
 - `linear` runs left to right at `0deg` and top to bottom at `90deg`. The middle of a `radial` is at `x y` of the box, and it reaches `r` of the box's width to the sides and of its height up and down.
 - A colour can say where it is: `linear(white 0%, white 35%, sun 100%, 90deg)` stays white for the first third. Colours without a place are spread evenly between those that have one.
 - To fade to nothing, end on the same colour with none of it left: `radial(sun, alpha(sun, 0%))`.
+
+### Patterns
+
+A pattern is a paint: it goes wherever a gradient goes, into a `fill`, a text's `color`, a `bg` or a `let`. `A` is the ground and `B` the marks on it. Every number can be left out, and is then what it is here.
+
+| Pattern | What it is |
+|---|---|
+| `rings(A, B, gap=60px, width=50%, phase=0)` | rings around the middle, one to every `gap`, each as wide as `width` of that |
+| `burst(A, B, rays=24, turn=0deg)` | that many rays out of the middle |
+| `dots(A, B, gap=40px, size=50%, angle=0deg, fade=0%)` | round dots, `size` of the gap across: at 100% they touch. With `fade` they shrink toward the top, at 100% to nothing |
+| `stripes(A, B, gap=40px, width=50%, angle=45deg, phase=0)` | bars side by side in the direction `angle` |
+| `grid(A, B, gap=60px, width=2px)` | thin lines both ways |
+| `checker(A, B, size=60px)` | squares by turns |
+| `paper(A, amount=40%)` | one colour with the grain and the uneven light of paper. It stands still |
+| `noise(A, B, size=80px, phase=0)` | clouds, about `size` across |
+
+- It is laid out from the middle of the box, over a whole text as over one shape. `rings` and `burst` also take `x=50%` and `y=50%`, for a middle elsewhere.
+- A `phase` that grows moves rings outward and bars along, one gap for each whole number, and changes a `noise` where it is. At every whole number the picture is the one it was, so `phase=0 -> phase=1` can `loop`.
+- Lengths are the element's own pixels, so a pattern grows with its element. It is as sharp as a shape at every size, and what is too fine to be seen becomes the mean of its two colours.
+
+```vs-scene
+bg rings(paper, mix(paper, ink, 8%), gap=150px, phase=0) -> rings(paper, mix(paper, ink, 8%), gap=150px, phase=3) ease linear
+ellipse 420 420:
+  fill dots(sun, ink, gap=36px, size=90%, angle=20deg, fade=100%)
+text "HALO":
+  size 200px
+  color stripes(ink, sea, gap=14px)
+```
 
 ## Times
 
@@ -146,9 +174,10 @@ rect 40 40 at <+6f until end-10f:
 `fill`, `stroke`, `shadow`, a text's `color` and `bg` move like everything else: `fill sun -> ink over 12f`. Two colours are mixed by even steps for the eye, in moves and in `mix`.
 
 - A gradient goes to one of the same kind with as many colours, and its places, its angle and its `x y r` go along. Write a plain colour as `linear(ink, ink)` to turn it into a gradient (`E215`).
+- A pattern goes to one of the same kind, and all its numbers go along: `dots(ink, sun, size=0%) -> dots(ink, sun, size=150%)` fills the box dot by dot.
 - `none` cannot change. For a stroke that is not there yet write a width of `0px`, for a fill `alpha(sun, 0%)`.
 
-A `palette` directly in a scene gives names of the palette other colours, for that scene only. Everything with that name in it changes together: shapes, texts, gradients, `mix(tint, ink, 35%)`, and what the palette itself makes from it.
+A `palette` directly in a scene gives names of the palette other colours, for that scene only. Everything with that name in it changes together: shapes, texts, gradients, patterns, `mix(tint, ink, 35%)`, and what the palette itself makes from it.
 
 | Written | What it does |
 |---|---|
@@ -417,7 +446,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 - Place the copy, and not what is in it: `pos` right under the loop is a place in the frame. The `pos` of an element in the copy counts from the copy's own place, which is the middle of the frame when it has none.
 - IDs inside a copy belong to it: with `#row` on the loop and `#plate` in the part, `row.2` is the second copy, and `new.plate` the plate of `#new`.
 - A loop makes no group around its copies. To move them all, write the loop in a `group`.
-- A piece has at most 20,000 layers, copies and what is in them included, and 200,000 letters. Parts go 16 deep.
+- A piece has at most 20,000 layers, the copies of loops and echoes and what is in them included, and 200,000 letters. Parts go 16 deep.
 
 ## Element properties
 
@@ -447,12 +476,11 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `trim` | `START END` percent of the outline, or of each line of a `burst`; shapes, and a text with a stroke, of which it leaves the outline of every letter and no fill | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect, panel and ring | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
-| `glow` | `R [STRENGTH] [COLOR]`: light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given. `STRENGTH` is `100%` when left out | none | yes, with a colour at both ends or at neither |
 | `step` | pictures a second: `12fps` | every frame | no |
+| `echo` | `N every D [fade P]`: so many earlier copies of it behind it, 1 to 30, each `D` older than the one before. They are evenly fainter, and the last one has lost `P` of its opacity, `80%` when left out | none | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
-| `color` | colour; text | `white` | yes |
+| `color` | paint; text | `white` | yes |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 | `leading` | percent of the size: how far apart the lines are | `120%` | no |
@@ -461,13 +489,51 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.
+A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `step`, `echo` and every effect.
 
-`shadow` and `glow` are effects. They act in the order they are written, each on what the one before it left: a glow after a shadow lights the shadow's edge too. With one value and an `at`, as in `glow 40px at hit`, an effect begins then. A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
+`echo 6 every 2f fade 80%` is a trail. The copies stand where the thing was, with the size, the paint and the effects it had, and are seen by the camera of now: a camera that moves past something still leaves none. None is from before the thing's start, and behind what has come to rest there is nothing. A group is echoed as a whole. Every copy is drawn anew, with all that is in it: give a full-frame group only a few.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
 An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
+
+## Effects
+
+What is done to the picture of an element, a text, a panel or a group; written among its properties. Written in a scene, one is done to everything in it.
+
+| Effect | Value | What it does |
+|---|---|---|
+| `shadow` | `COLOR BLUR X Y` | a shadow; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint |
+| `glow` | `R [STRENGTH] [COLOR]` | light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given, which both ends of a move have or neither. `STRENGTH` is `100%` when left out |
+| `gradientmap` | `C1 [AT], C2 [AT], C3 [AT]`, 2 to 16 | every brightness gets a colour: black the first, white the last, the greys what lies between. `AT` is where a colour is, as in a gradient. Both ends of a move have as many colours |
+| `duotone` | `DARK LIGHT` | a gradientmap of two colours |
+| `threshold` | `AT [BELOW ABOVE]` | two colours and nothing between: `BELOW` for what is darker than `AT`, `ABOVE` for the rest; black and white when left out |
+| `posterize` | `STEPS`, 2 to 64, or 0 for none | only so many steps of each of red, green and blue |
+| `invert` | percent | the opposite colours, `100%` for all the way |
+| `tint` | `COLOR SHARE` | that much of the colour over it, as mixed paint |
+| `halftone` | `PITCH [ANGLE]` | black dots on white, as in print: the darker, the larger, `PITCH` px apart, in rows turned by `ANGLE`, `45deg` when left out. A colour treatment after it gives the dots and the paper their colours |
+| `pixelate` | px | squares of that size, each of one colour |
+| `scramble` | `ROWS SHIFT [every D] [seed N]` | cut into so many rows, each pushed left or right by up to `SHIFT` px; again every 2 frames, or as `every` says |
+| `rgbsplit` | `X [Y]` in px | red moved that far one way and blue the other. In a scene it is the one of the finish, below, and takes one number |
+| `zoomblur` | percent, up to `90%` | drawn out from its middle, as by a zoom during the exposure |
+| `displace` | `AMOUNT SIZE [every D]` | its edges and all in it bent by waves `SIZE` px long, up to `AMOUNT` px. With an `every`, bent anew that often: a hand-drawn line that boils |
+| `grit` | percent | its soft and see-through parts turned into grains, there or not there |
+| `reflect` | `GAP [OPACITY] [LENGTH]` | its mirror image below it, `GAP` px under its lower edge: `OPACITY` of it at the top, `25%` when left out, and evenly less until it is gone at `LENGTH` of the thing's height, `60%` when left out. A group's lower edge is that of what is in it at rest, so the mirror stays where it is while the group tumbles over it |
+
+```vs-scene
+text "Halo":
+  size 24%
+  halftone 14px 32deg
+  gradientmap #1b0a3a, #d3202a 40%, #ffe27a
+  scramble 9 60px -> 9 0px over 12f
+```
+
+- They act in the order in which they are first written, each on what the one before it left: `halftone` and then `duotone red blue` is red dots on blue, the other way round black dots on white.
+- What has no effect with 0 can come and go: `invert 0% -> 100%`. One value with an `at`, as in `duotone red blue at hit`, begins then. `none` is for no effect at all.
+- `every` and `seed` go after the values and belong to all the lines about that effect. An `every` counts from the start of the scene, so what has the same one changes on the same frames. The same seed is the same chance; without one, each element and each `seed` of the piece has its own.
+- Pixels are those of the element. Dots, cells, rows and grains lie on it: they move, turn and grow with it.
+- A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
+- A scene can have all but `shadow`, `grit` and `reflect`, which need an edge. They act on the scene with its backdrop, before the finish. A top-level line is not possible: an effect is of one scene.
 
 ## Camera
 
@@ -539,9 +605,9 @@ What you want to be true of the finished piece. `vs check` measures it and warns
 | Line | Asks | Warns |
 |---|---|---|
 | `expect text readable` | that a text stays 0.25 s for each word, and at least 0.6 s, from its last letter in to its first one out | `W501` |
-| `expect palette <= 5` | for no more colours than that. Shadows do not count, and a `mix` or `alpha` of a colour is that colour | `W502` |
+| `expect palette <= 5` | for no more colours than that. Shadows do not count, a `mix` or `alpha` of a colour is that colour, and where a `duotone`, `gradientmap`, `threshold` or `halftone` gives all under it new colours, only those count | `W502` |
 | `expect fonts <= 2` | for no more families than that | `W503` |
-| `expect contrast >= 4.5` | that a text at rest stands out from what is behind it, from 1 to 21. Over an image nothing is said | `W504` |
+| `expect contrast >= 4.5` | that a text at rest stands out from what is behind it, from 1 to 21. Nothing is said over an image or a pattern, nor where an effect or a blend changes the colours | `W504` |
 | `expect margin >= 4%` | that a text at rest keeps this share of the frame's shorter side to every edge | `W505` |
 | `expect still <= 1s` | that there is no longer time in which nothing moves | `W506` |
 

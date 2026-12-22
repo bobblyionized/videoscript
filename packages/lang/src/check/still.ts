@@ -10,7 +10,7 @@
  */
 import { isMove } from "../timeline/color.js";
 import { looksSame } from "../timeline/changes.js";
-import type { ColorKey, ColorTracks, Key, Layer, Timeline, Track, Tracks } from "../timeline/ir.js";
+import type { ColorKey, ColorTracks, Effect, Key, Layer, Timeline, Track, Tracks } from "../timeline/ir.js";
 import { layerIndex } from "../timeline/placement.js";
 import type { Picture } from "../timeline/picture.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
@@ -92,7 +92,7 @@ type At = (frame: number) => boolean;
 /** What the tracks say of every frame and the one after it. */
 function changesOf(tl: Timeline): Uint8Array {
   const out = new Uint8Array(tl.duration + 1);
-  const { byId } = layerIndex(tl);
+  const { byId, echoes } = layerIndex(tl);
   /** Something may change between these two times, if it is seen then, and does where `isOther` says so. A frame more at each end, for the shutter. */
   const mark = (a: number, b: number, isSeen: At | null = null, isOther: At | null = null): void => {
     const last = Math.min(out.length, Math.ceil(b) + 1);
@@ -116,41 +116,57 @@ function changesOf(tl: Timeline): Uint8Array {
       if ("moves" in track && (track.moves?.length ?? 0) > 0) mark(from, to, isSeen, isOther);
     }
   };
+  /** The same for what is done to a picture from one time to another. */
+  const treat = (effects: readonly Effect[], start: number, end: number, isSeen: At | null = null, later = 0): void => {
+    for (const { from, every, tracks, colorTracks } of effects) {
+      if (every > 0) mark(start, end + later, isSeen);
+      if (from > start) mark(from, from + later, isSeen);
+      follow(tracks, start, end, isSeen, later);
+      follow(colorTracks, start, end, isSeen, later);
+    }
+  };
+  /** A layer and the groups around it. */
+  const lineOf = (layer: Layer | undefined): Layer[] => {
+    const line: Layer[] = [];
+    for (let at = layer; at !== undefined && line.length < 64; at = at.parent === null ? undefined : byId.get(at.parent)) line.push(at);
+    return line;
+  };
   /** Whether anything of a layer is let through, by itself and by the groups around it. */
   const seenBy = (layer: Layer): At | null => {
-    const faders: Track[] = [];
-    for (let at: Layer | undefined = layer, i = 0; at !== undefined && i < 64; at = at.parent === null ? undefined : byId.get(at.parent), i++) {
-      for (const track of [at.tracks.opacity, at.tracks.dOpacity]) if (track !== undefined) faders.push(track);
-    }
+    const faders = lineOf(layer).flatMap(({ tracks: { opacity, dOpacity } }) => [opacity, dOpacity].filter((track) => track !== undefined));
     return faders.length === 0 ? null : (f) => faders.every((track) => evalTrack(track, f, 1) > 0);
   };
 
+  const focus = [...(tl.camera.focus ?? []), ...tl.scenes.flatMap((s) => s.focus ?? [])];
+  /** What the camera is focused on: it is followed also where it is not seen, and when it has gone. */
+  const followed = new Set(focus.flatMap(({ of }) => (of === null ? [] : lineOf(byId.get(of)))));
   const step = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
+  let latest = step;
   for (const layer of tl.layers) {
-    const { start, end, echo, film, wobble, effects } = layer;
-    // What goes in steps, and what follows itself, does what its tracks say some time after.
-    const later = step + (echo === null ? 0 : echo.count * echo.every);
-    const isSeen = later > 0 ? null : seenBy(layer);
+    const { start, end, film, wobble, effects } = layer;
+    // What goes in steps, and what is echoed, does what its tracks say some time after.
+    const later = step + echoes.lag(layer);
+    latest = Math.max(latest, later);
+    const isSeen = later > 0 || followed.has(layer) ? null : seenBy(layer);
+    const [from, to] = followed.has(layer) ? [0, tl.duration] : [start, end];
     mark(start, start, isSeen);
-    mark(end, end, isSeen);
-    follow(layer.tracks, start, end, isSeen, later);
+    mark(end, end + later, isSeen);
+    follow(layer.tracks, from, to, isSeen, later);
     follow(layer.colors, start, end, isSeen, later);
     for (const { f } of film ?? []) mark(f, f + later, isSeen);
-    if ((wobble?.every ?? 0) > 0 || effects.some(({ every }) => every > 0)) mark(start, end, isSeen);
-    for (const effect of effects) {
-      if (effect.from > start) mark(effect.from, effect.from + later, isSeen);
-      follow(effect.tracks, start, end, isSeen, later);
-      follow(effect.colorTracks, start, end, isSeen, later);
-    }
+    if ((wobble?.every ?? 0) > 0) mark(start, end + later, isSeen);
+    treat(effects, start, end, isSeen, later);
   }
   follow(tl.camera.tracks, 0, tl.duration);
   follow(tl.finish, 0, tl.duration);
   for (const { start, end, camera, finish, colors, effects, transition } of tl.scenes) {
     mark(start, start + (transition?.length ?? 0));
     mark(end, end);
-    for (const tracks of [camera, finish, colors]) follow(tracks, start, end);
-    if (effects.length > 0) mark(start, end);
+    for (const tracks of [camera, finish]) follow(tracks, start, end);
+    // A copy has the colours of its time.
+    follow(colors, start, end, null, latest);
+    treat(effects, start, end);
   }
-  for (const { weight } of [...(tl.camera.focus ?? []), ...tl.scenes.flatMap((s) => s.focus ?? [])]) follow({ weight }, 0, tl.duration);
+  for (const { weight } of focus) follow({ weight }, 0, tl.duration);
   return out;
 }

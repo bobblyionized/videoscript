@@ -1,6 +1,6 @@
 /**
  * The values of the language, as they are written: numbers, strings, names,
- * colours, gradients, musical positions, points in time, and several of these
+ * colours, gradients, patterns, musical positions, points in time, and several of these
  * in a row.
  *
  * Built on expressions.ts, as one of the classes that make up the parser (parser.ts
@@ -9,13 +9,19 @@
  */
 import type { ColorLike, ExprNode, ExprValue, IdentValue, PaintValue, Scalar, Span, StrValue, TimeExpr, Value } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
+import { PATTERNS, isPattern, patternExample, type PatternKind } from "../../compile/patterns.js";
 import { isPunct, join } from "./cursor.js";
 import { Expressions, RESERVED, isHexColor, num, unsigned } from "./expressions.js";
 
 const ident = (t: IdentToken): IdentValue => ({ kind: "ident", name: t.name, span: t.span });
 
 /** What is wrong with a gradient of fewer than two colours. */
-export const fewColours = (paint: PaintValue["paint"]): string => `${paint}() needs at least two colours`;
+export const fewColours = (paint: "linear" | "radial" | "map"): string =>
+  paint === "map" ? 'a gradientmap needs at least two colours, with a "," between them, as in "gradientmap red, blue"' : `${paint}() needs at least two colours`;
+
+/** What is wrong with a pattern that has more or fewer colours than it takes. */
+const otherColours = (paint: PatternKind): string =>
+  `${paint}() takes ${PATTERNS[paint].colors === 1 ? "one colour" : "two colours, the ground and the marks on it"}, as in "${patternExample(paint)}"`;
 
 /** The value as one that has to be worked out, for a place where a plain one of its kind cannot stand: what it says there is for a later stage to find wrong. */
 const asExpr = (v: Value): ExprValue => (v.kind === "expr" ? v : { kind: "expr", node: v, span: v.span });
@@ -110,7 +116,9 @@ export class Values extends Expressions {
         return this.hexColor(t);
       case "ident":
         if (RESERVED.has(t.name)) break;
-        if ((t.name === "linear" || t.name === "radial") && isPunct(this.peek(1), "(")) return this.gradient(t, t.name);
+        if ((t.name === "linear" || t.name === "radial") && isPunct(this.peek(1), "(")) return this.paint(t, t.name);
+        // Their names are words that something else may have as well: `halftone dots (2 * 8deg)`.
+        if (isPattern(t.name) && this.isCall(t)) return this.paint(t, t.name);
         if (this.computes()) return this.computed(what);
         this.pos++;
         return ident(t);
@@ -134,13 +142,14 @@ export class Values extends Expressions {
     return this.nameValue(what);
   }
 
-  /** `linear(C1 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], …, NAME=VALUE, …)`, from the function name on. */
-  private gradient(fn: IdentToken, paint: PaintValue["paint"]): PaintValue {
+  /** `linear(C1 [PLACE], …, ANGLE)`, `radial(C1 [PLACE], …, NAME=VALUE, …)` or a pattern, `rings(C1, C2, NAME=VALUE, …)`, from the name on. */
+  private paint(fn: IdentToken, paint: "linear" | "radial" | PatternKind): PaintValue {
     this.pos += 2; // the name and "("
     const value: PaintValue = { kind: "paint", paint, stops: [], span: fn.span };
     const places: (Scalar | null)[] = [];
     for (;;) {
       if (this.tok.kind === "ident" && isPunct(this.peek(1), "=")) this.namedValue(value);
+      else if (isPattern(paint)) this.colorOfPattern(value, paint);
       else this.stop(value, places);
       if (isPunct(this.tok, ")")) {
         this.pos++;
@@ -151,8 +160,25 @@ export class Values extends Expressions {
     }
     if (places.some((p) => p !== null)) value.places = places;
     value.span = join(fn.span, this.prevSpan());
-    if (value.stops.length < 2) this.fail(value.span, fewColours(paint));
+    if (isPattern(paint)) {
+      if (value.stops.length !== PATTERNS[paint].colors) this.fail(value.span, otherColours(paint));
+    } else if (value.stops.length < 2) this.fail(value.span, fewColours(paint));
     return value;
+  }
+
+  /** One of the colours of a pattern, which stand before everything that has a name. */
+  private colorOfPattern(value: PaintValue, paint: PatternKind): void {
+    const from = this.pos;
+    if (value.values !== undefined) this.fail(this.tok.span, `the colours of ${paint}() come before what has a name`);
+    const v = this.inBrackets("a colour");
+    if (v.kind === "num") this.fail(v.span, `a number in ${paint}() has its name in front of it, as in "${patternExample(paint)}"`);
+    if (v.kind === "paint") this.fail(v.span, `${paint}() takes colours, not ${isPattern(v.paint) ? "a pattern" : "a gradient"}`, "E204");
+    if (v.kind !== "color" && v.kind !== "ident" && v.kind !== "expr") {
+      this.pos = from;
+      this.expected("a colour");
+    }
+    value.stops.push(v);
+    if (this.startsValue(this.tok)) this.fail(this.tok.span, `the colours of ${paint}() have no places, and there is a "," between them, as in "${patternExample(paint)}"`);
   }
 
   /** A colour and where it is; or the angle, which is the last thing in a `linear`. Neither needs brackets of its own when it is worked out. */
@@ -170,7 +196,7 @@ export class Values extends Expressions {
       value.angle = v.value;
       return;
     }
-    if (v.kind === "paint") this.fail(v.span, `a stop of ${paint}() is a colour, not a gradient`, "E204");
+    if (v.kind === "paint") this.fail(v.span, `a stop of ${paint}() is a colour, not ${isPattern(v.paint) ? "a pattern" : "a gradient"}`, "E204");
     if (v.kind !== "color" && v.kind !== "ident" && v.kind !== "expr") {
       this.pos = from;
       this.expected("a colour");
@@ -183,6 +209,39 @@ export class Values extends Expressions {
     const place = this.inBrackets("where the colour is, as a percent");
     if (place.kind !== "num" && place.kind !== "ident" && place.kind !== "expr") this.fail(place.span, `the colours of ${paint}() are separated with ",", and what stands behind one is its place, as in "red 40%"`);
     places.push(place);
+  }
+
+  /**
+   * The colours of a `gradientmap`, `C1 [AT], C2 [AT], …`: a gradient without a name and brackets. The words `ends` go on
+   * with the line. A place is a value as it stands outside brackets, so a calculation needs its own.
+   */
+  protected map(ends: ReadonlySet<string>): Value {
+    const first = this.tok;
+    const value: PaintValue = { kind: "paint", paint: "map", stops: [], span: first.span };
+    const places: (Scalar | null)[] = [];
+    const commas = 'the colours of a gradientmap are separated with ",", and what stands behind one is its place, as in "gradientmap red, blue 40%, black"';
+    for (;;) {
+      const color = this.value("a colour");
+      if (color.kind === "paint") this.fail(color.span, `a gradientmap takes colours, not ${isPattern(color.paint) ? "a pattern" : "a gradient"}: write them one after the other, as in "gradientmap red, blue"`, "E204");
+      if (color.kind !== "color" && color.kind !== "ident" && color.kind !== "expr") this.fail(color.span, `expected a colour: ${commas}`);
+      value.stops.push(color);
+      const t = this.tok;
+      // A name or a word that ends the line, and a `#name` there, which is the ID of the statement.
+      if (!this.startsValue(t) || (t.kind === "ident" && ends.has(t.name) && !this.computes()) || (t.kind === "hash" && this.endsLine(1))) places.push(null);
+      else {
+        const place = this.value("where the colour is, as a percent");
+        if (place.kind !== "num" && place.kind !== "ident" && place.kind !== "expr") this.fail(place.span, commas);
+        places.push(place);
+      }
+      if (!isPunct(this.tok, ",")) break;
+      this.pos++;
+    }
+    // `gradientmap none` is the same word as after every effect.
+    if (value.stops.length === 1 && places[0] === null && value.stops[0]!.kind === "ident" && value.stops[0]!.name === "none") return value.stops[0]!;
+    if (places.some((p) => p !== null)) value.places = places;
+    value.span = join(first.span, this.prevSpan());
+    if (value.stops.length < 2) this.fail(value.span, fewColours("map"));
+    return value;
   }
 
   private namedValue(value: PaintValue): void {

@@ -3,7 +3,7 @@ import {
   type Box, type DrawLayer, type GradientStop, type Paint, type Polyline, type RGBA, type ShapeSpec, type Stroke,
 } from "@videoscript/lang";
 import { cssColor as css } from "./color.js";
-import { GRID, inTexels, lettersInTexels, lettersKey, lettersPath, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
+import { GRID, inTexels, lettersInTexels, lettersKey, lettersPath, lightOf, madeUp, overhang, thinness, type Letters, type Outlines } from "./letters.js";
 import { brushed, isRedrawn, linesOf, tucked } from "./outlines.js";
 
 /**
@@ -15,6 +15,10 @@ import { brushed, isRedrawn, linesOf, tucked } from "./outlines.js";
  * drawing puts outside the box: half a stroke. The compositor places
  * the box; the rasterizer never sees where the layer is, only what it is, so a
  * layer that moves, turns or fades keeps its texture.
+ *
+ * A layer that is filled with a pattern is drawn as a mask: how much of each
+ * texel its fill covers in red, and its stroke in green. The colours come in on
+ * the GPU (patterns.ts), so a pattern that moves costs no raster either.
  *
  * Everything here but `rasterizeLayer` is plain arithmetic and runs anywhere.
  */
@@ -71,6 +75,12 @@ const FLATNESS = 0.1;
 
 const RAD = Math.PI / 180;
 
+/** What the fill of a mask is drawn in, and what its stroke. */
+const FILLED: RGBA = [1, 0, 0, 1];
+const LINED: RGBA = [0, 1, 0, 1];
+/** Whether what is drawn of a layer is a mask, for a pattern to fill. */
+const isMask = ({ fill }: DrawLayer): boolean => fill !== null && "colors" in fill;
+
 const stepScale = (n: number): number => Math.pow(2, n / 2);
 const positive = (v: number): number => (v > 0 && Number.isFinite(v) ? v : 0);
 const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
@@ -84,18 +94,20 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
  * cannot be drawn, and the cache skips it.
  */
 export function contentKey(layer: DrawLayer): string {
-  const { shape, fill } = layer;
-  if (layer.kind === "text" && shape?.kind === "glyphs" && fill?.kind === "solid" && layer.stroke === null && layer.trim === null && layer.wobble === null && fill.color.every(Number.isFinite)) {
+  const { shape, stroke } = layer;
+  if (layer.kind === "text" && shape?.kind === "glyphs" && layer.fill?.kind === "solid" && stroke === null && layer.trim === null && layer.wobble === null && layer.fill.color.every(Number.isFinite)) {
     // The same, only quicker: a text can have hundreds of letters that move, and each is asked for on every frame.
-    return `letters ${fill.color.map((c) => Math.round(c * 1e6)).join(" ")} ${lettersKey(shape)}`;
+    return `letters ${layer.fill.color.map((c) => Math.round(c * 1e6)).join(" ")} ${lettersKey(shape)}`;
   }
+  // A mask knows nothing of the pattern but how light it is, and that only for letters.
+  const fill = !isMask(layer) ? layer.fill : { kind: "mask", light: layer.kind === "text" ? lightOf(layer.fill!) : 0 };
   return canonicalJson({
     kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape && { ...shape, at: null }, fill, stroke: layer.stroke, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
     // What bends does so by its place in the whole of what it is a piece of.
     wobble: layer.wobble, at: layer.wobble !== null && shape !== null && "at" in shape ? shape.at : null,
     // One colour is the same colour wherever it is taken from: a word that a text has twice is drawn once, when it falls on the pixels alike (`gridShift`).
-    over: fill && fill.kind !== "solid" ? layer.paintBox : null,
+    over: fill && fill.kind !== "solid" && fill.kind !== "mask" ? layer.paintBox : null,
   });
 }
 
@@ -126,7 +138,7 @@ export function scaleStep(onScreen: number, boxW: number, boxH: number): number 
 /** Whether a paint puts down any colour. */
 function inks(paint: Paint<RGBA> | null): paint is Paint<RGBA> {
   if (!paint) return false;
-  return paint.kind === "solid" ? paint.color[3] > 0 : paint.stops.length > 0;
+  return paint.kind === "solid" ? paint.color[3] > 0 : "colors" in paint ? paint.colors.some((color) => color[3] > 0) : paint.stops.length > 0;
 }
 
 /** The width of a layer's stroke, 0 when it has none that shows. */
@@ -291,7 +303,8 @@ function addStops(gradient: CanvasGradient, stops: GradientStop<RGBA>[]): void {
  * its middle outwards as far as `r`, a share of the box's width and of its
  * height, and holds its last colour beyond: with a middle and an `r` of a half
  * it is the ellipse that fits the box. `rule` says what is inside an outline
- * that crosses itself or lies within another.
+ * that crosses itself or lies within another. For a pattern only what it covers
+ * is drawn.
  */
 function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: Path2D, rule: CanvasFillRule = "nonzero"): void {
   if (!inks(paint)) return;
@@ -301,6 +314,7 @@ function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: 
     else ctx.fill(rule);
   };
   if (paint.kind === "solid") return fill(css(paint.color));
+  if ("colors" in paint) return fill(css(FILLED));
   const value = (name: string, otherwise: number): number => {
     const v = paint.values[name];
     return v !== undefined && Number.isFinite(v) ? v : otherwise;
@@ -336,8 +350,11 @@ function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: 
   ctx.restore();
 }
 
+/** The colour that a layer's stroke is drawn in. */
+const inkOf = (layer: DrawLayer, { color }: Stroke<RGBA>): RGBA => (isMask(layer) ? LINED : color);
+
 /** What a layer's fill is laid over: the layer's box, unless it is a piece of something with a paint that runs over the whole of it. */
-const paintedBox = (layer: DrawLayer): Box => layer.paintBox ?? { x: 0, y: 0, w: layer.width, h: layer.height };
+export const paintedBox = (layer: DrawLayer): Box => layer.paintBox ?? { x: 0, y: 0, w: layer.width, h: layer.height };
 
 /** How the lines are drawn that a stroke is made of, in all but their colour. A corner that is too sharp for its mitre is cut off. */
 function takeStroke(ctx: Context, { cap, join, dash }: Stroke<RGBA>, width: number): void {
@@ -392,7 +409,7 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   if (layer.fill && layer.width > 0 && layer.height > 0) fillPath(ctx, layer.fill, paintedBox(layer), undefined, shape.kind === "path" && shape.evenodd ? "evenodd" : "nonzero");
   const width = strokeWidth(layer);
   if (!layer.stroke || width === 0) return;
-  const color = css(layer.stroke.color);
+  const color = css(inkOf(layer, layer.stroke));
   const areas = brushed(lines, layer.stroke, width, FLATNESS / scale);
   if (areas) {
     ctx.beginPath();
@@ -409,6 +426,7 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
 /** Draws the cells of one colour: what `areas` cover together, one after the other, and the paint through that. A paint that lets light through is as light where two of them meet as elsewhere. */
 function drawCells(ctx: Context, { fill, width, height }: DrawLayer, areas: readonly Polyline[][], texel: number): void {
   if (!inks(fill)) return;
+  ctx.globalCompositeOperation = "source-over";
   ctx.fillStyle = "#000";
   for (const lines of areas) {
     if (lines.length === 0) continue;
@@ -439,17 +457,18 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
   const { fill, stroke } = layer;
   const lines = isRedrawn(layer) ? linesOf(layer, letters, scale, FLATNESS, glyphs) : null;
   if (stroke && width > 0) {
-    const { color } = stroke;
+    const ink = inkOf(layer, stroke);
     const areas = lines && brushed(lines, stroke, width, FLATNESS / scale);
     const path = lines ? traced(areas ?? lines) : lettersPath(letters, glyphs, scale, FLATNESS);
-    layInk(ctx, { kind: "solid", color }, box, letters.size * scale, new DOMMatrix([scale, 0, 0, scale, left, top]), (on, style) => {
+    const share = thinness({ kind: "solid", color: stroke.color }, letters.size * scale);
+    layInk(ctx, { kind: "solid", color: ink }, share, box, new DOMMatrix([scale, 0, 0, scale, left, top]), (on, style) => {
       if (areas) {
-        on.fillStyle = style ?? css(color);
+        on.fillStyle = style ?? css(ink);
         on.fill(path);
         return;
       }
       takeStroke(on, stroke, width);
-      on.strokeStyle = style ?? css(color);
+      on.strokeStyle = style ?? css(ink);
       on.stroke(path);
     });
   }
@@ -457,7 +476,7 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
     // In texels: the browser would round the sum of a place and the margin, and with another margin a stem would be another one.
     const path = lines && layer.wobble ? traced(inTexels(lines, scale, [left, top])) : lettersInTexels(letters, glyphs, scale, FLATNESS, [left, top]);
     const over = { x: left + box.x * scale, y: top + box.y * scale, w: box.w * scale, h: box.h * scale };
-    layInk(ctx, fill, over, letters.size * scale, new DOMMatrix(), (on, style) => {
+    layInk(ctx, fill, thinness(fill, letters.size * scale), over, new DOMMatrix(), (on, style) => {
       if (style === null) return fillPath(on, fill, over, path);
       on.fillStyle = style;
       on.fill(path);
@@ -467,13 +486,12 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
 
 /**
  * Draws letters in a paint: at once, or, when they are so small and so light
- * that they would look thin (`thinness`), as the parts of the pixels that they
- * cover, made up for, and the paint through those. `draw` draws them in the
+ * that they would look thin, as the parts of the pixels that they cover, made up
+ * for as far as `share` (`thinness`), and the paint through those. `draw` draws them in the
  * paint, or in the plain colour that it is given. `place` is where the layer's
  * box is on the canvas.
  */
-function layInk(ctx: Context, paint: Paint<RGBA>, box: Box, texels: number, place: DOMMatrix, draw: (ctx: Context, style: string | null) => void): void {
-  const share = thinness(paint, texels);
+function layInk(ctx: Context, paint: Paint<RGBA>, share: number, box: Box, place: DOMMatrix, draw: (ctx: Context, style: string | null) => void): void {
   ctx.setTransform(place);
   if (!(share > 0)) return draw(ctx, null);
 
@@ -626,6 +644,8 @@ export function rasterizeLayer(
   // than those of a whole text, and a letter by itself would be another one than in its word. For a small one it is quicker, too.
   const ctx = context(canvas, layer.kind === "text");
 
+  // The two of a mask do not cover each other: each is all there.
+  if (isMask(layer)) ctx.globalCompositeOperation = "lighter";
   const { shape, source } = layer;
   if (layer.kind === "backdrop") drawBackdrop(ctx, layer, s, width, height);
   else if (layer.kind === "shape" && shape) drawShape(ctx, layer, shape, s, pad);

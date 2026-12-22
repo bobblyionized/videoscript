@@ -1,4 +1,4 @@
-import { canonicalJson, pathBounds, shapeOutline, type Paint, type Polyline, type RGBA, type ShapeSpec } from "@videoscript/lang";
+import { canonicalJson, coloursOf, pathBounds, shapeOutline, type Paint, type Polyline, type RGBA, type ShapeSpec } from "@videoscript/lang";
 
 /**
  * Letters: what a text is drawn with.
@@ -166,6 +166,16 @@ const HARDLY = 0.05;
 const brightness = ([r, g, b]: RGBA): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
 /**
+ * How bright a paint is, 0 to 1: the mean of its colours. That of a pattern comes in sixteenths. Its letters are drawn
+ * without its colours, and are not to be drawn again for every small change of those.
+ */
+export function lightOf(paint: Paint<RGBA>): number {
+  const colors = coloursOf(paint);
+  const light = colors.reduce((sum, color) => sum + brightness(color), 0) / colors.length;
+  return "colors" in paint ? Math.round(16 * light) / 16 : light;
+}
+
+/**
  * How far small letters in a paint have to be made up for, 0 to 1.
  *
  * Colours are mixed by their numbers, and a screen does not shine by them: the
@@ -177,8 +187,7 @@ const brightness = ([r, g, b]: RGBA): number => 0.2126 * r + 0.7152 * g + 0.0722
  * they are; in between it fades, so that no size stands out under a zoom.
  */
 export function thinness(paint: Paint<RGBA>, texels: number): number {
-  const colors = paint.kind === "solid" ? [paint.color] : paint.stops.map((stop) => stop.color);
-  const light = colors.reduce((sum, color) => sum + brightness(color), 0) / colors.length;
+  const light = lightOf(paint);
   const small = 1 - Math.log2(texels / SMALL);
   return Math.min(1, Math.max(0, (light - LIGHT) / (1 - LIGHT))) * Math.min(1, Math.max(0, small)) || 0;
 }

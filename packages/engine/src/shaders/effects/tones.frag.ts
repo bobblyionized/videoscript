@@ -19,6 +19,14 @@ out vec4 outColor;
 float bright(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 `;
 
+/** Every colour as the grey that is as bright: what dots become that are too fine to be seen. */
+export const GREY_FRAG = `${TONE}
+void main() {
+  vec4 own = readSource(here() + uCorner);
+  outColor = vec4(vec3(bright(own.rgb)), own.a);
+}
+`;
+
 /** Brightness to colour, looked up in a row of 256 premultiplied ones. */
 export const MAP_FRAG = `${TONE}
 ${from("Row")}

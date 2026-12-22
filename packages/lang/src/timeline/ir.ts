@@ -88,14 +88,20 @@ export interface GradientStop<C = Color> {
   color: C;
 }
 
+export type PatternKind = "rings" | "burst" | "dots" | "stripes" | "grid" | "checker" | "paper" | "noise";
+
 /**
  * A gradient has all of its kind's values:
  *   linear: `angle`, in degrees
  *   radial: `x` and `y`, where its middle is, and `r`, how far it reaches; all three are shares of the box's width and height
+ *
+ * So has a pattern, whose table is in compile/patterns.ts: lengths in the layer's own pixels, angles in degrees, shares from
+ * 0 to 1. Its colours are the ground and the marks on it, or the ground alone, and what chance goes by in it is its `seed`.
  */
 export type Paint<C = Color> =
   | { kind: "solid"; color: C }
-  | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> };
+  | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> }
+  | { kind: PatternKind; colors: C[]; values: Record<string, number> };
 
 export type CellRun = [x: number, y: number, w: number];
 
@@ -162,12 +168,22 @@ export type Slot =
   | { ring: number; face: "up" | "out" | "camera"; x?: number; y?: number };
 
 /** What can be done to a finished picture. */
-export type EffectKind = "shadow" | "glow";
+export type EffectKind =
+  | "shadow" | "glow"
+  // Treatments: other colours, or coarser ones.
+  | "gradientmap" | "duotone" | "threshold" | "posterize" | "invert" | "tint" | "halftone" | "pixelate"
+  // What takes a picture apart, or bends it.
+  | "scramble" | "rgbsplit" | "zoomblur" | "displace" | "grit"
+  | "reflect";
 
 /** An effect on a picture. A picture has them in the order in which they are applied. */
 export interface Effect {
   kind: EffectKind;
-  /** Its numbers, in an order that belongs to its kind. */
+  /**
+   * Its numbers, in an order that belongs to its kind. The `reflect` and the `scramble` of a group have two more: how far
+   * below the group's own point its lower edge is when all in it has settled, and how high it is then. What has a box, and
+   * a scene, is asked on the frame.
+   */
   values: number[];
   /** Those that change over time, by their place in `values`. */
   tracks: Record<number, Track>;
@@ -193,8 +209,9 @@ export interface Effect {
  *   shapes also: w h radius trimStart trimEnd; for a line `w` is how far to the right it goes
  *   a ring, which is a group: radius turn
  *   a gradient: fill.angle, or fill.x fill.y fill.r, and fill.at.0 fill.at.1 ... for the places of its stops
+ *   a pattern: fill.NAME for each of its values, as in fill.gap and fill.phase
  *   a stroke: strokeWidth
- * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient, and
+ * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient or a pattern, and
  * stroke. What has no track stays as `fill` and `stroke` say. An effect has its tracks itself.
  */
 export interface Layer {
@@ -252,10 +269,20 @@ export interface Layer {
    * is still being looked for. `x` and `y` lead from the layer's own point to the middle of the box of what is shown.
    */
   film: { f: number; shape: ShapeSpec; words: string; x: number; y: number }[] | null;
-  /** So many copies of it as it was `every` frames ago, twice as long ago and so on, are drawn behind it, evenly fainter: the last has lost the share `fade` of its opacity. */
-  echo: { count: number; every: number; fade: number } | null;
+  echo: Echo | null;
   /** Its outline bends as one drawn by hand: up to `amount` pixels to a side, in bends about `size` pixels long, and anew after so many frames; 0 for never. */
   wobble: { amount: number; size: number; every: number; seed: number } | null;
+}
+
+/**
+ * Copies of a layer, or of a group with all that is in it, that are drawn behind it: `count` of them, the first as it was
+ * `every` frames ago, the next twice as long ago and so on. They are evenly fainter, and the last has lost the share `fade`
+ * of its opacity.
+ */
+export interface Echo {
+  count: number;
+  every: number;
+  fade: number;
 }
 
 export interface AudioClip {

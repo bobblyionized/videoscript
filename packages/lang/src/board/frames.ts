@@ -2,12 +2,18 @@
  * Which frames of a scene are worth a panel: where few things are on their way,
  * and where the picture is another one than on the panel before.
  */
-import { isMove } from "../timeline/color.js";
+import { EFFECTS, slotOf } from "../compile/effects.js";
+import { PATTERNS, isPattern } from "../compile/patterns.js";
+import { PAINT_NUMBERS } from "../compile/properties.js";
+import type { NumberKind } from "../compile/units.js";
+import { coloursOf, isMove } from "../timeline/color.js";
 import { evalEase } from "../timeline/easing.js";
-import type { ColorKey, ColorTrack, EaseSpec, Key, Track } from "../timeline/ir.js";
+import type { ColorKey, ColorTrack, EaseSpec, Key, Layer, Paint, RGBA, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
-import type { Picture } from "../timeline/picture.js";
+import type { EffectDraw, Picture } from "../timeline/picture.js";
+import { isOver } from "../timeline/placement.js";
+import { tracksOfEffects, tracksOfLayer } from "../timeline/tracks.js";
 import { areaOf, outlineIn, seenAt, type Corner, type Stage } from "./stage.js";
 
 /** A pose for so many seconds of a scene, and so many at most. */
@@ -34,7 +40,10 @@ function onTheWay(ease: EaseSpec | undefined): [number, number] {
 /** Of the finish the pencil drawing has the grade only: the flash, the vignette, the grain and the split hide a layout and are left out of it (see the engine's finish pass, which decides this). */
 const GRADE = ["exposure", "contrast", "saturation", "temperature"] as const;
 
-/** How many things are on their way on each frame of a scene, from its first: layers and groups, the camera, the grade, the palette. Each counts once, whatever about it changes. */
+/**
+ * How many things are on their way on each frame of a scene, from its first: layers and groups, the camera, the grade, the
+ * palette, what is done to the frame. Each counts once, whatever about it changes.
+ */
 export function busyFrames(stage: Stage): number[] {
   const { tl, first, last } = stage;
   const busy = new Array<number>(last - first + 1).fill(0);
@@ -51,8 +60,15 @@ export function busyFrames(stage: Stage): number[] {
   const step = (a: AnyKey | undefined, b: AnyKey | undefined): number => (b === undefined || !isMove(a, b) ? 0 : "v" in a! && "v" in b ? b.v - a.v : NaN);
 
   let thing = 0;
-  const count = (tracks: (Track | ColorTrack | undefined)[], from: number, to: number, partOf = false): void => {
-    if (!partOf) thing++;
+  /** It is on its way after `start` and until before `end`, as far as that is within `from` and `to`. */
+  const mark = (start: number, end: number, from: number, to: number): void => {
+    for (let f = Math.max(from, Math.floor(start) + 1); f <= to && f < end; f++) {
+      if (counted[f - first] === thing) continue;
+      counted[f - first] = thing;
+      busy[f - first]!++;
+    }
+  };
+  const count = (tracks: readonly (Track | ColorTrack | undefined)[], from: number, to: number): void => {
     for (const track of tracks) {
       const keys: readonly AnyKey[] = track?.keys ?? [];
       for (let i = 1; i < keys.length; i++) {
@@ -66,22 +82,31 @@ export function busyFrames(stage: Stage): number[] {
           if (step(keys[i - 2], a) * step(a, b) > 0) start = a.f - 0.5;
           if (step(b, keys[i + 1]) * step(a, b) > 0) end = b.f + 0.5;
         }
-        for (let f = Math.max(from, Math.floor(start) + 1); f <= to && f < end; f++) {
-          if (counted[f - first] === thing) continue;
-          counted[f - first] = thing;
-          busy[f - first]!++;
-        }
+        mark(start, end, from, to);
       }
     }
   };
+  // The pieces of a text come right after it, and are one thing with it, however many letters fly in.
+  const things: Layer[][] = [];
   for (const layer of tl.layers) {
-    const life = stage.life.get(layer.id)!;
-    // The pieces of a text come right after it, and are one thing with it, however many letters fly in.
-    count([...Object.values(layer.tracks), ...Object.values(layer.colors)], life.first, life.last, layer.of !== null);
+    if (layer.of === null || things.length === 0) things.push([]);
+    things[things.length - 1]!.push(layer);
   }
-  count(Object.values(stage.colorTracks), first, last);
-  count(Object.values(stage.cameraTracks), first, last);
-  count(GRADE.map((name) => stage.finishTracks[name]), first, last);
+  for (const layers of things) {
+    thing++;
+    for (const layer of layers) {
+      const life = stage.life.get(layer.id)!;
+      count(tracksOfLayer(layer), life.first, life.last);
+      // What shows one thing after another, and letters that come one by one, are on their way from the first to the last.
+      if (layer.film !== null && layer.film.length > 1) mark(layer.film[0]!.f, layer.film[layer.film.length - 1]!.f, life.first, life.last);
+    }
+    const comes = layers.filter((layer) => layer.of !== null && !isOver(layer)).map(({ start }) => start).sort((a, b) => a - b);
+    if (comes.length > 1) mark(comes[0]!, comes[comes.length - 1]!, first, last);
+  }
+  for (const tracks of [Object.values(stage.colorTracks), Object.values(stage.cameraTracks), GRADE.map((name) => stage.finishTracks[name]), tracksOfEffects(stage.effects)]) {
+    thing++;
+    count(tracks, first, last);
+  }
   return busy;
 }
 
@@ -117,11 +142,52 @@ export function poseFrames(stage: Stage): number[] {
 
 /** What is moved by less than this part of the frame's diagonal looks the same: on a panel it is about a pixel. */
 const SAME_PLACE = 0.002;
-/** So much of an opacity, a colour or a grade cannot be told apart either. */
+/** So much of an opacity, a colour, a grade or any other share cannot be told apart either, nor so many degrees. */
 const SAME_SHADE = 0.03;
+const SAME_ANGLE = 1;
 const SAME_TRIM = 0.01;
 
 const differs = (x: number, y: number, by: number): boolean => Math.abs(x - y) > by;
+/** What a number counts in, whether that is whole things, and after how much of it the picture is the same again. */
+interface Counts {
+  kind: NumberKind | "color" | "map";
+  whole?: true;
+  period?: number;
+}
+/** How far apart two numbers may be that are the same to the eye. `least` is that for lengths. */
+const sameTo = ({ kind, whole }: Counts, least: number): number => (kind === "length" ? least : kind === "angle" ? SAME_ANGLE : whole === true ? 0 : SAME_SHADE);
+function numbersDiffer(a: number, b: number, counts: Counts, least: number): boolean {
+  const { period = Infinity } = counts;
+  const apart = Math.abs(a - b) % period;
+  return differs(Math.min(apart, period - apart), 0, sameTo(counts, least));
+}
+const coloursDiffer = (a: readonly RGBA[], b: readonly RGBA[]): boolean => a.length !== b.length || a.some((color, i) => color.some((v, k) => differs(v, b[i]![k]!, SAME_SHADE)));
+
+/** Whether two paints of one thing are two to the eye. */
+function paintsDiffer(a: Paint<RGBA> | null, b: Paint<RGBA> | null, least: number): boolean {
+  if (a === null || b === null) return a !== b;
+  if (a.kind !== b.kind || coloursDiffer(coloursOf(a), coloursOf(b))) return true;
+  if (a.kind === "solid" || b.kind === "solid" || (isPattern(a.kind) && PATTERNS[a.kind].onBoard === "shade")) return false;
+  const numbers = PAINT_NUMBERS[a.kind];
+  return Object.entries(numbers).some(([name, counts]) => numbersDiffer(a.values[name]!, b.values[name]!, counts, least))
+    || ("stops" in a && "stops" in b && a.stops.some(({ at }, i) => differs(at, b.stops[i]!.at, SAME_SHADE)));
+}
+
+/** What an effect's numbers count in. Those of a mirror image that nobody writes are lengths. */
+const countsOf = (kind: EffectDraw["kind"], i: number): Counts => slotOf(kind, i) ?? { kind: "length" };
+/** The effects that leave something to be seen on a panel. */
+const seenOf = (effects: readonly EffectDraw[], least: number): EffectDraw[] => effects.filter(({ kind, values, colors }) => {
+  const seen = (v: number, counts: Counts): number => (counts.whole !== true && Math.abs(v) <= sameTo(counts, least) ? 0 : v);
+  return EFFECTS[kind].onBoard !== "nothing" && !EFFECTS[kind].idle(values.map((v, i) => seen(v, countsOf(kind, i))), colors.map(([r, g, b, alpha]) => [r, g, b, alpha <= SAME_SHADE ? 0 : alpha]));
+});
+/** Whether two frames have different things done to one thing, but for what only chance goes by in them. */
+function effectsDiffer(a: readonly EffectDraw[], b: readonly EffectDraw[], least: number): boolean {
+  const [these, those] = [seenOf(a, least), seenOf(b, least)];
+  return these.length !== those.length || these.some(({ kind, values, colors }, i) => {
+    const other = those[i]!;
+    return kind !== other.kind || coloursDiffer(colors, other.colors) || (EFFECTS[kind].onBoard !== "shade" && values.some((v, k) => numbersDiffer(v, other.values[k]!, countsOf(kind, k), least)));
+  });
+}
 
 /**
  * Whether two frames give the same drawing. It counts what the pencil shows and nothing else, or a scene would get a
@@ -137,6 +203,13 @@ export function looksTheSame(stage: Stage, a: FrameRecipe, b: FrameRecipe): bool
 
 /** The same for two pictures of one group, or of the whole frame, in which a thing may be out of place by `least` pixels. */
 function samePicture(a: Picture, b: Picture, least: number): boolean {
+  if (effectsDiffer(a.effects, b.effects, least)) return false;
+  /** The same in the pixels of a layer: a small one may be off by more of them. */
+  const leastIn = (picture: Picture, draw: DrawLayer): number => {
+    const whole = outlineIn(picture, picture.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
+    const size = Math.sqrt(areaOf(whole) / (draw.width * draw.height));
+    return size > 0 && Number.isFinite(size) ? least / size : least;
+  };
   /** The corners of what is seen of a layer; null when nothing is. */
   const seen = (picture: Picture, draw: DrawLayer): Corner[] | null => {
     if (!(draw.opacity > SAME_SHADE)) return null;
@@ -157,7 +230,9 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
   const keeps = (from: ReturnType<typeof shown>, to: Picture, others: Map<string, DrawLayer>): boolean => from.every(({ draw, outline }) => {
     const other = others.get(draw.id);
     if (other === undefined || differs(draw.opacity, other.opacity, SAME_SHADE)) return false;
-    if (draw.fill?.kind === "solid" && other.fill?.kind === "solid" && draw.fill.color.some((c, i) => differs(c, (other.fill as { color: number[] }).color[i]!, SAME_SHADE))) return false;
+    const own = draw.effects.length + other.effects.length > 0 || draw.stroke !== null || (draw.fill !== null && draw.fill.kind !== "solid") ? leastIn(to === b ? a : b, draw) : least;
+    if (paintsDiffer(draw.fill, other.fill, own) || effectsDiffer(draw.effects, other.effects, own)) return false;
+    if (draw.stroke !== null && other.stroke !== null && (differs(draw.stroke.width, other.stroke.width, own) || coloursDiffer([draw.stroke.color], [other.stroke.color]))) return false;
     if ((draw.trim ?? [0, 1]).some((t, i) => differs(t, (other.trim ?? [0, 1])[i]!, SAME_TRIM))) return false;
     if (draw.shape?.kind === "rect" && other.shape?.kind === "rect" && differs(draw.shape.radius, other.shape.radius, least)) return false;
     // An edge that has come farther, and letters that are others now.
@@ -179,13 +254,11 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
   const order = idsB.filter((id) => there.has(id));
   if (!idsA.filter((id) => inBoth.has(id)).every((id, i) => id === order[i])) return false;
 
-  // And what is in the pictures among them. A small picture may be off by more of its own pixels.
+  // And what is in the pictures among them.
   return inA.every(({ draw }) => {
     const other = allB.get(draw.id)?.picture;
     if (draw.picture === null || other === null || other === undefined) return draw.picture === (other ?? null);
-    const whole = outlineIn(a, a.camera.viewProj, draw.model, { x0: 0, y0: 0, x1: draw.width, y1: draw.height }, true);
-    const size = Math.sqrt(areaOf(whole) / (draw.width * draw.height));
-    return samePicture(draw.picture, other, size > 0 && Number.isFinite(size) ? least / size : least);
+    return samePicture(draw.picture, other, leastIn(a, draw));
   });
 }
 

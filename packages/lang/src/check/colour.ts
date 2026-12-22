@@ -6,14 +6,15 @@
  * mixed from is told by the compiler (`Colours`). A colour that is one of the
  * palette's is called by its name there, also when it was written as a number.
  */
+import { EFFECTS } from "../compile/effects.js";
 import { COLOR_NAMES, hexOf } from "../compile/units.js";
 import type { Span } from "../syntax/ast.js";
-import { colourKey, mixColor, toLab, toLight } from "../timeline/color.js";
-import type { Color, Layer, Paint, RGBA, SceneInfo, Timeline } from "../timeline/ir.js";
+import { colourKey, coloursOf, mixColor, toLab, toLight } from "../timeline/color.js";
+import type { Color, Effect, Layer, Paint, RGBA, SceneInfo, Timeline } from "../timeline/ir.js";
 import type { Picture } from "../timeline/picture.js";
 import { layerIndex } from "../timeline/placement.js";
 import type { DrawLayer, FrameRecipe } from "../timeline/recipe.js";
-import { behind, over, paintAt } from "./behind.js";
+import { behind, hasItsColours, over, paintAt } from "./behind.js";
 import type { Reading, TextOn } from "./readable.js";
 
 /** What the compiler knows of the colours a script has, by `colourKey`. */
@@ -49,6 +50,7 @@ export function coloursSeen(tl: Timeline, { written, mixed }: Colours, only: Sce
     for (let i = 0; at !== undefined && i < 64; i++) {
       if (masks.has(at.id) || !(at.end > at.start) || isNever(at)) return false;
       at = at.parent === null ? undefined : byId.get(at.parent);
+      if (at !== undefined && recolouredBy(at.effects, Math.max(at.start, layer.start)) >= 0) return false;
     }
     return true;
   };
@@ -69,21 +71,30 @@ export function coloursSeen(tl: Timeline, { written, mixed }: Colours, only: Sce
     if (parts !== undefined) for (const part of parts) add(part, scenes, depth + 1);
     else if (!found.has(key)) found.set(key, color);
   };
-  const painted = (paint: Paint): [name: string, still: Color][] => (paint.kind === "solid" ? [["fill", paint.color]] : paint.stops.map(({ color }, i) => [`fill.${i}`, color]));
+  const painted = (paint: Paint): [name: string, still: Color][] => coloursOf(paint).map((color, i) => [paint.kind === "solid" ? "fill" : `fill.${i}`, color]);
+  const addEffects = (effects: readonly Effect[], scenes: readonly SceneInfo[]): void => {
+    // A shadow is where there is less light, and no colour that anybody would count.
+    for (const { kind, colors, colorTracks } of effects) {
+      if (kind !== "shadow") colors.forEach((still, i) => (colorTracks[i]?.keys.map(({ c }) => c) ?? [still]).forEach((color) => add(color, scenes)));
+      if (EFFECTS[kind].recolours === true && colors.length === 0) for (const color of [COLOR_NAMES.black!, COLOR_NAMES.white!]) add(color, scenes);
+    }
+  };
 
   for (const layer of tl.layers) {
     if ((only !== null && (layer.scene === null ? !(layer.start < only.end && layer.end > only.start) : layer.scene !== only.name)) || !isSeen(layer)) continue;
     const scenes = only !== null ? [only] : tl.scenes.filter((s) => (layer.scene === null ? layer.start < s.end && layer.end > s.start : layer.scene === s.name));
+    if (scenes.length > 0 && scenes.every((scene) => recolouredBy(scene.effects, Math.max(scene.start, layer.start)) >= 0)) continue;
     const { fill, stroke, colors, tracks, effects } = layer;
-    const hasLine = stroke !== null && (stroke.width > 0 || (tracks.strokeWidth?.keys.some(({ v }) => v > 0) ?? false));
-    for (const [name, still] of [...(fill === null ? [] : painted(fill)), ...(hasLine ? [["stroke", stroke.color] as const] : [])]) {
-      for (const color of colors[name]?.keys.map(({ c }) => c) ?? [still]) add(color, scenes);
+    const last = recolouredBy(effects, layer.start);
+    if (last < 0) {
+      const hasLine = stroke !== null && (stroke.width > 0 || (tracks.strokeWidth?.keys.some(({ v }) => v > 0) ?? false));
+      for (const [name, still] of [...(fill === null ? [] : painted(fill)), ...(hasLine ? [["stroke", stroke.color] as const] : [])]) {
+        for (const color of colors[name]?.keys.map(({ c }) => c) ?? [still]) add(color, scenes);
+      }
     }
-    // A shadow is where there is less light, and no colour that anybody would count.
-    for (const effect of effects) {
-      if (effect.kind !== "shadow") effect.colors.forEach((still, i) => (effect.colorTracks[i]?.keys.map(({ c }) => c) ?? [still]).forEach((color) => add(color, scenes)));
-    }
+    addEffects(effects.slice(Math.max(0, last)), scenes);
   }
+  for (const scene of only !== null ? [only] : tl.scenes) addEffects(scene.effects.slice(Math.max(0, recolouredBy(scene.effects, scene.start))), [scene]);
 
   const all = [...found].map(([key, color]) => {
     const [r, g, b] = color;
@@ -95,6 +106,17 @@ export function coloursSeen(tl: Timeline, { written, mixed }: Colours, only: Sce
     if (apart.every(({ lab }) => Math.hypot(lab[0] - one.lab[0], lab[1] - one.lab[1], lab[2] - one.lab[2]) >= ALIKE)) apart.push(one);
   }
   return apart.map(({ own, name, at }) => ({ name, ...(own === undefined && at !== undefined && { at }) }));
+}
+
+/** Which of these effects is the last that leaves nothing of the colours there were, and does so from `start` on without a break; -1 for none. */
+function recolouredBy(effects: readonly Effect[], start: number): number {
+  let last = -1;
+  effects.forEach(({ kind, values, tracks, colors, from }, i) => {
+    if (EFFECTS[kind].recolours !== true || from > start) return;
+    const least = values.map((v, k) => Math.min(...(tracks[k]?.keys.map((key) => key.v) ?? [v])));
+    if (!EFFECTS[kind].idle(least, colors.map(() => COLOR_NAMES.black!))) last = i;
+  });
+  return last;
 }
 
 /** Whether a layer never lets anything be seen of itself. */
@@ -131,6 +153,7 @@ export function standsOut(text: TextOn, recipe: FrameRecipe, reading: Reading): 
     const one = drawn.get(leaf.id);
     if (one === undefined) continue;
     const { draw, opacity } = one;
+    if (!hasItsColours(draw)) return null;
     const look = JSON.stringify([draw.fill, draw.stroke, opacity]);
     // The letters of one look are judged by the first of them; in a gradient each has its own colour.
     if (draw.fill?.kind !== "linear" && draw.fill?.kind !== "radial" && seen.has(look)) continue;

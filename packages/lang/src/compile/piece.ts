@@ -14,13 +14,13 @@ import type { Expectation, ExpectStmt, FlashStmt, MovePropStmt, PropStmt, Scalar
 import { quoteString } from "../syntax/lexer.js";
 import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
-import type { AudioClip, Color, Focus, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
+import type { AudioClip, Color, EffectKind, Focus, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { lineOf } from "./findings.js";
 import { TOP } from "./ids.js";
-import { copyEase, copyTrack, hold, jump, type Added, type Motion } from "./motion.js";
+import { copyEase, copyTrack, hold, jump, type Added, type Motion, type Point } from "./motion.js";
 import { Palettes } from "./palettes.js";
-import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
+import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
 import { tidy } from "./units.js";
@@ -148,7 +148,7 @@ export class Piece extends Palettes {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], changing: new Set() };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], effects: new Map(), changing: new Set() };
       const before = this.scenes.at(-1);
       if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
@@ -240,6 +240,7 @@ export class Piece extends Palettes {
       }
     }
     this.changing = outside;
+    info.effects = this.effects(rec.effects, block, `scene ${info.name}`);
   }
 
   /** What the piece or a scene of it is expected to be. It is looked at when all else is done, and only in a piece without an error. */
@@ -271,23 +272,34 @@ export class Piece extends Palettes {
 
   // ---- camera and finish ----
 
-  /** A camera or finish statement, in a scene or at the top level. */
+  /** A camera or finish statement in a scene or at the top level, or an effect of a scene. */
   private pieceProperty(p: PropStmt, block: Block): void {
     this.findings.at(p.span, p.copy);
     const spec = this.property(p, "scene");
-    let m: Motion | undefined;
+    let m: Motion | Motion<Point> | undefined;
     if (spec !== undefined) {
-      // A scene's `look` is measured from the scene's origin, like everything else in the scene.
-      m = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
-      if (m !== undefined && spec.name === "dof" && !this.readFocus(p, m)) m = undefined;
+      let moves: Motion | undefined;
+      if (spec.scope === "element") m = this.sceneEffect(p, spec, block);
+      else {
+        // A scene's `look` is measured from the scene's origin, like everything else in the scene.
+        m = moves = this.motion(p, spec, block, spec.name === "look" ? block.scene?.info.origin : undefined);
+        if (moves !== undefined && spec.name === "dof" && !this.readFocus(p, moves)) m = moves = undefined;
+      }
       if (m !== undefined && block.scene !== null && block.sound && m.t1 >= block.t1 + SLACK) {
         const moved = p.chain.at !== undefined && p.chain.steps.length > 1 ? ' (its "at" moves every step, not the last one alone)' : "";
-        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", where "${p.name}" reverts${moved}: shorten it, or write it at the top level`);
-        m = undefined;
+        this.report("E302", p.span, `this animation runs past the end of the scene "${block.scene.info.name}", ${spec.scope === "element" ? `and "${p.name}" with it${moved}: shorten it` : `where "${p.name}" reverts${moved}: shorten it, or write it at the top level`}`);
+        m = moves = undefined;
       }
-      if (m !== undefined) (block.scene?.motions ?? this.pieceMotions).push(m);
+      if (moves !== undefined) (block.scene?.motions ?? this.pieceMotions).push(moves);
     }
     if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
+  }
+
+  /** An effect that acts on everything in a scene. */
+  private sceneEffect(p: PropStmt, spec: PropertySpec, block: Block): Motion<Point> | undefined {
+    if (block.scene !== null) return this.effectLine(p, spec, spec.name as EffectKind, block, block.scene.effects);
+    this.report("E212", p.nameSpan, `"${p.name}" is done to a picture: write it in a scene, for everything in that, or under an element`);
+    return undefined;
   }
 
   /** A `wiggle` or a `sway` of the camera or the finish. */

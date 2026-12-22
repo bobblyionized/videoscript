@@ -36,6 +36,8 @@ export interface RasterStats {
   rasters: number;
   /** How many groups the page's renderer has drawn as pictures, what it holds for them, and the longest side any has had. */
   pictures: number;
+  /** How often something was done to a picture or to a texture: a pattern put on it, an effect, a blur. */
+  treated: number;
   targets: number;
   targetBytes: number;
   largest: number;

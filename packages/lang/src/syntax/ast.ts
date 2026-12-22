@@ -37,6 +37,8 @@
  */
 import type { Scope } from "../expand/scope.js";
 
+import type { PatternKind } from "../timeline/ir.js";
+
 /**
  * A source range on one line. Lines and columns are 1-based; the end column is
  * exclusive. Columns count UTF-16 code units, so a column minus one is an index
@@ -127,13 +129,16 @@ export interface MposValue {
 
 /**
  * A gradient, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or
- * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops.
+ * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops;
+ * or a pattern, `rings(GROUND, MARKS, NAME=VALUE, …)`, whose stops are its
+ * colours and have no places.
  * A solid paint is not a `PaintValue`: it is a `ColorValue` or an `IdentValue`
  * (which also covers `none`).
  */
 export interface PaintValue {
   kind: "paint";
-  paint: "linear" | "radial";
+  /** `map` is no paint of its own: it is the row of colours that a `gradientmap` takes, `red, blue 40%, black`. */
+  paint: "linear" | "radial" | "map" | PatternKind;
   /**
    * The colours. In a `linear` the last one may turn out to be the angle: a
    * name or a calculation does not say what it stands for.
@@ -524,8 +529,14 @@ export interface PropStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   chain: Chain;
-  /** What is no part of its steps: for how long each drawing of a `wobble` is there. */
+  /**
+   * What belongs to the line and not to its steps: for how long each drawing of a `wobble` is there, how often a `scramble`
+   * or a `displace` is drawn again, and how far apart the copies of an `echo` are; the seed of a `scramble`; and how much
+   * of it the last copy of an echo has lost.
+   */
   every?: Scalar;
+  seed?: Scalar;
+  fade?: Scalar;
 }
 
 /**

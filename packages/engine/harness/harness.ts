@@ -69,7 +69,7 @@ declare global {
     vsFontsInWorker(line: string, font: string, baseUrl: string): Promise<WorkerFontReport>;
     vsDraw(recipe: FrameRecipe, quality?: Partial<Quality>): void;
     vsRenderFailing(recipe: FrameRecipe, id: string, quality?: Partial<Quality>): string;
-    vsRasterStats(): { bytes: number; textures: number; rasters: number; pictures: number; targets: number; targetBytes: number; largest: number };
+    vsRasterStats(): { bytes: number; textures: number; rasters: number; pictures: number; treated: number; targets: number; targetBytes: number; largest: number };
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): { vendor: string; renderer: string; software: boolean };
   }

@@ -1,5 +1,5 @@
 import { evalEase } from "./easing.js";
-import type { EaseSpec, Key, Move, Track } from "./ir.js";
+import type { ColorTrack, EaseSpec, Effect, Key, Layer, Move, Track } from "./ir.js";
 import { wander } from "./noise.js";
 
 /**
@@ -14,6 +14,12 @@ export function evalTrack(track: Track | undefined, f: number, fallback: number)
   if (track === undefined) return fallback;
   return finished(track, track.keys.length === 0 ? fallback : valueOf(track.keys, f), f);
 }
+
+/** All the tracks that effects have. */
+export const tracksOfEffects = (effects: readonly Effect[]): (Track | ColorTrack)[] => effects.flatMap(({ tracks, colorTracks }) => [...Object.values(tracks), ...Object.values(colorTracks)]);
+/** All that a layer has: its own, those of its colours and those of its effects. */
+export const tracksOfLayer = ({ tracks, colors, effects }: Pick<Layer, "tracks" | "colors" | "effects">): (Track | ColorTrack | undefined)[] =>
+  [...Object.values(tracks), ...Object.values(colors), ...tracksOfEffects(effects)];
 
 /**
  * Where a track is when it has settled: the value it stands at longest between the frames `from` and `to`, the later

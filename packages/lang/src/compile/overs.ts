@@ -7,6 +7,7 @@
  * what the move adds to these: the block stands still while the word under it
  * comes up.
  */
+import { coloursOf } from "../timeline/color.js";
 import type { Color, ColorTracks, Layer, ShapeSpec, Stroke, Track, Tracks } from "../timeline/ir.js";
 import type { Box } from "../timeline/path.js";
 import { shapeBox } from "../timeline/placement.js";
@@ -68,11 +69,14 @@ export function blockOver(layer: Layer, id: string, { box, past, tracks, ...time
   };
 }
 
-/** The colour of a fill and how it changes, for a line that has it: of a gradient its first one. */
-function lineOfFill({ fill, tracks, colors }: Painting): { color: Color; colors: ColorTracks } {
-  if (fill?.kind === "solid") return { color: fill.color, colors: colors.fill === undefined ? {} : { stroke: colors.fill } };
-  const own = tracksOfPaint({ fill, stroke: null, tracks, colors }, "fill").colors["fill.0"];
-  return { color: fill === null ? [1, 1, 1, 1] : fill.stops[0]!.color, colors: own === undefined ? {} : { stroke: own } };
+const isSeen = (color: Color): boolean => (Array.isArray(color) ? color[3] : color.alpha) > 0;
+/** The colour of a fill and how it changes, for a line that has it: of a gradient or a pattern the first one that is seen. */
+function lineOfFill({ fill, colors }: Painting): { color: Color; colors: ColorTracks } {
+  if (fill === null) return { color: [1, 1, 1, 1], colors: {} };
+  const all = coloursOf(fill);
+  const i = Math.max(0, all.findIndex((color, k) => (colors[`fill.${k}`]?.keys.map(({ c }) => c) ?? [color]).some(isSeen)));
+  const own = colors[fill.kind === "solid" ? "fill" : `fill.${i}`];
+  return { color: all[i]!, colors: own === undefined ? {} : { stroke: own } };
 }
 
 /** The outline of a layer, to be drawn by its `trim`. One without a stroke has a thin one in the colour of its fill. */
