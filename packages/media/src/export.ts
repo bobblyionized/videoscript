@@ -38,10 +38,11 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
 import { segmentKey, type Segment, type Timeline } from "@videoscript/lang";
 import { sha256 } from "@videoscript/lang/node";
 import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough } from "./disk.js";
+import { ffFile } from "./ffpath.js";
 import { fileProblem, type Session, type SourceFile } from "./session.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
@@ -297,7 +298,7 @@ const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
  */
 function concatList(files: readonly string[], segments: readonly Segment[], fps: number): string {
   const at = (frame: number) => Math.round((frame * 1e6) / fps);
-  const lines = segments.map((s, i) => `file ${quoted(`file:${files[i]!}`)}\nduration ${((at(s.end) - at(s.start)) / 1e6).toFixed(6)}\n`);
+  const lines = segments.map((s, i) => `file ${quoted(ffFile(files[i]!))}\nduration ${((at(s.end) - at(s.start)) / 1e6).toFixed(6)}\n`);
   return `ffconcat version 1.0\n${lines.join("")}`;
 }
 
@@ -329,7 +330,8 @@ export function complaint(stderr: string, given: readonly string[]): string {
   let line = stderr.split(/\r?\n/).filter((text) => text.trim() !== "").at(-1) ?? "";
   line = line.replace(/^\[[^\]]*\] /, "").trim();
   for (const path of given) {
-    for (const spelt of [path, path.replaceAll("\\", "/")]) line = line.replaceAll(`file:${spelt}`, basename(path)).replaceAll(spelt, basename(path));
+    // The long form first: it has the plain one in it.
+    for (const spelt of [toNamespacedPath(path), path, path.replaceAll("\\", "/")]) line = line.replaceAll(`file:${spelt}`, basename(path)).replaceAll(spelt, basename(path));
   }
   if (line === "" || /[A-Za-z]:[\\/]|\\\\|(?:^|[\s'"(=:])\/\w/.test(line)) return "";
   return `: ${line.slice(0, 200)}`;
@@ -686,7 +688,7 @@ export class ExportStore {
    */
   private async probe(file: string, count: "nothing" | "packets" | "frames", signal: AbortSignal): Promise<Seen | null> {
     const counting = count === "nothing" ? [] : count === "packets" ? ["-count_packets"] : ["-threads", String(DECODE_THREADS), "-count_packets", "-count_frames"];
-    const args = ["-v", "error", ...counting, "-show_entries", `stream=${STREAM_FIELDS.join(",")}`, "-print_format", "json", `file:${file}`];
+    const args = ["-v", "error", ...counting, "-show_entries", `stream=${STREAM_FIELDS.join(",")}`, "-print_format", "json", ffFile(file)];
     const { code, stdout, stderr } = await run("ffprobe", this.tc.ffprobe, args, { signal, timeout: FFPROBE_TIMEOUT_MS });
     if (code !== 0) return null;
     try {
@@ -767,11 +769,11 @@ export class ExportStore {
       "-hide_banner", "-nostdin", "-v", "error", "-y",
       // The list comes in on standard input: there is no file of it to write, to name or to leave behind.
       "-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", "pipe:0",
-      ...music.flatMap((path) => ["-i", `file:${path}`]),
+      ...music.flatMap((path) => ["-i", ffFile(path)]),
       "-map", "0:v:0", "-c:v", "copy", ...colour, ...sound,
       // Nothing of the song's own notes (its title, its chapters, its cover) goes into the video.
       "-map_metadata", "-1", "-map_chapters", "-1",
-      "-movflags", "+faststart", "-f", "mp4", `file:${target}`,
+      "-movflags", "+faststart", "-f", "mp4", ffFile(target),
     ];
     const { code, stderr } = await run("ffmpeg", this.tc.ffmpeg, args, { signal, timeout: FFMPEG_TIMEOUT_MS, input: concatList(files, segments, timeline.fps) });
     if (code === 0) return null;

@@ -40,6 +40,7 @@ import { ENGINE_VERSION } from "@videoscript/engine/version";
 import type { Timeline } from "@videoscript/lang";
 import { WebSocket } from "ws";
 import { discard } from "./disk.js";
+import { ffFile } from "./ffpath.js";
 import { STDERR_KEPT, complaint, run, type AwaitedSegment, type ExportStore } from "./export.js";
 import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
@@ -136,7 +137,7 @@ class Encoding {
     const args = [
       "-hide_banner", "-nostdin", "-v", "error", "-y",
       "-f", "rawvideo", "-pix_fmt", "nv12", "-video_size", `${timeline.width}x${timeline.height}`, "-framerate", String(timeline.fps), ...BT709, "-i", "pipe:0",
-      ...encoding(encoder, bitrate, segment.end - segment.start), "-f", "mp4", `file:${file}`,
+      ...encoding(encoder, bitrate, segment.end - segment.start), "-f", "mp4", ffFile(file),
     ];
     try {
       this.child = spawn(tc.ffmpeg, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });

@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { open, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Source } from "@videoscript/lang";
+import { ffFile } from "./ffpath.js";
 import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
@@ -205,9 +206,7 @@ export async function probe(tc: Toolchain, path: string): Promise<ProbeResult | 
     return null;
   }
 
-  // "file:" plus an absolute path pins FFmpeg to the local file: without it a
-  // name such as "concat:a.png" selects another protocol and "-i.png" an option.
-  const input = `file:${absolute}`;
+  const input = ffFile(absolute);
   let report: FfReport | null = null;
   // A "%d" in the name makes FFmpeg's image reader look for a numbered sequence
   // (shot1.png, shot2.png, …) and not this file. The option turns that off, but
