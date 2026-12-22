@@ -96,16 +96,21 @@ const SIDES: ((p: Raw) => number)[] = [AHEAD, (p) => p[2] + p[0], (p) => p[2] - 
  * all that is ahead of the camera. No corners when that is nothing, or the box is nowhere at all.
  */
 export function outlineIn(tl: Timeline, viewProj: Mat4, model: Mat4, box: Box, whole = false): Corner[] {
-  const corners: [number, number][] = [[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]];
-  let rest = corners.map(([u, v]): Raw => {
+  // Written out: this runs for every layer on every panel, and a long piece has a hundred of each.
+  const raw = (u: number, v: number): Raw => {
     const x = model[0]! * u + model[4]! * v + model[12]!;
     const y = model[1]! * u + model[5]! * v + model[13]!;
     const z = model[2]! * u + model[6]! * v + model[14]!;
-    const row = (i: number): number => viewProj[i]! * x + viewProj[4 + i]! * y + viewProj[8 + i]! * z + viewProj[12 + i]!;
-    return [row(0), row(1), row(3), u, v];
-  });
-  if (!rest.flat().every(Number.isFinite)) return [];
+    return [
+      viewProj[0]! * x + viewProj[4]! * y + viewProj[8]! * z + viewProj[12]!,
+      viewProj[1]! * x + viewProj[5]! * y + viewProj[9]! * z + viewProj[13]!,
+      viewProj[3]! * x + viewProj[7]! * y + viewProj[11]! * z + viewProj[15]!, u, v,
+    ];
+  };
+  let rest = [raw(box.x0, box.y0), raw(box.x1, box.y0), raw(box.x1, box.y1), raw(box.x0, box.y1)];
+  if (!rest.every((p) => Number.isFinite(p[0] + p[1] + p[2] + p[3] + p[4]))) return [];
   for (const inside of whole ? [AHEAD] : SIDES) {
+    if (rest.every((p) => inside(p) >= 0)) continue;
     rest = rest.flatMap((b, i) => {
       const a = rest[(i + rest.length - 1) % rest.length]!;
       const [da, db] = [inside(a), inside(b)];
