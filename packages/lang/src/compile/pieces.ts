@@ -1,0 +1,92 @@
+/**
+ * A text in units: its letters, its words or its lines, each of which can move
+ * by itself. Here is what the units of a text are and where they stand.
+ *
+ * A unit is something a reader sees. A space is none, and nor is an empty line,
+ * so that nothing waits for them; letters that the font joins into one shape
+ * are one.
+ */
+import { pathBounds, type Box } from "../timeline/path.js";
+import type { TextLayout } from "./text.js";
+
+export const UNIT_KINDS = ["letter", "word", "line"] as const;
+export type UnitKind = (typeof UNIT_KINDS)[number];
+
+export interface Unit {
+  index: number;
+  words: string;
+  /** Its letters in the layout, the one at `to` not included. */
+  from: number;
+  to: number;
+  /** As wide as its letters are set, and as high as its line. */
+  box: Box;
+  /** Only what is drawn. */
+  ink: Box;
+  /** All of it stands between stars, but for a comma or the like. */
+  marked: boolean;
+}
+
+/** To a thousandth of a pixel, as text.ts gives them, and never "-0". */
+const r = (value: number): number => Math.round(value * 1000) / 1000 + 0;
+
+/** Where the ink of an outline is, by its key: an outline is measured once, however many letters and texts have it. */
+const inks = new Map<string, Box>();
+/** Past so many they are all let go: a piece has some hundreds. */
+const MOST_INKS = 4096;
+
+function inkOf(key: string, d: string): Box {
+  let ink = inks.get(key);
+  if (ink === undefined) {
+    if (inks.size >= MOST_INKS) inks.clear();
+    inks.set(key, (ink = pathBounds(d)));
+  }
+  return ink;
+}
+
+const PUNCTUATION = /^\p{P}+$/u;
+
+/**
+ * The units of a text, in the order they are read. `marked` says of each run of
+ * the layout whether it stood between stars, as `setText` gives it.
+ *
+ * Boxes count from the top left of the layout.
+ */
+export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boolean[] = []): Unit[] {
+  const { letters, lines, sizes, height, text } = layout;
+  const groups = new Map<number, { from: number; to: number }>();
+  letters.forEach((letter, i) => {
+    // What has no ink is part of a unit only when it stands between two letters of it.
+    if (letter.blank) return;
+    const key = by === "line" ? letter.line : by === "word" ? letter.word : i;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { from: i, to: i + 1 });
+    else group.to = i + 1;
+  });
+
+  return [...groups.values()].map(({ from, to }, index): Unit => {
+    const own = letters.slice(from, to);
+    const [first, last] = [own[0]!, own.at(-1)!];
+    const line = lines[first.line]!;
+    const [left, right] = [Math.min(...own.map((l) => l.x)), Math.max(...own.map((l) => l.x + l.width))];
+
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { run, glyphs } of own) {
+      const k = sizes[run]! / 1000;
+      for (const { key, d, x, y } of glyphs) {
+        const ink = inkOf(key, d);
+        if (ink.w === 0 && ink.h === 0) continue;
+        [x0, y0, x1, y1] = [Math.min(x0, x + ink.x * k), Math.min(y0, y + ink.y * k), Math.max(x1, x + (ink.x + ink.w) * k), Math.max(y1, y + (ink.y + ink.h) * k)];
+      }
+    }
+
+    // A comma after the second star is still the end of the marked word.
+    const said = own.filter((l) => !l.blank && !PUNCTUATION.test(l.text));
+    const judged = said.length > 0 ? said : own;
+    return {
+      index, words: text.slice(first.at, last.at + last.text.length), from, to,
+      box: { x: r(left), y: r(line.top), w: r(right - left), h: r(height / lines.length) },
+      ink: { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) },
+      marked: judged.every((l) => marked[l.run] === true),
+    };
+  });
+}
