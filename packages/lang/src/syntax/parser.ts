@@ -131,7 +131,7 @@ class Parser extends Statements {
     }
     // A header that only lacks its colon still gets its block, so nothing under it is lost.
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
-    if (stmt.kind === "element") return { body: stmt.body, context: holdsOthers(stmt.element) ? "group" : stmt.element === "text" ? "text" : stmt.element === "pixels" ? "pixels" : "leaf" };
+    if (stmt.kind === "element") return { body: stmt.body, context: holdsOthers(stmt.element) ? "group" : stmt.element === "text" ? "text" : stmt.element === "pixels" ? "pixels" : stmt.element === "svg" ? "svg" : "leaf" };
     if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
     if (stmt.kind === "units") return { body: stmt.body, context: "units" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };

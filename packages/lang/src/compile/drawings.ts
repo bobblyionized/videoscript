@@ -9,16 +9,19 @@
  */
 import { MAX_LAYERS } from "../expand/expand.js";
 import { Random } from "../expand/random.js";
-import type { ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
+import type { ElementStmt, PropStmt, Scalar, Span, StrValue, UnitsStmt, Value } from "../syntax/ast.js";
 import type { Drawing } from "../syntax/svg.js";
 import type { CellRun, Layer, Paint, ShapeSpec, Track, Tracks } from "../timeline/ir.js";
+import type { Box } from "../timeline/path.js";
+import { DRAWING, type Lines, type Turn } from "./each.js";
+import type { Ways } from "./entrances.js";
 import { lineOf } from "./findings.js";
 import { Layouts } from "./layouts.js";
-import { isPaintTrack, tracksOfPaint, type LineLook } from "./paints.js";
+import { isPaintTrack, tracksOfPaint, type LineLook, type Painting } from "./paints.js";
 import { CAPS, JOINS, type PropertySpec } from "./properties.js";
 import { PLACEHOLDER_SIDE, put } from "./scope.js";
 import { partsAt, type SvgPart } from "./svg-parts.js";
-import type { Block } from "./times.js";
+import { round, type Block } from "./times.js";
 import { tidy } from "./units.js";
 import { isNone } from "./values.js";
 
@@ -50,6 +53,20 @@ function runsOf(rows: readonly string[][], has: (cell: string, x: number, y: num
 const pieceOf = (whole: Layer, id: string, shape: ShapeSpec, own: Pick<Layer, "fill" | "stroke" | "tracks" | "colors">, middle: readonly [x: number, y: number]): Layer => ({
   ...whole, id, kind: "shape", parent: whole.id, of: whole.id, shape, ...own, paintBox: null,
   anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null, wipe: null, film: null, echo: null, slot: { x: tidy(middle[0]), y: tidy(middle[1]), z: 0, rotate: 0 },
+});
+
+/** Which parts what is written of a paint is for: those that have it in the file, or all of them when there is none. */
+const thoseWith = (parts: readonly SvgPart[], paint: "fill" | "stroke"): ((part: SvgPart) => boolean) =>
+  parts.some((part) => part[paint] !== null) ? (part) => part[paint] !== null : () => true;
+/** How the line of a part is drawn, by its file. A stroke in the script says its colour and its width, and leaves this. */
+const linesOfFile = ({ stroke }: SvgPart): LineLook => (stroke === null ? {} : { dash: stroke.dash, cap: stroke.cap, join: stroke.join });
+/** The box of the drawing, from the corner of a part's own: a gradient runs over the whole of it. */
+const wholeBox = ({ box }: SvgPart, { w, h }: { w: number; h: number }): Box => ({ x: -box.x + 0, y: -box.y + 0, w, h });
+
+const UNPAINTED: Painting = { fill: null, stroke: null, tracks: {}, colors: {} };
+
+const timesAsMuch = ({ keys, moves, ...rest }: Track, by: number): Track => ({
+  ...rest, keys: keys.map((key) => ({ ...key, v: tidy(key.v * by) })), ...(moves && { moves: moves.map((m) => ({ ...m, amount: m.amount * by })) }),
 });
 
 export class Drawings extends Layouts {
@@ -165,17 +182,23 @@ export class Drawings extends Layouts {
    * the element holds for the parts that have such a thing: a `fill` is for those that are filled, unless none is, and with
    * `fill none` those are lines as well. With a file that is not there the layer is a placeholder.
    */
-  protected inParts(stmt: ElementStmt, layer: Layer, block: Block, line: LineLook): Layer[] {
+  protected inParts(stmt: ElementStmt, layer: Layer, block: Block, line: LineLook, ways: Ways): Layer[] {
     const shown = this.shows.get(layer);
     const { fill, stroke, wobble } = layer;
     const painted = { fill: tracksOfPaint(layer, "fill"), stroke: tracksOfPaint(layer, "stroke") };
     const { trimStart, trimEnd } = layer.tracks;
     const { drawing, scale, name } = shown ?? { drawing: null, scale: 0, name: "" };
     const { w, h } = { w: tidy((drawing?.width ?? PLACEHOLDER_SIDE) * scale), h: tidy((drawing?.height ?? PLACEHOLDER_SIDE) * scale) };
+    // Whatever is in the drawing, what is wrong with these lines is said.
+    const units = this.unitLines(stmt, block);
+    const apart = units?.stmt.by === "path" ? units : null;
+    this.drawnOnce(apart?.lines.find((s) => s.kind === "prop" && s.name === "trim"), ways);
+    this.findings.back(stmt.span, stmt.copy);
     this.inPieces(layer, { w, h });
     delete layer.tracks.trimStart;
     delete layer.tracks.trimEnd;
     if (drawing === null) {
+      if (apart !== null) this.paths(apart, [], [], block, layer.id, line);
       const id = `missing:${name}`;
       if (!Object.hasOwn(this.sources, id)) put(this.sources, id, { id, kind: "image", path: this.svgs.get(name)?.stmt.path.value ?? "", duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE });
       const still = (v: number): Track => ({ keys: [{ f: block.start, v }] });
@@ -188,17 +211,14 @@ export class Drawings extends Layouts {
     if (this.noRoom(stmt, parts.length, `this drawing has ${parts.length} parts, and each is a layer`)) return [];
     const says = (paint: "fill" | "stroke"): boolean => stmt.body.some((s) => s.kind === "prop" && s.name === paint);
     /** Which parts what is written of a paint is for. */
-    const taking = (paint: "fill" | "stroke"): ((part: SvgPart) => boolean) => {
-      if (!says(paint)) return () => false;
-      return parts.some((part) => part[paint] !== null) ? (part) => part[paint] !== null : () => true;
-    };
+    const taking = (paint: "fill" | "stroke"): ((part: SvgPart) => boolean) => (says(paint) ? thoseWith(parts, paint) : () => false);
     const [filled, lined] = [taking("fill"), taking("stroke")];
     // A part whose fill is taken away would not be seen at all without a line.
     const stroked = (part: SvgPart): boolean => lined(part) || (says("stroke") && fill === null && filled(part));
-    return parts.map((part, i): Layer => {
+    const pieces = parts.map((part, i): Layer => {
       const { box, shape, opacity } = part;
       const own = [...(filled(part) ? [painted.fill] : []), ...(stroked(part) ? [painted.stroke] : [])];
-      const edge = stroked(part) ? stroke && { ...stroke, ...(part.stroke && { dash: part.stroke.dash, cap: part.stroke.cap, join: part.stroke.join }) } : part.stroke;
+      const edge = stroked(part) ? stroke && { ...stroke, ...linesOfFile(part) } : part.stroke;
       const tracks: Tracks = {
         ...Object.assign({}, ...own.map((p) => p.tracks)),
         ...(trimStart && { trimStart }), ...(trimEnd && { trimEnd }),
@@ -207,10 +227,50 @@ export class Drawings extends Layouts {
       const piece = pieceOf(layer, `${layer.id}.${i + 1}`, shape, {
         fill: filled(part) ? fill : part.fill, stroke: edge && { ...edge, ...line }, tracks, colors: Object.assign({}, ...own.map((p) => p.colors)),
       }, [box.x + box.w / 2 - layer.anchorX * w, box.y + box.h / 2 - layer.anchorY * h]);
-      this.statement(piece.id, stmt, block.start, block.end);
+      if (apart === null) this.statement(piece.id, stmt, block.start, block.end);
       // A gradient runs over the whole of the drawing.
-      return { ...piece, wobble, ...(filled(part) && { paintBox: { x: -box.x + 0, y: -box.y + 0, w, h } }) };
+      return { ...piece, wobble, ...(filled(part) && { paintBox: wholeBox(part, { w, h }) }) };
     });
+    if (apart !== null) this.paths(apart, pieces, parts, block, layer.id, line);
+    return pieces;
+  }
+
+  /** Gives the parts of a drawing what `each path` says of every one of them, at its turn. */
+  private paths({ stmt, lines }: Lines<UnitsStmt>, pieces: readonly Layer[], parts: readonly SvgPart[], block: Block, key: string, line: LineLook): void {
+    this.findings.back(stmt.span, stmt.copy);
+    const starts = this.starts(stmt, Math.max(1, pieces.length), block, key);
+    if (starts === undefined || pieces.length === 0) {
+      // There is nothing to say them of, and what is wrong with them is said all the same.
+      const [turn, own] = [{ i: 0, n: 1, delay: 0 }, { ...block, last: {} }];
+      this.movesOf(lines, turn, own, key, {}, DRAWING);
+      for (const paint of ["fill", "stroke"] as const) this.colourOf(lines, turn, own, UNPAINTED, paint, DRAWING);
+    }
+    if (starts === undefined) return;
+    const takes = { fill: thoseWith(parts, "fill"), stroke: thoseWith(parts, "stroke") };
+    pieces.forEach((piece, i) => {
+      const part = parts[i]!;
+      const { t0, delay } = starts[i]!;
+      const own: Block = { ...block, t0, start: round(t0), last: {} };
+      const turn: Turn = { i, n: pieces.length, delay };
+      this.statement(piece.id, stmt, own.start, own.end);
+      // For one of them it is told what the lines came to: the others differ from it, and there may be hundreds.
+      if (i === 0) this.statements[piece.id]!.became = this.cameTo(lines, turn, DRAWING);
+      const moves = this.movesOf(lines, turn, own, piece.id, {}, DRAWING);
+      if (part.opacity < 1 && moves.opacity !== undefined) moves.opacity = timesAsMuch(moves.opacity, part.opacity);
+      piece.start = own.start;
+      piece.tracks = { ...piece.tracks, ...moves };
+      for (const paint of ["fill", "stroke"] as const) {
+        const bare = paint === "stroke" && piece.fill === null && part.fill !== null;
+        const said = takes[paint](part) || bare ? this.colourOf(lines, turn, own, piece, paint, DRAWING) : null;
+        if (said === null) continue;
+        const kept = <T>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([name]) => !name.startsWith(paint)));
+        piece.tracks = { ...kept(piece.tracks), ...said.tracks };
+        piece.colors = { ...kept(piece.colors), ...said.colors };
+        if (paint === "fill") Object.assign(piece, { fill: said.fill, paintBox: piece.paintBox ?? wholeBox(part, this.tree.drawings.get(key)!) });
+        else piece.stroke = said.stroke && { ...said.stroke, ...linesOfFile(part), ...line };
+      }
+    });
+    this.recordOwn(lines, block, DRAWING);
   }
 
   /** What the letters in the rows of a picture stand for: the fill, which is the element's own, and after it the keys. Null is a letter without a colour of its own accord. */

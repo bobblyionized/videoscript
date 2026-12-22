@@ -59,7 +59,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, svg, let, mark, lens, seed, expect, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway; under an element, in and out; under a text, type, decode, em and each letter, each word or each line; and under pixels, row and key. The elements are group, row, stack, grid, ring, panel, rect, ellipse, poly, star, burst, line, path, pixels, svg, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, svg, let, mark, lens, seed, expect, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway; under an element, in and out; under a text, type, decode, em and each letter, each word or each line; under an svg, each path; and under pixels, row and key. The elements are group, row, stack, grid, ring, panel, rect, ellipse, poly, star, burst, line, path, pixels, svg, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -553,12 +553,16 @@ function around(pieces: readonly Layer[]): { width: number; height: number } {
   return { width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
 }
 
-/** What a letter, a word or a line of a text can have for itself, by the names of the tracks. */
+/** What a letter, a word or a line of a text, or a part of a drawing, can have for itself, by the names of the tracks. */
 const OF_A_UNIT: readonly (readonly [what: string, tracks: readonly string[]])[] = [
   ["pos", ["posX", "posY", "posZ", "posXShare", "posYShare"]], ["scale", ["scaleX", "scaleY"]], ["rotate", ["rotate"]], ["tilt", ["tiltX", "tiltY"]], ["opacity", ["opacity"]], ["blur", ["blur"]],
+  ["trim", ["trimStart", "trimEnd"]],
 ];
 
-/** How the letters, words or lines of a text follow each other, what the lines written for them came to for the first, and in what the others are different from it. */
+/** What a letter, a word or a line is called, or a part of a drawing, which has no words. */
+const unitName = ({ id, words }: Layer): string => (words === null ? name(id) : `${name(id)} ${quoted(words)}`);
+
+/** How the letters, words or lines of a text, or the parts of a drawing, follow each other, what the lines written for them came to for the first, and in what the others are different from it. */
 function followed(tl: Timeline, units: readonly Layer[], frame: number): string[] {
   const [first, ...others] = units;
   const became = Object.hasOwn(tl.statements, first!.id) ? tl.statements[first!.id]!.became : undefined;
@@ -574,16 +578,18 @@ function followed(tl: Timeline, units: readonly Layer[], frame: number): string[
     : steps.size === 1 && step === 0 ? `all from frame ${show(starts[0]!)}`
     : `the first from frame ${show(Math.min(...starts))} and the last from frame ${show(Math.max(...starts))}`;
   const out = [`${units.length === 1 ? "one part that does" : `${units.length} parts that do`} something by ${units.length === 1 ? "itself" : "themselves"}, ${how}${there < units.length ? `; ${there} of them ${there === 1 ? "is" : "are"} there` : ""}`];
-  if (became !== undefined) out.push(`${name(first!.id)} ${quoted(first!.words ?? "")} came to: ${became}`);
+  if (became !== undefined) out.push(`${unitName(first!)} came to: ${became}`);
   if (others.length === 0) return out;
   /** What a unit does, by its own time: the same words for two of them when they do the same. */
   const does = (unit: Layer, tracks: readonly string[]): string => JSON.stringify(tracks.map((track) => {
     const { keys = [], moves = [] } = unit.tracks[track] ?? {};
     return [keys.map((k) => [show(k.f - unit.start), show(k.v), k.ease]), moves.map((m) => [m.kind, m.amount, m.period, m.seed])];
   }));
-  const paints = (unit: Layer): string => JSON.stringify([unit.fill, (unit.colors.fill?.keys ?? []).map((k) => [show(k.f - unit.start), k.c, k.ease])]);
+  const paints = (unit: Layer, paint: "fill" | "stroke"): string => JSON.stringify([unit[paint], (unit.colors[paint]?.keys ?? []).map((k) => [show(k.f - unit.start), k.c, k.ease])]);
   const other = OF_A_UNIT.filter(([, tracks]) => others.some((unit) => does(unit, tracks) !== does(first!, tracks))).map(([what]) => what);
-  if (others.some((unit) => unit.kind === "text" && first!.kind === "text" && paints(unit) !== paints(first!))) other.push("color");
+  if (others.some((unit) => unit.kind === "text" && first!.kind === "text" && paints(unit, "fill") !== paints(first!, "fill"))) other.push("color");
+  // One part is another colour than the next in most drawings. What is written for them is told of.
+  for (const paint of ["fill", "stroke"] as const) if (first!.kind === "shape" && new RegExp(`(^|; )${paint} `).test(became ?? "") && others.some((unit) => paints(unit, paint) !== paints(first!, paint))) other.push(paint);
   out.push(`the others ${other.length === 0 ? "do the same" : `differ in ${list(other)}`}`);
   return out;
 }
@@ -768,6 +774,22 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
     for (const line of all) lines.push(`    ${line}`);
   };
+  /** Where a piece is that moves by itself, and what else it does then. */
+  const pieceNow = (piece: Layer): string[] => {
+    const { blur, dBlur, trimStart, trimEnd } = piece.tracks;
+    const at = clock(piece, frame);
+    const soft = evalTrack(blur, at, 0) + evalTrack(dBlur, at, 0);
+    return [
+      ...placement(tl, piece, frame, at, null, panel(piece, frame)),
+      ...(trimStart || trimEnd ? [entry(`trim ${percent(evalTrack(trimStart, at, 0))} ${percent(evalTrack(trimEnd, at, 1))}`, [trimStart, trimEnd], frame)] : []),
+      ...(blur || soft !== 0 ? [entry(`blur ${px(soft)}`, [blur, dBlur], frame)] : []),
+    ];
+  };
+  /** What there is to say of pieces that move by themselves: how they follow each other, and what one of them does right now. */
+  const byThemselves = (units: readonly Layer[]): string[] => {
+    const moving = units.find((unit) => frame >= unit.start && frame < unit.end && Object.values(unit.tracks).some((track) => movingUntil(track, frame) !== null));
+    return [...(units.length === 0 ? [] : followed(tl, units, frame)), ...(moving === undefined ? [] : [`${unitName(moving)} now: ${pieceNow(moving).join(", ")}`])];
+  };
   /** Something of which only what lies over it can be seen yet, or still. */
   const unseen = (layer: Layer): void =>
     describe(layer, `${layer.words !== null ? `text ${quoted(layer.words)}` : isPanel(layer) ? "panel" : layer.shape?.kind ?? layer.kind}, of which nothing is seen`, placement(tl, layer, frame, clock(layer, frame), null, panel(layer, frame)));
@@ -796,20 +818,13 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
     });
     // What moves by itself has a number behind a dot, and any other piece one behind a colon.
     const units = pieces.filter((piece) => piece.id.startsWith(`${text.id}.`) && !piece.id.includes(":", text.id.length));
-    const moves = (piece: Layer): string[] => {
-      const { blur, dBlur } = piece.tracks;
-      const at = clock(piece, frame);
-      const soft = evalTrack(blur, at, 0) + evalTrack(dBlur, at, 0);
-      return [...placement(tl, piece, frame, at, null, panel(piece, frame)), ...(blur || soft !== 0 ? [entry(`blur ${px(soft)}`, [blur, dBlur], frame)] : [])];
-    };
     const looks = new Map<string, string[]>();
     for (const { piece, draw } of drawn) {
-      const look = [...(units.includes(piece) ? [] : moves(piece)), ...lettering(piece, draw, paints(piece))].join(", ");
+      const look = [...(units.includes(piece) ? [] : pieceNow(piece)), ...lettering(piece, draw, paints(piece))].join(", ");
       looks.set(look, [...(looks.get(look) ?? []), quoted(piece.words ?? "")]);
     }
     const one = drawn[0]!.draw;
     const now = clock(text, frame);
-    const moving = units.find((unit) => frame >= unit.start && frame < unit.end && Object.values(unit.tracks).some((track) => movingUntil(track, frame) !== null));
     const seen = new Set(drawn.filter(({ draw }) => draw.opacity > 0).map(({ piece }) => piece));
     const changes = tl.statements[text.id]?.moves?.some(({ line }) => line === "type" || line === "decode") || text.tracks.count !== undefined;
     describe(text, what(tl, text, { ...one, ...around(pieces) }), [
@@ -820,8 +835,7 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
       ...(looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look, words]) => `${words.join(", ")}: ${look}`)),
       ...(looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : []),
       ...(changes ? reading(text, pieces.filter((piece) => piece.shape !== null), seen, now) : []),
-      ...(units.length === 0 ? [] : followed(tl, units, frame)),
-      ...(moving === undefined ? [] : [`${name(moving.id)} ${quoted(moving.words ?? "")} now: ${moves(moving).join(", ")}`]),
+      ...byThemselves(units),
     ]);
   };
 
@@ -831,11 +845,14 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
     const drawn = pieces.flatMap((piece) => among.filter((l) => l.id === piece.id).map((draw) => ({ piece, draw })));
     const one = drawn[0]!.draw;
     const now = clock(whole, frame);
+    // The parts have the line of the drawing, unless something is said of each of them.
+    const [own, first] = [whole, pieces[0]!].map(({ id }) => tl.statements[id]);
+    const units = one.shape?.kind === "path" && (own?.line !== first?.line || own?.file !== first?.file) ? pieces : [];
     const colors = one.shape?.kind === "cells"
       // The first is the fill, unless there is no cell that has it: the pieces are numbered then as well.
       ? drawn.map(({ piece, draw }, i) => filled("fill", piece, draw.fill, paints(piece)).replace(/^fill/, i === 0 ? "fill" : "key"))
       : [
-          ...(one.trim === null ? [] : [entry(`trim ${percent(one.trim[0])} ${percent(one.trim[1])}`, [drawn[0]!.piece.tracks.trimStart, drawn[0]!.piece.tracks.trimEnd], frame)]),
+          ...(one.trim === null || units.length > 0 ? [] : [entry(`trim ${percent(one.trim[0])} ${percent(one.trim[1])}`, [drawn[0]!.piece.tracks.trimStart, drawn[0]!.piece.tracks.trimEnd], frame)]),
           ...fewOf(drawn.flatMap(({ piece, draw }) => (draw.fill === null ? [] : [filled("fill", piece, draw.fill, paints(piece))]))),
           ...fewOf(drawn.flatMap(({ piece, draw }) => (draw.stroke === null ? [] : [edged(piece, draw.stroke, paints(piece))]))),
           ...bent(drawn[0]!.piece),
@@ -845,7 +862,7 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
       ...fewOf(drawn.flatMap(({ piece }) => underway(piece.tracks, clock(piece, frame), frame))),
       ...colors,
       ...appearance(whole, { ...one, kind: "picture", picture: null, fill: null, stroke: null, trim: null, ax: whole.anchorX, ay: whole.anchorY, ...(drawing && { effects: drawing.effects, blur: drawing.blur, blend: drawing.blend, mask: drawing.mask }) }, frame, now, paints(whole)),
-    ]);
+    ], byThemselves(units));
   };
 
   const masks = new Map<string, DrawLayer>();

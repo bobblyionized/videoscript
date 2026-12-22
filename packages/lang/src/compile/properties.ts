@@ -71,6 +71,8 @@ export const JOINS = ["round", "miter"] as const;
 export const EM_PROPERTIES: readonly string[] = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
 /** What a letter, a word or a line of a text can do by itself, and so can a marked word. The expansion leaves these lines as they are written: they are worked out for each of them. */
 export const UNIT_PROPERTIES: readonly string[] = ["pos", "scale", "rotate", "tilt", "opacity", "color", "blur", "trim"];
+/** The same for a part of a drawing. */
+export const PATH_PROPERTIES: readonly string[] = ["pos", "scale", "rotate", "tilt", "opacity", "fill", "stroke", "trim", "blur"];
 
 const NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" } as const;
 const MORE_THAN_ZERO = { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" } as const;

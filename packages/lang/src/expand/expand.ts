@@ -21,7 +21,7 @@
  */
 import { Findings } from "../compile/findings.js";
 import { Numbers, fullId } from "../compile/ids.js";
-import { UNIT_PROPERTIES } from "../compile/properties.js";
+import { PATH_PROPERTIES, UNIT_PROPERTIES } from "../compile/properties.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
 import {
@@ -72,8 +72,11 @@ interface Place {
   parts: readonly string[];
   /** Whether something can be drawn in it. */
   holds: boolean;
-  /** Whether what it says is for each letter, word or line of a text, or each of its marked words: how many there are is not known here. */
-  each?: true;
+  /**
+   * When what it says is for each letter, word or line of a text, for each of its marked words, or for each part of a
+   * drawing: the properties that wait, since how many there are is not known here.
+   */
+  each?: readonly string[];
 }
 
 /** The place of one statement, which its values are worked out for. */
@@ -289,7 +292,7 @@ class Expansion {
           const word = subject(s) ?? s.kind;
           const n = nth(word);
           const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
-          if (place.each && (s.kind === "move" || ((s.kind === "prop" || s.kind === "moveProp") && UNIT_PROPERTIES.includes(s.name)))) {
+          if (place.each && (s.kind === "move" || ((s.kind === "prop" || s.kind === "moveProp") && place.each.includes(s.name)))) {
             wordsIn(s, this.taken);
             out.push(this.stamped({ ...s, scope: new Scope(place.scope, {}, path) }, false, place));
             changed = true;
@@ -608,14 +611,14 @@ class Expansion {
         return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
       }
       case "em": {
-        const body = this.block(s.body, { ...place, holds: false, each: true }) as BlockStmt[];
+        const body = this.block(s.body, { ...place, holds: false, each: UNIT_PROPERTIES }) as BlockStmt[];
         return body === s.body ? s : { ...s, body };
       }
       case "units": {
         const by = this.optional(s.stagger?.by, at);
         const from = s.stagger?.from && (this.value(s.stagger.from, at) as typeof s.stagger.from);
         const start = this.time(s.at, at);
-        const body = this.block(s.body, { ...place, holds: false, each: true }) as BlockStmt[];
+        const body = this.block(s.body, { ...place, holds: false, each: s.by === "path" ? PATH_PROPERTIES : UNIT_PROPERTIES }) as BlockStmt[];
         return { ...s, ...(s.stagger && (by !== s.stagger.by || from !== s.stagger.from) && { stagger: { ...s.stagger, by: by!, ...(from && { from }) } }), ...(start && { at: start }), body };
       }
       case "palette": {

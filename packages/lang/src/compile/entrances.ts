@@ -145,6 +145,18 @@ export class Entrances extends Each {
     ways[s.way] = this.entry(s, block, units && s.stagger !== undefined);
   }
 
+  /** Has an outline drawn by one line only: the move that draws it goes when a `trim` says how much of it there is. */
+  protected drawnOnce(trim: Stmt | undefined, ways: Ways): void {
+    if (trim === undefined) return;
+    for (const way of WAYS) {
+      const entry = ways[way];
+      if (entry?.name !== "draw") continue;
+      this.findings.at(entry.stmt.span, entry.stmt.copy);
+      this.report("E305", entry.stmt.span, `"${way} draw" says how much of the outline is drawn, and so does "trim" on ${lineOf(trim.span, entry.stmt.span)}: keep one of them`);
+      ways[way] = undefined;
+    }
+  }
+
   /** The move of something as a whole. */
   protected passOf(entry: Entry | undefined, block: Block): Pass | undefined {
     if (entry === undefined) return undefined;
@@ -329,9 +341,13 @@ export class Entrances extends Each {
   private wipe(layer: Layer, leaves: readonly Layer[], way: Way, angle: number, tracks: Tracks, box: Box | null): void {
     const inPieces = box !== null && layer.shape === null && leaves.length > 0 && leaves.every((l) => l !== layer && l.parent === layer.id && Object.keys(l.tracks).every((name) => /^(fill|stroke|trim|wipe)/.test(name)))
       && this.tree.childrenOf(layer).length === leaves.length && layer.effects.length === 0 && layer.tracks.blur === undefined && layer.blend === "normal";
+    // An edge goes on until it is past the stroke as well: past the widest, for all of them, or it would not be one line.
+    const past = ({ stroke }: Layer): number => Math.abs(stroke?.width ?? 0) / 2;
+    const widest = inPieces ? Math.max(...leaves.map(past)) : 0;
     for (const own of inPieces ? leaves : [layer]) {
+      const more = inPieces ? widest - past(own) : 0;
       const slot = own !== layer && own.slot !== null && !("ring" in own.slot) ? own.slot : { x: 0, y: 0 };
-      own.wipe = { in: 0, out: 0, ...own.wipe, [way]: angle, box: box && { ...box, x: tidy(box.x - slot.x), y: tidy(box.y - slot.y) } };
+      own.wipe = { in: 0, out: 0, ...own.wipe, [way]: angle, box: box && { x: tidy(box.x - slot.x - more), y: tidy(box.y - slot.y - more), w: tidy(box.w + 2 * more), h: tidy(box.h + 2 * more) } };
       this.putOn(own, way, tracks);
     }
   }

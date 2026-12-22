@@ -38,10 +38,10 @@ const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times",
 const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
 
 /**
- * Where a line sits; `def` is a group that may turn out to be a style, `units` is what each letter of a text does, `palettes` is a row of them, and `pixels` a picture in rows. `lost` is a block whose header could not be trusted: anything is accepted
+ * Where a line sits; `def` is a group that may turn out to be a style, `svg` is what is said of a drawing, `units` is what each letter of a text or each part of a drawing does, `palettes` is a row of them, and `pixels` a picture in rows. `lost` is a block whose header could not be trusted: anything is accepted
  * there, so one mistake is not reported again on every line under it.
  */
-export type Context = "top" | "scene" | "group" | "def" | "text" | "units" | "leaf" | "use" | "palettes" | "pixels" | "lost";
+export type Context = "top" | "scene" | "group" | "def" | "text" | "svg" | "units" | "leaf" | "use" | "palettes" | "pixels" | "lost";
 
 export class Statements extends Moves {
   protected statement(context: Context): Stmt {
@@ -86,10 +86,10 @@ export class Statements extends Moves {
         return t.name === "type" ? this.type(t) : this.decode(t);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
       case "each":
-        if (this.takesApart(context === "text")) {
+        if (this.takesApart(context === "text" || context === "svg")) {
           if (context === "units") this.fail(t.span, "a text has units of one kind, and this line is already for one of them: write only one of the two");
-          if (context !== "text" && context !== "def" && !lost) this.fail(t.span, 'without a list, "each" is only allowed directly under a text, and says what each letter, word or line of it does; a loop goes on with "in", as in: each word in "one", "two":');
-          return this.units(t);
+          if (context !== "text" && context !== "svg" && context !== "def" && !lost) this.fail(t.span, 'without a list, "each" is only allowed directly under a text, and says what each letter, word or line of it does, or under an svg, where it is "each path"; a loop goes on with "in", as in: each word in "one", "two":');
+          return this.units(t, context === "text" || context === "svg" ? context : null);
         }
         this.holdsElements(t, context);
         return this.each(t);
@@ -133,7 +133,7 @@ export class Statements extends Moves {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text" || context === "units" || context === "pixels") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
+    if (context === "leaf" || context === "text" || context === "units" || context === "pixels" || context === "svg") this.fail(t.span, "only a group, a panel or a layout (row, stack, grid, ring) can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 

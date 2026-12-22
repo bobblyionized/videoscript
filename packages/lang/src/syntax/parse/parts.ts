@@ -1,7 +1,7 @@
 /**
  * What is written once and drawn many times: `def` and `use`, the loops
  * `repeat` and `each` with their `stagger`, `each letter` for what is in a
- * text, and `include`.
+ * text or a drawing, and `include`.
  *
  * Built on elements.ts, as one of the classes that make up the parser (parser.ts
  * lists them). Only the form is read here. What a name stands for, how many
@@ -140,35 +140,39 @@ export class Parts extends Elements {
   }
 
   /**
-   * Whether an `each` is one for the letters, words or lines of a text, and not a loop, which goes on with a list. In a
-   * text there are no loops, so there every one is. Elsewhere it is only one when it goes on as such a line does.
+   * Whether an `each` is one for the letters, words or lines of a text or the parts of a drawing, and not a loop, which
+   * goes on with a list. In those there are no loops, so there every one is. Elsewhere it is only one when it goes on as
+   * such a line does.
    */
-  protected takesApart(inText: boolean): boolean {
+  protected takesApart(within: boolean): boolean {
     const [name, next] = [this.peek(1), this.peek(2)];
     if (isWord(next, "in") || isPunct(next, ",")) return false;
-    return inText || (UNIT_KINDS.some((by) => isWord(name, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2)));
+    return within || ([...UNIT_KINDS, "path"].some((by) => isWord(name, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2)));
   }
 
-  /** What a text is taken apart by. */
-  protected unitKind(what: string): UnitKind {
+  /** What a text or a drawing is taken apart by, one of `kinds`. */
+  protected unitKind<K extends UnitsStmt["by"]>(kinds: readonly K[], what: string): K {
     const t = this.tok;
-    const by = UNIT_KINDS.find((kind) => isWord(t, kind));
+    const by = kinds.find((kind) => isWord(t, kind));
     if (by === undefined) {
       if (t.kind !== "ident") return this.expected(what);
-      return this.fail(t.span, `a text is taken apart by "letter", "word" or "line", not by "${t.name}"`, "E110", correction(t.span, suggest(t.name, UNIT_KINDS)));
+      const is = kinds.some((kind) => kind === "letter") ? 'a text is taken apart by "letter", "word" or "line"' : 'a drawing is taken apart by "path"';
+      return this.fail(t.span, `${is}, not by "${t.name}"`, "E110", correction(t.span, suggest(t.name, kinds)));
     }
     this.pos++;
     return by;
   }
 
-  protected units(first: Token): UnitsStmt {
+  /** `within` is what the line stands in; null where that is not known, as in a style. */
+  protected units(first: Token, within: "text" | "svg" | null): UnitsStmt {
     this.pos++;
     this.live = true;
-    const by = this.unitKind('"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
+    const by = within === "svg" ? this.unitKind(["path"], '"path" after "each", as in: each path stagger 2f:')
+      : this.unitKind<UnitsStmt["by"]>(within === "text" ? UNIT_KINDS : [...UNIT_KINDS, "path"], '"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
     const stmt: UnitsStmt = { kind: "units", by, body: [], span: first.span };
     for (;;) {
       const word = this.tok;
-      if (isWord(word, "for") || isWord(word, "until")) this.fail(word.span, `each ${by} is there as long as the text: "${word.text}" goes with the text itself`);
+      if (isWord(word, "for") || isWord(word, "until")) this.fail(word.span, `each ${by} is there as long as the ${by === "path" ? "drawing" : "text"}: "${word.text}" goes with the ${by === "path" ? "drawing" : "text"} itself`);
       if (isWord(word, "at")) {
         this.once(word, stmt.at);
         this.pos++;

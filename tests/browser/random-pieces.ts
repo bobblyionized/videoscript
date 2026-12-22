@@ -34,7 +34,7 @@ const indented = (lines: readonly string[]): string[] => lines.map((line) => `  
  */
 function comings({ pick, int, some }: Dice, kind: string, length: number, never: readonly string[] = []): string[] {
   const isText = kind === "text";
-  const outlined = !["group", "flat", "panel"].includes(kind);
+  const outlined = !["group", "flat", "panel", "row", "ring", "pixels"].includes(kind);
   const unit = pick(["letter", "letter", "word", "line"]);
   const move = (way: string, by: string): string => {
     const name = pick(["fade", "rise", "left", "pop", "focus", "flip", "scatter", "cover", "cover", "uncover", "wipe", "wipe", "wipe", ...(outlined ? ["draw", "draw"] : [])].filter((way) => !never.includes(way)));
@@ -109,6 +109,9 @@ export function randomPiece(seed: number, width: number, height: number): string
         if (kind === "panel" && some(0.15)) own.push("clip off");
       }
       if (["rect", "ellipse", "star", "text", "burst", "svg"].includes(kind) && some(0.25)) own.push(pick([`wobble ${int(1, 9)}px ${int(20, 120)}px${some(0.6) ? ` every ${int(1, 6)}f` : ""}`, `taper ${int(0, 60)}% ${int(0, 60)}%`, `cap ${pick(["round", "square"])}`]));
+      if (kind === "svg" && some(0.4)) {
+        own.push(`each path${some(0.7) ? ` stagger ${int(1, 5)}f` : ""}:`, ...indented([`pos ${chain(() => `${int(-30, 30)}px ${int(-30, 30)}px`)}`, `rotate ${chain(() => `${int(-90, 90)}deg`)}`, ...(some(0.5) ? [`opacity ${chain(percent(0, 100))}`] : []), ...(some(0.4) ? [`fill ${chain(() => pick(COLORS))}`] : [])]));
+      }
       if (some(0.3)) own.push(`shadow ${chain(() => `${pick(["black", "alpha(black, 50%)", "#2d7be8"])} ${int(0, 20)}px ${int(-12, 12)}px ${int(-12, 12)}px`)}`);
       if (some(0.25)) {
         const color = some(0.5) ? ` ${pick(COLORS)}` : "";
@@ -116,7 +119,7 @@ export function randomPiece(seed: number, width: number, height: number): string
       }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
-      own.push(...comings(coming, kind, 12));
+      own.push(...comings(coming, kind, 12, own.some((line) => line.startsWith("trim ")) ? ["draw"] : []));
       if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
       else if (kind === "group" || kind === "row" || kind === "ring") own.push(...things(depth + 1, known));
       lines.push(`${head}:  #${name}`, ...indented(own));

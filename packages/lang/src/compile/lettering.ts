@@ -11,7 +11,7 @@ import { plainNumber } from "../fmt.js";
 import type { BlockStmt, ElementStmt, EmStmt, PropStmt, Stmt, UnitKind, UnitsStmt, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { Layer } from "../timeline/ir.js";
-import type { OwnLine } from "./each.js";
+import type { Lines } from "./each.js";
 import { Entrances, WAYS, type Ways } from "./entrances.js";
 import { lineOf } from "./findings.js";
 import { missingFrom, readsFromTheRight, type Emphasis, type Look, type Text } from "./glyphs.js";
@@ -41,11 +41,6 @@ const WORKED_OUT = 2;
 export const changesIn = (body: readonly Stmt[], name: string): boolean =>
   body.some((s) => s.kind === "prop" && s.name === name && (s.chain.steps.length > 0 || s.chain.at !== undefined));
 
-/** What is said of some of the letters of a text, by the statement that says it, and the lines of it that are worked out for each of them. */
-export interface Lines<S extends Stmt> {
-  stmt: S;
-  lines: OwnLine[];
-}
 export type Marks = Lines<EmStmt> & { em: Emphasis };
 
 /** What a text is taken apart into, and the line that says so. */
@@ -137,14 +132,12 @@ export class Lettering extends Entrances {
 
   /** What is said of each letter, word or line of a text; null when there is nothing. */
   protected units(stmt: ElementStmt, block: Block): Lines<UnitsStmt> | null {
-    const [first, ...others] = stmt.body.filter((s): s is UnitsStmt => s.kind === "units");
-    for (const s of others) {
-      this.findings.at(s.span, s.copy);
-      this.report("E110", s.span, `this text is already taken apart on ${lineOf(first!.span, s.span)}: a text has units of one kind, so write what they do under that line`);
-    }
-    if (first === undefined) return null;
-    if (first.id !== undefined) this.statement(fullId(first.copy, first.id), first, block.start, block.end, "text");
-    return { stmt: first, lines: this.ownLines(first.body, `each ${first.by}`) };
+    const units = this.unitLines(stmt, block);
+    if (units?.stmt.by !== "path") return units;
+    // Only a style can have brought it here.
+    this.findings.back(units.stmt.span, units.stmt.copy);
+    this.report("E212", units.stmt.span, '"each path" says what each part of a drawing does, and this is a text: it takes "each letter", "each word" or "each line"');
+    return null;
   }
 
   /**
@@ -155,7 +148,7 @@ export class Lettering extends Entrances {
     let found: Apart | null = null;
     for (const s of stmt.body) {
       let by: UnitKind | undefined;
-      if (s === units) by = units.by;
+      if (s === units && units.by !== "path") by = units.by;
       else if (s.kind === "move" && ways[s.way]?.stmt === s) by = s.by;
       else if ((s.kind === "type" || s.kind === "decode") && ways[s.kind]?.stmt === s) by = "letter";
       if (by === undefined) continue;

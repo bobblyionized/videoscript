@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { CSS_COLORS, readColor } from "../../packages/lang/dist/syntax/svg/colors.js";
 import { readSvg, type Drawing } from "../../packages/lang/dist/syntax/svg.js";
 import { compile } from "@videoscript/lang";
-import { fonts, openHarness, renderPicture } from "./helpers.js";
+import { count, differing, fonts, openHarness, renderPicture } from "./helpers.js";
 
 /**
  * What the reader makes of a drawing, held against what the browser draws of
@@ -125,6 +125,24 @@ test("in a piece a drawing looks as the browser draws the file, holes, dashes an
     }
     expect(ink / (FRAME.w * FRAME.h), name).toBeGreaterThan(0.03);
     expect(far / ink, name).toBeLessThan(0.004);
+  }
+});
+
+test("the parts of a drawing go where they belong one by one, and are the drawing when they are there", async ({ page }) => {
+  await openHarness(page);
+  for (const name of ["badge.svg", "boat.svg", "turns.svg"]) {
+    const drawn = async (frame: number, ...props: string[]) => {
+      const text = [`project "t" ${FRAME.w}x${FRAME.h} @30`, `svg logo = "${name}"`, "scene s for 1s:", "  bg white", "  svg logo 340:", ...props.map((p) => `    ${p}`), ""].join("\n");
+      const { timeline, diagnostics } = compile({ file: "t.vs", text, sources: {}, fonts, drawings: { [name]: readFileSync(`${FOLDER}${name}`, "utf8") } });
+      expect(diagnostics, name).toEqual([]);
+      return (await renderPicture(page, timeline!, frame)).bytes;
+    };
+    const still = await drawn(0, "scale 100%");
+    const moving = ["each path stagger 1f:", "  pos rand(-200px, 200px) 90px -> 0px 0px over 8f", "  rotate 60deg -> 0deg over 8f", "  scale 30% -> 100% over 8f", "  opacity 0% -> 100% over 5f"];
+    expect(differing(await drawn(29, ...moving), still, 2), name).toBe(0);
+    expect(differing(await drawn(4, ...moving), still, 40), name).toBeGreaterThan(5000);
+    // Before its turn a part is not there: on the first frame there is only the first one, and that has yet to appear.
+    expect(count(await drawn(0, ...moving), (r, g, b) => r + g + b < 740), name).toBe(0);
   }
 });
 
