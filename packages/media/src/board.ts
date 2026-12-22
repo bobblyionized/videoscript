@@ -9,11 +9,13 @@
  * for as long as that is open.
  *
  * A sheet gets its name when all of them are there. A run that fails leaves
- * the sheets of the run before as they were, and nothing of its own.
+ * the sheets of the run before as they were, and nothing of its own. And no
+ * run replaces or deletes a picture that is not a sheet of this tool's
+ * (`sheets.ts`).
  */
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rename } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readdir, realpath, rename } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { boardPanels } from "@videoscript/lang";
 import { openPage, pageDone, type OpenOptions, type OpenedPage } from "./browser.js";
@@ -21,6 +23,7 @@ import { clearAway, discard, inUse, patiently, remove, temporaryIn, writeThrough
 import { assetFolders } from "./folders.js";
 import { startServer, type ServerHandle, type SheetSink } from "./server.js";
 import { Session, compiled, fileProblem } from "./session.js";
+import { madeBy, marked, refuseTheirs } from "./sheets.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 export interface BoardOptions extends OpenOptions {
@@ -54,7 +57,8 @@ export class SheetStore implements SheetSink {
   /** Why a sheet could not be written, for the run to report: the page that sent it is told less. */
   private problem: VsError | null = null;
 
-  constructor(readonly dir: string) {}
+  /** `own` for a folder that is the project's own and nobody else's: what has a sheet's name there may be replaced, whoever made it. */
+  constructor(readonly dir: string, private readonly own = false) {}
 
   /** Whether sheets are still taken. */
   get open(): boolean {
@@ -80,7 +84,7 @@ export class SheetStore implements SheetSink {
     const temporary = temporaryIn(this.dir);
     try {
       await mkdir(this.dir, { recursive: true });
-      await writeThrough(temporary, png);
+      await writeThrough(temporary, marked(png));
     } catch (error) {
       await discard(temporary);
       const why = fileProblem(error);
@@ -98,7 +102,7 @@ export class SheetStore implements SheetSink {
    * the sheets that run had beyond these. Resolves with their paths, in order.
    *
    * @throws VsError `X204` when a sheet is missing, `X003` when a file cannot
-   *   be replaced. What was not renamed is deleted.
+   *   be replaced or is someone else's. What was not renamed is deleted.
    */
   async commit(): Promise<string[]> {
     this.taking = false;
@@ -108,6 +112,7 @@ export class SheetStore implements SheetSink {
       for (let i = 0; i < Math.max(1, sheets.length); i++) {
         if (sheets[i] !== i + 1) throw new VsError("X204", `${FAILED}: the page said it was done, and sheet ${i + 1} is missing`);
       }
+      for (const sheet of sheets) await this.free(sheet);
       const paths: string[] = [];
       for (const sheet of sheets) {
         const path = join(this.dir, sheetName(sheet));
@@ -122,14 +127,23 @@ export class SheetStore implements SheetSink {
     }
   }
 
-  /** Deletes the sheets of an earlier run whose number is above `last`. Only files, and only by the names this tool gives. */
+  /**
+   * Makes sure that a sheet can have its name.
+   *
+   * @throws VsError `X003` when a picture has it that is no sheet of ours.
+   */
+  async free(sheet: number): Promise<void> {
+    if (!this.own) await refuseTheirs(join(this.dir, sheetName(sheet)), "vs board");
+  }
+
+  /** Deletes the sheets of an earlier run whose number is above `last`: files with the names this tool gives, and its mark. */
   async clear(last: number): Promise<void> {
     const entries = await readdir(this.dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const number = Number(SHEET_NAME.exec(entry.name)?.[1] ?? 0);
       if (number <= last || !entry.isFile()) continue;
       const path = join(this.dir, entry.name);
-      await this.change(path, () => remove(path));
+      if ((await madeBy(path)) === "ours") await this.change(path, () => remove(path));
     }
     // What a run that was killed has left of its own.
     await clearAway(this.dir);
@@ -152,6 +166,12 @@ export class SheetStore implements SheetSink {
   }
 }
 
+/** Whether a folder in a project is, by way of a link, not in the project. One that is not there yet leads nowhere. */
+async function leadsAway(project: string, folder: string): Promise<boolean> {
+  const [top, real] = await Promise.all([realpath(project), realpath(folder).catch(() => null)]);
+  return real !== null && real !== join(top, relative(project, folder));
+}
+
 /**
  * Draws the storyboard of an open project. Resolves with the paths of the
  * sheets, in order; with none, and without opening a browser, when the piece
@@ -159,16 +179,21 @@ export class SheetStore implements SheetSink {
  *
  * @throws VsError `X006` when the file has errors, `X202` when the browser is
  *   not installed, `X203` when it fails, `X204` when the page does, `X003`
- *   when a sheet cannot be written.
+ *   when a sheet cannot be written, or a picture that is not ours has its name.
  */
 export async function boardProject(session: Session, opts: BoardOptions = {}): Promise<string[]> {
   const timeline = compiled(session);
-  const store = new SheetStore(resolve(opts.outDir ?? join(dirname(session.entry), ".videoscript", "out")));
+  const folder = join(dirname(session.entry), ".videoscript", "out");
+  // Where a link leads out of the project, the folder is somebody else's after all.
+  const own = opts.outDir === undefined && !(await leadsAway(dirname(session.entry), folder));
+  const store = new SheetStore(resolve(opts.outDir ?? folder), own);
   const panels = boardPanels(timeline).length;
   if (panels === 0) {
     await store.clear(0);
     return [];
   }
+
+  await store.free(1);
 
   const { fontsDir, editorDir } = { ...assetFolders(), ...(opts.editorDir === undefined ? {} : { editorDir: opts.editorDir }) };
   if (!existsSync(join(editorDir, "board.html"))) {

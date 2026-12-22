@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -205,9 +205,9 @@ describe("vs board", () => {
     expect((await pngSize(first.lines[1]!)).width).toBe(384);
 
     // What is in the folder by the user's own hand stays, whatever it is called.
-    const theirs = ["board-1.png", "board-03.jpg", "my-board-02.png", "board-003.png", "board-00.png", "notes.txt", "Board-04.png"];
+    const theirs = ["board-1.png", "board-03.jpg", "my-board-02.png", "board-003.png", "board-00.png", "notes.txt", "Board-04.png", "board-05.png"];
     for (const name of theirs) await writeFile(join(out, name), "mine");
-    await writeFile(join(out, "board-07.png"), "from an older run");
+    await copyFile(join(out, "board-02.png"), join(out, "board-07.png")); // from an older run, when there were more
     await writeFile(file, still(1));
     const second = await run(["board", file, "--out", out]);
     expect(second.lines).toEqual([join(out, "board-01.png")]);
@@ -220,6 +220,32 @@ describe("vs board", () => {
     expect((await run(["board", file, "-o", out])).lines).toEqual(["no scenes: nothing to board"]);
     expect(await listing(out)).toEqual([...theirs].sort());
   }, 60_000);
+
+  test("a folder of pictures that happen to have such names loses none of them", async () => {
+    const photos = join(dir, "photos");
+    await mkdir(photos);
+    const theirs = ["board-01.png", "board-02.png", "board-17.png"];
+    for (const [i, name] of theirs.entries()) await writeFile(join(photos, name), png(i + 5, 7));
+    const unharmed = async () => {
+      expect(await listing(photos)).toEqual(theirs);
+      for (const [i, name] of theirs.entries()) expect(await pngSize(join(photos, name)), name).toEqual({ width: i + 5, height: 7 });
+    };
+    // Nothing to board: an older board would have to go, and there is none here.
+    const empty = await script("empty.vs", P30);
+    expect(await run(["board", empty, "-o", photos])).toMatchObject({ code: 0, lines: ["no scenes: nothing to board"] });
+    await unharmed();
+    // A board that would need one of the names. It is said before anything is drawn.
+    const r = await run(["board", entry, "-o", photos]);
+    expect(r).toMatchObject({ code: 2, lines: [`X003 cannot write "${join(photos, "board-01.png")}": a picture that "vs board" did not make has this name: move it, or name another folder with -o`] });
+    expect(opened).not.toHaveBeenCalled();
+    await unharmed();
+    // The same where the project's own folder of outputs leads somewhere else.
+    await mkdir(join(dir, ".videoscript"), { recursive: true });
+    await symlink(photos, outDir(), "junction");
+    expect((await run(["board", empty])).code).toBe(0);
+    expect((await run(["board", entry])).code).toBe(2);
+    await unharmed();
+  });
 
   test("a file with errors prints them and exits 1 without opening a browser; the old sheets stay", async () => {
     await mkdir(outDir(), { recursive: true });
@@ -500,6 +526,30 @@ describe("SheetStore", () => {
     expect(store.open).toBe(false);
     await expect(store.put(3, png())).rejects.toThrow();
     expect(await listing(folder)).toEqual(["board-01.png", "board-02.png"]);
+  });
+
+  test("a name that is taken by someone else's picture stops all of them, before any is there", async () => {
+    const folder = join(dir, "sheets");
+    await mkdir(folder);
+    await writeFile(join(folder, "board-02.png"), png(9, 9));
+    const store = new SheetStore(folder);
+    await store.put(1, png());
+    await store.put(2, png());
+    await expect(store.commit()).rejects.toThrow(/^X003 .*board-02\.png.*did not make/);
+    expect(await listing(folder)).toEqual(["board-02.png"]);
+    expect(await pngSize(join(folder, "board-02.png"))).toEqual({ width: 9, height: 9 });
+  });
+
+  test("the mark that tells a sheet from other pictures is in the picture, and changes nothing of it", async () => {
+    const folder = join(dir, "sheets");
+    for (const side of [3, 5]) {
+      const store = new SheetStore(folder);
+      await store.put(1, png(side, side)); // over its own: no one's else
+      await store.commit();
+      const made = await readFile(join(folder, "board-01.png"));
+      expect(PNG.sync.read(made).data).toEqual(PNG.sync.read(png(side, side)).data);
+      expect(made.includes("Software\0Videoscript")).toBe(true);
+    }
   });
 
   test("one that is given up leaves nothing, and what was there before as it was", async () => {
