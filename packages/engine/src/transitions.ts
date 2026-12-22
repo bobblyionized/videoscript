@@ -1,0 +1,144 @@
+/**
+ * What is seen while one scene goes over into the next. Both have been drawn,
+ * each with its own camera and its own finish, and a table entry makes one
+ * picture of the two.
+ *
+ * `scramble` and `blocks` go in steps, like something cut and put down by hand:
+ * the same picture for a few frames, and then another.
+ */
+import type { RGBA, TransitionDraw, TransitionKind } from "@videoscript/lang";
+import { soften } from "./blur.js";
+import type { Lent, Passes, Stage } from "./passes.js";
+import { GATHER_FRAG } from "./shaders/blur.frag.js";
+import { ZOOM_FRAG, ZOOM_READS } from "./shaders/effects/moves.frag.js";
+import { BLOCKS_FRAG, DISSOLVE_FRAG, FADE_FRAG, GLOW_THROUGH_FRAG, MOST_BARS, SCRAMBLE_THROUGH_FRAG, WIPE_FRAG } from "./shaders/transitions.frag.js";
+
+/** The two pictures, and what onto. All three are as large as the frame. */
+export interface Between {
+  old: Stage;
+  next: Stage;
+  onto: Lent;
+  /** So many of their pixels are one of the picture's. */
+  scale: number;
+}
+
+/** The deviation of the Gaussian that a blur of 1 px is, as for a layer. */
+const BLUR = 0.8;
+/** While a frame rushes past, the shutter stays open for so many seconds. */
+const OPEN = 1 / 24;
+/** The old picture grows to so many times its size, and the new one begins at this much of its own. */
+const GROWN = 3;
+const SMALL = 0.4;
+
+const clamp = (v: number, lo = 0, hi = 1): number => Math.min(hi, Math.max(lo, v));
+const smooth = (from: number, to: number, v: number): number => { const t = clamp((v - from) / (to - from)); return t * t * (3 - 2 * t); };
+const solid = (colors: readonly RGBA[]): number[] => colors.slice(0, MOST_BARS).flatMap(([r, g, b]) => [r, g, b]);
+
+/** A frame shown `times` as large as it is, streaked from its middle by what the shutter sees of that. */
+function rushing(passes: Passes, frame: Stage, onto: Lent, times: number, pace: number): Lent {
+  const { width, height } = onto;
+  let source = frame;
+  let half: Lent | null = null;
+  if (times < 0.7) {
+    // Smaller than it is: four pixels become one first, or fine lines would flicker.
+    half = passes.lend({ x: 0, y: 0, width: Math.ceil(width / 2), height: Math.ceil(height / 2) });
+    passes.draw("gather", GATHER_FRAG, half, { Source: frame }, { uStep: 2, uApart: 0.5, uCorner: [0, 0], uLight: 0 });
+    source = half;
+  }
+  const size = half ? 0.5 : 1;
+  const part = (share: number): number => Math.exp(-Math.min(2, Math.abs(pace) * OPEN) * share);
+  const [fine, coarse] = [1 / ZOOM_READS ** 2, 1 / ZOOM_READS];
+  const place = { x: 0, y: 0, width, height };
+  const middle = [width / 2, height / 2];
+  const between = passes.lend(place, true);
+  // The first pass shows the frame at its size. The target's middle is put on the middle of what is read.
+  passes.draw("zoom", ZOOM_FRAG, between, { Source: source }, {
+    uCorner: [(width * size - width) / 2, (height * size - height) / 2], uMiddle: [(width * size) / 2, (height * size) / 2],
+    uFrom: (part(fine / 2) * size) / times, uRatio: part(fine), uLast: 0, uMirror: [width * size, height * size],
+  });
+  if (half) passes.giveBack(half);
+  const out = passes.lend(place);
+  passes.draw("zoom", ZOOM_FRAG, out, { Source: between }, { uCorner: [0, 0], uMiddle: middle, uFrom: 1, uRatio: part(coarse), uLast: 1, uMirror: [0, 0] });
+  passes.giveBack(between);
+  return out;
+}
+
+/** What a scramble does at a share `q` of its steps. The numbers are read off the reference: see R1 in docs/research/references/timings.md. */
+function scrambled(q: number, rows: number, torn: boolean): Record<string, number | number[]> {
+  const still = { uTorn: 0, uSettled: 0, uPlenty: 1 };
+  // Bars come in from the right as a stack, and the old picture begins to slip.
+  if (q < 0.25) return { ...still, uRows: 3, uShift: 0.15, uChanged: 0, uBands: 0, uFrom: [1.02 - 1.6 * q, 0.86 - 1.1 * q], uTo: [9, 9] };
+  // Everything at once, and more and more of the new picture in it.
+  if (q < 0.7) return { ...still, uRows: rows, uShift: 0.5, uChanged: clamp((q - 0.25) / 0.45), uBands: rows, uFrom: [-0.15, 0.85], uTo: [0.15, 1.15], uPlenty: 0.7, uTorn: torn ? 0.05 : 0 };
+  // The new one is there, but for the last row, and the bars leave to the left.
+  if (q < 0.85) return { ...still, uRows: 3, uShift: 0.2, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [0.02, 0.22], uSettled: 1 };
+  return { ...still, uRows: 2, uShift: 0.08, uChanged: 1, uBands: 0, uFrom: [-9, -9], uTo: [-0.02, 0.07], uSettled: 1, uPlenty: 0.6 };
+}
+
+/** Which of its steps a transition is in, counted from 0. */
+const stepOf = ({ progress, steps }: TransitionDraw): number => clamp(Math.floor(progress * steps), 0, steps - 1);
+
+/** Where a bar begins and ends at a step: it comes in from the right, covers the whole width in the middle, and leaves to the left. */
+export function barAt(step: number, steps: number, bar: number): [from: number, to: number] {
+  const full = Math.ceil(steps / 2) - 1;
+  /** Each comes at a time of its own, so that they never make one straight edge. */
+  const late = 0.35 * ((0.61803399 * bar) % 1);
+  const way = (t: number): number => { const u = clamp((t - late) / (1 - 0.35)); return u * u * (3 - 2 * u); };
+  return step <= full ? [1 - way((step + 1) / (full + 1)), 1] : [0, 1 - way((step - full) / (steps - full))];
+}
+
+export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: TransitionDraw, between: Between) => void> = {
+  fade: (passes, { eased }, { old, next, onto }) => passes.draw("fade", FADE_FRAG, onto, { Old: old, New: next }, { uShare: clamp(eased) }),
+  blur: (passes, { progress, values: [radius = 40] }, { old, next, onto, scale }) => {
+    const all = { x0: 0, y0: 0, x1: onto.width, y1: onto.height };
+    // Where one goes over into the other both are as soft as they get. Two pictures that can still be read would be a double exposure.
+    const softs = ([[old, smooth(0, 0.5, progress)], [next, 1 - smooth(0.5, 1, progress)]] as const).map(([frame, share]) => soften(passes, frame, BLUR * radius * scale * share, all));
+    const [a, b] = softs as [Lent, Lent];
+    passes.draw("dissolve", DISSOLVE_FRAG, onto, { Old: a, New: b }, { uShare: smooth(0.3, 0.7, progress), uOlds: [a.x, a.y, a.step], uNews: [b.x, b.y, b.step] });
+    passes.giveBack(...softs);
+  },
+  wipe: (passes, { eased, values: [degrees = 0] }, { old, next, onto }) => {
+    const angle = (degrees * Math.PI) / 180;
+    const [x, y] = [Math.cos(angle), Math.sin(angle)];
+    // As far as the frame reaches in that direction, and the pixel in which the edge fades.
+    const reach = Math.abs(x) * onto.width + Math.abs(y) * onto.height + 1;
+    passes.draw("wipe", WIPE_FRAG, onto, { Old: old, New: next }, { uWay: [x, y], uAt: (eased - 0.5) * reach });
+  },
+  zoom: (passes, { eased, pace }, { old, next, onto }) => {
+    const share = smooth(0.35, 0.65, eased);
+    const [grows, comes] = [Math.log(GROWN), -Math.log(SMALL)];
+    // A picture that does not show is not drawn.
+    const a = share < 1 ? rushing(passes, old, onto, Math.exp(grows * eased), grows * pace) : null;
+    const b = share > 0 ? rushing(passes, next, onto, Math.exp(-comes * (1 - eased)), comes * pace) : null;
+    passes.draw("fade", FADE_FRAG, onto, { Old: a ?? b!, New: b ?? a! }, { uShare: share });
+    for (const one of [a, b]) if (one) passes.giveBack(one);
+  },
+  glow: (passes, { progress, colors: [color = [1, 1, 1, 1]] }, { old, next, onto }) => {
+    const corner = Math.hypot(onto.width, onto.height) / 2;
+    // Its soft edge is half as wide as the way to the corner. At 0.6 all of that is behind it.
+    const soft = corner / 2;
+    passes.draw("glow through", GLOW_THROUGH_FRAG, onto, { Old: old, New: next }, {
+      uColor: color.slice(0, 3), uReach: (corner + soft) * Math.min(1, progress / 0.6), uSoft: soft, uShare: smooth(0.6, 1, progress),
+    });
+  },
+  scramble: (passes, draw, { old, next, onto }) => {
+    const { values: [rows = 8], colors, seed, progress, steps } = draw;
+    const step = stepOf(draw);
+    const q = (step + 0.5) / steps;
+    // The second half of the last step before the new picture has come: for that long the edges are torn.
+    const torn = q < 0.7 && (step + 1.5) / steps >= 0.7 && progress * steps - step >= 0.5;
+    const how = scrambled(q, rows, torn);
+    passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
+      ...how, uSeed: (seed + Math.imul(step + 1, 0x9e3779b1)) >>> 0, uCount: Math.min(colors.length, MOST_BARS), ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
+      // A stack has one bar of each colour, or of each colour twice when there are few.
+      ...(how.uBands === 0 ? { uBands: Math.max(1, colors.length < 3 ? 2 * colors.length : Math.min(colors.length, MOST_BARS)) } : {}),
+    });
+  },
+  blocks: (passes, draw, { old, next, onto }) => {
+    const step = stepOf(draw);
+    const bars = draw.colors.slice(0, MOST_BARS);
+    passes.draw("blocks", BLOCKS_FRAG, onto, { Old: old, New: next }, {
+      uCount: bars.length, uColors: solid(bars), uEnds: bars.flatMap((_, i) => barAt(step, draw.steps, i)), uAfter: step > Math.ceil(draw.steps / 2) - 1 ? 1 : 0,
+    });
+  },
+};

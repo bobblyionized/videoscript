@@ -75,8 +75,15 @@ export interface FinishDraw {
 /** How far one scene has taken over from the one before it. */
 export interface TransitionDraw {
   kind: TransitionKind;
-  /** From 0, only the scene before, to 1, only the next one. */
+  /** How far it is in its time, taken in the middle of the frame: from 0, only the scene before, to 1, only the next one. */
   progress: number;
+  /** How far it is on its way: the same after its easing. */
+  eased: number;
+  /** How much of its way it goes in a second, at this moment. */
+  pace: number;
+  /** How many steps it has, for one that goes in steps like something cut and put down by hand; 0 for the others. */
+  steps: number;
+  /** `blur` its radius in pixels, `wipe` its angle in degrees, `scramble` how many rows it has. */
   values: number[];
   colors: RGBA[];
   seed: number;
