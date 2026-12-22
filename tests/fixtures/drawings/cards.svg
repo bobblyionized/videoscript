@@ -1,0 +1,20 @@
+<!-- Drawn by hand in the way of Figma: holes by the even-odd rule, a clip around everything, definitions at the end. -->
+<svg width="320" height="200" viewBox="0 0 320 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_1_2)">
+<rect width="320" height="200" fill="#F4F1EA"/>
+<rect x="24.5" y="24.5" width="131" height="151" rx="19.5" fill="white" stroke="#1C1B1A"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M90 60C70.67 60 55 75.67 55 95C55 114.33 70.67 130 90 130C109.33 130 125 114.33 125 95C125 75.67 109.33 60 90 60ZM90 76C79.507 76 71 84.507 71 95C71 105.493 79.507 114 90 114C100.493 114 109 105.493 109 95C109 84.507 100.493 76 90 76Z" fill="#6C4DF6"/>
+<rect x="44" y="146" width="92" height="8" rx="4" fill="#1C1B1A" fill-opacity="0.2"/>
+<g style="mix-blend-mode:normal">
+<rect x="180" y="24" width="116" height="68" rx="16" fill="#1C1B1A"/>
+<path d="M200 70L216 52L228 63L244 44L276 70" stroke="#C9F24D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<rect x="180" y="108" width="50" height="68" rx="16" fill="#D9D9D9" style="fill:#FF7A59;fill:color(display-p3 1.0000 0.4784 0.3490);fill-opacity:1;"/>
+<path d="M271 108C284.807 108 296 119.193 296 133V151C296 164.807 284.807 176 271 176C257.193 176 246 164.807 246 151V133C246 119.193 257.193 108 271 108Z" fill="#6C4DF6" fill-opacity="0.35"/>
+</g>
+<defs>
+<clipPath id="clip0_1_2">
+<rect width="320" height="200" fill="white"/>
+</clipPath>
+</defs>
+</svg>

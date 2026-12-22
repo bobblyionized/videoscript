@@ -64,7 +64,7 @@ Done by the lead on `main`, once Part 1 is merged.
 **Files:** Modify `timeline/ir.ts`, `testing.ts`, `tests/browser/helpers.ts`, `diagnostics.ts`. Create `compile/measure.ts`, `compile/measure.test.ts`.
 
 **Interfaces:**
-- `Layer` gains `paintBox`, `film`, `echo`, all `null`; `Stroke` gains `cap: "butt"`, `join: "miter"`, `taper: null`, `wobble: null`; `Effect` gains `from: 0`; the types are those of the design's section 12. Offset tracks gain `dBlur`, `wipeIn`, `wipeOut`.
+- `Layer` gains `paintBox`, `film`, `echo`, all `null`; `Stroke` gains `cap: "butt"`, `join: "miter"`, `taper: null`, `wobble: null`; `Effect` gains `from: 0`; the `path` of `ShapeSpec` gains an optional `evenodd: true` (drawings say by which rule they are filled), which `raster.ts` and `outline.ts` honour; the types are those of the design's section 12. Offset tracks gain `dBlur`, `wipeIn`, `wipeOut`.
 - `measure(layers: ReadonlyMap<string, Layer>, id: string): Box | null`: the box of an element from its own origin, without its own scale and turn. A size is its largest; children count where they stand longest; `null` when there is nothing in it.
 - `restValue(track: Track | undefined, from: number, to: number, fallback: number): number`: the value a track stands at longest, or its last when it never stands.
 - `testing.ts` gains what the tests below share. `scene(body: string): string` puts `body`, indented by two, into `scene a for 1s:` of `project "t" 100x100 @10`, so its first line is line 3 of the script; `HEAD` is that project line. `layer(tl, id): Layer`, `byId(tl): ReadonlyMap<string, Layer>`; `positionOf(tl, id, frame)`, `middleOf`, `boxOf`, `opacityOf` read `layersAt` and answer in the piece's coordinates. Any other name in a test block (`placesOf`, `cornerOf`, `shownAt` …) is a helper of that test file and answers what its name says.
@@ -253,7 +253,8 @@ it.each(["", " ", "a"])('takes "%s" for every one of them', (words) => {
 Design, section 5.
 
 **Files:**
-- Create: `compile/layout.ts`, `compile/places.ts`, `syntax/parse/layouts.ts`, and a test beside each of the first two
+- Exists already: `compile/layout.ts` with its test (built ahead of the streams, exactly the interface below)
+- Create: `compile/places.ts` with a test beside it, `syntax/parse/layouts.ts`
 - Modify: `syntax/ast.ts`, `syntax/parser.ts` (`open`), `compile/elements.ts`, `compile/properties.ts` (`pin`, `radius` and `turn` of a ring), `fmt.ts`, `explain.ts`, `board/moves.ts` (a row is one thing), `packages/editor/src`
 
 **Interfaces:**
@@ -468,36 +469,28 @@ it.each([["echo 0 every 2f", "E209 4:10"], ["echo 31 every 2f", "E209 4:10"], ["
 Design, section 8.
 
 **Files:**
-- Create: `packages/lang/src/timeline/bend.ts` (`wobble` on polylines), `syntax/svg.ts`, `compile/drawings.ts`
+- Exist already, each with its test (built ahead of the streams): `packages/lang/src/timeline/bend.ts` (`wobble` on polylines), `timeline/brush.ts` (a line with `taper` as an area), `syntax/svg.ts` with `syntax/svg/` (drawings), `tests/fixtures/drawings/`, `tests/browser/drawings.spec.ts`
+- Create: `compile/drawings.ts`
 - Modify: `timeline/outline.ts` (`burst`, `cells`), `compile/properties.ts`, `compile/elements.ts`, `syntax/parse/{statements,elements}.ts`, `node/load.ts` and `packages/media/src/session.ts` (drawings are sources: found, hashed, watched), `packages/engine/src/raster.ts`, `fmt.ts`, `explain.ts`
-- Test: `timeline/bend.test.ts`, `syntax/svg.test.ts`, `tests/browser/lines.spec.ts`
+- Test: `compile/drawings.test.ts`, `tests/browser/lines.spec.ts`
 
 **Interfaces:**
 - Properties `cap round|butt|square`, `join round|miter`, `taper START END`, `wobble AMOUNT [SIZE] [every D]` (`SIZE` 120 px). A line's width at the share `s` of what is seen of it is its full width times `sin(90deg * min(1, s / START))` and the same from the end. `wobble` moves every point by a noise field of its place, so a closed outline stays closed, no point goes farther than `AMOUNT`, and `every` takes the next field.
-- `bend(lines: Polyline[], amount: number, size: number, seed: number): Polyline[]`.
+- As built: `bend(lines: Polyline[], amount: number, size: number, seed: number, tolerance = 0.25): Polyline[]`, before `trim`, so that a line that is being drawn does not shift. It cuts long edges itself.
+- As built: `brushOutline(lines: readonly Polyline[], brush: { width; taper: [start, end]; cap; join; dash }, tolerance = 0.1): Polyline[]`, after `trim`. The areas are filled together as one path by the nonzero rule: no seam, and one tone where a line crosses itself. Each line has its own taper, so a `burst` tapers ray by ray. A tapered end has no cap, a closed outline with a taper has a start and an end, and dashes are cut out of the taper of the whole. A line without a taper stays an ordinary stroke of the canvas.
 - `ShapeSpec` gains `{ kind: "burst"; count: number; inner: number; outer: number }` (the first line points up, and `trim` runs along each on its own) and `{ kind: "cells"; size: number; cols: number; rows: number; runs: [x: number, y: number, w: number][] }`.
-- `svg NAME = "logo.svg"` at the top level, `svg NAME [WIDTH]` as an element: a group with one shape for each drawn part (`NAME.1` …), in place, its middle at `pos`; without a `WIDTH` as large as its `viewBox`. `each path [stagger …]:` works as units do on a text. `readSvg(text: string): { width: number; height: number; parts: { d: string; fill: string | null; stroke: string | null; strokeWidth: number; opacity: number; cap; join }[]; left: string[] }`: `path rect circle ellipse line polyline polygon g use`, `transform`, `viewBox`, `style`, and rules for classes in `<style>`. What it leaves out (gradients, text, filters, images, masks) is one `W410` that lists the kinds. At most 2,000 parts and 32 levels (`E217`); entities other than the five of XML are not expanded.
+- `svg NAME = "logo.svg"` at the top level, `svg NAME [WIDTH]` as an element: a group with one shape for each drawn part (`NAME.1` …), in place, its middle at `pos`; without a `WIDTH` as large as its `viewBox`. `each path [stagger …]:` works as units do on a text. As built, `readSvg(text: string): Drawing` with `Drawing { width; height; parts: DrawingPart[]; left: string[]; problem: string | null }` and `DrawingPart { d; rule: "nonzero" | "evenodd"; fill: string | null; stroke: string | null; strokeWidth; dash: number[] | null; cap; join; opacity }`; it never throws, `problem` is the sentence of the `E217`, and `strokeWidth` is 0 without a stroke: `path rect circle ellipse line polyline polygon g use`, `transform`, `viewBox`, `style`, and rules for classes in `<style>`. What it leaves out (text, images, masks, filters, patterns …; a gradient is drawn in its mean colour) is one `W410` that lists the kinds in `left`. At most 2,000 parts and 32 levels (`E217`); entities other than the five of XML are not expanded.
 - `pixels SIZE:` with `row "…"` and `key LETTER COLOR, …`: one layer for each colour, `of` the element, neighbours in a row joined to one run. Rows may differ in length. A letter without a colour is `E201`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-it("bends an outline without tearing it", () => {
-  const circle = flatten({ kind: "ellipse" }, 200, 200);
-  const bent = bend(circle, 6, 60, 3)[0]!.points;
-  const off = bent.map(([x, y]) => Math.abs(Math.hypot(x - 100, y - 100) - 100));
-  expect(Math.max(...off)).toBeLessThanOrEqual(6); expect(Math.max(...off)).toBeGreaterThan(2);
-  expect(dist(bent[0]!, bent.at(-1)!)).toBeLessThan(5);
-  expect(bend(circle, 0, 60, 3)).toEqual(circle);
-  expect(bend(circle, 6, 60, 4)).not.toEqual(bend(circle, 6, 60, 3));
+it.each(["", "<svg", "<html></html>", `<svg>${"<g>".repeat(40)}${"</g>".repeat(40)}</svg>`])("does not fall over %#", (text) => expect(codesOfDrawing(text)).toEqual([expect.stringMatching(/^E217 /)]));
+it("puts a drawing in place, part by part", () => {
+  const tl = withDrawing(`<svg viewBox="0 0 100 50"><rect width="20" height="10" fill="red"/><path fill="none" stroke="#00f" stroke-width="2" d="M 60 40 h 20"/></svg>`, 'svg logo 200px:  #l\n    pos 50% 50%');
+  expect(tl.layers.filter((l) => l.parent === "l").map((l) => l.id)).toEqual(["l.1", "l.2"]);
+  expect(boxOf(tl, "l.1", 0)).toMatchObject({ x: -50, y: 0, w: 40, h: 20 });                     // twice as large, the middle of the viewBox at the middle of the frame
 });
-it("reads a drawing", () => {
-  const svg = `<svg viewBox="0 0 100 50"><style>.a{fill:#f00}</style><g transform="translate(10 0) scale(2)"><rect class="a" width="5" height="5"/></g><circle cx="80" cy="25" r="10" fill="none" stroke="#00f" stroke-width="2"/><text>x</text></svg>`;
-  const r = readSvg(svg);
-  expect(r).toMatchObject({ width: 100, height: 50, left: ["text"] });
-  expect(r.parts.map((p) => [boxOfPath(p.d), p.fill, p.stroke, p.strokeWidth])).toEqual([[{ x: 10, y: 0, w: 10, h: 10 }, "#f00", null, 1], [{ x: 70, y: 15, w: 20, h: 20 }, null, "#00f", 2]]);
-});
-it.each(["", "<svg", "<html></html>", `<!DOCTYPE x [<!ENTITY a "${"b".repeat(99)}">]><svg>&a;</svg>`, `<svg>${"<g>".repeat(40)}${"</g>".repeat(40)}</svg>`])("does not fall over %#", (text) => expect(codesOfDrawing(text)).toEqual([expect.stringMatching(/^E217 /)]));
 it("writes a picture in rows", () => {
   const tl = compileOk(scene('pixels 10px:  #cat\n    fill white\n    key a red\n    row "#.#"\n    row "aa"'));
   expect(tl.layers.filter((l) => l.of === "cat").map((l) => (l.shape as Cells).runs)).toEqual([[[0, 0, 1], [2, 0, 1]], [[0, 1, 2]]]);
@@ -608,15 +601,16 @@ Design, section 10.
 Design, section 11.
 
 **Files:**
-- Create: `packages/media/src/stills.ts`, `packages/editor/stills.html`, `packages/editor/src/stills-runner.ts`, `packages/mcp/src/{server,tools,apply}.ts`, `plugin/.mcp.json`
+- Exist already, each with its test (built ahead of the streams): `packages/mcp/src/apply.ts` (`applyEdits`), `packages/lang/src/timeline/changes.ts` (`changedFrames`)
+- Create: `packages/media/src/stills.ts`, `packages/editor/stills.html`, `packages/editor/src/stills-runner.ts`, `packages/mcp/src/{server,tools}.ts`, `plugin/.mcp.json`
 - Modify: `packages/lang/src/timeline/segments.ts`, `packages/media/src/{cli,render,export,browser,server,session}.ts`, `packages/engine/src/{protocol,worker,player,exporter}.ts`, `scripts/bundle-plugin.mjs`, `plugin/.claude-plugin/plugin.json`
-- Test: `packages/media/src/{render,cli}.test.ts`, `packages/mcp/src/apply.test.ts`, `tests/mcp.test.ts`, `tests/browser/stills.spec.ts`
+- Test: `packages/media/src/{render,cli}.test.ts`, `tests/mcp.test.ts`, `tests/browser/stills.spec.ts`
 
 **Interfaces:**
 - `segmentRanges(tl, from = 0, to = tl.duration)` cuts from `from` on. `ExportSettings` gains `scale: 1 | 0.5`; a draft is half as wide and high (rounded to even), with 4 taps of motion blur and a quarter of the bitrate, and has segments of its own. `render FILE [--from T] [--to T] [--draft]` writes `NAME-from-to.mp4` with the frames' numbers, and `NAME-draft.mp4`; the music is cut to the range. An empty range or one outside the piece is `X104`.
 - `Player.renderStills(frames: number[], width?: number): Promise<ImageBitmap[]>` in the final look. `drawStills(session: Session, frames: number[], options: { width?: number; signal?: AbortSignal }): Promise<Buffer[]>` (PNG). `frame FILE @T [--out FILE.png]`. A `StillsPage` keeps its browser for 60 s after the last use, so the second call takes under a second.
-- `packages/mcp/src/apply.ts`: `applyEdits(source: string, edits: Edit[]): { text: string } | { refused: { edit: number; line: number; found: string; why: string } }` with `Edit { op: "replace" | "insert_after" | "delete"; at: string; expect: string; text?: string }`. `at` is `#id` or a line number; a statement goes with its block; `expect` is its first line without the space around it; the new text takes the indentation of the place; all edits mean the file as it was; edits that overlap are refused; line ends and a byte order mark stay.
-- `changedFrames(before: Timeline, after: Timeline): { from: number; to: number }[]` (`packages/lang/src/timeline/changes.ts`): runs of frames whose recipes differ, runs less than 6 frames apart joined.
+- `packages/mcp/src/apply.ts`: `applyEdits(source: string, edits: Edit[]): { text: string } | { refused: { edit: number; line: number; found: string; why: string } }` with `Edit { op: "replace" | "insert_after" | "delete"; at: string; expect: string; text?: string }`. `at` is `#id` or a line number; a statement goes with its block; `expect` is its first line without the space around it; the new text takes the indentation of the place; all edits mean the file as it was; edits that overlap are refused; line ends and a byte order mark stay. As built, `expect` may hold several lines, each of which is checked, and `why` says what would help (`the one expected is line 5 now`, `did you mean #box?`).
+- `changedFrames(before: Timeline, after: Timeline): { from: number; to: number }[]` (`packages/lang/src/timeline/changes.ts`): runs of frames whose recipes differ, runs less than 6 frames apart joined. As built it is exact and works out every frame, which takes 1.0 to 2.4 s for a minute at 60 fps: too long for `vs_apply`. This task makes it fast by comparing what a frame is made of (the content of the living layers, the scene, camera and finish between one start or end and the next) and working out recipes only where that differs, checked against the exact way on every example; a scene that only moved in time counts as moved, not as changed.
 - Tools, each with `file` and `detail?: "short" | "full"`: `vs_check` · `vs_explain { at?, id?, code? }` · `vs_board` (the panels in words, the first sheet as a picture, the paths of all) · `vs_sheet { at?: string[], from?, to?, count? }` (one picture, no render needed) · `vs_render { from?, to?, draft?, out? }` (tells its progress) · `vs_editor` (starts it, or gives the address of the one that runs) · `vs_apply { edits, pictures?: boolean }`: checks in memory, writes only a file that compiles, answers with the ranges that changed and one sheet of at most 12 frames from them, each with its time.
 - An answer has at most one picture, at most 1,568 px on its longer side, and in `short` at most 40 lines of text. A tool only reads and writes inside the folder of the script; a path that leads out of it is refused.
 - `.mcp.json`: `node ${CLAUDE_PLUGIN_ROOT}/dist/mcp.mjs --data ${CLAUDE_PLUGIN_DATA}`. `initialize` is answered within 500 ms, so everything else is loaded on first use. The bundle adds at most 1 MB.
@@ -624,25 +618,12 @@ Design, section 11.
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-const FILE = 'project "t" 100x100 @10\nscene a for 1s:\n  rect 10 10:  #box\n    fill red\n  text "hi"\n';
-it("replaces a line, a block, and what an id names", () => {
-  expect(applyEdits(FILE, [{ op: "replace", at: "4", expect: "fill red", text: "fill blue" }])).toEqual({ text: FILE.replace("red", "blue") });
-  expect(applyEdits(FILE, [{ op: "replace", at: "#box", expect: "rect 10 10:  #box", text: "ellipse 4 4:  #box\n  fill white" }])).toEqual({ text: FILE.replace("rect 10 10:  #box\n    fill red", "ellipse 4 4:  #box\n    fill white") });
-  expect(applyEdits(FILE, [{ op: "delete", at: "#box", expect: "rect 10 10:  #box" }, { op: "insert_after", at: "5", expect: 'text "hi"', text: "rect 1 1" }]))
-    .toEqual({ text: 'project "t" 100x100 @10\nscene a for 1s:\n  text "hi"\n  rect 1 1\n' });
-});
-it("refuses what is not there any more, and says what is", () =>
-  expect(applyEdits(FILE, [{ op: "replace", at: "4", expect: "fill green", text: "fill blue" }])).toEqual({ refused: { edit: 0, line: 4, found: "fill red", why: expect.any(String) } }));
-it("refuses edits that meet", () => expect(applyEdits(FILE, [{ op: "delete", at: "#box", expect: "rect 10 10:  #box" }, { op: "replace", at: "4", expect: "fill red", text: "x" }])).toHaveProperty("refused.edit", 1));
-it("keeps Windows line ends and a byte order mark", () => {
-  const { text } = applyEdits("\ufeff" + FILE.replaceAll("\n", "\r\n"), [{ op: "replace", at: "4", expect: "fill red", text: "fill blue\nopacity 50%" }]) as { text: string };
-  expect(text).toBe("\ufeff" + FILE.replace("fill red", "fill blue\n    opacity 50%").replaceAll("\n", "\r\n"));
-});
 it("finds the frames that an edit changes", () => {
   const dim = (o: string) => compileOk(`project "t" 100x100 @10\nscene a for 1s:\n  rect 4 4:\n    opacity 100%\n    opacity ${o} at 5f\n`);
   expect(changedFrames(dim("50%"), dim("60%"))).toEqual([{ from: 5, to: 10 }]);
   expect(changedFrames(dim("50%"), dim("50%"))).toEqual([]);
 });
+it.each(EXAMPLES)("finds the same frames as the exact way: %s", (file) => { for (const [a, b] of editsOf(file)) expect(changedFrames(a, b)).toEqual(exactly(a, b)); });
 ```
 
   In `tests/mcp.test.ts`, with the SDK's own client over stdio against the packed `plugin/dist/mcp.mjs`: the seven tools are listed, their descriptions and schemas under 6,000 characters together; `initialize` takes under 500 ms; `vs_apply` with a mistake leaves the file as it was and returns the diagnostic with its line; a good one writes it and answers with one picture; a file changed in between is refused; `../other.vs` is refused; without the toolchain a tool answers with the command that installs it; nothing but protocol messages goes to stdout.
