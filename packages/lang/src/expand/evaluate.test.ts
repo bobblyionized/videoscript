@@ -47,6 +47,11 @@ describe("calculations", () => {
   it("offers the brackets as a fix", () => expect(fixed("rotate 3 * 30deg")).toBe("rotate (3 * 30deg)"));
   it("adds beats to frames in a time", () => expect(startOf("rect 10 10 at (hit + 1b - 2f)", { tempo: 60, hit: "1s", fps: 10 })).toBe(18));
   it("joins text", () => expect(wordsOf('text ("No. " + pad(3 + 1, 2))')).toBe("No. 04"));
+  it("says how a number becomes one", () => {
+    const [error] = errorsOf('project "t" 100x100 @10\nscene a for 1s:\n  repeat 3:\n    text $i\n');
+    expect(error).toMatchObject({ code: "E204", line: 4, message: expect.stringContaining('join it to one, as in ("" + 3)') });
+    expect(wordsOf('text ("" + 3)')).toBe("3");
+  });
   it("gives the same random number for the same place in the piece", () => {
     const a = at("pos rand(-50px, 50px) rand(-50px, 50px)");
     expect(at("pos rand(-50px, 50px) rand(-50px, 50px)")).toEqual(a); // the same script, the same number

@@ -16,7 +16,7 @@ import { CALLED } from "../syntax/parse/expressions.js";
 import { FUNCTIONS, between, isSolid } from "./functions.js";
 import type { Random } from "./random.js";
 import type { Scope } from "./scope.js";
-import { Problem, add, bare, comparable, isTime, named, partsOf, scale, sumOf, sumText } from "./sums.js";
+import { NOWHERE, Problem, add, bare, comparable, isTime, named, partsOf, scale, sumOf, sumText } from "./sums.js";
 
 /** The longest text a calculation may come to. Lets that join each other would double it with every line. */
 const MAX_TEXT = 10_000;
@@ -187,7 +187,7 @@ class Evaluator {
         return scale(x, 1 / by);
       }
       default:
-        return { ...nothing(FIRST), value: this.compare(op, a, b) ? 1 : 0 };
+        return { ...nothing(NOWHERE), value: this.compare(op, a, b) ? 1 : 0 };
     }
   }
 
@@ -218,7 +218,7 @@ class Evaluator {
     };
     const value = text(a) + text(b);
     if (value.length > MAX_TEXT) throw new Problem(`a calculation comes to a text of more than ${MAX_TEXT} characters`, "E209");
-    return { kind: "str", value, span: FIRST };
+    return { kind: "str", value, span: NOWHERE };
   }
 
   private compare(op: Operator, a: Result, b: Result): boolean {
@@ -305,8 +305,6 @@ class Evaluator {
 /** Thrown for a value that rests on one that has been reported already. */
 class Lost {}
 
-const FIRST: Span = { line: 1, col: 1, endLine: 1, endCol: 1 };
-
 /** Whether two words, texts or colours are the same; undefined for anything else. */
 function sameWord(a: Result, b: Result): boolean | undefined {
   if (a.kind === "str" && b.kind === "str") return a.value === b.value;
@@ -327,8 +325,11 @@ function attempt<T>(at: Span, report: Report, work: () => T): T | null {
   }
 }
 
+/** The place `at` for something that is written elsewhere, at `from`. Where that is goes along, since only there can a wrong word be put right. */
+export const standing = (from: Span, at: Span): Span => ({ ...at, written: from === NOWHERE ? null : from.written === undefined ? from : from.written });
+
 /** A value as if it had been written at this place. */
-export const placed = (v: Value, at: Span): Value => (v.span === at ? v : { ...v, span: at });
+export const placed = (v: Value, at: Span): Value => (v.span === at ? v : { ...v, span: standing(v.span, at) });
 
 /**
  * The value with nothing left in it to work out: calculations, variables, and

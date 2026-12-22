@@ -126,6 +126,8 @@ class Compiler extends Piece {
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
     this.readPalettes();
     this.walk(body);
+    // From here on nothing is about one line of one copy any more.
+    this.findings.back(null);
     this.readMusic();
     const { camera, finish } = this.pieceTracks();
     if (this.scenes.length === 0) {

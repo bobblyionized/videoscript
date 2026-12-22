@@ -282,8 +282,48 @@ describe("mistakes in copies", () => {
   it("says nothing of copies when all of them have it", () => {
     expect(messagesOf(piece("", "repeat 3:  #dot\n  rect 1 1:\n    rotate red"))).toEqual([expect.not.stringContaining("dot")]);
   });
+  it("says it of nothing that is found once everything in the scenes has been gone through", () => {
+    const all = (top: string, body: string): string[] => compile(input(piece(top, `${body}\nrepeat 2:\n  rect 1 1`))).diagnostics.map((d) => `${d.code} ${d.message}`);
+    const once = 'let q = 3px\nmusic "bed.mp3"\n';
+    for (const [code, top, body] of [["W401", once, ""], ["W405", once, ""], ["E305", "", "zoom 100% -> 120% over 4f\nzoom 100% -> 130% over 4f at 2f"], ["E305", "", "flash red 4f\nflash red 4f at 2f"]] as const) {
+      const found = all(top, body).filter((m) => m.startsWith(code));
+      expect(found, body).toHaveLength(1);
+      expect(found[0]).not.toContain("copy");
+    }
+  });
   it("reports two mistakes on two lines, each once", () => {
     expect(codesOf(piece("def p:\n  rect 1 1:\n    rotate 3px\n    pos 3deg 0px\n", "repeat 4:\n  use p\nuse p"))).toEqual(["E204 4:12", "E204 5:9"]);
+  });
+});
+
+describe("putting a word right", () => {
+  /** The text after `vs check --fix`, from the line with the scene on or from the top. */
+  const fixed = (source: string): string => applyFixes(source, compile(input(source)).diagnostics);
+  const styled = "def t(how = left):\n  text \"a\":\n    align how\n";
+
+  it.each([
+    ["given to a part", piece(styled, "use t(rigth)\nuse t(left)"), "rigth", "right"],
+    ["that a part falls back on", piece(styled.replace("left", "lefft"), "use t(right)\nuse t"), "lefft", "left"],
+    ["given by name", piece(styled, "use t(how=centr)"), "centr", "center"],
+    ["in a list", piece("", 'each b in add, screan:\n  rect 9 9:\n    blend b'), "screan", "screen"],
+    ["for an easing", piece("def t(e = pop):\n  rect 9 9:\n    scale 0% -> 100% ease e over 4f\n", "use t(soft)\nuse t(popp)"), "popp", "pop"],
+    ["for a font, which is a text", piece("", 'each f in "Anton", "Intr":\n  text "a":\n    font f'), '"Intr"', '"Inter"'],
+    ["for an image", piece('image cup = "a.png"\n', "each i in cup, cupp:\n  image i"), "each i in cup, cupp", "each i in cup, cup"],
+    ["in a choice", piece("", 'repeat 2:\n  text "a":\n    font pick($i, "Anton", "Intr")'), '"Intr"', '"Inter"'],
+    ["handed on from part to part", piece(`${styled}def u(how):\n  use t(how)\n`, "use u(rigth)"), "rigth", "right"],
+  ])("is done where the word is written: %s", (_, source, wrong, right) => {
+    expect(fixed(source)).toBe(source.replace(wrong, right));
+    expect(errorsOf(fixed(source))).toEqual([]);
+  });
+
+  it("is left alone when it is written nowhere, or in another file", () => {
+    const joined = piece("", 'each f in "In", "An":\n  text "a":\n    font (f + "tr")');
+    expect(errorsOf(joined)).not.toEqual([]);
+    expect(fixed(joined)).toBe(joined);
+    const shared = piece('include "p.vs"\n', "use t(rigth)");
+    const [error] = errorsOf(shared, { "p.vs": styled });
+    expect(error).toMatchObject({ file: "p.vs", line: 3, suggestion: "right" });
+    expect(error!.fix).toBeUndefined();
   });
 });
 

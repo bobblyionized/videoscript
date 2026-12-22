@@ -44,6 +44,8 @@ export interface Span {
   endCol: number;
   /** The file, as the script names it, when that is not the main one but one it includes. */
   file?: string;
+  /** For a value that a part, a loop or a calculation has given: where it is written, and null when it is written nowhere. */
+  written?: Span | null;
 }
 
 /** The unit written after a number. `""` is a bare number. */

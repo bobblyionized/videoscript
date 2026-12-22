@@ -124,6 +124,9 @@ export function add(a: NumValue, b: NumValue, by = 1): NumValue {
 /** The number of a value that has to be a plain one; undefined when it is not. */
 export const bare = (v: Value): number | undefined => (v.kind === "num" && v.unit === "" && v.more === undefined ? v.value : undefined);
 
+/** The place of what a calculation has made, which is written nowhere. */
+export const NOWHERE: Span = { line: 1, col: 1, endLine: 1, endCol: 1 };
+
 /** A share, from a percent or a ratio: `35%` is 0.35. */
 export const ratio = (v: Value): number | undefined => (v.kind === "num" && v.more === undefined && (v.unit === "" || v.unit === "%") ? clean(v.unit === "%" ? v.value / 100 : v.value) : undefined);
 

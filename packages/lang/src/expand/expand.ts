@@ -31,7 +31,7 @@ import type { Report } from "../syntax/lexer.js";
 import { MAX_DEPTH } from "../syntax/parser.js";
 import { EASINGS } from "../timeline/easing.js";
 import { asFree, countOf, delaysOf, namesFree, turnsOf, turnsThrough, type Turn } from "./copies.js";
-import { evaluate, evaluateGiven, evaluateTime } from "./evaluate.js";
+import { evaluate, evaluateGiven, evaluateTime, standing } from "./evaluate.js";
 import { flatten } from "./include.js";
 import { fileScope, lost, namesIn } from "./lets.js";
 import { Defs, bind } from "./parts.js";
@@ -621,16 +621,15 @@ class Expansion {
     const over = this.optional(step.over, at);
     const easeArgs = this.easeArgs(step, at);
     const ease = this.easing(step, at);
-    if (values === step.values && over === step.over && easeArgs === step.easeArgs && ease === step.ease) return step;
-    return { ...step, values, ...(over && { over }), ...(easeArgs && { easeArgs }), ...(ease !== undefined && { ease }) };
+    if (values === step.values && over === step.over && easeArgs === step.easeArgs && ease === undefined) return step;
+    return { ...step, values, ...(over && { over }), ...(easeArgs && { easeArgs }), ...ease };
   }
 
-  /** The name of a step's easing: what a loop or a part gives for it, when it is not one of the language's own. */
-  private easing(step: MoveStep, at: At): string | undefined {
-    const { ease } = step;
-    if (ease === undefined || step.easeArgs !== undefined || Object.hasOwn(EASINGS, ease)) return ease;
+  /** What a loop or a part gives for the name of a step's easing, when that is not one of the language's own. */
+  private easing({ ease, easeArgs, easeSpan, span }: MoveStep, at: At): Pick<MoveStep, "ease" | "easeSpan"> | undefined {
+    if (ease === undefined || easeArgs !== undefined || Object.hasOwn(EASINGS, ease)) return undefined;
     const given = at.scope.given(ease);
-    return given?.kind === "ident" ? given.name : ease;
+    return given?.kind === "ident" ? { ease: given.name, easeSpan: standing(given.span, easeSpan ?? span) } : undefined;
   }
 }
 

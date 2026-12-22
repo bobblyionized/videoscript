@@ -132,7 +132,7 @@ export class Values extends Declarations {
     if (v === undefined) return undefined;
     if (v.kind === "str") return v.value;
     if (v.kind === "ident") this.misspelt("E201", v.span, `unknown name "${v.name}"`, v.name, this.letsOf("str"));
-    else this.report("E204", value.span, `${what} is a string in quotes, not ${describeValue(v)}`);
+    else this.report("E204", value.span, `${what} is a string in quotes, not ${describeValue(v)}${v.kind === "num" ? ': to make a text of a number, join it to one, as in ("" + 3)' : ""}`);
     return undefined;
   }
 
@@ -145,7 +145,7 @@ export class Values extends Declarations {
     // The string is reported where it is written, which is the let when it came through one.
     const { span } = this.deref(value)!;
     // Without an escape in it, a place in the string is a column. With one, or with nothing in the string to point at, the whole string is meant.
-    const exact = d.trim() !== "" && span.endCol - span.col - 2 === d.length;
+    const exact = d.trim() !== "" && span.written === undefined && span.endCol - span.col - 2 === d.length;
     const col = span.col + 1 + problem.at;
     this.report("E209", exact ? { ...span, col, endCol: col + 1 } : span, `this path data cannot be read from here on: ${problem.why}`);
     return undefined;

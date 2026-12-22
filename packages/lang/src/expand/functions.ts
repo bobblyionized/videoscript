@@ -10,7 +10,7 @@
 import { plainNumber } from "../fmt.js";
 import type { ColorLike, NumValue, SolidValue, Value } from "../syntax/ast.js";
 import type { FUNCTION_NAMES } from "../syntax/parse/expressions.js";
-import { Problem, add, bare, clean, comparable, named, ratio, scale, sumText } from "./sums.js";
+import { NOWHERE, Problem, add, bare, clean, comparable, named, ratio, scale, sumText } from "./sums.js";
 
 export interface Fn {
   /** How it is written, for messages. */
@@ -98,7 +98,7 @@ function pad([n, digits]: Value[]): Value {
   const [value, count] = [bare(n!), bare(digits!)];
   if (value === undefined || !Number.isInteger(value)) throw new Problem(`pad(N, DIGITS) writes a whole number with leading zeros, and ${named(n!)} is not one`);
   if (count === undefined || !Number.isInteger(count) || count < 0 || count > 20) throw new Problem(`the second value of pad(N, DIGITS) is a number of digits, up to 20, not ${named(digits!)}`);
-  return { kind: "str", value: (value < 0 ? "-" : "") + plainNumber(Math.abs(value)).padStart(count, "0"), span: n!.span };
+  return { kind: "str", value: (value < 0 ? "-" : "") + plainNumber(Math.abs(value)).padStart(count, "0"), span: NOWHERE };
 }
 
 const ANY = Infinity;

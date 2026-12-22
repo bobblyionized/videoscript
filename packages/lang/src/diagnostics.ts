@@ -89,8 +89,11 @@ export function diagnostic(
  */
 export function correction(span: Span, found: Suggestion | undefined, text = found?.suggestion ?? ""): Parameters<typeof diagnostic>[4] {
   if (found === undefined) return undefined;
-  const { line, col, endLine, endCol } = span;
-  return found.safe ? { suggestion: found.suggestion, fix: { line, col, endLine, endCol, text } } : { suggestion: found.suggestion };
+  // What stands here may be the name of a part's value, and the word that is wrong be written where the part is used.
+  const at = span.written === undefined ? span : span.written;
+  if (!found.safe || at === null || at.file !== span.file) return { suggestion: found.suggestion };
+  const { line, col, endLine, endCol } = at;
+  return { suggestion: found.suggestion, fix: { line, col, endLine, endCol, text } };
 }
 
 /**
