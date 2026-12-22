@@ -58,10 +58,12 @@ export const PROPERTIES: ReadonlySet<string> = new Set([
 const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1, most: 1 }], ["duotone", { from: 1, most: 1 }], ["threshold", { from: 1, most: 2 }]]);
 
 /**
- * The effects with words behind their values that are about all of the effect: how often one is drawn again, or how far
+ * The properties with words behind their values that are about all of the line: how often a thing is drawn again, or how far
  * apart the copies of an echo are; the seed of its chance; how much the last copy has lost.
  */
-const OWN_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["echo", new Set(["every", "fade"])]]);
+const OWN_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["wobble", new Set(["every"])], ["echo", new Set(["every", "fade"])],
+]);
 
 /** The words that can follow the values of a step. */
 const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
@@ -217,23 +219,6 @@ export class Elements extends Values {
       stmt.fade = this.scalar('after "fade" how much the last copy has lost, as in "fade 80%"');
     } else return false;
     return true;
-  }
-
-  /** `wobble AMOUNT [SIZE] [every D]`. Its `every` says how often the same is drawn again, and starts no steps over. */
-  protected wobble(first: IdentToken): PropStmt {
-    const from = this.pos++;
-    const start = this.tuple('how far a "wobble" bends the outline to either side', AFTER_VALUES);
-    if (!isWord(this.tok, "every")) {
-      this.pos = from;
-      return this.prop(first);
-    }
-    const stmt: PropStmt = { kind: "prop", name: first.name, nameSpan: first.span, chain: { start, steps: [] }, span: first.span };
-    while (isWord(this.tok, "every")) {
-      this.once(this.tok, stmt.every);
-      this.pos++;
-      stmt.every = this.scalar('after "every", for how long each drawing is there');
-    }
-    return this.finish(stmt, first);
   }
 
   /** The values of a chain, its steps and how it starts again: all but its `at`. `own` takes what may stand among the last of that and is no part of it. */

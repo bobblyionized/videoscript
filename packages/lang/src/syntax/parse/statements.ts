@@ -75,7 +75,6 @@ export class Statements extends Moves {
       case "use": return this.use(t);
       case "wiggle":
       case "sway": return this.moveProp(t, t.name);
-      case "wobble": return this.wobble(t);
       case "in":
       case "out":
         this.only(t, context !== "top" && context !== "scene", `under what comes or goes, as in: rect 40 20: and, under it, ${t.name} rise 10f`);
