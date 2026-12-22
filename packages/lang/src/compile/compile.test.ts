@@ -1137,6 +1137,15 @@ describe("diagnostics", () => {
       expect(codes('project "t" 1080x1920 @1000\nscene s for 1s\n')).toEqual(["E209"]);
       expect(codes('project "t" 99999x1920 @30\nscene s for 1s\n')).toEqual(["E209"]);
     });
+    test("a frame no video can have: H.264 has even sides only, and FFmpeg takes no more than so many pixels", () => {
+      for (const [size, near] of [["321x180", "320x180"], ["320x181", "320x180"], ["1081x1921", "1080x1920"], ["1x1", "2x2"]] as const) {
+        const d = diag(`project "t" ${size} @30\nscene s for 1s\n`, "E209");
+        expect(d, size).toMatchObject({ line: 1, col: 13, endCol: 13 + size.length, suggestion: near, fix: { line: 1, col: 13, endLine: 1, endCol: 13 + size.length, text: near } });
+        expect(d.message, size).toBe("each side of the frame has to be an even number of pixels: an H.264 video has no other sizes");
+      }
+      expect(codes('project "t" 16384x16384 @30\nscene s for 1s\n')).toEqual(["E209"]);
+      for (const size of ["2x2", "16384x2", "2x16384", "16384x8192", "7680x4320"]) expect(codes(`project "t" ${size} @30\nscene s for 1s\n`), size).toEqual([]);
+    });
     test("top-level numbers", () => {
       expect(codes(`${P30}\ntempo 0\nscene s for 1s\n`)).toEqual(["E209"]);
       expect(codes(`${P30}\ntempo -90\nscene s for 1s\n`)).toEqual(["E209"]);

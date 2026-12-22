@@ -99,6 +99,8 @@ const MAX_FRAMES = 1e9;
  */
 const MAX_PIECE = 500_000;
 const MAX_SIDE = 16384;
+/** FFmpeg takes no picture whose sides, each with 128 added, multiply to this or more. */
+const MAX_AREA = 2 ** 28;
 const MAX_FPS = 240;
 /** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
 const MAX_DEPTH = 32;
@@ -491,7 +493,13 @@ class Compiler {
     if (p.size !== undefined) {
       const { w, h } = p.size;
       const fits = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
-      if (fits(w) && fits(h)) {
+      const even = (n: number): number => Math.max(2, n - (n % 2));
+      if (!fits(w) || !fits(h)) this.report("E209", p.size.span, `the frame is from 2 to ${MAX_SIDE} pixels on each side`);
+      else if (even(w) !== w || even(h) !== h) {
+        const text = `${even(w)}x${even(h)}`;
+        this.report("E209", p.size.span, "each side of the frame has to be an even number of pixels: an H.264 video has no other sizes", { suggestion: text, fix: { ...p.size.span, text } });
+      } else if ((w + 128) * (h + 128) >= MAX_AREA) this.report("E209", p.size.span, `a frame of ${w}x${h} has more pixels than a video can have`);
+      else {
         this.width = w;
         this.height = h;
       } else this.report("E209", p.size.span, `the frame is from 1 to ${MAX_SIDE} pixels on each side`);
