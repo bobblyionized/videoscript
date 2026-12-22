@@ -6,6 +6,11 @@ const spring = (mass: number, stiffness: number, damping: number): EaseSpec => (
 /** The house default: a fast middle with long settles at both ends. */
 export const DEFAULT_EASE = "pro";
 
+/** The easings that are given numbers, as they are written. */
+export const EASE_FUNCTIONS: Readonly<Record<"spring" | "bezier" | "steps", string>> = {
+  spring: "spring(DAMPING)", bezier: "bezier(X1, Y1, X2, Y2)", steps: "steps(N)",
+};
+
 /** The 22 named easings. Values come from docs/research/round2/06-easing-keyframing-masking.md. */
 export const EASINGS: Record<string, EaseSpec> = {
   linear: bezier(0, 0, 1, 1),
@@ -115,6 +120,9 @@ export function evalEase(spec: EaseSpec, u: number): number {
       return evalBezier(spec.p[0], spec.p[1], spec.p[2], spec.p[3], u);
     case "spring":
       return evalSpring(spec.mass, spec.stiffness, spec.damping, u);
+    case "steps":
+      // A hair more: 3 / 4 of the way has to be there at its frame, and not one later.
+      return Math.floor(u * spec.n + 1e-9) / spec.n;
     case "fn":
       return spec.name === "bounce" ? evalBounce(u) : (1 - Math.exp(-5 * u)) / (1 - Math.exp(-5));
   }

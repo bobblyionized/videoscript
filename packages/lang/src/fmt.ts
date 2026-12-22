@@ -9,13 +9,22 @@
  *   - a header ends with a colon exactly when something is indented under it;
  *   - clauses in the order of the language reference: `project "NAME" WxH @FPS`,
  *     `scene NAME for D origin X Y Z intent "…"`, `rect W H radius R at T for D`,
- *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`;
+ *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
+ *     `use NAME(VALUE, NAME=VALUE) at T for D`,
+ *     `repeat N as NAME stagger D from WORD at T until T`,
+ *     `-> VALUES smooth ease NAME over DUR every D times N at T`,
+ *     `wiggle NAME AMOUNT every D seed N at T`,
+ *     `palette ease NAME over D every D times N at T`;
  *   - a number in plain digits (`0.5`, never `.5`, `+5`, `1.50` or `5e-7`), and
  *     a time moved by a duration with no spaces (`end-6f`);
- *   - a bare number that stands for a percent, a length, an angle or a gain is
+ *   - a bare number that stands for a percent, a length, an angle, a gain or a rate is
  *     given its unit (`scale 1.05` is `scale 105%`, `pos 5 6` is `pos 5px 6px`).
+ *     In a gradient so are the angle, the places and what has a name.
  *     The numbers of an element header are left as they are written, and so is
  *     the value of a `let`, whose kind only the place it is used in knows;
+ *   - a calculation in brackets, with one space on each side of an operator, none
+ *     inside the ends of a bracket, and no bracket that says nothing
+ *     (`(50% + 2 * 3px)`); numbers in it keep the unit they have or lack;
  *   - an ID after two spaces (`rect 10 10:  #box`), a comment after a statement
  *     after two spaces, a comment as `# text`;
  *   - at most one blank line in a row, none at the start or the end of the
@@ -30,9 +39,12 @@
  * is ever lost. The last is not left to the printer being right: `format` reads
  * its own output back and hands over the original text if the two trees differ.
  */
-import { PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
+import { GRADIENTS, PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
-import { isBlockHeader, type BlockHeader, type File, type MposValue, type NumValue, type Scalar, type Stmt, type StrValue, type TimeExpr, type Unit, type Value } from "./syntax/ast.js";
+import {
+  isHeader, type Chain, type ExprNode, type File, type Header, type MposValue, type Moving, type NumValue, type PaintValue, type PaletteEntry, type Scalar, type Stagger, type Stmt,
+  type TimeExpr, type Timed, type Unit, type Value,
+} from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { parse } from "./syntax/parser.js";
 
@@ -81,6 +93,8 @@ function unitFor(kind: SlotKind | undefined): Unit | undefined {
       return "deg";
     case "gain":
       return "db";
+    case "rate":
+      return "fps";
     default:
       return undefined;
   }
@@ -109,14 +123,35 @@ function settle(v: Value | undefined, kind: SlotKind | undefined): void {
   v.unit = unit;
 }
 
+/** The same for the numbers in a gradient, which mean the same wherever it stands: also as a part of a calculation. */
+function settlePaint(n: ExprNode | undefined): void {
+  if (n === undefined) return;
+  if ("op" in n) {
+    if (n.op === "call") n.args.forEach(settlePaint);
+    else {
+      settlePaint(n.a);
+      if (n.op !== "neg") settlePaint(n.b);
+    }
+  } else if (n.kind === "expr") settlePaint(n.node);
+  else if (n.kind === "paint") {
+    for (const place of n.places ?? []) settle(place ?? undefined, "percent");
+    const known = GRADIENTS[n.paint];
+    for (const { name, value } of n.values ?? []) settle(value, Object.hasOwn(known, name) ? known[name]!.kind : undefined);
+  }
+}
+
+/** Every value of a chain, one tuple after the other. */
+const tuplesOf = (c: Chain): Value[][] => [c.start, ...c.steps.flatMap((step) => ("hold" in step ? [] : [step.values]))];
+
 /**
  * What each value of a property is, in the place it is written. For a property
  * written where it does not apply (the compiler's E212) the kinds are those it
  * has where it does apply, as long as those agree on what a bare number means.
- * An unknown property has none, and is printed as it is written.
+ * An unknown property has none, and is printed as it is written. `null` is a
+ * place that is not known, such as in a style.
  */
-function slotsOf(name: string, place: PropertyPlace): readonly (SlotKind | undefined)[] {
-  const found = findProperty(name, place);
+function slotsOf(name: string, place: PropertyPlace | null): readonly (SlotKind | undefined)[] {
+  const found = place === null ? "anywhere" : findProperty(name, place);
   if (typeof found !== "string") return found.slots;
   const slots: (SlotKind | undefined)[] = [];
   if (found === "unknown") return slots;
@@ -132,15 +167,29 @@ function slotsOf(name: string, place: PropertyPlace): readonly (SlotKind | undef
 
 /** Rewrites, in place, every bare number of a tree that has a canonical unit. A loop, not recursion: blocks nest as deep as the author likes. */
 function settleUnits(file: File): void {
-  const stack: { body: readonly Stmt[]; place: PropertyPlace }[] = [{ body: file.body, place: "scene" }];
+  const stack: { body: readonly Stmt[]; place: PropertyPlace | null }[] = [{ body: file.body, place: "scene" }];
   for (let block = stack.pop(); block !== undefined; block = stack.pop()) {
     for (const s of block.body) {
       switch (s.kind) {
         case "prop": {
           const slots = slotsOf(s.name, block.place);
-          for (const tuple of [s.chain.start, ...s.chain.steps.map((step) => step.values)]) tuple.forEach((v, i) => settle(v, slots[i]));
+          for (const tuple of tuplesOf(s.chain)) {
+            tuple.forEach((v, i) => settle(v, slots[i]));
+            tuple.forEach(settlePaint);
+          }
           break;
         }
+        case "moveProp": {
+          const slots = slotsOf(s.name, block.place);
+          s.amounts.forEach((v, i) => settle(v, slots[i]));
+          break;
+        }
+        case "bg":
+          tuplesOf(s.chain).forEach((tuple) => tuple.forEach(settlePaint));
+          break;
+        case "let":
+          settlePaint(s.value);
+          break;
         case "music":
           settle(s.gain, "gain");
           break;
@@ -151,6 +200,17 @@ function settleUnits(file: File): void {
           break;
         case "element":
           stack.push({ body: s.body, place: s.element });
+          break;
+        case "repeat":
+        case "each":
+        case "use":
+          if (s.kind === "each") s.items.forEach((item) => item.forEach(settlePaint));
+          if (s.kind === "use") s.args.forEach((arg) => settlePaint(arg.value));
+          stack.push({ body: s.body, place: "group" });
+          break;
+        case "def":
+          s.params.forEach((p) => settlePaint(p.default));
+          stack.push({ body: s.body, place: null });
           break;
         case "em":
           // What is written there means what it means under the text.
@@ -165,9 +225,11 @@ function settleUnits(file: File): void {
 
 // ---- printing ----
 
-const num = (v: NumValue): string => plainNumber(v.value) + v.unit;
-const scalar = (v: Scalar): string => (v.kind === "num" ? num(v) : v.name);
-const arg = (v: Scalar | StrValue): string => (v.kind === "str" ? quoteString(v.value) : scalar(v));
+/** A number; one with parts in several units, which only a calculation comes to, in brackets. */
+function num(v: NumValue): string {
+  const first = plainNumber(v.value) + v.unit;
+  return v.more === undefined ? first : `(${first}${v.more.map((p) => ` ${p.value < 0 ? "-" : "+"} ${plainNumber(Math.abs(p.value))}${p.unit}`).join("")})`;
+}
 const mpos = (v: MposValue): string => `@${plainNumber(v.bar)}:${plainNumber(v.beat)}${v.sixteenth === undefined ? "" : `.${plainNumber(v.sixteenth)}`}`;
 
 function value(v: Value): string {
@@ -186,20 +248,59 @@ function value(v: Value): string {
       return `@${plainNumber(v.value)}`;
     case "mpos":
       return mpos(v);
-    case "paint": {
-      const parts = v.stops.map(value);
-      // The tree keeps the angle as a number of degrees, so `45` and `45deg` both come out as `45deg`.
-      if (v.angle !== undefined) parts.push(`${plainNumber(v.angle)}deg`);
-      return `${v.paint}(${parts.join(", ")})`;
+    case "paint":
+      return paint(v);
+    case "expr":
+      return "op" in v.node && v.node.op !== "call" ? `(${node(v.node)})` : "kind" in v.node && v.node.kind !== "var" && v.node.kind !== "paint" ? `(${value(v.node)})` : node(v.node);
+    case "mix": {
+      const [a, b] = v.of.map(value);
+      const mixed = b === undefined ? a! : `mix(${a}, ${b}, ${plainNumber(timesHundred(v.t))}%)`;
+      return v.alpha === 1 ? mixed : `alpha(${mixed}, ${plainNumber(timesHundred(v.alpha))}%)`;
     }
+    case "lost":
+      return "?";
   }
 }
+
+function paint(v: PaintValue): string {
+  const parts = v.stops.map((stop, i) => {
+    const place = v.places?.[i];
+    if (!place) return inBrackets(stop);
+    const at = inBrackets(place);
+    // Behind a colour, a minus would take it away from that.
+    return `${inBrackets(stop)} ${at.startsWith("-") ? `(${at})` : at}`;
+  });
+  // The tree keeps the angle as a number of degrees, so `45` and `45deg` both come out as `45deg`.
+  if (v.angle !== undefined) parts.push(`${plainNumber(v.angle)}deg`);
+  for (const { name, value } of v.values ?? []) parts.push(`${name}=${inBrackets(value)}`);
+  return `${v.paint}(${parts.join(", ")})`;
+}
+
+/** How tightly an operator holds what is beside it. A looser one inside a tighter one needs brackets. */
+function strength(n: ExprNode): number {
+  if (!("op" in n) || n.op === "call") return 4;
+  if (n.op === "neg") return 3;
+  return n.op === "*" || n.op === "/" ? 2 : n.op === "+" || n.op === "-" ? 1 : 0;
+}
+
+/** A part of a calculation, without the brackets around it: one space around each operator, and no bracket that says nothing. */
+function node(n: ExprNode): string {
+  if (!("op" in n)) return n.kind === "var" ? `$${n.name}` : value(n);
+  if (n.op === "call") return `${n.name}(${n.args.map(node).join(", ")})`;
+  const own = strength(n);
+  const side = (part: ExprNode, least: number): string => (strength(part) < least ? `(${node(part)})` : node(part));
+  if (n.op === "neg") return `-${side(n.a, own + 1)}`;
+  // Read from left to right, so the right side needs brackets at the same strength. Of two comparisons, either side does.
+  return `${side(n.a, own === 0 ? 1 : own)} ${n.op} ${side(n.b, own + 1)}`;
+}
+
+/** A value between the brackets of a part or a gradient, where a calculation needs none of its own. */
+const inBrackets = (v: Value): string => (v.kind === "expr" ? node(v.node) : value(v));
 
 const tuple = (values: readonly Value[]): string => values.map(value).join(" ");
 
 function time(t: TimeExpr): string {
-  const base = t.base.kind === "num" ? num(t.base) : t.base.kind === "mpos" ? mpos(t.base) : t.base.name;
-  return t.offset === undefined ? base : base + t.offset.sign + scalar(t.offset.value);
+  return (t.base.kind === "beside" ? (t.base.edge === "start" ? "<" : ">") : value(t.base)) + t.offsets.map((o) => o.sign + value(o.value)).join("");
 }
 
 /** A comment as it is written: `# text`. One that starts with another `#` keeps its row of marks unbroken (`## heading`, `#######`). */
@@ -208,31 +309,55 @@ function comment(text: string): string {
   return text.startsWith("#") ? `#${text}` : `# ${text}`;
 }
 
+const clause = (word: string, v: Scalar | undefined): string => (v === undefined ? "" : ` ${word} ${value(v)}`);
+const timeClause = (word: string, t: TimeExpr | undefined): string => (t === undefined ? "" : ` ${word} ${time(t)}`);
+/** `at T for D` or `at T until T`, as far as they are there. */
+const when = (s: Timed): string => timeClause("at", s.at) + clause("for", s.duration) + timeClause("until", s.until);
+const staggered = (s: Stagger | undefined): string => (s === undefined ? "" : clause(s.total ? "spread" : "stagger", s.by) + (s.from === undefined ? "" : ` from ${value(s.from)}`));
+
+/** `ease NAME over DUR`, as far as they are there. */
+const moving = (m: Moving): string =>
+  (m.ease === undefined ? "" : ` ease ${m.ease}${m.easeArgs === undefined ? "" : `(${m.easeArgs.map(inBrackets).join(", ")})`}`) + clause("over", m.over);
+const colours = (entries: readonly PaletteEntry[]): string => entries.map((e) => `${e.name} ${value(e.color)}`).join(", ");
+function chain({ start, steps, smooth, every, loop, times, at }: Chain): string {
+  let out = tuple(start);
+  steps.forEach((step, i) => {
+    out += "hold" in step ? ` -> hold ${value(step.hold)}` : ` -> ${tuple(step.values)}${smooth && i === steps.length - 1 ? " smooth" : ""}${moving(step)}`;
+  });
+  return out + clause("every", every) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
+}
+
 /** A statement without its colon, its ID and its comment. */
 function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
   switch (s.kind) {
     case "project":
       return `project ${quoteString(s.name.value)}${s.size === undefined ? "" : ` ${value(s.size)}`}${s.fps === undefined ? "" : ` ${value(s.fps)}`}`;
     case "palette":
-      return `palette ${s.entries.map((e) => `${e.name} ${value(e.color)}`).join(", ")}`;
+      return `palette ${colours(s.entries)}${moving(s)}${timeClause("at", s.at)}`;
+    case "palettes":
+      return `palette${moving(s)}${clause("every", s.every)}${clause("times", s.times)}${timeClause("at", s.at)}`;
+    case "paletteLine":
+      return colours(s.entries);
     case "tempo":
-      return `tempo ${scalar(s.bpm)}${s.offset === undefined ? "" : ` offset ${time(s.offset)}`}`;
+      return `tempo ${value(s.bpm)}${s.offset === undefined ? "" : ` offset ${time(s.offset)}`}`;
     case "music":
-      return `music ${quoteString(s.path.value)}${s.from === undefined ? "" : ` from ${time(s.from)}`}${s.gain === undefined ? "" : ` gain ${scalar(s.gain)}`}`;
+      return `music ${quoteString(s.path.value)}${s.from === undefined ? "" : ` from ${time(s.from)}`}${s.gain === undefined ? "" : ` gain ${value(s.gain)}`}`;
     case "imageDecl":
       return `image ${s.name} = ${quoteString(s.path.value)}`;
     case "let":
       return `let ${s.name} = ${value(s.value)}`;
     case "mark":
       return `mark ${s.name} at ${time(s.at)}`;
+    case "seed":
+      return `seed ${value(s.value)}`;
     case "lens":
-      return `lens ${scalar(s.value)}`;
+      return `lens ${value(s.value)}`;
     case "bg":
-      return `bg ${value(s.paint)}`;
+      return `bg ${chain(s.chain)}`;
     case "scene": {
       let out = `scene ${s.name}`;
-      if (s.duration !== undefined) out += ` for ${scalar(s.duration)}`;
-      if (s.origin !== undefined) out += ` origin ${s.origin.map(scalar).join(" ")}`;
+      if (s.duration !== undefined) out += ` for ${value(s.duration)}`;
+      if (s.origin !== undefined) out += ` origin ${s.origin.map(value).join(" ")}`;
       if (s.intent !== undefined) out += ` intent ${quoteString(s.intent.value)}`;
       return out;
     }
@@ -240,30 +365,56 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return `note ${quoteString(s.text.value)}`;
     case "element": {
       let out: string = s.element;
-      for (const a of s.args) out += ` ${arg(a)}`;
-      if (s.radius !== undefined) out += ` radius ${scalar(s.radius)}`;
-      if (s.at !== undefined) out += ` at ${time(s.at)}`;
-      if (s.duration !== undefined) out += ` for ${scalar(s.duration)}`;
-      return out;
+      for (const a of s.args) out += ` ${value(a)}`;
+      if (s.radius !== undefined) out += ` radius ${value(s.radius)}`;
+      return out + when(s);
     }
     case "em":
       return "em";
-    case "prop": {
-      let out = `${s.name} ${tuple(s.chain.start)}`;
-      for (const step of s.chain.steps) {
-        out += ` -> ${tuple(step.values)}`;
-        if (step.ease !== undefined) out += ` ease ${step.ease}`;
-        if (step.over !== undefined) out += ` over ${scalar(step.over)}`;
-      }
-      if (s.chain.at !== undefined) out += ` at ${time(s.chain.at)}`;
-      return out;
+    case "prop":
+      return `${s.name} ${chain(s.chain)}`;
+    case "moveProp":
+      return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
+    case "include":
+      return `include ${quoteString(s.path.value)}`;
+    case "def": {
+      const params = s.params.map((p) => p.name + (p.default === undefined ? "" : ` = ${inBrackets(p.default)}`));
+      return `def ${s.name}${params.length === 0 ? "" : `(${params.join(", ")})`}`;
     }
+    case "use": {
+      const args = s.args.map((a) => (a.name === undefined ? "" : `${a.name}=`) + inBrackets(a.value));
+      return `use ${s.name}${args.length === 0 ? "" : `(${args.join(", ")})`}${when(s)}`;
+    }
+    case "repeat":
+      return `repeat ${value(s.count)}${s.as === undefined ? "" : ` as ${s.as}`}${staggered(s.stagger)}${when(s)}`;
+    case "each":
+      return `each ${s.names.join(", ")} in ${s.items.map(tuple).join(", ")}${staggered(s.stagger)}${when(s)}`;
     case "flash":
-      return `flash ${value(s.color)} ${scalar(s.duration)}${s.at === undefined ? "" : ` at ${time(s.at)}`}`;
+      return `flash ${value(s.color)} ${value(s.duration)}${s.at === undefined ? "" : ` at ${time(s.at)}`}`;
   }
 }
 
-const hasBlock = (s: Stmt): s is BlockHeader => isBlockHeader(s) && s.body.length > 0;
+/** What a line came to once it was worked out, for whoever shows a statement of an expanded tree. `place` is what a property is in. */
+export function written(s: Stmt, place: PropertyPlace): string {
+  if (s.kind === "blank" || s.kind === "comment") return "";
+  if (s.kind !== "prop" && s.kind !== "moveProp" && s.kind !== "bg") return head(s);
+  const slots = s.kind === "bg" ? [] : slotsOf(s.name, place);
+  // Units are given to copies: the tree is the compiler's.
+  const settled = (values: readonly Value[]): Value[] => values.map((v, i) => {
+    const own = { ...v };
+    if (own.kind === "paint") {
+      if (own.places !== undefined) own.places = own.places.map((p) => p && { ...p });
+      if (own.values !== undefined) own.values = own.values.map((given) => ({ ...given, value: { ...given.value } }));
+      settlePaint(own);
+    } else settle(own, slots[i]);
+    return own;
+  });
+  if (s.kind === "moveProp") return head({ ...s, amounts: settled(s.amounts) });
+  const { start, steps } = s.chain;
+  return head({ ...s, chain: { ...s.chain, start: settled(start), steps: steps.map((step) => ("hold" in step ? step : { ...step, values: settled(step.values) })) } });
+}
+
+const hasBlock = (s: Stmt): s is Header => isHeader(s) && s.body.length > 0;
 
 /** The lines of a file, without their line breaks. A loop over an explicit stack, as in the parser. */
 function print(file: File): string[] {
@@ -299,7 +450,7 @@ function print(file: File): string[] {
 // ---- the check ----
 
 /** Where things were written is the one part of a tree that formatting is meant to change. */
-const POSITIONS: ReadonlySet<string> = new Set(["span", "idSpan", "nameSpan", "easeSpan"]);
+const POSITIONS: ReadonlySet<string> = new Set(["span", "idSpan", "nameSpan", "nameSpans", "asSpan", "easeSpan"]);
 
 /** True when two pieces of a tree say the same thing. Positions are not compared, and the body of a block is left to `sameTree`. */
 function same(a: unknown, b: unknown): boolean {
@@ -326,7 +477,7 @@ function sameTree(a: File, b: File): boolean {
       const s = x[i]!;
       const t = y[i]!;
       if (!same(s, t)) return false;
-      if (isBlockHeader(s) && isBlockHeader(t)) stack.push([lines(s.body), lines(t.body)]);
+      if (isHeader(s) && isHeader(t)) stack.push([lines(s.body), lines(t.body)]);
     }
   }
   return true;

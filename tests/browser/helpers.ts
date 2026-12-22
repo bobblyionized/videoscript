@@ -125,7 +125,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
     id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
     shape: { kind: "rect", w, h, radius: 0 }, source: null,
     fill: { kind: "solid", color }, paintBox: null, stroke: null, shadow: null,
-    tracks: tracksOf(tracks), slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
+    tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,
   };
@@ -165,7 +165,7 @@ const outlines: Record<string, string> = {};
 export function textLayout(words: string, look: Partial<TextLook> = {}): TextLayout {
   const { font, size, weight, align, tracking } = { ...PLAIN, ...look };
   const { layout } = setText({
-    words, look: { family: font, weight, size, tracking, tabular: false, fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null },
+    words, look: { family: font, weight, size, tracking, tabular: false },
     align, leading: 1.2, wrap: null, fit: null, em: null,
   }, fonts);
   for (const { key, d } of layout.letters.flatMap((letter) => letter.glyphs)) outlines[key] = d;

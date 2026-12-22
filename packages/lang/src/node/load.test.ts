@@ -475,6 +475,88 @@ describe("on a real disk", () => {
   });
 });
 
+describe("included files", () => {
+  const main = join("work", "main.vs");
+  const at = (...names: string[]): string => join("work", ...names);
+  const scene = "scene s for 1s:\n  use dot\n";
+
+  test("one is read next to the main file, and so is what an included file names, wherever that file is", async () => {
+    const pic = image("1111111111111111", at("pic.png"));
+    const { io, read, probed } = fakeIO({
+      [main]: `${P}include "parts/dots.vs"\n${scene}`,
+      [at("parts", "dots.vs")]: 'include "base.vs"\nimage pic = "pic.png"\ndef dot:\n  image pic\n  use ring\n',
+      [at("base.vs")]: "def ring:\n  ellipse 9 9\n",
+    }, { [pic.path]: pic });
+    const input = await loadProject(main, io);
+    expect(read).toEqual([main, at("parts", "dots.vs"), at("base.vs")]);
+    expect(probed).toEqual([at("pic.png")]);
+    expect(Object.keys(input.includes!)).toEqual(["parts/dots.vs", "base.vs"]);
+    expect(input.sources).toEqual({ "pic.png": pic });
+    const { diagnostics, timeline } = compile(input);
+    expect(diagnostics).toEqual([]);
+    expect(timeline!.layers.map((l) => l.kind)).toEqual(["group", "image", "group", "shape"]);
+  });
+
+  test("one that is missing is E307 on the line that asks for it, and does not keep the rest from being read", async () => {
+    const { io } = fakeIO({ [main]: `${P}include "gone.vs"\ninclude "there.vs"\n${scene}`, [at("there.vs")]: "def dot:\n  rect 1 1\n" });
+    const input = await loadProject(main, io);
+    expect(input.includes).toEqual({ "there.vs": "def dot:\n  rect 1 1\n" });
+    expect(compile(input).diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["E307 main.vs:2"]);
+  });
+
+  describe("texts and fonts", () => {
+    const mine = { written: "assets/Mine.ttf", path: at("assets", "Mine.ttf") };
+    /** What is asked for, and what the compiler then says. */
+    const ask = async (files: Record<string, string>): Promise<[(readonly FontRef[])[], string[]]> => {
+      const { io, asked } = fakeIO(Object.fromEntries(Object.entries(files).map(([name, text]) => [at(name), text])));
+      const input = await loadProject(main, io);
+      return [asked, compile(input).diagnostics.map((d) => `${d.code} ${d.message}`)];
+    };
+
+    test("a text that is only in a part has fonts, also when the part is in another file", async () => {
+      expect(await ask({ "main.vs": `${P}def card:\n  text "x"\nscene s for 1s:\n  use card\n` })).toEqual([[[]], []]);
+      expect(await ask({ "main.vs": `${P}include "p.vs"\nscene s for 1s:\n  use card\n`, "p.vs": 'def card:\n  text "x"\n' })).toEqual([[[]], []]);
+      expect(await ask({ "main.vs": `${P}scene s for 1s:\n  repeat 2:\n    text "x"\n` })).toEqual([[[]], []]);
+      expect(await ask({ "main.vs": `${P}def card:\n  rect 1 1\nscene s for 1s:\n  use card\n` })).toEqual([[], []]);
+    });
+
+    test("a font file is found in a style and in an included file, from the folder of the main one", async () => {
+      expect(await ask({ "main.vs": `${P}def loud:\n  font "assets/Mine.ttf"\nscene s for 1s:\n  text "x":\n    use loud\n` })).toEqual([[[mine]], []]);
+      expect(await ask({ "main.vs": `${P}include "p.vs"\nscene s for 1s:\n  use card\n`, "p.vs": 'def card:\n  text "x":\n    font "assets/Mine.ttf"\n' })).toEqual([[[mine]], []]);
+      expect(await ask({ "main.vs": `${P}include "p.vs"\nscene s for 1s:\n  text "x *y*":\n    use loud\n`, "p.vs": 'def loud:\n  em:\n    font "assets/Mine.ttf"\n' })).toEqual([[[mine]], []]);
+    });
+
+    test("a font file is found that is only known when everything is worked out", async () => {
+      const part = "def card(words, face):\n  text words:\n    font face\n";
+      expect(await ask({ "main.vs": `${P}include "p.vs"\nscene s for 1s:\n  use card("x", "assets/Mine.ttf")\n`, "p.vs": part })).toEqual([[[mine]], []]);
+      expect(await ask({ "main.vs": `${P}scene s for 1s:\n  each name in "Mine", "Yours":\n    text "x":\n      font ("assets/" + name + ".ttf")\n` }))
+        .toEqual([[[mine, { written: "assets/Yours.ttf", path: at("assets", "Yours.ttf") }]], []]);
+      expect(await ask({ "main.vs": `${P}let folder = "assets"\nscene s for 1s:\n  text "x":\n    font (folder + "/Mine.ttf")\n` })).toEqual([[[mine]], []]);
+    });
+  });
+
+  test("files that include each other are each read once, and that ends", async () => {
+    const { io, read } = fakeIO({ [at("a.vs")]: `${P}include "b.vs"\n${scene}`, [at("b.vs")]: 'include "./a.vs"\ninclude "b.vs"\ndef dot:\n  rect 1 1\n' });
+    const input = await loadProject(at("a.vs"), io);
+    expect(read).toEqual([at("a.vs"), at("b.vs")]);
+    expect(compile(input).diagnostics.map((d) => `${d.code} ${d.file}:${d.line}`)).toEqual(["E307 b.vs:1", "E307 b.vs:2"]);
+  });
+
+  test("nothing on another machine is asked for, and a script without any has no list of them", async () => {
+    const { io, read } = fakeIO({ [main]: `${P}include "//host/share/p.vs"\ninclude ""\n`, [at("plain.vs")]: P });
+    await loadProject(main, io);
+    expect(read).toEqual([main]);
+    expect(await loadProject(at("plain.vs"), io)).not.toHaveProperty("includes");
+  });
+
+  test("a chain of files that never ends is read no further than 256", async () => {
+    let read = 0;
+    const io: LoaderIO = { fonts: async () => ({ book: boxFonts(), problems: {} }), probe: async () => null, readFile: async () => `include "p${++read}.vs"\n` };
+    await loadProject(main, io);
+    expect(read).toBeLessThanOrEqual(258);
+  });
+});
+
 describe("the node entry", () => {
   test("exports the loader beside the hash", () => {
     expect(nodeEntry.loadProject).toBe(loadProject);

@@ -32,7 +32,12 @@ export interface HashToken extends TokenBase { kind: "hash"; name: string }
 export interface SizeToken extends TokenBase { kind: "size"; w: number; h: number }
 export interface FpsToken extends TokenBase { kind: "fps"; value: number }
 export interface MposToken extends TokenBase { kind: "mpos"; bar: number; beat: number; sixteenth?: number }
-export interface PunctToken extends TokenBase { kind: "punct"; text: ":" | "," | "=" | "(" | ")" | "->" | "+" | "-" }
+export interface PunctToken extends TokenBase {
+  kind: "punct";
+  text: ":" | "," | "=" | "(" | ")" | "->" | "+" | "-" | "*" | "/" | "<" | ">" | "<=" | ">=" | "==" | "!=";
+}
+/** `$i`: a name that a loop gives, without its `$`. */
+export interface VarToken extends TokenBase { kind: "var"; name: string }
 /** A comment to the end of the line. `comment` is its text without the `#`, the one space after it, and trailing spaces. */
 export interface CommentToken extends TokenBase { kind: "comment"; comment: string }
 /**
@@ -43,7 +48,7 @@ export interface CommentToken extends TokenBase { kind: "comment"; comment: stri
 export interface LayoutToken extends TokenBase { kind: "blank" | "newline" | "indent" | "dedent" | "misdent" | "error" | "eof" }
 
 export type Token =
-  | IdentToken | NumToken | StrToken | HashToken | SizeToken | FpsToken | MposToken | PunctToken | CommentToken | LayoutToken;
+  | IdentToken | NumToken | StrToken | HashToken | SizeToken | FpsToken | MposToken | PunctToken | VarToken | CommentToken | LayoutToken;
 
 /**
  * The largest number that can be written, whatever its unit. It is far beyond
@@ -54,8 +59,10 @@ export type Token =
 export const MAX_NUMBER = 1e9;
 const tooLarge = (n: number): boolean => Math.abs(n) > MAX_NUMBER;
 
-const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar"]);
-const PUNCT = ":,=()+-";
+const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar", "fps"]);
+const PUNCT = ":,=()+-*/<>";
+/** What is read as one sign when the two characters touch. */
+const PAIRS: ReadonlySet<string> = new Set(["->", "<=", ">=", "==", "!="]);
 
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
 const isLetter = (c: string | undefined): boolean => c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
@@ -87,27 +94,33 @@ export function quoteString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 }
 
+/** A place in one line, from one index to another, in a file that another includes or in the main one. */
+const place = (line: number, from: number, to: number, file: string | undefined): Span =>
+  (file === undefined ? { line, col: from + 1, endLine: line, endCol: to + 1 } : { line, col: from + 1, endLine: line, endCol: to + 1, file });
+
 /**
  * Lexes the part of one line from index `from` (its first character that is
  * not indentation) and appends the tokens to `out`. Stops at the first
  * character it cannot read.
  */
-function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[]): void {
+function lexLine(line: string, from: number, lineNo: number, report: Report, out: Token[], file: string | undefined): void {
   const len = line.length;
   let i = from;
+  /** Where the token begins. */
+  let start = i;
+  const span = (end: number): Span => place(lineNo, start, end, file);
+  /** Reports a problem from the token's start to `end` and closes the line. */
+  const stop = (code: string, end: number, message: string): void => {
+    report(code, span(end), message);
+    out.push({ kind: "error", text: line.slice(start, end), span: span(end) });
+  };
   while (i < len) {
     const c = line[i]!;
     if (isSpace(c)) {
       i++;
       continue;
     }
-    const start = i;
-    const span = (end: number): Span => ({ line: lineNo, col: start + 1, endLine: lineNo, endCol: end + 1 });
-    /** Reports a problem from the token's start to `end` and closes the line. */
-    const stop = (code: string, end: number, message: string): void => {
-      report(code, span(end), message);
-      out.push({ kind: "error", text: line.slice(start, end), span: span(end) });
-    };
+    start = i;
 
     if (c === "#") {
       if (isNameChar(line[i + 1])) {
@@ -137,7 +150,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
           else if (escaped === "n") value += "\n";
           else {
             // Guessing here would silently change a Windows path such as "assets\badge.png".
-            report("E101", { line: lineNo, col: j + 1, endLine: lineNo, endCol: j + 3 }, `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
+            report("E101", place(lineNo, j, j + 2, file), `unknown escape "\\${escaped}" in a string: write "\\\\" for a backslash (the escapes are \\" \\\\ \\n)`);
             out.push({ kind: "error", text: line.slice(start, j + 2), span: span(j + 2) });
             return;
           }
@@ -155,7 +168,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
     if (isNameStart(c)) {
       let j = i + 1;
       while (isNameChar(line[j])) j++;
-      while (line[j] === "." && isNameStart(line[j + 1])) {
+      while (line[j] === "." && isNameChar(line[j + 1])) {
         j += 2;
         while (isNameChar(line[j])) j++;
       }
@@ -165,9 +178,11 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
 
-    if (c === "-" && line[i + 1] === ">") {
-      out.push({ kind: "punct", text: "->", span: span(i + 2) });
-      i += 2;
+    if (c === "$" && isNameStart(line[i + 1])) {
+      let j = i + 2;
+      while (isNameChar(line[j])) j++;
+      out.push({ kind: "var", name: line.slice(i + 1, j), text: line.slice(i, j), span: span(j) });
+      i = j;
       continue;
     }
 
@@ -196,7 +211,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       if (line[k] === "%") k++;
       else while (isLetter(line[k])) k++;
       const unit = line.slice(j, k);
-      if (unit !== "" && !UNITS.has(unit)) return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar)`);
+      if (unit !== "" && !UNITS.has(unit)) return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar fps)`);
       // "|| 0" turns the negative zero of "-0" into a plain zero.
       const value = Number(line.slice(i, j)) || 0;
       if (tooLarge(value)) return stop("E209", k, `this number is too large: a number goes up to ${MAX_NUMBER}`);
@@ -237,6 +252,12 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       continue;
     }
 
+    const next = line[i + 1];
+    if ((next === "=" || next === ">") && PAIRS.has(c + next)) {
+      out.push({ kind: "punct", text: (c + next) as PunctToken["text"], span: span(i + 2) });
+      i += 2;
+      continue;
+    }
     if (PUNCT.includes(c)) {
       out.push({ kind: "punct", text: c as PunctToken["text"], span: span(i + 1) });
       i++;
@@ -282,8 +303,11 @@ interface Waiting {
  *
  * A byte order mark at the start of the file is skipped; it still counts as
  * column 1, so that a column stays an index into the line.
+ *
+ * `file` is given for a file that another includes, and is then a part of every
+ * span.
  */
-export function lex(text: string, report: Report): Token[] {
+export function lex(text: string, report: Report, file?: string): Token[] {
   const out: Token[] = [];
   const lines = text.split("\n");
   // A final "\n" ends the last line; it does not start an empty one.
@@ -337,7 +361,7 @@ export function lex(text: string, report: Report): Token[] {
     let end = line.length;
     while (end > i && isSpace(line[end - 1])) end--;
     lastEnd = end;
-    const at = (from: number, to: number): Span => ({ line: lineNo, col: from + 1, endLine: lineNo, endCol: to + 1 });
+    const at = (from: number, to: number): Span => place(lineNo, from, to, file);
     const newline: Token = { kind: "newline", text: "", span: at(end, end + 1) };
 
     if (i === line.length) {
@@ -360,7 +384,7 @@ export function lex(text: string, report: Report): Token[] {
       flush(width, lineNo);
       if (depth() < width) out.push({ kind: "misdent", text: "", span: at(bom, i) });
     }
-    lexLine(line, i, lineNo, report, out);
+    lexLine(line, i, lineNo, report, out, file);
     out.push(newline);
   }
 

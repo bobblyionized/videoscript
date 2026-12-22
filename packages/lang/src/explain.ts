@@ -4,17 +4,18 @@
  * Both answers are plain text for a terminal, and both are pure: the same
  * question always gets the same answer.
  */
-import { PROPERTIES } from "./compile/properties.js";
+import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
-import { DEFAULT_EASE, EASINGS } from "./timeline/easing.js";
+import { isMove, meaningAt } from "./timeline/color.js";
+import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
-import { isGiven, restPosition, shapeBox } from "./timeline/placement.js";
+import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Timeline, Track } from "./timeline/ir.js";
+import { isGiven, layersAt, restPosition, shapeBox } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
-import { evalTrack } from "./timeline/tracks.js";
+import { evalTrack, nextKey } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
 // Codes
@@ -50,15 +51,15 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E110", "unexpected token",
-        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), an ID that is not the last thing on its line, a comment with no space after its "#", and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
+        'Every word on the line can be read, but together they do not make a statement. The message says what was expected and what was found instead. The usual cases are a value that is missing (a "scale" with nothing after it), a clause given twice (two "for" in one header), a statement in a place it cannot be (a "project" inside a scene, an element under an element that is not a group), a part that is given too few values, too many or one it has no name for, a style with an ID or a time, an ID that is not the last thing on its line, a comment with no space after its "#", an operator outside brackets (write "rotate (3 * 30deg)"), and a property given more or fewer values than it takes. When the diagnostic carries a fix, "vs check --fix" applies it.',
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, bg, scene, note, flash and, under a text, em; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
-        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; any other name has to be defined with let NAME = VALUE. The code is also given to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
+        `A word stands where a value should be, and nothing by that name is defined. An image has to be declared at the top level, as image NAME = "path", before an element can draw it; a colour is a name from the palette line or one of ${list(Object.keys(COLOR_NAMES))}; a part has to be defined with def NAME: at the top level before "use" can draw it, in the file or in one it includes; any other name has to be defined with let NAME = VALUE. The code is also given to a function that does not exist, to a variable such as "$i" outside a loop that gives it, and to a let or a palette colour that is defined in terms of itself. Correct the spelling (the diagnostic suggests the nearest name that exists, and never puts in a colour by itself) or add the definition.`,
       ],
       [
         "E202", "unknown property",
@@ -66,19 +67,19 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E203", "unknown easing",
-        `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in when it is one slip away and no other is.`,
+        `The name after "ease" is not an easing. The easings are ${list(Object.keys(EASINGS))}, and three that are given numbers: ${list(Object.values(EASE_FUNCTIONS))}. A step with no "ease" uses ${DEFAULT_EASE}. The diagnostic suggests the nearest name, and "vs check --fix" puts it in when it is one slip away and no other is.`,
       ],
       [
         "E204", "wrong unit",
-        'A value has a unit, or is a kind of value, that its place cannot take. Times and durations are written in s, ms, f, b or bar; a length in px, or as a percent of the frame for the X and Y of "pos" and "look"; a percent in %, or as a bare ratio, so that "scale 1.05" is 105%; an angle in deg; a gain in db. The code is also given to a unit the language does not have ("40pt"), to a string or a colour where a number is needed, and to "none" where a colour is required. Rewrite the value in a unit the message names.',
+        'A value has a unit, or is a kind of value, that its place cannot take. Times and durations are written in s, ms, f, b or bar; a length in px, or as a percent of the frame for the X and Y of "pos" and "look"; a percent in %, or as a bare ratio, so that "scale 1.05" is 105%; an angle in deg; a gain in db; the rate of "step" in fps. The code is also given to a unit the language does not have ("40pt"), to a string or a colour where a number is needed, and to "none" where a colour is required. Rewrite the value in a unit the message names.',
       ],
       [
         "E205", "unknown mark or scene",
-        'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one, and leaves it to you to put it in.',
+        'A point in time is given by a name that is not defined. A time can be a mark (declared with mark NAME at TIME), an edge of a scene written NAME.start or NAME.end, where "next" is the scene after this one, "scene.start" or "scene.end" for the scene the line is in, or "end" for the end of the block the line is in. The code is also given to a mark defined in terms of itself and to "scene.start" outside every scene. Check the spelling against the marks and the scenes of the file; the diagnostic suggests the nearest one, and leaves it to you to put it in.',
       ],
       [
         "E206", "duplicate name or ID",
-        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music and one lens line. Rename or remove the second definition: the message gives the line of the first.',
+        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; a palette in a scene names each colour once; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
       ],
       [
         "E208", "unknown font",
@@ -86,7 +87,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur", "align" or "figures", groups nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, a frame with an odd number of pixels on a side, which no H.264 video can have, a piece of more than 500,000 frames, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur", "align" or "figures", groups or brackets nested too deep, parts more than 16 deep in each other, a piece of more than 20,000 layers, where every copy that "repeat" and "each" make counts with all that is in it, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",
@@ -98,11 +99,19 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit" and "figures" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt" and "opacity". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, and when a "smooth", a "wiggle" or a "sway" is asked of a colour. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
-        'An image, a music line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.',
+        'An image, a music line, an include line or a font names a file on another machine: a path that starts with two slashes or two backslashes, or with "file://" and the name of a host. Only looking for such a file connects to that machine and tells it who you are, so nothing is looked for and the file does not compile. Copy the file into the folder of the .vs file and name it from there. A project that is on a network drive or a share as a whole works: a path relative to the .vs file is never refused.',
+      ],
+      [
+        "E214", "a calculation without a result",
+        'What stands in brackets, or a function, can be read and comes to nothing. Units are added when one place could take both ("50% - 40px", "1b + 2f") and not otherwise ("10deg + 5px"); "*" and "/" take one plain number ("3 * 30deg"), so two lengths have no product; nothing is divided by zero; two numbers are compared in one unit; and a function was given too few values, too many or the wrong kind: the message shows how it is written. A point in time (a mark, "end", the edge of a scene) can be moved by a time where a time stands, as in "at (hit + 1b - 2f)", and nothing else is done with it: a let cannot hold one, and mark NAME at TIME can. Change the calculation so that the units fit.',
+      ],
+      [
+        "E215", "two paints that cannot turn into each other",
+        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three. The same holds for all the "fill" lines of one element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
       ],
       [
         "E301", "scene needs a duration",
@@ -110,11 +119,11 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E302", "element extends past its scene",
-        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
+        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation, or a palette, written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. What ends with "until" can be there past its scene, up to the end of the piece, when it stands directly in the scene. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
       ],
       [
         "E303", "zero or negative duration",
-        'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, and to a last step that finds none left. Give the duration a positive value, or add the "over" that is missing.',
+        'Something that takes time was given none. A scene, an element, a flash and each step of an animation last longer than zero, and a scene or an element lasts at least one frame. The code is also given to a step with no "over" that is not the last of its chain, because it would take all the time that is left, to a last step that finds none left, to what starts again with "every" before it is over, and to an "until" that comes before the start. Give the duration a positive value, or add the "over" that is missing.',
       ],
       [
         "E304", "time before the start",
@@ -122,11 +131,23 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E305", "overlapping animations of one property",
-        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; and two flashes cannot overlap. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
+        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; two flashes cannot overlap; and two palettes in a scene cannot change one colour at the same time. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
       ],
       [
-        "W401", "unused let, image or palette colour",
-        'A let, an image or a palette colour is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. The code is also given to an "em" under a text in which no word is marked: a word is marked by a star right before and right after it, as in "one *word*". It is a warning: the file still compiles and renders. Use the name or delete its definition.',
+        "E306", "a part that uses itself",
+        'The lines of a part use the part they belong to, directly or by way of other parts, so drawing it once would never come to an end. The message gives the way round, as in "a, b, a", and the line it points to is the one that closes the circle. Take that "use" out. For something inside itself a few times over, define one part for each size, or draw the copies with "repeat" and work out their sizes from "$i".',
+      ],
+      [
+        "E307", "a file that cannot be included",
+        'The file an include line names is not there or cannot be read, or it is being read already: a file cannot include itself, nor one that includes it. Paths are relative to the folder of the .vs file that is compiled, and that holds for a line in an included file too, wherever that file is. Check the path, its spelling and its upper and lower case; where two files include each other, move what both need into a third.',
+      ],
+      [
+        "E308", "nothing before this",
+        'A time counts from "<" or ">", and there is nothing it could count from. "<" is the start of the statement before and ">" its end: for an element, the element before it in the same scene or group; for an animation, the one before it in the same element, which is any line that changes over time or has an "at"; for a flash or a palette in a scene, the one before it. A loop counts as one statement, from its first copy to its last. The code is given to the first of its kind in a block, to a mark or another line that has no such neighbour, and to a ">" after something that has no end of its own and lasts as long as its block: give that one a "for", an "over" or a "times", or count from its start with "<".',
+      ],
+      [
+        "W401", "unused let, image, palette colour or part",
+        'A let, an image, a palette colour or a part is defined and never used. It is often the trace of a misspelling at the place where the name was meant to be used, and otherwise it is clutter. The code is also given to an "em" under a text in which no word is marked: a word is marked by a star right before and right after it, as in "one *word*". What an included file defines is not reported, since other pieces may use it. It is a warning: the file still compiles and renders. Use the name or delete its definition.',
       ],
       [
         "W404", "no scenes",
@@ -176,11 +197,35 @@ function hex(color: RGBA): string {
   return `#${byte(color[0])}${byte(color[1])}${byte(color[2])}${alpha === "ff" ? "" : alpha}`;
 }
 
-function paint(p: Paint | null): string {
+/** A paint as the language writes it. The stops of a gradient say where they are unless they are spaced evenly, and its numbers are left out where they are what they always are. */
+function paint(p: Paint<RGBA> | null): string {
   if (p === null) return "none";
   if (p.kind === "solid") return hex(p.color);
-  const stops = p.stops.map((s) => hex(s.color));
-  return p.kind === "linear" ? `linear(${[...stops, deg(p.angle)].join(", ")})` : `radial(${stops.join(", ")})`;
+  const even = p.stops.every((s, i) => Math.abs(s.at - i / (p.stops.length - 1)) < 1e-6);
+  const inside = p.stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
+  for (const [name, { kind, default: usual }] of Object.entries(GRADIENTS[p.kind])) {
+    const v = p.values[name]!;
+    if (kind === "angle") inside.push(deg(v));
+    else if (v !== usual) inside.push(`${name}=${percent(v)}`);
+  }
+  return `${p.kind}(${inside.join(", ")})`;
+}
+
+/** The names in a colour that have a track of their own in a scene. */
+function namesIn(color: Color, changing: SceneInfo["colors"]): string[] {
+  if (Array.isArray(color)) return [];
+  if ("name" in color) return Object.hasOwn(changing, color.name) ? [color.name] : [];
+  return color.mix.flatMap((c) => namesIn(c, changing));
+}
+
+/** What a colour is made of at a frame: itself, or the two that it is on its way between. */
+function partsAt(track: ColorTrack | undefined, still: Color, frame: number): Color[] {
+  const keys = track?.keys ?? [];
+  if (keys.length === 0) return [still];
+  if (frame <= keys[0]!.f) return [keys[0]!.c];
+  if (frame >= keys[keys.length - 1]!.f) return [keys[keys.length - 1]!.c];
+  const next = nextKey(keys, frame);
+  return keys[next]!.ease?.kind === "hold" ? [keys[next - 1]!.c] : [keys[next - 1]!.c, keys[next]!.c];
 }
 
 /** A string in quotes, cut short when it is long: a line of the answer is one layer. */
@@ -200,31 +245,41 @@ const frames = (start: number, end: number): string => `frames ${show(start)} to
  * when the track is at rest there: before its first key, after its last,
  * between two keys of the same value, or waiting for a step.
  */
-function movingUntil(track: Track | undefined, frame: number): number | null {
+function movingUntil(track: Track | ColorTrack | undefined, frame: number): number | null {
   const keys = track?.keys;
   if (keys === undefined) return null;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1]!;
     const b = keys[i]!;
-    if (a.f <= frame && frame < b.f) return b.ease?.kind !== "hold" && a.v !== b.v ? b.f : null;
+    if (a.f <= frame && frame < b.f) return isMove(a, b) ? b.f : null;
   }
   return null;
 }
 
-/** One value of the answer, with a note when it is in the middle of a move. */
-function entry(text: string, tracks: readonly (Track | undefined)[], frame: number): string {
+/** One value of the answer, with a note when it is in the middle of a move, has one added to it, or has the colour that the palette gives a name now. */
+function entry(text: string, tracks: readonly (Track | ColorTrack | undefined)[], frame: number, follows: readonly string[] = []): string {
   let until: number | null = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until)) until = end;
   }
-  return until === null ? text : `${text} (moving until frame ${show(until)})`;
+  const notes = until === null ? [] : [`moving until frame ${show(until)}`];
+  for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]] as const) if (tracks.some((track) => track !== undefined && "moves" in track && track.moves?.some((m) => m.kind === kind))) notes.push(does);
+  if (follows.length > 0) notes.push(`follows ${list([...new Set(follows)])}`);
+  return notes.length === 0 ? text : `${text} (${notes.join(", ")})`;
 }
 
 /** Where the statement behind an ID is: `file:line`, or nothing when the timeline does not say. */
 function where(tl: Timeline, id: string): string {
   const s = Object.hasOwn(tl.statements, id) ? tl.statements[id] : undefined;
   return s === undefined ? "" : `${s.file}:${s.line}`;
+}
+
+/** Which copy a group is, and what the loop gave it, or the part it was made of. */
+function origin(tl: Timeline, id: string): string {
+  const copy = Object.hasOwn(tl.statements, id) ? tl.statements[id]!.copy : undefined;
+  if (copy === undefined) return "";
+  return copy.n === undefined ? `the part ${copy.part}` : `copy ${copy.i! + 1} of ${copy.n} ($i ${copy.i}, $n ${copy.n}, $t ${show(copy.t!)}${copy.d === undefined ? "" : `, $d ${copy.d}`})`;
 }
 
 /** What a drawn layer is, in the words of its header. */
@@ -258,11 +313,12 @@ function what(tl: Timeline, layer: Layer, draw: DrawLayer): string {
 /**
  * The placement of a layer at a frame: the properties written for it (those
  * that have a track), in the units of the language. What is not listed is at
- * its default.
+ * its default. `now` is the time it is read at, which for what moves in steps
+ * is a little before the frame.
  */
-function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: number | null): string[] {
+function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawnOpacity: number | null): string[] {
   const t = layer.tracks;
-  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
+  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, now, fallback);
   const out: string[] = [];
   if (t.posX || t.posY || t.posZ) {
     const rest = restPosition(layer, tl.width, tl.height);
@@ -280,11 +336,34 @@ function placement(tl: Timeline, layer: Layer, frame: number, drawnOpacity: numb
   // An element inside a faded group is fainter than its own opacity says.
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
   if (t.opacity || faded) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity], frame));
+  if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
   return out;
 }
 
+/** Writes something with colours in it, each of which comes with the name of its track, and with the tracks of its numbers. */
+type Painted = (what: string, colors: readonly (readonly [track: string, still: Color])[], numbers: readonly string[]) => string;
+
+/** `changing` is what the layer's scene makes of the palette. */
+const paintedOn = ({ tracks, colors: own }: Layer, frame: number, changing: SceneInfo["colors"]): Painted => (what, colors, numbers) => entry(
+  what, [...numbers.map((n) => tracks[n]), ...colors.map(([n]) => own[n])], frame,
+  colors.flatMap(([n, still]) => partsAt(own[n], still, frame)).flatMap((c) => namesIn(c, changing)),
+);
+
+/** What a layer is filled with, `as` a fill or as the colour of letters. */
+function filled(as: "fill" | "color", { fill }: Layer, draw: DrawLayer, painted: Painted): string {
+  const what = `${as} ${paint(draw.fill)}`;
+  if (fill === null || fill.kind === "solid") return painted(what, fill === null ? [] : [["fill", fill.color]], []);
+  return painted(what, fill.stops.map((s, i) => [`fill.${i}`, s.color] as const), [...Object.keys(fill.values).map((n) => `fill.${n}`), ...fill.stops.map((_, i) => `fill.at.${i}`)]);
+}
+
+/** The stroke of a layer that has one. */
+function edged({ stroke }: Layer, draw: DrawLayer, painted: Painted): string {
+  const { color, width, dash } = draw.stroke!;
+  return painted(`stroke ${hex(color)} ${px(width)}${dash === null ? "" : ` dash ${dash.map(px).join(" ")}`}`, [["stroke", stroke!.color]], ["strokeWidth"]);
+}
+
 /** How the letters of a text look: its font, its colour, its stroke. */
-function lettering(draw: DrawLayer): string[] {
+function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
   if (draw.shape?.kind !== "glyphs") return [];
   const out: string[] = [];
   // A key begins with the font and the weight that the letter was found in. A text without a letter has no font to speak of.
@@ -292,8 +371,8 @@ function lettering(draw: DrawLayer): string[] {
   if (font !== undefined) out.push(`font ${quoteString(font)}`);
   out.push(`size ${px(draw.shape.size)}`);
   if (weight !== undefined) out.push(`weight ${weight}`);
-  out.push(`color ${paint(draw.fill)}`);
-  if (draw.stroke !== null) out.push(`stroke ${hex(draw.stroke.color)} ${px(draw.stroke.width)}`);
+  out.push(filled("color", layer, draw, painted));
+  if (draw.stroke !== null) out.push(edged(layer, draw, painted));
   return out;
 }
 
@@ -309,18 +388,15 @@ function around(pieces: readonly Layer[]): { width: number; height: number } {
 }
 
 /** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. */
-function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
+function appearance(layer: Layer, draw: DrawLayer, frame: number, painted: Painted): string[] {
   const t = layer.tracks;
   const out: string[] = [];
   if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}`, [t.w, t.h], frame));
   if (t.radius && draw.shape?.kind === "rect") out.push(entry(`radius ${px(draw.shape.radius)}`, [t.radius], frame));
   if (draw.trim !== null) out.push(entry(`trim ${percent(draw.trim[0])} ${percent(draw.trim[1])}`, [t.trimStart, t.trimEnd], frame));
-  if (draw.kind === "shape" || draw.kind === "backdrop") out.push(entry(`fill ${paint(draw.fill)}`, [t.fillR, t.fillG, t.fillB, t.fillA], frame));
-  if (draw.stroke !== null && draw.kind !== "text") {
-    const dash = draw.stroke.dash === null ? "" : ` dash ${draw.stroke.dash.map(px).join(" ")}`;
-    out.push(`stroke ${hex(draw.stroke.color)} ${px(draw.stroke.width)}${dash}`);
-  }
-  if (draw.shadow !== null) out.push(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`);
+  if (draw.kind === "shape" || draw.kind === "backdrop") out.push(filled("fill", layer, draw, painted));
+  if (draw.stroke !== null && draw.kind !== "text") out.push(edged(layer, draw, painted));
+  if (draw.shadow !== null) out.push(painted(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`, [["shadow", layer.shadow!.color]], ["shadowBlur", "shadowX", "shadowY"]));
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);
@@ -331,10 +407,12 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
 
 /**
  * What is on screen at a frame, and which line of the script put it there:
- * the scene, the camera, the finish, every layer that is drawn (back to
+ * the scene and what it makes of the palette, the camera, the finish, every layer that is drawn (back to
  * front, with the values written for it as they stand at that frame), the
  * groups those layers are in, and the other statements with an ID that are in
- * effect. Each layer and statement is named by its ID and its `file:line`.
+ * effect. Each layer and statement is named by its ID and its `file:line`. What
+ * comes from a part or a loop says which copy it is, and a line with something
+ * in it to work out is shown as it came out.
  *
  * A frame outside the piece, and a piece with no frames, get one line that
  * says so.
@@ -371,6 +449,12 @@ export function explainAt(tl: Timeline, frame: number): string {
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]!) === Math.floor(frame));
   if (marks.length > 0) lines.push(`marks on this frame: ${marks.join(", ")}`);
 
+  if (scene !== null && Object.keys(scene.colors).length > 0) {
+    const meaning = meaningAt(tl, scene, frame);
+    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) =>
+      entry(`${color} ${hex(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn(c, scene.colors)))).join(", ")}`);
+  }
+
   // The defaults are those of `camera.ts` and `recipe.ts`.
   const cam = cameraTracks(tl, scene);
   const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
@@ -396,12 +480,16 @@ export function explainAt(tl: Timeline, frame: number): string {
   lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
 
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const { clock } = layersAt(tl, frame);
+  const paints = (layer: Layer): Painted => paintedOn(layer, frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
   const shown = new Set<string>();
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
     const parts = [name(layer.id), kind, layer.parent === null ? "" : `in ${name(layer.parent)}`, where(tl, layer.id)];
     lines.push(`  ${parts.filter((p) => p !== "").join("  ")}`);
+    const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
+    if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
     for (const line of more) lines.push(`    ${line}`);
   };
@@ -414,14 +502,16 @@ export function explainAt(tl: Timeline, frame: number): string {
     });
     const looks = new Map<string, string[]>();
     for (const { piece, draw } of drawn) {
-      const look = lettering(draw).join(", ");
+      const look = lettering(piece, draw, paints(piece)).join(", ");
       looks.set(look, [...(looks.get(look) ?? []), quoted(piece.words ?? "")]);
     }
     const { width, height } = around(pieces);
-    describe(whole, what(tl, whole, { ...drawn[0]!.draw, width, height }), [
-      ...placement(tl, whole, frame, Math.max(...drawn.map(({ draw }) => draw.opacity))),
+    const [first] = drawn as [(typeof drawn)[number]];
+    describe(whole, what(tl, whole, { ...first.draw, width, height }), [
+      ...placement(tl, whole, frame, clock(whole, frame), Math.max(...drawn.map(({ draw }) => draw.opacity))),
       ...(looks.size === 1 ? looks.keys() : []),
-      ...appearance(whole, { ...drawn[0]!.draw, ax: whole.anchorX, ay: whole.anchorY }, frame),
+      // What is done to a picture is done to that of each piece.
+      ...appearance(first.piece, { ...first.draw, ax: whole.anchorX, ay: whole.anchorY }, frame, paints(first.piece)),
     ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
   };
 
@@ -435,8 +525,9 @@ export function explainAt(tl: Timeline, frame: number): string {
       describeText(whole);
       continue;
     }
-    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, draw.opacity);
-    describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(draw) : []), ...appearance(layer, draw, frame)]);
+    const painted = paints(layer);
+    const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, clock(layer, frame), draw.opacity);
+    describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, painted)]);
   }
 
   // A group is not drawn, but what is written for it moves everything inside it.
@@ -450,7 +541,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   };
   const groups = tl.layers.filter((l) => l.kind === "group" && !shown.has(l.id) && alive(l));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, "", placement(tl, group, frame, null));
+  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;
@@ -460,6 +551,7 @@ export function explainAt(tl: Timeline, frame: number): string {
   for (const id of named) {
     const s = tl.statements[id]!;
     lines.push(`  ${name(id)}  ${s.file}:${s.line}  ${frames(s.start, s.end)}`);
+    if (s.became !== undefined) lines.push(`    came to: ${s.became}`);
   }
   return done();
 }

@@ -1,18 +1,21 @@
 /**
  * What a written value stands for: a number in the unit its place takes, a
- * string, a colour, a paint, one of a few words; and what a property takes.
+ * string, a colour, one of a few words; and what a property takes.
  *
  * Built on scope.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). A name is followed through the lets with `deref`,
  * wherever a value is read. A method that reads one answers `undefined` when it
  * cannot, and has then reported why.
  */
+import { partsOf, sumText } from "../expand/sums.js";
 import type { PropStmt, Span, Value } from "../syntax/ast.js";
-import type { GradientStop, Paint, RGBA } from "../timeline/ir.js";
+import { ELEMENTS } from "../syntax/parse/elements.js";
+import { mixColor } from "../timeline/color.js";
+import type { Color, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
-import { Declarations, type PaletteRec } from "./scope.js";
-import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, type NumberKind } from "./units.js";
+import { Declarations, put, type PaletteRec } from "./scope.js";
+import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, tidy, type NumberKind } from "./units.js";
 
 /**
  * What other tools call a turn about one axis, in small letters. `rotate` is
@@ -31,7 +34,7 @@ export const copyColor = (c: RGBA): RGBA => [c[0], c[1], c[2], c[3]];
 export function describeValue(v: Value): string {
   switch (v.kind) {
     case "num":
-      return `"${v.value}${v.unit}"`;
+      return `"${sumText(v)}"`;
     case "color":
       return `the colour "#${v.hex}"`;
     case "str":
@@ -46,19 +49,27 @@ export function describeValue(v: Value): string {
       return "a musical position";
     case "paint":
       return "a gradient";
+    case "mix":
+      return "a mixed colour";
+    case "expr":
+    case "lost":
+      return "a calculation";
   }
 }
 
 export class Values extends Declarations {
   /** Lets already reported as defined in terms of themselves. */
   private readonly circular = new Set<string>();
+  /** The palette names that do not mean the same all the time where a colour is read now. A colour made of one of them keeps the name. */
+  protected changing: ReadonlySet<string> = new Set();
 
   // ---- values ----
 
   /**
    * Follows a name through the lets to the value it stands for. A name that is
    * not a let comes back as it is, for the caller to read as a colour, a mark
-   * or a word. `undefined`, with a report, for a let defined in terms of itself.
+   * or a word. `undefined`, with a report, for a let defined in terms of itself;
+   * and for a value that is lost, which has its report already.
    * The value keeps the span of where it is written, which is where a wrong
    * name inside it is reported; a value of the wrong kind is reported where it
    * is used.
@@ -81,7 +92,7 @@ export class Values extends Declarations {
       rec.used = true;
       v = rec.stmt.value;
     }
-    return v;
+    return v.kind === "lost" ? undefined : v;
   }
 
   /** The names of the lets that hold a value of this kind, as candidates for a suggestion. */
@@ -103,12 +114,17 @@ export class Values extends Declarations {
       this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not ${describeValue(v)}`);
       return undefined;
     }
-    const n = convert(v.value, v.unit, kind, { width: this.width, height: this.height });
-    if (n === undefined) {
-      this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${v.unit}"`);
-      return undefined;
+    let sum = 0;
+    for (const part of partsOf(v)) {
+      const n = convert(part.value, part.unit, kind, { width: this.width, height: this.height });
+      if (n === undefined) {
+        this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${part.unit}"`);
+        return undefined;
+      }
+      if (v.more === undefined) return n;
+      sum += n;
     }
-    return n;
+    return tidy(sum);
   }
 
   protected string(value: Value, what: string): string | undefined {
@@ -135,22 +151,35 @@ export class Values extends Declarations {
     return undefined;
   }
 
-  protected color(value: Value, what: string): RGBA | undefined {
+  protected color(value: Value, what: string): Color | undefined {
     const v = this.deref(value);
     return v === undefined ? undefined : this.colorOf(v, value.span, what);
   }
 
   /** A solid colour from a value the lets have already been followed through. `at` is where the value is used. */
-  protected colorOf(v: Value, at: Span, what: string): RGBA | undefined {
+  protected colorOf(v: Value, at: Span, what: string): Color | undefined {
     if (v.kind === "color") {
       const color = hexColor(v.hex);
       if (color !== undefined) return color;
+    } else if (v.kind === "mix") {
+      const parts: Color[] = [];
+      for (const c of v.of) {
+        const color = this.color(c, what);
+        if (color === undefined) return undefined;
+        parts.push(color);
+      }
+      const [a, b] = parts as [Color, Color?];
+      if (b === undefined) return Array.isArray(a) ? [a[0], a[1], a[2], a[3] * v.alpha] : { ...a, alpha: a.alpha * v.alpha };
+      if (!Array.isArray(a) || !Array.isArray(b)) return { mix: [a, b], t: v.t, alpha: v.alpha };
+      const mixed = mixColor(a, b, v.t);
+      return [mixed[0], mixed[1], mixed[2], mixed[3] * v.alpha];
     } else if (v.kind === "ident") {
       const rec = this.palette.get(v.name);
       if (rec !== undefined) {
         rec.used = true;
         const color = this.paletteColor(rec);
-        return color === undefined ? undefined : copyColor(color);
+        if (color === undefined) return undefined;
+        return this.changing.has(v.name) ? { name: v.name, alpha: 1 } : copyColor(color);
       }
       const named = namedColor(v.name);
       if (named !== undefined) return named;
@@ -170,30 +199,18 @@ export class Values extends Declarations {
     }
     if (rec.state === "new") {
       rec.state = "busy";
-      rec.color = this.color(rec.entry.color, `the palette colour "${rec.entry.name}"`);
+      // All of them are asked for before any scene is read, so none changes yet.
+      rec.color = this.color(rec.entry.color, `the palette colour "${rec.entry.name}"`) as RGBA | undefined;
       rec.state = "done";
     }
     return rec.color;
   }
 
-  /** A paint: a solid colour, a gradient, or `null` for `none`. */
-  protected paint(value: Value, what: string): Paint | null | undefined {
-    if (isNone(value)) return null;
-    const v = this.deref(value);
-    if (v === undefined) return undefined;
-    if (isNone(v)) return null;
-    if (v.kind !== "paint") {
-      const color = this.colorOf(v, value.span, what);
-      return color === undefined ? undefined : { kind: "solid", color };
-    }
-    const stops: GradientStop[] = [];
-    for (let i = 0; i < v.stops.length; i++) {
-      const color = this.color(v.stops[i]!, `a stop of ${v.paint}()`);
-      if (color === undefined) return undefined;
-      // Evenly spaced; the parser has made sure there are at least two.
-      stops.push({ at: i / (v.stops.length - 1), color });
-    }
-    return v.paint === "linear" ? { kind: "linear", stops, angle: v.angle ?? 0 } : { kind: "radial", stops };
+  /** The piece's palette as the timeline has it. */
+  protected colors(): Record<string, RGBA> {
+    const out: Record<string, RGBA> = {};
+    for (const [name, rec] of this.palette) if (rec.color !== undefined) put(out, name, copyColor(rec.color));
+    return out;
   }
 
   /** One of a few words, such as a blend mode. A word written directly wins over a let of the same name. */
@@ -214,14 +231,18 @@ export class Values extends Declarations {
   // ---- properties ----
 
   /** The property a statement names, as it applies in `place`. `undefined`, with a report, when there is none. */
-  protected property(p: PropStmt, place: PropertyPlace): PropertySpec | undefined {
+  protected property(p: Pick<PropStmt, "name" | "nameSpan">, place: PropertyPlace): PropertySpec | undefined {
     const found = findProperty(p.name, place);
     if (typeof found !== "string") return found;
     if (found === "unknown") {
       const turn = TURNS.get(p.name.toLowerCase());
       if (turn !== undefined) this.report("E202", p.nameSpan, `unknown property "${p.name}": ${turn.message}`, { suggestion: turn.suggestion });
       // What can be written here is tried first, so that a near miss is corrected to something that will then compile.
-      else this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES]);
+      // Where something can be drawn, the word may as well be meant for that.
+      else {
+        const drawn = place === "scene" || place === "group" ? ELEMENTS.keys() : [];
+        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
+      }
       return undefined;
     }
     const spec = PROPERTIES.find((s) => s.name === p.name)!;
@@ -242,6 +263,8 @@ export class Values extends Declarations {
 
   /** Checks how many values a property was given. */
   protected count(spec: PropertySpec, values: readonly Value[]): boolean {
+    // One mistake in a line is enough: what it leaves is not counted.
+    if (values.some((v) => v.kind === "lost")) return false;
     const most = spec.slots.length;
     if (values.length >= spec.min && values.length <= most) return true;
     const takes = `"${spec.name}" takes ${spec.usage}`;

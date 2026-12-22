@@ -8,15 +8,19 @@
  * timeline. A let, a colour or a mark is only written down here; what its value
  * stands for is worked out in values.ts and times.ts.
  */
-import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
-import { isBlockHeader } from "../syntax/ast.js";
-import type {
-  ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, PaletteEntry, ProjectStmt, Span, Stmt, TempoStmt, TopStmt,
+import { correction, type Diagnostic } from "../diagnostics.js";
+import {
+  isHeader, type Copy, type IdentValue, type ImageDeclStmt, type LensStmt, type LetStmt, type MarkStmt, type MusicStmt, type PaletteEntry, type ProjectStmt,
+  type SeedStmt, type Span, type Stmt, type StmtBase, type TempoStmt, type TopStmt,
 } from "../syntax/ast.js";
+import { written } from "../fmt.js";
 import { quoteString } from "../syntax/lexer.js";
 import type { FontBook } from "../fonts/types.js";
 import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
+import { lineOf, type Findings } from "./findings.js";
+import { fullId } from "./ids.js";
 import { suggest } from "./names.js";
+import type { PropertyPlace } from "./properties.js";
 import { isNetworkPath } from "./paths.js";
 import { COLOR_NAMES, tidy } from "./units.js";
 
@@ -47,6 +51,8 @@ export interface CompileInput {
    * written; one that is not in the book has an entry in `sources` that says why.
    */
   fonts: FontBook;
+  /** The text of each file the script includes, and of those that they do. The key is the path as written; no entry means the file was not found. */
+  includes?: Record<string, string>;
 }
 
 const MAX_SIDE = 16384;
@@ -60,7 +66,7 @@ const STAND_IN = { width: 1080, height: 1920, fps: 30 };
 export const FIRST: Span = { line: 1, col: 1, endLine: 1, endCol: 1 };
 
 /** Names a `let`, a palette colour or a mark cannot take, with what each already means. */
-const TAKEN: ReadonlyMap<string, string> = new Map<string, string>([
+export const TAKEN: ReadonlyMap<string, string> = new Map<string, string>([
   ...Object.keys(COLOR_NAMES).map((name) => [name, "a built-in colour"] as const),
   ["none", "no paint"],
   ["end", "the end of a block"],
@@ -103,13 +109,11 @@ export function* everyStatement(body: readonly Stmt[]): Generator<Stmt> {
       continue;
     }
     yield stmt;
-    if (isBlockHeader(stmt)) stack.push({ list: stmt.body, next: 0 });
+    if (isHeader(stmt)) stack.push({ list: stmt.body, next: 0 });
   }
 }
 
 export class Declarations {
-  readonly diagnostics: Diagnostic[] = [];
-
   protected name = "";
   protected width = STAND_IN.width;
   protected height = STAND_IN.height;
@@ -119,25 +123,33 @@ export class Declarations {
   protected tempoStmt: TempoStmt | undefined;
   protected musicStmt: MusicStmt | undefined;
   protected lensStmt: LensStmt | undefined;
+  protected seedStmt: SeedStmt | undefined;
 
   /** The names of lets, palette colours and marks: they can stand in the same places, so they share one set of names. */
-  private readonly names = new Map<string, { what: string; line: number }>();
+  private readonly names = new Map<string, { what: string; span: Span }>();
   protected readonly lets = new Map<string, LetRec>();
   protected readonly palette = new Map<string, PaletteRec>();
   protected readonly marks = new Map<string, MarkRec>();
   protected readonly images = new Map<string, ImageRec>();
-  /** Statement IDs, with the line each was first written on. */
-  private readonly ids = new Map<string, number>();
+  /** Statement IDs, with the place where each was first written. */
+  private readonly ids = new Map<string, Span>();
+  /** The IDs of all elements, each in full. */
+  private readonly elementIds = new Set<string>();
 
   protected readonly sources: Record<string, Source> = {};
   protected readonly statements: Record<string, StatementInfo> = {};
 
-  constructor(protected readonly input: Omit<CompileInput, "text">) {}
+  constructor(
+    protected readonly input: Omit<CompileInput, "text">,
+    protected readonly findings: Findings,
+    /** What the expansion says of the copies it has made. */
+    protected readonly copies: Readonly<Record<string, Copy>>,
+  ) {}
 
   // ---- reporting ----
 
   protected report(code: string, span: Span, message: string, extra?: { suggestion?: string; fix?: Diagnostic["fix"] }): void {
-    this.diagnostics.push(diagnostic(code, this.input.file, span, message, extra));
+    this.findings.report(code, span, message, extra);
   }
 
   /** Reports a word that names nothing, with the nearest candidate, and with a fix that puts it in when that is safe. */
@@ -155,10 +167,14 @@ export class Declarations {
     this.report(code, span, message, found && { suggestion: found.suggestion });
   }
 
-  /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. */
-  protected statement(key: string, stmt: Stmt, start: number, end: number): void {
+  /** Records where a statement is and which frames it affects, under a layer's ID or the ID written on the statement. `place` is what a property is in. */
+  protected statement(key: string, stmt: Stmt, start: number, end: number, place: PropertyPlace = "scene"): void {
     const from = Math.max(0, Math.floor(tidy(start)));
-    put(this.statements, key, { file: this.input.file, line: stmt.span.line, start: from, end: Math.max(from, Math.ceil(tidy(end))) });
+    const info: StatementInfo = { file: stmt.span.file ?? this.input.file, line: stmt.span.line, start: from, end: Math.max(from, Math.ceil(tidy(end))) };
+    if (stmt.worked === true) info.became = written(stmt, place);
+    const copy = Object.hasOwn(this.copies, key) ? this.copies[key] : undefined;
+    if (copy !== undefined) info.copy = { ...(copy.part !== undefined && { part: copy.part }), ...(copy.n !== undefined && { i: copy.i, n: copy.n, t: copy.t }), ...(copy.d !== undefined && { d: copy.d }) };
+    put(this.statements, key, info);
   }
 
   // ---- declarations ----
@@ -166,10 +182,36 @@ export class Declarations {
   protected registerIds(body: readonly Stmt[]): void {
     for (const s of everyStatement(body)) {
       if (s.id === undefined) continue;
-      const first = this.ids.get(s.id);
-      if (first === undefined) this.ids.set(s.id, s.span.line);
-      else this.report("E206", s.idSpan ?? s.span, `the ID "#${s.id}" is already used on line ${first}`);
+      const id = fullId(s.copy, s.id);
+      if (s.kind === "element") this.elementIds.add(id);
+      const at = s.idSpan ?? s.span;
+      // The copies of a loop have its ID with a number, which is the only thing with a dot in it here.
+      const own = s.id.split(".")[0]!;
+      const key = fullId(s.copy, own);
+      const first = this.ids.get(key);
+      if (first === undefined) this.ids.set(key, at);
+      else if (first !== at) this.report("E206", at, `the ID "#${own}" is already used on ${lineOf(first, at)}`);
     }
+  }
+
+  /**
+   * The element that a name means in the statement that uses it, as its ID in
+   * the whole piece; null when there is none. In a part or a loop that is the
+   * element of the same copy first, then one of the copy around it, and so on
+   * outwards. A word that was given to a part is looked for from where it was
+   * written.
+   */
+  protected find(name: IdentValue, by: StmtBase): string | null {
+    for (let copy: string | undefined = name.copy ?? by.copy ?? ""; copy !== undefined; copy = copy === "" ? undefined : (this.copies[copy]?.outer ?? "")) {
+      const id = fullId(copy === "" ? undefined : copy, name.name);
+      if (this.elementIds.has(id)) return id;
+    }
+    return null;
+  }
+
+  /** What a name is that a let, a palette colour or a mark could have; undefined when it is nothing. */
+  protected meaningOf(name: string): string | undefined {
+    return TAKEN.get(name) ?? this.names.get(name)?.what;
   }
 
   /** Takes a name for a let, a palette colour or a mark. False, with a report, when it is not free. */
@@ -181,16 +223,16 @@ export class Declarations {
     }
     const first = this.names.get(name);
     if (first !== undefined) {
-      this.report("E206", span, `"${name}" is already ${first.what}, defined on line ${first.line}`);
+      this.report("E206", span, `"${name}" is already ${first.what}, defined on ${lineOf(first.span, span)}`);
       return false;
     }
-    this.names.set(name, { what, line: span.line });
+    this.names.set(name, { what, span });
     return true;
   }
 
   protected declare(body: readonly TopStmt[]): void {
     const again = (stmt: Stmt, word: string, first: Stmt): void => {
-      this.report("E206", stmt.span, `"${word}" is already written on line ${first.span.line}: a file has one`);
+      this.report("E206", stmt.span, `"${word}" is already written on ${lineOf(first.span, stmt.span)}: a piece has one`);
     };
     for (const s of body) {
       switch (s.kind) {
@@ -210,21 +252,25 @@ export class Declarations {
           if (this.lensStmt === undefined) this.lensStmt = s;
           else again(s, "lens", this.lensStmt);
           break;
+        case "seed":
+          if (this.seedStmt === undefined) this.seedStmt = s;
+          else again(s, "seed", this.seedStmt);
+          break;
         case "palette":
           for (const entry of s.entries) {
-            if (this.claim(entry.name, entry.nameSpan, "a palette colour")) this.palette.set(entry.name, { entry, color: undefined, state: "new", used: false });
+            if (this.claim(entry.name, entry.nameSpan, "a palette colour")) this.palette.set(entry.name, { entry, color: undefined, state: "new", used: entry.used === true });
           }
           break;
         case "let":
-          if (this.claim(s.name, s.nameSpan, "a let")) this.lets.set(s.name, { stmt: s, used: false });
+          if (this.claim(s.name, s.nameSpan, "a let")) this.lets.set(s.name, { stmt: s, used: s.used === true });
           break;
         case "mark":
           if (this.claim(s.name, s.nameSpan, "a mark")) this.marks.set(s.name, { stmt: s, frame: undefined, state: "new" });
           break;
         case "imageDecl": {
           const first = this.images.get(s.name);
-          if (first !== undefined) this.report("E206", s.nameSpan, `the image "${s.name}" is already defined on line ${first.stmt.span.line}`);
-          else this.images.set(s.name, { stmt: s, source: this.imageSource(s), used: false });
+          if (first !== undefined) this.report("E206", s.nameSpan, `the image "${s.name}" is already defined on ${lineOf(first.stmt.span, s.span)}`);
+          else this.images.set(s.name, { stmt: s, source: this.imageSource(s), used: s.used === true });
           break;
         }
         default:
@@ -294,8 +340,12 @@ export class Declarations {
   }
 
   protected warnUnused(): void {
-    for (const [name, rec] of this.lets) if (!rec.used) this.report("W401", rec.stmt.nameSpan, `"${name}" is never used`);
-    for (const [name, rec] of this.palette) if (!rec.used) this.report("W401", rec.entry.nameSpan, `"${name}" is never used`);
-    for (const [name, rec] of this.images) if (!rec.used) this.report("W401", rec.stmt.nameSpan, `"${name}" is never used`);
+    const unused = (name: string, span: Span): void => {
+      // A file that several pieces include has something for each of them.
+      if (span.file === undefined) this.report("W401", span, `"${name}" is never used`);
+    };
+    for (const [name, rec] of this.lets) if (!rec.used) unused(name, rec.stmt.nameSpan);
+    for (const [name, rec] of this.palette) if (!rec.used) unused(name, rec.entry.nameSpan);
+    for (const [name, rec] of this.images) if (!rec.used) unused(name, rec.stmt.nameSpan);
   }
 }

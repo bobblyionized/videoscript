@@ -1,5 +1,6 @@
-/** Mixing colours the way they are seen. */
-import type { RGBA } from "./ir.js";
+/** Mixing colours the way they are seen, and what a colour that has a name in it is on a frame. */
+import type { Color, ColorKey, ColorTrack, Key, RGBA, SceneInfo, Timeline } from "./ir.js";
+import { nextKey, wayBetween } from "./tracks.js";
 
 type Three = [number, number, number];
 
@@ -48,4 +49,72 @@ export function mixColor(a: RGBA, b: RGBA, t: number): RGBA {
   const [x, y] = [a, b].map((c) => toLab([toLight(c[0]), toLight(c[1]), toLight(c[2])])) as [Three, Three];
   const [red, green, blue] = fromLab([0, 1, 2].map((i) => x[i]! + (y[i]! - x[i]!) * share) as Three).map((v) => clamp(fromLight(Math.max(0, v)))) as Three;
   return [red, green, blue, alpha];
+}
+
+/** Tells what a colour is. */
+export type Meaning = (color: Color) => RGBA;
+
+/**
+ * What colours are on a frame, for the layers of one scene. A name has the
+ * colour that the scene's palette gives it then, and for those outside every
+ * scene the one of the piece's palette. Each name is worked out once: many can
+ * be made from one another.
+ */
+export function meaningAt(tl: Pick<Timeline, "palette">, scene: SceneInfo | null, frame: number): Meaning {
+  const known = new Map<string, RGBA>();
+  const named = (name: string): RGBA => {
+    let c = known.get(name);
+    if (c === undefined) {
+      const own = scene !== null && Object.hasOwn(scene.colors, name) ? scene.colors[name] : undefined;
+      c = own === undefined ? tl.palette[name]! : colorAlong(own, frame, UNSEEN, meaning);
+      known.set(name, c);
+    }
+    return c;
+  };
+  const meaning: Meaning = (color) => {
+    if (Array.isArray(color)) return color;
+    const c = "name" in color ? named(color.name) : mixColor(meaning(color.mix[0]), meaning(color.mix[1]), color.t);
+    return color.alpha === 1 ? c : [c[0], c[1], c[2], c[3] * color.alpha];
+  };
+  return meaning;
+}
+
+/** Whether two colours are written the same way, down to the names in them. */
+export function sameColor(a: Color, b: Color): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.every((v, i) => v === b[i]);
+  if (a.alpha !== b.alpha) return false;
+  if ("name" in a || "name" in b) return "name" in a && "name" in b && a.name === b.name;
+  return a.t === b.t && sameColor(a.mix[0], b.mix[0]) && sameColor(a.mix[1], b.mix[1]);
+}
+
+/** Whether something moves between two keys of a track, one after the other: there is time between them, and it is neither a rest nor the wait for a step. */
+export function isMove(from: Key | ColorKey | undefined, to: Key | ColorKey): boolean {
+  if (from === undefined || !(to.f > from.f) || to.ease?.kind === "hold") return false;
+  if ("c" in to) return "c" in from && !sameColor(from.c, to.c);
+  return "v" in from && from.v !== to.v && !Object.is(from.v, to.v);
+}
+
+const UNSEEN: RGBA = [0, 0, 0, 0];
+
+/** The colour of a track on a frame, and `fallback` without one. What its colours are, `meaning` says. */
+export function colorAlong(track: ColorTrack | undefined, frame: number, fallback: Color, meaning: Meaning): RGBA {
+  const keys = track?.keys;
+  if (keys === undefined || keys.length === 0) return meaning(fallback);
+  const [first, last] = [keys[0]!, keys[keys.length - 1]!];
+  if (frame <= first.f) return meaning(first.c);
+  if (frame >= last.f) return meaning(last.c);
+  const next = nextKey(keys, frame);
+  const [a, b] = [keys[next - 1]!, keys[next]!];
+  const t = wayBetween(a, b, frame);
+  return t === 0 ? meaning(a.c) : mixColor(meaning(a.c), meaning(b.c), t);
+}
+
+/** What a colour is on a frame of a scene. */
+export function resolveColor(tl: Pick<Timeline, "palette">, scene: SceneInfo | null, color: Color, frame: number): RGBA {
+  return meaningAt(tl, scene, frame)(color);
+}
+
+/** The colour of a track on a frame of a scene. */
+export function evalColor(tl: Pick<Timeline, "palette">, scene: SceneInfo | null, track: ColorTrack | undefined, frame: number, fallback: Color): RGBA {
+  return colorAlong(track, frame, fallback, meaningAt(tl, scene, frame));
 }

@@ -10,7 +10,7 @@
  * of them.
  */
 import { diagnostic, type Diagnostic } from "../../diagnostics.js";
-import { isBlockHeader, type Span, type Stmt } from "../ast.js";
+import { isHeader, type Span, type Stmt } from "../ast.js";
 import { lex, type HashToken, type IdentToken, type Report, type Token } from "../lexer.js";
 
 /** Thrown to abandon the current line once its problem has been reported. Caught in parser.ts, so it never leaves `parse`. */
@@ -19,7 +19,12 @@ export const ABANDON_LINE = Symbol("abandon line");
 // Plain booleans, not type guards: "not this word" must not narrow a token to "not a word".
 export const isWord = (t: Token, word: string): boolean => t.kind === "ident" && t.name === word;
 export const isPunct = (t: Token, text: string): boolean => t.kind === "punct" && t.text === text;
-export const join = (a: Span, b: Span): Span => ({ line: a.line, col: a.col, endLine: b.endLine, endCol: b.endCol });
+/** From the start of one place to the end of another. Written out, because every line needs it and a spread is several times as slow. */
+export const join = (a: Span, b: Span): Span => {
+  const { line, col, file } = a;
+  const { endLine, endCol } = b;
+  return file === undefined ? { line, col, endLine, endCol } : { line, col, endLine, endCol, file };
+};
 
 /** How a token is named in a message. */
 export function describe(t: Token): string {
@@ -53,9 +58,10 @@ export class Cursor {
     this.diagnostics.push(diagnostic(code, this.fileName, span, message, extra));
   };
 
-  constructor(text: string, fileName: string) {
+  /** `included` says that this is not the main file, and that every place in it has to say which it is in. */
+  constructor(text: string, fileName: string, included: boolean) {
     this.fileName = fileName;
-    this.tokens = lex(text, this.report);
+    this.tokens = lex(text, this.report, included ? fileName : undefined);
   }
 
   // ---- tokens ----
@@ -146,7 +152,7 @@ export class Cursor {
     let last = this.prevSpan();
     let t = this.tok;
     if (t.kind === "hash") {
-      if (!this.endsLine(1)) this.strayHash(t, isBlockHeader(stmt));
+      if (!this.endsLine(1)) this.strayHash(t, isHeader(stmt));
       stmt.id = t.name;
       stmt.idSpan = t.span;
       last = t.span;
@@ -170,5 +176,10 @@ export class Cursor {
       this.colon = this.tok;
       this.pos++;
     }
+  }
+  /** The same for a header that is nothing without the lines under it. */
+  protected needColon(what: string): void {
+    if (!isPunct(this.tok, ":")) this.expected(what);
+    this.blockColon();
   }
 }

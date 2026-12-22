@@ -108,7 +108,7 @@ describe("contentKey", () => {
       "shape kind": { shape: { kind: "ellipse", w: 100, h: 100 } },
       "fill colour": { fill: { kind: "solid", color: [1, 1, 0.99, 1] } },
       "fill alpha": { fill: { kind: "solid", color: [1, 1, 1, 0.5] } },
-      "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } },
+      "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { x: 0.5, y: 0.5, r: 0.5 } } },
       "no fill": { fill: null },
       stroke: { stroke: { color: BLACK, width: 4, dash: null } },
       shadow: { shadow: { color: BLACK, blur: 10, x: 0, y: 4 } },
@@ -132,7 +132,7 @@ describe("contentKey", () => {
     expect(stroked(4, null)).not.toBe(stroked(5, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, [20, 10]));
-    const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], angle } }));
+    const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { angle } } }));
     expect(linear(0)).not.toBe(linear(90));
   });
 
@@ -263,7 +263,7 @@ describe("contentBox of images and text", () => {
   });
 
   test("what a paint runs over is part of the content only for a paint that is not the same everywhere", () => {
-    const sweep = { kind: "linear", angle: 0, stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } as const;
+    const sweep = { kind: "linear", values: { angle: 0 }, stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } as const;
     const over = (x: number) => ({ paintBox: { x, y: 0, w: 400, h: 120 } });
     const swept = (x: number) => contentKey(text({}, { fill: { ...sweep, stops: [...sweep.stops] }, ...over(x) }));
     expect(swept(0)).not.toBe(swept(-100));
@@ -311,7 +311,7 @@ describe("letters that would look thin", () => {
   });
 
   test("a paint of several colours is as light as they are together, and one of none is not light", () => {
-    const stops = (...values: number[]) => ({ kind: "radial" as const, stops: values.map((v, i) => ({ at: i, color: [v, v, v, 1] as RGBA })) });
+    const stops = (...values: number[]) => ({ kind: "radial" as const, stops: values.map((v, i) => ({ at: i, color: [v, v, v, 1] as RGBA })), values: { x: 0.5, y: 0.5, r: 0.5 } });
     expect(thinness(stops(1, 1), 24)).toBeCloseTo(1, 9);
     expect(thinness(stops(1, 0.35), 24)).toBeCloseTo(0.5, 9);
     expect(thinness(stops(), 24)).toBe(0);

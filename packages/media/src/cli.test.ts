@@ -394,6 +394,17 @@ describe("check", () => {
     expect(r.lines.slice(1).map((l) => l.split(" ")[0])).toEqual(["E301"]);
   });
 
+  test("--fix mends the file it is given, and not one that it includes: that is only listed", async () => {
+    const parts = await script("parts.vs", "def dot:\n  elipse 4 4\n");
+    const path = await script("uses.vs", `${P30}include "parts.vs"\nscene s for 1s:\n  use dot:\n    scael 50%\n`);
+    const r = await run(["check", path, "--fix"]);
+    expect(await readFile(path, "utf8")).toContain("    scale 50%\n");
+    expect(await readFile(parts, "utf8")).toBe("def dot:\n  elipse 4 4\n");
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toBe("fixed uses.vs");
+    expect(r.lines[1]).toMatch(/^E202 parts\.vs:2:3 /);
+  });
+
   test("--fix never puts an older text over a newer one: what was saved meanwhile is what gets fixed", async () => {
     const text = `${P30}image pic = "media/still.png"\nscene s for 1s:\n  image pic:\n    scale 1 -> 2 ease snapp\n`;
     const newer = `${text}scene added for 1s:\n  rect 10 10\n`;
@@ -1017,6 +1028,23 @@ describe("Session", () => {
     expect(session.text()).toBe(await readFile(entry, "utf8"));
     expect(session.problem()).toBeNull();
     expect(existsSync(p(".videoscript", "cache", "hashes.json"))).toBe(true);
+  });
+
+  test("a file it includes is read again with it, and is one of its files", async () => {
+    const parts = await script("parts.vs", "def dot:\n  ellipse 40 40\n");
+    const session = await Session.open(await script("uses.vs", `${P30}include "parts.vs"\nimage gone = "gone.png"\nscene s for 1s:\n  use dot\n  image gone\n`), tc);
+    expect(session.state()).toMatchObject({ revision: 1, diagnostics: [{ code: "W405" }] });
+    expect(session.files()).toEqual([parts, p("gone.png")]);
+    expect(await session.refresh()).toMatchObject({ revision: 1, dirty: [] });
+    await writeFile(parts, "def dot:\n  ellipse 60 60\n");
+    expect(await session.refresh()).toMatchObject({ revision: 2, dirty: [0] });
+    await rm(parts);
+    // What is shown stays, and the script says what it misses.
+    const state = await session.refresh();
+    expect(state.revision).toBe(2);
+    expect(state.diagnostics).toMatchObject([{ code: "E307", file: "uses.vs", line: 2 }]);
+    expect(state.timeline).not.toBeNull();
+    expect(session.problem()).toBeNull();
   });
 
   test("a relative entry is made absolute", async () => {

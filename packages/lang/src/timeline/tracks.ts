@@ -1,5 +1,5 @@
 import { evalEase } from "./easing.js";
-import type { Key, Move, Track } from "./ir.js";
+import type { EaseSpec, Key, Move, Track } from "./ir.js";
 import { wander } from "./noise.js";
 
 /**
@@ -72,8 +72,17 @@ function valueOf(keys: readonly Key[], f: number): number {
   const last = keys[keys.length - 1]!;
   if (f <= first.f) return first.v;
   if (f >= last.f) return last.v;
+  const hi = nextKey(keys, f);
+  const a = keys[hi - 1]!;
+  const b = keys[hi]!;
+  return a.v + (b.v - a.v) * wayBetween(a, b, f);
+}
 
-  // Binary search for the segment [keys[lo], keys[lo + 1]) that contains f.
+/** What a key is to those who only ask when: a number's, or a colour's. */
+type When = { f: number; ease?: EaseSpec };
+
+/** The place of the first key after frame `f`, for a frame between the first key and the last. */
+export function nextKey(keys: readonly When[], f: number): number {
   let lo = 0;
   let hi = keys.length - 1;
   while (hi - lo > 1) {
@@ -81,14 +90,14 @@ function valueOf(keys: readonly Key[], f: number): number {
     if (keys[mid]!.f <= f) lo = mid;
     else hi = mid;
   }
-  const a = keys[lo]!;
-  const b = keys[hi]!;
-  const span = b.f - a.f;
-  if (span <= 0) return b.v;
-  if (b.ease?.kind === "hold") return a.v;
-  const u = (f - a.f) / span;
-  const p = b.ease ? evalEase(b.ease, u) : u;
-  return a.v + (b.v - a.v) * p;
+  return hi;
+}
+
+/** How far the move from key `a` to the next one, `b`, has come on a frame between them: 0 at `a`, 1 at `b`. */
+export function wayBetween(a: When, b: When, f: number): number {
+  if (b.ease?.kind === "hold") return 0;
+  const u = (f - a.f) / (b.f - a.f);
+  return b.ease ? evalEase(b.ease, u) : u;
 }
 
 /**
@@ -106,6 +115,9 @@ function valueOf(keys: readonly Key[], f: number): number {
  * Two keys on one frame are a cut even when their values are the same: a scene
  * can end on the very zoom the next one starts from, and its move must still
  * not be seen in the next one's first frame.
+ *
+ * An easing in steps jumps too, between its keys. In one of those the frame
+ * stands still for as long as its shutter is open.
  */
 export function evalTrackFrom(track: Track | undefined, t: number, frame: number, fallback: number): number {
   const keys = track?.keys;
@@ -115,18 +127,27 @@ export function evalTrackFrom(track: Track | undefined, t: number, frame: number
     const before = keys[i - 1]!;
     return k.f === before.f || (k.ease?.kind === "hold" && k.v !== before.v);
   };
+  const inSteps = (i: number): boolean => keys[i]!.ease?.kind === "steps";
   if (t < frame) {
     // The last step in (t, frame]: the track is read from there.
     for (let i = keys.length - 1; i >= 1; i--) {
       const f = keys[i]!.f;
       if (f <= t) break;
-      if (f <= frame && isStep(i)) return evalTrack(track, f, fallback);
+      if (f > frame) {
+        const from = keys[i - 1]!;
+        if (inSteps(i) && from.f <= frame) {
+          const here = valueOf(keys, frame);
+          if (from.f <= t || here !== from.v) return finished(track, here, t);
+        }
+      } else if (isStep(i) || inSteps(i)) return evalTrack(track, f, fallback);
     }
     return evalTrack(track, t, fallback);
   }
   // The first step in (frame, t]: the track is read up to it. A step holds the value of the key before it.
   for (let i = 1; i < keys.length; i++) {
     const f = keys[i]!.f;
+    const from = keys[i - 1]!;
+    if (inSteps(i) && f > frame && from.f < t) return finished(track, from.f <= frame ? valueOf(keys, frame) : from.v, t);
     if (f > t) break;
     if (f > frame && isStep(i)) return finished(track, keys[i - 1]!.v, f);
   }

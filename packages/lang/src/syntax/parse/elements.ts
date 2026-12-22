@@ -1,15 +1,17 @@
 /**
  * What is drawn and how it changes: the header of an element, a property with
- * its steps, the block for the marked words of a text, and a flash.
+ * its steps, a motion that is added to one, the block for the marked words of a
+ * text, and a flash.
  *
  * Built on values.ts, as one of the classes that make up the parser (parser.ts
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ChainStep, ElementKind, ElementStmt, EmStmt, FlashStmt, PropStmt } from "../ast.js";
+import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
-import { RESERVED, Values } from "./values.js";
+import { RESERVED } from "./expressions.js";
+import { Values } from "./values.js";
 
 /** What each element takes after its keyword, named the way a message asks for it. */
 export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly string[] }> = new Map(
@@ -34,22 +36,47 @@ export const ELEMENTS: ReadonlyMap<string, { kind: ElementKind; args: readonly s
  * property, and the compiler decides whether it exists (E202).
  */
 export const PROPERTIES: ReadonlySet<string> = new Set([
-  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow",
+  "pos", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "fill", "stroke", "dash", "trim", "size", "radius", "shadow", "step",
   "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
   "look", "zoom", "orbit", "roll",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
 ]);
 
+/** The words that can follow the values of a step. */
+const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
+/** The same for a motion that is added to a property. */
+const MOVE_WORDS: ReadonlySet<string> = new Set(["every", "seed"]);
+/** The words that say something about a whole line, all of them before its `at`. */
+const BEFORE_AT: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "seed", "ease", "over"]);
+
 export class Elements extends Values {
+  /** Takes `at T`, `for D` or `until T` for the header of something that is there for a time. False when there is none of them here. */
+  protected when(stmt: Timed): boolean {
+    const t = this.tok;
+    if ((isWord(t, "for") && stmt.until !== undefined) || (isWord(t, "until") && stmt.duration !== undefined)) {
+      this.fail(t.span, '"for" says how long it is there, and "until" says when it is gone: write one of the two');
+    }
+    if (isWord(t, "at")) {
+      this.once(t, stmt.at);
+      this.pos++;
+      stmt.at = this.time('a time after "at"');
+    } else if (isWord(t, "for")) {
+      this.once(t, stmt.duration);
+      this.pos++;
+      stmt.duration = this.scalar('a duration after "for"');
+    } else if (isWord(t, "until")) {
+      this.once(t, stmt.until);
+      this.pos++;
+      stmt.until = this.time('a time after "until"');
+    } else return false;
+    return true;
+  }
+
   protected element(first: Token, kind: ElementKind, args: readonly string[]): ElementStmt {
     this.pos++;
     const stmt: ElementStmt = { kind: "element", element: kind, args: [], body: [], span: first.span };
     if (kind === "text" || kind === "path") {
-      const t = this.tok;
-      if (t.kind === "str") {
-        stmt.args.push({ kind: "str", value: t.value, span: t.span });
-        this.pos++;
-      } else stmt.args.push(this.nameValue(args[0]!));
+      stmt.args.push(this.words(args[0]!));
     } else if (kind === "image") {
       stmt.args.push(this.nameValue(args[0]!));
     } else {
@@ -61,15 +88,7 @@ export class Elements extends Values {
         this.once(t, stmt.radius);
         this.pos++;
         stmt.radius = this.scalar('a corner radius after "radius"');
-      } else if (isWord(t, "at")) {
-        this.once(t, stmt.at);
-        this.pos++;
-        stmt.at = this.time('a time after "at"');
-      } else if (isWord(t, "for")) {
-        this.once(t, stmt.duration);
-        this.pos++;
-        stmt.duration = this.scalar('a duration after "for"');
-      } else break;
+      } else if (!this.when(stmt)) break;
     }
     this.blockColon();
     return this.finish(stmt, first);
@@ -85,39 +104,162 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
-    const chain: Chain = { start: this.tuple(`a value for "${first.name}"`), steps: [] };
-    for (;;) {
-      const arrow = this.tok;
-      if (!isPunct(arrow, "->")) break;
+    const chain = this.steps(`a value for "${first.name}"`);
+    this.startsAt(chain);
+    return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+  }
+
+  /** The values of a chain, its steps and how it starts again: all but its `at`. */
+  protected steps(what: string): Chain {
+    const chain: Chain = { start: this.tuple(what, AFTER_VALUES), steps: [] };
+    while (isPunct(this.tok, "->")) {
+      if (chain.smooth) this.fail(this.tok.span, '"smooth" goes after the last value: it makes one move of all the steps');
+      chain.steps.push(this.step(chain));
+    }
+    // Most lines end here, or go on with their "at".
+    if (this.tok.kind === "ident" && this.tok.name !== "at") this.again(chain);
+    const t = this.tok;
+    if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
+    return chain;
+  }
+
+  /** Takes `at T`, the last thing on the line of something that starts at a time. */
+  protected startsAt(stmt: { at?: TimeExpr }): void {
+    if (!isWord(this.tok, "at")) return;
+    this.pos++;
+    stmt.at = this.time('a time after "at"');
+    const late = this.tok;
+    if (late.kind === "ident" && BEFORE_AT.has(late.name)) this.fail(late.span, `"at" goes last on its line, so "${late.name}" goes before it`);
+  }
+
+  /** One step from its arrow on: values with their easing and duration, or a time in which nothing changes. */
+  private step(chain: Chain): MoveStep | HoldStep {
+    const arrow = this.tok;
+    this.pos++;
+    if (isWord(this.tok, "hold") && this.isHold(this.peek(1))) {
       this.pos++;
-      const step: ChainStep = { values: this.tuple('a value after "->"'), span: arrow.span };
-      for (;;) {
-        const t = this.tok;
-        if (isWord(t, "ease")) {
-          this.once(t, step.ease);
-          this.pos++;
-          const name = this.tok;
-          if (name.kind !== "ident" || RESERVED.has(name.name)) return this.expected('the name of an easing after "ease"');
-          step.ease = name.name;
-          step.easeSpan = name.span;
-          this.pos++;
-        } else if (isWord(t, "over")) {
-          this.once(t, step.over);
-          this.pos++;
-          step.over = this.scalar('a duration after "over"');
-        } else break;
+      const hold = this.scalar('a duration after "hold"');
+      const t = this.tok;
+      if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `nothing changes in a "hold", so it has no "${t.text}": write how long it is, as in "hold 20f"`);
+      return { hold, span: join(arrow.span, this.prevSpan()) };
+    }
+    const step: MoveStep = { values: this.tuple('a value after "->"', AFTER_VALUES), span: arrow.span };
+    for (;;) {
+      const t = this.tok;
+      if (isWord(t, "ease")) {
+        this.once(t, step.ease);
+        this.pos++;
+        this.easing(step);
+      } else if (isWord(t, "over")) {
+        this.once(t, step.over);
+        this.pos++;
+        step.over = this.scalar('a duration after "over"');
+      } else if (isWord(t, "smooth")) {
+        this.once(t, chain.smooth);
+        this.pos++;
+        chain.smooth = true;
+      } else break;
+    }
+    step.span = join(arrow.span, this.prevSpan());
+    if (chain.smooth) this.oneMove(chain);
+    return step;
+  }
+
+  /** Whether the word "hold" before this is a step, and not the name of a value. */
+  private isHold(next: Token): boolean {
+    return this.startsValue(next) && !(next.kind === "ident" && AFTER_VALUES.has(next.name));
+  }
+
+  /** The steps before the last one of a `smooth` chain are only places it goes through. */
+  private oneMove(chain: Chain): void {
+    for (const step of chain.steps) {
+      if ("hold" in step) this.fail(step.span, 'a "smooth" move goes through all its values without a stop, so it has no "hold" in it');
+      if (step.ease !== undefined || step.over !== undefined) {
+        this.fail(step.span, 'with "smooth" all the steps are one move, which has one easing and one duration: write them at the end, after "smooth"');
       }
-      step.span = join(arrow.span, this.prevSpan());
-      chain.steps.push(step);
+    }
+  }
+
+  /** What follows "ease": a name, and in brackets right behind it what it is given. */
+  protected easing(step: Moving): void {
+    const name = this.tok;
+    if (name.kind !== "ident" || RESERVED.has(name.name)) return this.expected('the name of an easing after "ease"');
+    step.ease = name.name;
+    step.easeSpan = name.span;
+    this.pos++;
+    const bracket = this.tok;
+    if (!isPunct(bracket, "(")) return;
+    if (bracket.span.col !== name.span.endCol) {
+      this.fail(bracket.span, `the bracket of an easing touches its name: write "${name.name}("`, "E110", { fix: { ...name.span, col: name.span.endCol, endCol: bracket.span.col, text: "" } });
+    }
+    this.pos++;
+    step.easeArgs = [];
+    if (!isPunct(this.tok, ")")) {
+      for (;;) {
+        step.easeArgs.push(this.scalarInBrackets(`a number for "${name.name}"`));
+        if (!isPunct(this.tok, ",")) break;
+        this.pos++;
+      }
+    }
+    this.close('"," or ")"');
+  }
+
+  /** `every D` or `loop`, and `times N`: how a chain starts again. */
+  private again(chain: Chain): void {
+    let limit: Token | undefined;
+    for (;;) {
+      const t = this.tok;
+      if (isWord(t, "every") || isWord(t, "loop")) {
+        this.once(t, isWord(t, "loop") ? chain.loop : chain.every);
+        if (chain.every !== undefined || chain.loop) this.fail(t.span, '"loop" starts again as soon as it is over, and "every" after a time: write one of the two');
+        if (chain.steps.length === 0) this.fail(t.span, `there is nothing to do again: "${t.text}" goes with "->" steps`);
+        this.pos++;
+        if (isWord(t, "loop")) chain.loop = true;
+        else chain.every = this.scalar('a duration after "every"');
+      } else if (isWord(t, "times")) {
+        this.once(t, chain.times);
+        limit = t;
+        this.pos++;
+        chain.times = this.scalar('a number after "times"');
+      } else break;
     }
     const t = this.tok;
-    if (isWord(t, "at")) {
-      this.pos++;
-      chain.at = this.time('a time after "at"');
-    } else if (isWord(t, "ease") || isWord(t, "over")) {
-      this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
+    if (limit !== undefined && chain.every === undefined && !chain.loop) this.fail(limit.span, '"times" says how often something runs that starts again: it goes with "every" or "loop"');
+    if (isWord(t, "smooth")) this.fail(t.span, chain.steps.length === 0 ? '"smooth" makes one curved move through several values, and there is no "->" here' : '"smooth" goes right after the last value');
+    if (isWord(t, "hold")) this.fail(t.span, '"hold" is a step of its own: write "-> hold 20f"');
+    if (chain.every !== undefined || chain.loop) {
+      if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `"${t.text}" shapes the last step, so it goes before "${chain.loop ? "loop" : "every"}"`);
     }
-    return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+  }
+
+  /** `wiggle` or `sway`, the property it is added to, how far it goes, and how long it takes. */
+  protected moveProp(first: IdentToken, move: "wiggle" | "sway"): MovePropStmt {
+    this.pos++;
+    const name = this.tok;
+    if (name.kind !== "ident" || RESERVED.has(name.name)) return this.expected(`the property to ${move}, as in: ${move} rotate 5deg every 2s`);
+    this.pos++;
+    const stmt: MovePropStmt = {
+      kind: "moveProp", move, name: name.name, nameSpan: name.span,
+      amounts: this.tuple(`how far "${name.name}" goes to either side`, MOVE_WORDS), every: { kind: "lost", span: first.span }, span: first.span,
+    };
+    let every: Token | undefined;
+    for (;;) {
+      const t = this.tok;
+      if (isWord(t, "every")) {
+        this.once(t, every);
+        this.pos++;
+        every = t;
+        stmt.every = this.scalar('a duration after "every"');
+      } else if (isWord(t, "seed")) {
+        this.once(t, stmt.seed);
+        if (move === "sway") this.fail(t.span, 'a "sway" is the same every time: only a "wiggle" has a seed');
+        this.pos++;
+        stmt.seed = this.scalar('a number after "seed"');
+      } else break;
+    }
+    if (every === undefined) this.expected(`"every" and how long one turn takes, as in: ${move} rotate 5deg every 2s`);
+    this.startsAt(stmt);
+    return this.finish(stmt, first);
   }
 
   protected flash(first: Token): FlashStmt {

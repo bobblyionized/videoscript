@@ -3,17 +3,19 @@ import { describe, expect, it } from "vitest";
 import { boxFonts } from "../fonts/boxes.js";
 import type { FontBook } from "../fonts/types.js";
 import { bundledFonts } from "../node/fonts.js";
-import { setText, type Look, type Text } from "./glyphs.js";
+import { setText, type Emphasis, type Look, type Text } from "./glyphs.js";
 import { unitsOf, type Unit, type UnitKind } from "./pieces.js";
 
 // The letters of these fonts are boxes: 0.6 of the size wide, with ink from 0.05 to 0.55 and 0.7 high. A line of 100 px letters is 120 high, and its baseline is at 90.
 const boxes = boxFonts();
 const real = bundledFonts(fileURLToPath(new URL("../../../engine/assets/fonts", import.meta.url)));
-const LOOK: Look = { family: "Inter", weight: 400, size: 100, tracking: 0, tabular: false, fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null };
+const LOOK: Look = { family: "Inter", weight: 400, size: 100, tracking: 0, tabular: false };
+/** An `em` that says this of how the marked words are set, and nothing of their paint. */
+const em = (look: Partial<Look> = {}): Emphasis => ({ look, paint: { fill: null, stroke: null, shadow: null, tracks: {}, colors: {} }, says: new Set() });
 
 /** The units of a text whose words between stars are marked. */
 function units(words: string, by: UnitKind, over: Partial<Text> = {}, fonts: FontBook = boxes): Unit[] {
-  const { layout, marked } = setText({ words, look: LOOK, align: "left", leading: 1.2, wrap: null, fit: null, em: {}, ...over }, fonts);
+  const { layout, marked } = setText({ words, look: LOOK, align: "left", leading: 1.2, wrap: null, fit: null, em: em(), ...over }, fonts);
   return unitsOf(layout, by, marked);
 }
 const wordsOf = (list: Unit[]): string[] => list.map((u) => u.words);
@@ -41,7 +43,7 @@ describe("the units of a text", () => {
   it("have the ink that is drawn of them", () => {
     expect(units("ab\nc", "line").map((u) => u.ink)).toEqual([{ x: 5, y: 20, w: 110, h: 70 }, { x: 5, y: 140, w: 50, h: 70 }]);
     // A word in a size of its own stands on the same baseline.
-    expect(units("a *b*", "word", { em: { size: 200 } }).map((u) => u.ink)).toEqual([{ x: 5, y: 20, w: 50, h: 70 }, { x: 130, y: -50, w: 100, h: 140 }]);
+    expect(units("a *b*", "word", { em: em({ size: 200 }) }).map((u) => u.ink)).toEqual([{ x: 5, y: 20, w: 50, h: 70 }, { x: 130, y: -50, w: 100, h: 140 }]);
   });
 
   it("are as wide as the letters say, in the real fonts", () => {

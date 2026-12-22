@@ -2,22 +2,26 @@
  * The piece as a whole: its scenes, laid end to end, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
- * Built on elements.ts, as one of the classes that make up the compiler
+ * Built on palettes.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
  * calls in this order: `readScenes` says when each scene is, `walk` goes
  * through everything written in the piece, and `pieceTracks` makes tracks of
- * what `walk` has found for the camera and the finish.
+ * what `walk` has found for the camera and the finish. Between the first two,
+ * `readPalettes` in palettes.ts says which colours change.
  */
-import type { FlashStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
+import type { FlashStmt, MovePropStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
+import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
-import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
+import type { AudioClip, Color, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
-import { Elements, TOP } from "./elements.js";
-import { copyEase, hold, jump, type Motion } from "./motion.js";
+import { lineOf } from "./findings.js";
+import { TOP } from "./ids.js";
+import { copyEase, copyTrack, hold, jump, type Added, type Motion } from "./motion.js";
+import { Palettes } from "./palettes.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
-import { EPS, SLACK, round, type Block, type SceneRec } from "./times.js";
+import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
 import { tidy } from "./units.js";
 
 /**
@@ -42,13 +46,14 @@ const AT_REST: ReadonlyMap<string, number> = new Map(
 /** The camera's `look`, axis by axis. */
 const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
 
-export class Piece extends Elements {
+export class Piece extends Palettes {
   protected lens = DEFAULT_LENS;
-  protected readonly scenes: SceneRec[] = [];
   private readonly sceneOf = new Map<SceneStmt, SceneRec>();
   protected readonly audio: AudioClip[] = [];
   /** The camera and finish statements written at the top level. */
   private readonly pieceMotions: Motion[] = [];
+  /** What is added to them there. */
+  private readonly pieceAdded: Added[] = [];
   private readonly flashes: Flash[] = [];
   /** Whether the piece animates its camera's `look`. */
   private pieceLooksAround = false;
@@ -62,6 +67,14 @@ export class Piece extends Elements {
     if (lens === undefined) return;
     if (lens > 0) this.lens = lens;
     else this.report("E209", s.value.span, "the lens is a focal length of more than zero");
+  }
+
+  protected readSeed(): void {
+    const s = this.seedStmt;
+    if (s === undefined) return;
+    const seed = this.number(s.value, "number", "the seed");
+    if (seed !== undefined && !Number.isInteger(seed)) this.report("E209", s.value.span, "the seed is a whole number");
+    else if (seed !== undefined) this.seed = seed;
   }
 
   protected readMusic(): void {
@@ -110,7 +123,7 @@ export class Piece extends Elements {
       if (s.kind !== "scene") continue;
       const first = this.sceneByName.get(s.name);
       if (s.name === TOP) this.report("E206", s.nameSpan, `a scene cannot be named "${TOP}": that name numbers the elements outside every scene`);
-      else if (first !== undefined) this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on line ${first.stmt.span.line}`);
+      else if (first !== undefined) this.report("E206", s.nameSpan, `the scene "${s.name}" is already defined on ${lineOf(first.stmt.span, s.span)}`);
 
       let frames: number | undefined;
       if (s.duration === undefined) this.report("E301", s.span, `the scene "${s.name}" needs a duration: write it as "scene ${s.name} for 2s"`);
@@ -132,8 +145,10 @@ export class Piece extends Elements {
         this.report("E303", s.duration?.span ?? s.span, `the scene "${s.name}" is shorter than one frame`);
         frames = undefined;
       }
-      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { elements: 0, backdrops: 0 }, motions: [] };
+      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], changing: new Set() };
+      const before = this.scenes.at(-1);
+      if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
       if (first === undefined) this.sceneByName.set(s.name, rec);
@@ -168,6 +183,9 @@ export class Piece extends Elements {
         case "prop":
           this.pieceProperty(s, piece);
           break;
+        case "moveProp":
+          this.pieceAddition(s, piece);
+          break;
         case "flash":
           this.flash(s, piece);
           break;
@@ -181,13 +199,12 @@ export class Piece extends Elements {
     }
   }
 
-  private sceneBlock(rec: SceneRec): Block {
-    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound };
-  }
-
   private scene(rec: SceneRec): void {
     const { stmt, info } = rec;
     const block = this.sceneBlock(rec);
+    // What is outside all scenes is seen in each of them, and keeps every name that changes in one.
+    const outside = this.changing;
+    this.changing = rec.changing;
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
     for (const s of stmt.body) {
       switch (s.kind) {
@@ -204,6 +221,9 @@ export class Piece extends Elements {
         case "prop":
           this.pieceProperty(s, block);
           break;
+        case "moveProp":
+          this.pieceAddition(s, block);
+          break;
         case "flash":
           this.flash(s, block);
           break;
@@ -211,12 +231,14 @@ export class Piece extends Elements {
           break;
       }
     }
+    this.changing = outside;
   }
 
   // ---- camera and finish ----
 
   /** A camera or finish statement, in a scene or at the top level. */
   private pieceProperty(p: PropStmt, block: Block): void {
+    this.findings.at(p.span, p.copy);
     const spec = this.property(p, "scene");
     let m: Motion | undefined;
     if (spec !== undefined) {
@@ -232,7 +254,15 @@ export class Piece extends Elements {
     if (p.id !== undefined) this.statement(p.id, p, m === undefined ? block.start : round(m.t0), block.end);
   }
 
+  /** A `wiggle` or a `sway` of the camera or the finish. */
+  private pieceAddition(s: MovePropStmt, block: Block): void {
+    const list = block.scene?.added ?? this.pieceAdded;
+    const more = this.moveProp(s, "scene", block, `${block.scene?.info.name ?? TOP} ${list.length}`);
+    if (more !== undefined) list.push(more);
+  }
+
   private flash(stmt: FlashStmt, block: Block): void {
+    this.findings.at(stmt.span, stmt.copy);
     const color = this.color(stmt.color, '"flash"');
     let t0 = block.t0;
     let length: number | undefined;
@@ -246,7 +276,8 @@ export class Piece extends Elements {
       }
     }
     if (!failed && stmt.at !== undefined) {
-      const at = this.time(stmt.at, block, '"at"');
+      const near = nearOf(block, "flash", stmt.span);
+      const at = this.time(stmt.at, block, '"at"', near);
       if (at === undefined) failed = true;
       else if (block.sound && at <= block.t0 - SLACK) {
         this.report("E304", stmt.at.span, `a flash cannot start before ${this.where(block)} does`);
@@ -254,8 +285,18 @@ export class Piece extends Elements {
       } else if (this.startsTooLate("a flash", at, block, stmt.at.span)) failed = true;
       else t0 = block.sound ? Math.max(at, block.t0) : at;
     }
-    if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, t0, t1: t0 + length, color });
+    noted(block, "flash", { t0, t1: t0 + (length ?? 0), line: stmt.span, sound: !failed, open: undefined, before: undefined });
+    if (!failed && color !== undefined && length !== undefined) {
+      this.flashes.push({ stmt, t0, t1: t0 + length, color: this.colorAt(color, block, round(t0)) });
+    }
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
+  }
+
+  /** What a colour written in a block is on a frame. */
+  private colorAt(color: Color, block: Block, frame: number): RGBA {
+    if (Array.isArray(color)) return color;
+    const scene = block.scene ?? this.scenes.find(({ info }) => frame < info.end);
+    return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
   }
 
   /** The value of a camera or finish track when nothing is written on it. */
@@ -276,7 +317,7 @@ export class Piece extends Elements {
    * the world: a scene either leaves the camera on it or looks by itself.
    */
   private sceneTracks(rec: SceneRec, camera: Tracks, finish: Tracks): void {
-    const { info, motions } = rec;
+    const { info, motions, added } = rec;
     const block = this.sceneBlock(rec);
     /** Where the scene's camera looks, on one axis, for as long as the scene does not say so. */
     const home = (axis: number): number => {
@@ -288,15 +329,26 @@ export class Piece extends Elements {
       const axis = LOOK.indexOf(track);
       return axis < 0 ? evalTrack(camera[track] ?? finish[track], info.start, this.untouched(track)) : home(axis);
     };
-    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest);
-    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest);
+    /** What the scene adds to where it says nothing itself goes on top of what the piece does there. */
+    const under = (track: string): Track => {
+      const piece = camera[track] ?? finish[track];
+      if (piece !== undefined && (this.pieceLooksAround || !LOOK.includes(track))) return copyTrack(piece);
+      return { keys: [{ f: info.start, v: atRest(track) }], ...swayed(track) };
+    };
+    /** What the piece adds to a `look` goes along with the scene's camera to wherever it is. */
+    const swayed = (track: string): Pick<Track, "moves"> => {
+      const moves = camera[track]?.moves;
+      return moves === undefined ? {} : { moves: moves.map((m) => ({ ...m })) };
+    };
+    const own = this.tracksOf(motions, CAMERA_TRACKS, block, atRest, added, under);
+    info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest, added, under);
 
     const look: Tracks = {};
     const alongOrigin = !this.pieceLooksAround || motions.some((m) => m.name === "look");
     LOOK.forEach((name, axis) => {
       const written = own[name];
       if (written !== undefined) look[name] = written;
-      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0)) look[name] = { keys: [{ f: info.start, v: home(axis) }] };
+      else if (alongOrigin && (this.pieceLooksAround || info.origin[axis] !== 0)) look[name] = { keys: [{ f: info.start, v: home(axis) }], ...swayed(name) };
     });
     info.camera = { ...look, ...own };
   }
@@ -315,7 +367,7 @@ export class Piece extends Elements {
       const prev = kept[kept.length - 1];
       if (prev !== undefined && (fl.t0 < prev.t1 - EPS || fl.t0 <= prev.t0 + EPS)) {
         const [first, second] = prev.stmt.span.line <= fl.stmt.span.line ? [prev, fl] : [fl, prev];
-        this.report("E305", second.stmt.span, `this flash overlaps the one on line ${first.stmt.span.line}`);
+        this.report("E305", second.stmt.span, `this flash overlaps the one on ${lineOf(first.stmt.span, second.stmt.span)}`);
         continue;
       }
       kept.push(fl);
@@ -339,8 +391,8 @@ export class Piece extends Elements {
   /** The camera and the finish: of each scene, which goes with the scene, and of the piece. */
   protected pieceTracks(): { camera: Tracks; finish: Tracks } {
     const atRest = (track: string): number => this.untouched(track);
-    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest);
-    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest);
+    const camera = this.tracksOf(this.pieceMotions, CAMERA_TRACKS, this.piece(), atRest, this.pieceAdded);
+    const finish = this.tracksOf(this.pieceMotions, FINISH_TRACKS, this.piece(), atRest, this.pieceAdded);
     this.pieceLooksAround = LOOK.some((name) => (camera[name]?.keys.length ?? 0) > 1);
     for (const rec of this.scenes) this.sceneTracks(rec, camera, finish);
     // Every flash is the piece's, wherever it is written: one at the end of a scene goes on in the next.

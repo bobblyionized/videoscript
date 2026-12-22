@@ -2,7 +2,7 @@
  * What the page knows of the project, and everything it works out from it. All
  * of it is plain functions of plain data: nothing here touches the page.
  */
-import type { Diagnostic, Layer, LayerKind, SceneInfo, Timeline, Tracks } from "@videoscript/lang";
+import { isMove, type Diagnostic, type Layer, type LayerKind, type SceneInfo, type Timeline } from "@videoscript/lang";
 import type { StatePayload } from "./api.js";
 
 /** The project as it is shown. */
@@ -192,15 +192,18 @@ export interface Row {
   moves: [number, number][];
   /** What it shows, in words: a text's own words, an image's file. Empty for the rest. */
   words: string;
-  /** The line of the file it is written on, when that is known. */
-  line: number | null;
+  /** The line it is written on, when that is known: its number, and its file as well when that is not the script. */
+  line: string | null;
 }
 
 /** Whether a row's layer is there at a frame. */
 export const alive = (row: Row, frame: number): boolean => frame >= row.start && frame < row.end;
 
-/** The rows of a piece: its layers in the order of the file, each group followed by what is in it. A text in several pieces is one row, as it is one text. */
-export function layerRows(tl: Timeline): Row[] {
+/**
+ * The rows of a piece: its layers in the order of the file, each group followed by what is in it. A text in several
+ * pieces is one row, as it is one text. `file` is the name of the script.
+ */
+export function layerRows(tl: Timeline, file = ""): Row[] {
   const layers = tl.layers.filter((layer) => layer.of === null);
   const ids = new Set(layers.map((layer) => layer.id));
   const inside = new Map<string | null, Layer[]>();
@@ -210,6 +213,9 @@ export function layerRows(tl: Timeline): Row[] {
     if (list) list.push(layer);
     else inside.set(parent, [layer]);
   }
+  // What a text is painted with, and how that changes, is on its pieces.
+  const pieces = new Map<string | null, Layer[]>();
+  for (const layer of tl.layers) if (layer.of !== null) pieces.set(layer.of, [...(pieces.get(layer.of) ?? []), layer]);
   const rows: Row[] = [];
   const placed = new Set<Layer>();
   const place = (layer: Layer, depth: number, from: number, to: number): void => {
@@ -217,7 +223,7 @@ export function layerRows(tl: Timeline): Row[] {
     placed.add(layer);
     const start = Math.max(from, layer.start);
     const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: tl.statements[layer.id]?.line ?? null });
+    rows.push({ id: layer.id, kind: layer.words === null ? layer.kind : "text", depth, start, end, moves: movesOf([layer, ...(pieces.get(layer.id) ?? [])], start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
@@ -226,20 +232,24 @@ export function layerRows(tl: Timeline): Row[] {
   return rows;
 }
 
+function lineOf(tl: Timeline, id: string, file: string): string | null {
+  const at = tl.statements[id];
+  return at === undefined ? null : `line ${at.line}${file === "" || at.file === file ? "" : ` of ${at.file}`}`;
+}
+
 function wordsOf(tl: Timeline, layer: Layer): string {
   if (layer.words !== null) return layer.words.replace(/\s+/g, " ").trim();
   if (layer.kind !== "image" || layer.source === null) return "";
   return (tl.sources[layer.source]?.path ?? layer.source.replace(/^missing:/, "")).split("/").at(-1)!;
 }
 
-/** The stretches between two keys that differ, over all the tracks, joined where they overlap. A step is not one. */
-function movesOf(tracks: Tracks, start: number, end: number): [number, number][] {
+/** The stretches between two keys that differ, over all the tracks of a row's layers, joined where they overlap. A step is not one. */
+function movesOf(layers: readonly Layer[], start: number, end: number): [number, number][] {
   const spans: [number, number][] = [];
-  for (const { keys } of Object.values(tracks)) {
+  for (const { keys } of layers.flatMap(({ tracks, colors }) => [...Object.values(tracks), ...Object.values(colors)])) {
     for (const [i, key] of keys.entries()) {
-      const before = keys[i - 1];
-      if (before === undefined || key.v === before.v || key.ease?.kind === "hold") continue;
-      const from = Math.max(start, before.f);
+      if (!isMove(keys[i - 1], key)) continue;
+      const from = Math.max(start, keys[i - 1]!.f);
       const to = Math.min(end, key.f);
       if (from < to) spans.push([from, to]);
     }

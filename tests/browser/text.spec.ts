@@ -755,8 +755,8 @@ test("a text in pieces looks, at rest, as it does in one layer", async ({ page }
 
 test("a paint runs over the whole of a text, also when that is in pieces", async ({ page }) => {
   const sweeps: Paint[] = [
-    { kind: "linear", angle: 20, stops: [{ at: 0, color: RED }, { at: 0.5, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
-    { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
+    { kind: "linear", values: { angle: 20 }, stops: [{ at: 0, color: RED }, { at: 0.5, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
+    { kind: "radial", values: { x: 0.4, y: 0.6, r: 0.7 }, stops: [{ at: 0, color: WHITE }, { at: 1, color: rgb(0, 80, 255) }] },
   ];
   for (const fill of sweeps) {
     const painted = (tl: Timeline): Timeline => ({ ...tl, layers: tl.layers.map((layer) => (layer.kind === "text" ? { ...layer, fill } : layer)) });

@@ -120,7 +120,7 @@ export function scaleStep(onScreen: number, boxW: number, boxH: number): number 
 }
 
 /** Whether a paint puts down any colour. */
-function inks(paint: Paint | null): paint is Paint {
+function inks(paint: Paint<RGBA> | null): paint is Paint<RGBA> {
   if (!paint) return false;
   return paint.kind === "solid" ? paint.color[3] > 0 : paint.stops.length > 0;
 }
@@ -184,7 +184,7 @@ function hasSharpCorners(shape: ShapeSpec | null): boolean {
  * the reach of its blur. 0 for a shadow that would not show: no alpha, no
  * offset and no blur, or numbers that are not numbers.
  */
-function shadowReach(shadow: Shadow | null): number {
+function shadowReach(shadow: Shadow<RGBA> | null): number {
   if (!shadow || !(shadow.color[3] > 0) || !Number.isFinite(shadow.blur) || !Number.isFinite(shadow.x) || !Number.isFinite(shadow.y)) return 0;
   return Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + SHADOW_REACH * Math.max(0, shadow.blur);
 }
@@ -276,7 +276,7 @@ function context(canvas: OffscreenCanvas, read = false): Context {
   return ctx;
 }
 
-function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
+function addStops(gradient: CanvasGradient, stops: GradientStop<RGBA>[]): void {
   for (const stop of stops) {
     // A stop outside 0..1 would throw; one that is not a number has no place at all.
     if (!Number.isNaN(stop.at)) gradient.addColorStop(unit(stop.at), css(stop.color));
@@ -289,10 +289,11 @@ function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
  * A linear paint runs through the centre of the box at its angle (0 degrees
  * left to right, 90 top to bottom) and is just long enough for the first and
  * last colours to reach the box's corners, as in CSS. A radial paint runs from
- * the centre to the edge of the ellipse that fits the box, and holds its last
- * colour beyond.
+ * its middle outwards as far as `r`, a share of the box's width and of its
+ * height, and holds its last colour beyond: with a middle and an `r` of a half
+ * it is the ellipse that fits the box.
  */
-function fillPath(ctx: Context, paint: Paint, { x, y, w, h }: Box, path?: Path2D): void {
+function fillPath(ctx: Context, paint: Paint<RGBA>, { x, y, w, h }: Box, path?: Path2D): void {
   if (!inks(paint)) return;
   const fill = (style: string | CanvasGradient): void => {
     ctx.fillStyle = style;
@@ -300,30 +301,36 @@ function fillPath(ctx: Context, paint: Paint, { x, y, w, h }: Box, path?: Path2D
     else ctx.fill();
   };
   if (paint.kind === "solid") return fill(css(paint.color));
-  const cx = x + w / 2;
-  const cy = y + h / 2;
+  const value = (name: string, otherwise: number): number => {
+    const v = paint.values[name];
+    return v !== undefined && Number.isFinite(v) ? v : otherwise;
+  };
   if (paint.kind === "linear") {
-    const angle = (Number.isFinite(paint.angle) ? paint.angle : 0) * RAD;
+    const angle = value("angle", 0) * RAD;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
     const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
+    const [cx, cy] = [x + w / 2, y + h / 2];
     const gradient = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
     addStops(gradient, paint.stops);
     return fill(gradient);
   }
-  // A canvas gradient is circular. Drawn in a space where the box is the unit circle's square it becomes the
+  // A canvas gradient is circular. Drawn in a space where the box is a square of side one it becomes the
   // ellipse. The current path was laid down before the change of space and stays where it is; one of its own is
   // taken there and back.
   if (!(w > 0 && h > 0)) return;
   if (path) {
     const there = new Path2D();
-    there.addPath(path, { a: 2 / w, b: 0, c: 0, d: 2 / h, e: (-2 * cx) / w, f: (-2 * cy) / h });
+    there.addPath(path, { a: 1 / w, b: 0, c: 0, d: 1 / h, e: -x / w, f: -y / h });
     path = there;
   }
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(w / 2, h / 2);
-  const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  ctx.translate(x, y);
+  ctx.scale(w, h);
+  const [cx, cy] = [value("x", 0.5), value("y", 0.5)];
+  // One that reaches nowhere, as an ease can have it for a moment, is its last colour everywhere: a
+  // circle too small to see, since a canvas paints nothing at all for one without a size.
+  const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1e-6, value("r", 0.5)));
   addStops(gradient, paint.stops);
   fill(gradient);
   ctx.restore();
@@ -416,7 +423,7 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
  * paint, or in the plain colour that it is given. `place` is where the layer's
  * box is on the canvas.
  */
-function layInk(ctx: Context, paint: Paint, box: Box, texels: number, place: DOMMatrix, draw: (ctx: Context, style: string | null) => void): void {
+function layInk(ctx: Context, paint: Paint<RGBA>, box: Box, texels: number, place: DOMMatrix, draw: (ctx: Context, style: string | null) => void): void {
   const share = thinness(paint, texels);
   ctx.setTransform(place);
   if (!(share > 0)) return draw(ctx, null);

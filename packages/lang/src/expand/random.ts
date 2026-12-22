@@ -14,14 +14,22 @@ function hash(text: string): number {
  * does not shuffle them.
  */
 export class Random {
-  private readonly own: number;
+  /** Worked out when it is first needed: most places have no number to draw. */
+  private own: number | undefined;
   private drawn = 0;
 
-  constructor(seed: number, path: string) {
-    this.own = Math.imul(seed, 0x9e3779b1) ^ hash(path);
-  }
+  constructor(
+    private readonly seed: number,
+    private readonly path: string,
+  ) {}
 
   next(): number {
+    this.own ??= Math.imul(this.seed, 0x9e3779b1) ^ hash(this.path);
     return chance(this.own, this.drawn++);
+  }
+
+  /** The one number that belongs to the piece's seed and `key`, wherever in the piece it is asked for. */
+  shared(key: number): number {
+    return new Random(this.seed, `=${key}`).next();
   }
 }

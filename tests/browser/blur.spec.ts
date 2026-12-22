@@ -420,7 +420,7 @@ test("a layer with its own blur off still blurs with the camera", async ({ page 
 });
 
 test("a backdrop is never blurred", async ({ page }) => {
-  const paint: Layer["fill"] = { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: NAVY }], angle: 0 };
+  const paint: Layer["fill"] = { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: NAVY }], values: { angle: 0 } };
   const moving = { ...camera({ zoom: through(1.5, 2), lookX: through(100, 300), roll: through(0, 90) }) };
   const tl = tlOf(SIZE, SIZE, [backdrop(BLACK, "bg", { fill: paint, ...BLUR })], moving);
   const sharp = await render(page, tl, FRAME, SHARP);

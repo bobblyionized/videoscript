@@ -13,8 +13,10 @@
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { collectRefs, type CompileInput, type SourceMeta, type SourceProblem } from "../compile/compile.js";
 import { isFontFile, isNetworkPath } from "../compile/paths.js";
-import { everyStatement } from "../compile/scope.js";
+import { everyStatement, put } from "../compile/scope.js";
 import type { FontBook } from "../fonts/types.js";
+import { expand } from "../expand/expand.js";
+import type { File } from "../syntax/ast.js";
 import { parse } from "../syntax/parser.js";
 
 export interface LoaderIO {
@@ -46,21 +48,26 @@ export interface FontRef {
 /** For a script without a text. */
 const NO_FONTS: FontBook = { families: [], key: "none", face: () => null };
 
-/** Sets `key` on a record as a property of its own, whatever the key is: `__proto__` is a legal path. */
-function put<T>(record: Record<string, T>, key: string, value: T): void {
-  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
-}
+/** How many files one script can include, with those that they do: a piece that was made to never end ends here. */
+const MAX_INCLUDES = 256;
+
+/** Whether a font in it is written as anything else than the font itself. */
+const namesFont = (tree: File): boolean =>
+  [...everyStatement(tree.body)].some((s) => s.kind === "prop" && s.name === "font" && s.chain.start[0] !== undefined && s.chain.start[0].kind !== "str");
 
 /**
- * Reads the entry file and probes every file it names.
+ * Reads the entry file, the files it includes, and those that they do, and
+ * probes every file that any of them names.
  *
  * In the result, `file` is the entry's own name without its folders, so that
  * diagnostics and timelines are the same wherever the project is kept, and
  * `text` is exactly what was read. `sources` has one key for each path the
  * script names, as written, in source order; its value is what the probe said,
- * untouched, or null for a file the probe did not find.
+ * untouched, or null for a file the probe did not find. `includes` has the text
+ * of each included file under the path as written; one that cannot be read is
+ * left out, and the compiler says so at the line that asks for it.
  *
- * A path the script names is taken relative to the entry file's folder, with
+ * A path the script names, also in a file that is included, is taken relative to the entry file's folder, with
  * `.` and `..` worked out; a path written in full stays as it is. A relative
  * entry gives relative paths: where the process runs is never asked. Files are
  * probed one at a time, in source order, and a file named more than once,
@@ -80,10 +87,42 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
   const folder = dirname(entry);
   const sources: Record<string, SourceMeta | SourceProblem | null> = {};
   const known = new Map<string, SourceMeta | SourceProblem | null>();
+  const includes: Record<string, string> = {};
+  const texts = new Map([[normalize(entry), text]]);
   const { ast } = parse(text, file);
-  const refs = collectRefs(ast);
+  const named = collectRefs(ast);
   const placeOf = (written: string): string => (isAbsolute(written) ? normalize(written) : join(folder, written));
-  for (const written of refs.sources) {
+  const hasText = (tree: File): boolean => [...everyStatement(tree.body)].some((s) => s.kind === "element" && s.element === "text");
+  let texted = hasText(ast);
+  const trees: Record<string, File> = {};
+  // Grows while it is gone through: an included file is read for what it names when its turn comes.
+  const paths = [...named.sources];
+  const files = [...named.includes];
+  const fontNames = [...named.fonts];
+  for (let i = 0; i < files.length && texts.size <= MAX_INCLUDES; i++) {
+    const written = files[i]!;
+    if (written === "" || isNetworkPath(written) || Object.hasOwn(includes, written)) continue;
+    const path = placeOf(written);
+    let content = texts.get(path);
+    if (content === undefined) {
+      try {
+        content = await io.readFile(path);
+      } catch {
+        continue;
+      }
+      texts.set(path, content);
+      const included = parse(content, written, true).ast;
+      put(trees, written, included);
+      const more = collectRefs(included);
+      paths.push(...more.sources);
+      files.push(...more.includes);
+      fontNames.push(...more.fonts);
+      texted ||= hasText(included);
+    }
+    put(includes, written, content);
+  }
+  for (const written of paths) {
+    if (Object.hasOwn(sources, written)) continue;
     let meta: SourceMeta | SourceProblem | null = null;
     if (written !== "" && !isNetworkPath(written)) {
       const path = placeOf(written);
@@ -97,11 +136,13 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
     put(sources, written, meta);
   }
   let fonts = NO_FONTS;
-  if ([...everyStatement(ast.body)].some((s) => s.kind === "element" && s.element === "text")) {
-    const files = refs.fonts.filter((written) => isFontFile(written) && !isNetworkPath(written));
-    const { book, problems } = await io.fonts(files.map((written) => ({ written, path: placeOf(written) })));
+  if (texted) {
+    // A font that is given by a name or put together may only be known when everything is worked out.
+    if ([ast, ...Object.values(trees)].some(namesFont)) fontNames.push(...collectRefs(expand(ast, trees, file).ast).fonts);
+    const fontFiles = [...new Set(fontNames)].filter((written) => isFontFile(written) && !isNetworkPath(written));
+    const { book, problems } = await io.fonts(fontFiles.map((written) => ({ written, path: placeOf(written) })));
     fonts = book;
     for (const [written, problem] of Object.entries(problems)) put(sources, written, problem);
   }
-  return { file, text, sources, fonts };
+  return { file, text, sources, fonts, ...(files.length > 0 && { includes }) };
 }

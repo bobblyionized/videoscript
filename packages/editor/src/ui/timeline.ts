@@ -33,7 +33,7 @@ export interface TimelineView {
   root: HTMLElement;
   /** The handle of the playhead, to give the keyboard to. */
   playhead: HTMLElement;
-  setTimeline(tl: Timeline, changed: readonly [number, number][]): void;
+  setTimeline(tl: Timeline, changed: readonly [number, number][], file: string): void;
   setSegments(segments: StatePayload["segments"]): void;
   /** Moves the playhead. `settled` is false while the piece plays: then nobody is told where it is. */
   setFrame(frame: number, settled: boolean): void;
@@ -259,7 +259,7 @@ export function createTimeline(on: Scrubbing): TimelineView {
   // -------------------------------------------------------------------------
 
   function name({ id, kind, depth, line }: Row): HTMLElement {
-    const label = el("li", { "data-vs": "row", title: line === null ? id : `${id}, line ${line}` }, icon(kind, 12), el("span", {}, id));
+    const label = el("li", { "data-vs": "row", title: line === null ? id : `${id}, ${line}` }, icon(kind, 12), el("span", {}, id));
     label.style.paddingLeft = `${16 + Math.min(depth * STEP, DEEPEST)}px`;
     return label;
   }
@@ -329,9 +329,9 @@ export function createTimeline(on: Scrubbing): TimelineView {
   return {
     root,
     playhead,
-    setTimeline(next, changed) {
+    setTimeline(next, changed, file) {
       tl = next;
-      rows = layerRows(next);
+      rows = layerRows(next, file);
       labels = rows.map(name);
       names.replaceChildren(...labels);
       const line = (text: string, kind: string): HTMLElement => el("p", { class: `head head-${kind}`, "data-vs": kind }, text);

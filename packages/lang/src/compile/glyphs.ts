@@ -8,11 +8,12 @@
  * the text as a whole, its place above all, and in it a layer for each piece.
  */
 import type { FontBook } from "../fonts/types.js";
-import type { Layer, Paint, ShapeSpec, Stroke } from "../timeline/ir.js";
+import type { Layer, ShapeSpec } from "../timeline/ir.js";
+import { tracksOfPaint, type Painting } from "./paints.js";
 import { layoutText, type Letter, type TextInput, type TextLayout, type TextStyle } from "./text.js";
 import { tidy } from "./units.js";
 
-/** How letters look: what can be written under a text for all of it, and under its `em` for the marked words alone. */
+/** How letters are set: what can be written under a text for all of it, and under its `em` for the marked words alone. What they are painted with is on the text's layer. */
 export interface Look {
   family: string;
   weight: number;
@@ -21,8 +22,14 @@ export interface Look {
   tracking: number;
   /** Figures of one width. */
   tabular: boolean;
-  fill: Paint;
-  stroke: Stroke | null;
+}
+
+/** What is another way for the marked words of a text. */
+export interface Emphasis {
+  look: Partial<Look>;
+  /** What they are painted with. Only what is in `says` counts: `none` for a stroke is something else than nothing said of it. */
+  paint: Painting;
+  says: Set<"fill" | "stroke">;
 }
 
 /** A text as the script has it. */
@@ -35,16 +42,15 @@ export interface Text {
   wrap: number | null;
   fit: number | null;
   /** What is another way for the words between stars; null when the text has no `em`, and its stars are stars. */
-  em: Partial<Look> | null;
+  em: Emphasis | null;
 }
 
 /** Letters of a text that are a layer of their own: those from `from` to `to`, that one not included, all of one run of the layout. */
 export interface LetterRun {
   from: number;
   to: number;
-  /** What they are filled and drawn round with, when it is not what the text as a whole is. */
-  fill?: Paint;
-  stroke?: Stroke | null;
+  /** Whether they are marked words. */
+  marked: boolean;
 }
 
 export interface SetText {
@@ -98,7 +104,7 @@ export function setText(text: Text, fonts: FontBook): SetText {
   const words = runs.map((run) => run.text).join("");
   const style = ({ family, weight, tracking, tabular }: Look): Omit<TextStyle, "size"> => ({ family, weight, tracking, tabular });
   const layout = layoutText({
-    runs: runs.map((run) => ({ text: run.text, style: run.marked ? { ...style({ ...look, ...em }), size: em?.size ?? null } : null })),
+    runs: runs.map((run) => ({ text: run.text, style: run.marked ? { ...style({ ...look, ...em?.look }), size: em?.look.size ?? null } : null })),
     style: { ...style(look), size: look.size }, align, leading, wrap, fit,
   }, fonts);
   if (!marked.includes(true) && layout.width <= MOST && layout.height <= MOST) return { layout, words, marked, cuts: null };
@@ -122,7 +128,7 @@ export function setText(text: Text, fonts: FontBook): SetText {
   }
   // A single word that is too large stays one layer, and a text of nothing but that is no group.
   if (!marked.includes(true) && joined.length < 2) return { layout, words, marked, cuts: null };
-  return { layout, words, marked, cuts: joined.map(({ from, to, run }) => ({ from, to, ...(marked[run] ? { fill: em?.fill, stroke: em?.stroke } : {}) })) };
+  return { layout, words, marked, cuts: joined.map(({ from, to, run }) => ({ from, to, marked: marked[run]! })) };
 }
 
 /** A text as one layer: the letters of the whole of it, in the box of the whole of it. Also one without a letter has a size and a place. */
@@ -130,22 +136,26 @@ export const wholeShape = (layout: TextLayout): Glyphs => glyphsOf(layout.letter
 
 /**
  * A text as several layers, one for each of the `cuts`, in their order. `whole` is the text's own layer, a group from
- * here on: its place, its size and its opacity are those of all of them, and `fill`, `stroke` and what else is done to
- * a picture are what each of them has. Without anything said of a single one they look as the one layer would.
+ * here on: its place, its size and its opacity are those of all of them, and what it is painted with, how that changes
+ * and what else is done to a picture is what each of them has, but for what `em` says of the marked ones. Without
+ * anything said of a single one they look as the one layer would.
  */
-export function cutText(whole: Layer, fill: Paint, stroke: Stroke | null, layout: TextLayout, cuts: readonly LetterRun[]): Layer[] {
+export function cutText(whole: Layer, layout: TextLayout, cuts: readonly LetterRun[], em: Emphasis | null): Layer[] {
   return cuts.map((cut, i) => {
     const letters = layout.letters.slice(cut.from, cut.to);
     const [first, last] = [letters[0]!, letters.at(-1)!];
     const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
     const shape = { ...glyphsOf(letters, layout.sizes[first.run]!, bounds), at: { x: r(bounds.x0), y: r(bounds.y0) } };
+    const from = (part: "fill" | "stroke"): Painting => (cut.marked && em?.says.has(part) ? em.paint : whole);
+    const [fill, stroke] = [from("fill"), from("stroke")];
+    const changing = [tracksOfPaint(fill, "fill"), tracksOfPaint(stroke, "stroke"), tracksOfPaint(whole, "shadow")];
     return {
       ...whole,
       // An author's name cannot have a colon in it.
       id: `${whole.id}:${i + 1}`, kind: "text", parent: whole.id, of: whole.id, words: layout.text.slice(first.at, last.at + last.text.length), shape,
-      fill: cut.fill ?? fill, stroke: cut.stroke === undefined ? stroke : cut.stroke,
-      paintBox: cut.fill === undefined ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
-      tracks: {}, anchorX: 0.5, anchorY: 0.5,
+      fill: fill.fill, stroke: stroke.stroke,
+      paintBox: fill === whole ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
+      tracks: Object.assign({}, ...changing.map((c) => c.tracks)), colors: Object.assign({}, ...changing.map((c) => c.colors)), anchorX: 0.5, anchorY: 0.5,
       slot: { x: tidy(bounds.x0 + shape.w / 2 - whole.anchorX * layout.width), y: tidy(bounds.y0 + shape.h / 2 - whole.anchorY * layout.height), z: 0, rotate: 0 },
     };
   });
@@ -166,7 +176,7 @@ let reader: Intl.Segmenter | undefined;
 export function missingFrom(text: Text, fonts: FontBook): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const run of runsOf(text.words, text.em !== null)) {
-    const { family, weight, size } = run.marked ? { ...text.look, ...(text.em ?? {}) } : text.look;
+    const { family, weight, size } = run.marked ? { ...text.look, ...text.em?.look } : text.look;
     // The face that the letters are drawn with, as text.ts finds it.
     const face = fonts.face(family, weight, size) ?? fonts.face(fonts.families[0]!, weight, size)!;
     const lacking = (part: string): string[] => [...part].filter((char) => !LAYOUT.test(char) && !face.has(char));

@@ -10,14 +10,24 @@
  *
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
- *   - `project`, `palette`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`
- *     and `scene` appear only in `File.body`.
- *   - `note` appears only directly in a scene's body.
- *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
- *   - an element has other elements in its body only when it is a `group`.
- *   - `em` appears only directly in a text's body, and has only `prop`, `blank`
- *     and `comment` in its own.
- *   - `prop`, `blank` and `comment` can appear in any body.
+ *   - `project`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`, `seed`,
+ *     `scene`, `def` and `include` appear only in `File.body`.
+ *   - `note` and `palettes` appear only directly in a scene's body, and
+ *     `paletteLine` only in that of a `palettes`, where nothing else can but
+ *     `blank` and `comment`.
+ *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
+ *     scene's body, and a `palette` says when and how only in a scene.
+ *   - an element has other elements in its body only when it is a `group`; so
+ *     has a `def`, a `repeat` and an `each`, and they count as elements here.
+ *   - `em` appears only directly in the body of a text, or of a `def` that is
+ *     used in one.
+ *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
+ *     `use` and of an `em` nothing else can.
+ * What it writes for a later stage: a value that has to be worked out (a
+ * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
+ * form. The expansion (expand/expand.ts) puts what they come to in their place,
+ * and so it does with `def`, `use`, `repeat`, `each` and `include`: the compiler
+ * never meets one of them.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
@@ -32,15 +42,22 @@ export interface Span {
   col: number;
   endLine: number;
   endCol: number;
+  /** The file, as the script names it, when that is not the main one but one it includes. */
+  file?: string;
 }
 
 /** The unit written after a number. `""` is a bare number. */
-export type Unit = "" | "%" | "px" | "deg" | "db" | "s" | "ms" | "f" | "b" | "bar";
+export type Unit = "" | "%" | "px" | "deg" | "db" | "s" | "ms" | "f" | "b" | "bar" | "fps";
 
 export interface NumValue {
   kind: "num";
   value: number;
   unit: Unit;
+  /**
+   * The other parts of a sum of several units, `50% - 40px`: each is converted
+   * where the value is used, and added. No parser writes it, only `evaluate`.
+   */
+  more?: { value: number; unit: Unit }[];
   span: Span;
 }
 
@@ -65,6 +82,12 @@ export interface StrValue {
 export interface IdentValue {
   kind: "ident";
   name: string;
+  /**
+   * The copy the word was written in, `""` for none, when that is another than
+   * the statement's: a word that was given to a part. If it names an element, it
+   * is one that can be named from there. No parser writes it, only the expansion.
+   */
+  copy?: string;
   span: Span;
 }
 
@@ -94,58 +117,151 @@ export interface MposValue {
 }
 
 /**
- * A gradient, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`, with at least
- * two stops. A solid paint is not a `PaintValue`: it is a `ColorValue` or an
- * `IdentValue` (which also covers `none`).
+ * A gradient, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or
+ * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops.
+ * A solid paint is not a `PaintValue`: it is a `ColorValue` or an `IdentValue`
+ * (which also covers `none`).
  */
 export interface PaintValue {
   kind: "paint";
   paint: "linear" | "radial";
-  stops: (ColorValue | IdentValue)[];
-  /** Degrees, for `linear` only; absent when no angle was written. Always a literal: a name in the last place is a stop. */
+  /**
+   * The colours. In a `linear` the last one may turn out to be the angle: a
+   * name or a calculation does not say what it stands for.
+   */
+  stops: ColorLike[];
+  /** Where each stop is on the way, as far as that is written. Absent when no stop says. */
+  places?: (Scalar | null)[];
+  /** Degrees, for `linear` only; absent when no angle was written as a number. */
   angle?: number;
+  /** What is given by name: `x=30%`. */
+  values?: { name: string; nameSpan: Span; value: Scalar }[];
   span: Span;
 }
 
-export type Value = NumValue | ColorValue | StrValue | IdentValue | SizeValue | FpsValue | MposValue | PaintValue;
+/** A name a loop gives, `$i`, without its `$`. */
+export interface VarValue {
+  kind: "var";
+  name: string;
+  span: Span;
+}
+
+export type Operator = "+" | "-" | "*" | "/" | "<" | ">" | "<=" | ">=" | "==" | "!=";
+
+/** A part of a calculation. Brackets are not kept: the tree says what they said. */
+export type ExprNode =
+  | { op: Operator; a: ExprNode; b: ExprNode }
+  | { op: "neg"; a: ExprNode }
+  /** `span` is that of the name. */
+  | { op: "call"; name: string; args: ExprNode[]; span: Span }
+  | Value | VarValue;
+
+/** A value that has to be worked out: a calculation in brackets, a function, or a variable. */
+export interface ExprValue {
+  kind: "expr";
+  node: ExprNode;
+  span: Span;
+}
 
 /**
- * A number or a name that should resolve to one: sizes, counts, and every
- * duration (the `D` and `DUR` of the grammar). A point in time (the `T` and
- * `TIME` of the grammar) is a `TimeExpr`.
+ * What `mix()` and `alpha()` come to: a colour made of one other or two, which
+ * keeps their names, so that it can follow them when the palette changes. No
+ * parser writes it, only `evaluate`.
  */
-export type Scalar = NumValue | IdentValue;
+export interface MixValue {
+  kind: "mix";
+  of: SolidValue[];
+  /** How far it is from the first colour to the second, from 0 to 1; 0 when there is one. */
+  t: number;
+  /** What its own opacity is multiplied by. */
+  alpha: number;
+  span: Span;
+}
+
+/** What stands for a value that could not be worked out, once that has been reported. Nothing more is said about it. */
+export interface LostValue {
+  kind: "lost";
+  span: Span;
+}
+
+/** A solid colour, worked out. */
+export type SolidValue = ColorValue | IdentValue | MixValue;
+/** What can be written where a solid colour goes. `lost` is not written: it is what an expression that failed leaves. */
+export type ColorLike = SolidValue | ExprValue | LostValue;
+
+export type Value = NumValue | ColorValue | StrValue | IdentValue | SizeValue | FpsValue | MposValue | PaintValue | ExprValue | MixValue | LostValue;
 
 /**
- * A point in time: a base, optionally moved by a duration. The base is a time
- * (`12f`), a musical position (`@17:3`) or a name (`hit`, `end`, `scene.start`,
- * `logo.end`).
+ * A number, a name that should resolve to one, or a calculation: sizes, counts,
+ * and every duration (the `D` and `DUR` of the grammar). A point in time (the
+ * `T` and `TIME` of the grammar) is a `TimeExpr`.
+ */
+export type Scalar = NumValue | IdentValue | ExprValue | LostValue;
+
+/** `<` or `>` in a time: the start or the end of the statement of the same kind that is before this one in its block. */
+export interface BesideValue {
+  kind: "beside";
+  edge: "start" | "end";
+  span: Span;
+}
+
+/**
+ * A point in time: a base, moved by some durations. The base is a time
+ * (`12f`), a musical position (`@17:3`), a name (`hit`, `end`, `scene.start`,
+ * `logo.end`), a calculation (`(hit + 1b - 2f)`), or `<` or `>`.
  */
 export interface TimeExpr {
-  base: NumValue | IdentValue | MposValue;
-  /** `+DUR` or `-DUR`. The sign is kept apart, so `value` is the duration as a reader would say it. */
-  offset?: { sign: "+" | "-"; value: Scalar };
+  base: NumValue | IdentValue | MposValue | ExprValue | BesideValue | LostValue;
+  /**
+   * `+DUR` and `-DUR`. The sign is kept apart, so `value` is the duration as a
+   * reader would say it. The parser writes one at most, and a calculation may
+   * come to several.
+   */
+  offsets: { sign: "+" | "-"; value: Scalar }[];
   span: Span;
 }
 
-/** One `-> VALUES [ease NAME] [over DUR]` of an animation. */
-export interface ChainStep {
-  values: Value[];
+/** `[ease EASE] [over DUR]`: how something gets from one value to the next. */
+export interface Moving {
+  /** The name of the easing. */
   ease?: string;
+  /** The span of the name. */
   easeSpan?: Span;
+  /** What the easing is given: `spring(0.36)`, `bezier(0.2, 0.8, 0.2, 1)`, `steps(4)`. */
+  easeArgs?: Scalar[];
   over?: Scalar;
+}
+
+/** One `-> VALUES [ease EASE] [over DUR]` of an animation. */
+export interface MoveStep extends Moving {
+  values: Value[];
   /** From the arrow to the end of the step. */
   span: Span;
 }
+/** One `-> hold DUR`: the value stays what it is for that long. */
+export interface HoldStep {
+  hold: Scalar;
+  span: Span;
+}
+export type ChainStep = MoveStep | HoldStep;
 
 /**
- * The right-hand side of a property: `V0 [-> V1 [ease NAME] [over DUR]]… [at T]`.
+ * The right-hand side of a property:
+ * `V0 [-> V1 [ease EASE] [over DUR] | -> hold DUR]… [smooth] [every D | loop] [times N] [at T]`.
  * A static property has no steps. `start` and every step's `values` are tuples
  * of one or more values (`tilt 0deg 28deg`).
  */
 export interface Chain {
   start: Value[];
   steps: ChainStep[];
+  /** One curved move through all the values. Its easing and its length are those of the last step, and no other step has any. */
+  smooth?: true;
+  /** The chain starts again each time this much has gone by. */
+  every?: Scalar;
+  /** The chain starts again as soon as it is over. */
+  loop?: true;
+  /** How many times it runs, with `every` or `loop`. */
+  times?: Scalar;
   /** When the chain starts; it belongs to the whole chain, not to the last step. */
   at?: TimeExpr;
 }
@@ -159,6 +275,14 @@ export interface StmtBase {
   idSpan?: Span;
   /** A trailing `# text`: the text after the `#`, without the one space that follows it and without trailing spaces. */
   comment?: string;
+  /**
+   * The path of the copy the statement is in, a key of `File.copies`: `dot.3`,
+   * `new`, `new.left`. Its own ID is one within that copy, so in the whole piece
+   * it is `dot.3.ID`. No parser writes it, only the expansion.
+   */
+  copy?: string;
+  /** Set by the expansion on a statement that had something to work out: what is in it now is not what is on its line. */
+  worked?: true;
 }
 
 /** `project "NAME" [WxH] [@FPS]`. The size and the rate are optional here so that the compiler can report their absence (E211). */
@@ -172,12 +296,31 @@ export interface ProjectStmt extends StmtBase {
 export interface PaletteEntry {
   name: string;
   nameSpan: Span;
-  color: ColorValue | IdentValue;
+  color: ColorLike;
+  /** Set by the expansion when a calculation took the colour, which leaves no name to see that by. */
+  used?: true;
 }
 
-/** `palette NAME COLOR, …`. */
-export interface PaletteStmt extends StmtBase {
+/** `palette NAME COLOR, …`; in a scene, where it gives names another colour for a while, `palette NAME COLOR, … [ease EASE] [over D] [at T]`. */
+export interface PaletteStmt extends StmtBase, Moving {
   kind: "palette";
+  entries: PaletteEntry[];
+  at?: TimeExpr;
+}
+
+/** `palette [ease EASE] [over D] every D [times N] [at T]:` and, under it, one palette to a line: the scene goes from each to the next, again and again. */
+export interface PalettesStmt extends StmtBase, Moving {
+  kind: "palettes";
+  every: Scalar;
+  times?: Scalar;
+  at?: TimeExpr;
+  /** Only `paletteLine`, `blank` and `comment`. */
+  body: BlockStmt[];
+}
+
+/** `NAME COLOR, …`, one palette of several. */
+export interface PaletteLineStmt extends StmtBase {
+  kind: "paletteLine";
   entries: PaletteEntry[];
 }
 
@@ -202,6 +345,8 @@ export interface ImageDeclStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   path: StrValue;
+  /** As that of a let. */
+  used?: true;
 }
 
 /** `let NAME = VALUE`. */
@@ -210,6 +355,8 @@ export interface LetStmt extends StmtBase {
   name: string;
   nameSpan: Span;
   value: Value;
+  /** Set by the expansion when a calculation took the value, which leaves no name to see that by. */
+  used?: true;
 }
 
 /** `mark NAME at TIME`. */
@@ -226,10 +373,16 @@ export interface LensStmt extends StmtBase {
   value: Scalar;
 }
 
-/** `bg PAINT`. */
+/** `seed N`: what every random number of the piece comes from. */
+export interface SeedStmt extends StmtBase {
+  kind: "seed";
+  value: Scalar;
+}
+
+/** `bg PAINT`, which can change over time as a property does. Every value in the chain is one paint. */
 export interface BgStmt extends StmtBase {
   kind: "bg";
-  paint: ColorValue | IdentValue | PaintValue;
+  chain: Chain;
 }
 
 /**
@@ -253,6 +406,26 @@ export interface NoteStmt extends StmtBase {
   text: StrValue;
 }
 
+/** `[at T] [for D | until T]`: when something is there. */
+export interface Timed {
+  at?: TimeExpr;
+  /** `for D`. */
+  duration?: Scalar;
+  /** `until T`, in place of `for D`. */
+  until?: TimeExpr;
+}
+
+/** `stagger D [from WORD]`: each copy starts `D` later than the one before. `spread D` says how much later the last one does. */
+export interface Stagger {
+  /** True for `spread`. */
+  total: boolean;
+  by: Scalar;
+  /** Which copy goes first: one of `STAGGER_FROM`. */
+  from?: IdentValue;
+  /** The word. */
+  span: Span;
+}
+
 export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line" | "path" | "text" | "image";
 
 /**
@@ -260,18 +433,15 @@ export type ElementKind = "group" | "rect" | "ellipse" | "poly" | "star" | "line
  * the order of the grammar:
  *   group (none) · rect W H · ellipse W H · poly SIDES R · star POINTS R INNER ·
  *   line X1 Y1 X2 Y2 · path "data" · text "…" · image NAME
- * Numbers may be names (`Scalar`); the string of `path` and `text` may be a
- * name; the argument of `image` is always a name.
+ * Numbers may be names or calculations (`Scalar`), and so may the string of
+ * `path` and `text`; the argument of `image` is always a name.
  */
-export interface ElementStmt extends StmtBase {
+export interface ElementStmt extends StmtBase, Timed {
   kind: "element";
   element: ElementKind;
   args: (Scalar | StrValue)[];
   /** `radius R` in a `rect` header. */
   radius?: Scalar;
-  at?: TimeExpr;
-  /** `for D`. */
-  duration?: Scalar;
   body: BlockStmt[];
 }
 
@@ -286,6 +456,22 @@ export interface PropStmt extends StmtBase {
   chain: Chain;
 }
 
+/**
+ * `wiggle NAME AMOUNT… every D [seed N] [at T]`, and the same with `sway` and
+ * without a seed: a motion without an end, added to what the property does.
+ */
+export interface MovePropStmt extends StmtBase {
+  kind: "moveProp";
+  move: "wiggle" | "sway";
+  /** The property. */
+  name: string;
+  nameSpan: Span;
+  amounts: Value[];
+  every: Scalar;
+  seed?: Scalar;
+  at?: TimeExpr;
+}
+
 /** `em:` under a text: how the words between stars in it look. */
 export interface EmStmt extends StmtBase {
   kind: "em";
@@ -295,9 +481,69 @@ export interface EmStmt extends StmtBase {
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
-  color: ColorValue | IdentValue;
+  color: ColorLike;
   duration: Scalar;
   at?: TimeExpr;
+}
+
+export interface Param {
+  name: string;
+  nameSpan: Span;
+  default?: Value;
+}
+
+/**
+ * `def NAME[(PARAM [= DEFAULT], …)]:`. With something to draw in it, it is a part;
+ * with nothing but properties, a style.
+ */
+export interface DefStmt extends StmtBase {
+  kind: "def";
+  name: string;
+  nameSpan: Span;
+  params: Param[];
+  body: BlockStmt[];
+}
+
+/** One value given to a part: by its place, or by the name of the parameter. */
+export interface Arg {
+  name?: string;
+  nameSpan?: Span;
+  value: Value;
+}
+
+/** `use NAME[(VALUE, NAME=VALUE, …)] [at T] [for D | until T]`, and lines of its own for a part. */
+export interface UseStmt extends StmtBase, Timed {
+  kind: "use";
+  name: string;
+  nameSpan: Span;
+  args: Arg[];
+  body: BlockStmt[];
+}
+
+/** `repeat N [as NAME] [stagger …] [at T] [for D | until T]:`, or `repeat COLSxROWS`. */
+export interface RepeatStmt extends StmtBase, Timed {
+  kind: "repeat";
+  count: Scalar | SizeValue;
+  as?: string;
+  asSpan?: Span;
+  stagger?: Stagger;
+  body: BlockStmt[];
+}
+
+/** `each NAME[, NAME …] in ITEM, ITEM, … [stagger …] [at T] [for D | until T]:`. Every item has a value for each name. */
+export interface EachStmt extends StmtBase, Timed {
+  kind: "each";
+  names: string[];
+  nameSpans: Span[];
+  items: Value[][];
+  stagger?: Stagger;
+  body: BlockStmt[];
+}
+
+/** `include "PATH"`. */
+export interface IncludeStmt extends StmtBase {
+  kind: "include";
+  path: StrValue;
 }
 
 /** An empty line. */
@@ -313,19 +559,40 @@ export interface CommentStmt extends StmtBase {
 
 /** What can stand at the top level of a file. */
 export type TopStmt =
-  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt
-  | BgStmt | SceneStmt | ElementStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+  | ProjectStmt | PaletteStmt | TempoStmt | MusicStmt | ImageDeclStmt | LetStmt | MarkStmt | LensStmt | SeedStmt
+  | DefStmt | IncludeStmt | UseStmt | RepeatStmt | EachStmt
+  | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | BgStmt | ElementStmt | EmStmt | PropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 
-/** The statements that have others indented under them. */
-export type BlockHeader = SceneStmt | ElementStmt | EmStmt;
-export const isBlockHeader = (s: Stmt): s is BlockHeader => s.kind === "scene" || s.kind === "element" || s.kind === "em";
+/** A statement that other lines can stand under. */
+export type Header = Extract<Stmt, { body: BlockStmt[] }>;
+export const isHeader = (s: Stmt): s is Header => "body" in s;
+
+/** One copy that a loop or a part has made, and what the loop gave it. */
+export interface Copy {
+  /** The path of the copy this one is in. */
+  outer?: string;
+  /** Where the loop or the `use` is written. */
+  span: Span;
+  /** The name of the part, for a `use`. */
+  part?: string;
+  /** For a loop: which one it is, counted from 0, of how many, and how far along that is, from 0 to 1. */
+  i?: number;
+  n?: number;
+  t?: number;
+  /** How much later than the loop it starts, as it could be written. Only with a `stagger`. */
+  d?: string;
+}
 
 export interface File {
   kind: "file";
   body: TopStmt[];
+  /** True when something in it has to be worked out (see `ExprValue`) before it can be compiled. A file that says nothing of the kind skips that stage. */
+  live?: true;
+  /** Every copy in the file by its path. Only a tree that the expansion has made has any. */
+  copies?: Record<string, Copy>;
 }

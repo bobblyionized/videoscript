@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { compileParsed, type CompileInput, type SourceMeta } from "./compile/compile.js";
+import { compile, compileExpanded, expandParsed, type CompileInput, type SourceMeta } from "./compile/compile.js";
 import { boxFonts } from "./fonts/boxes.js";
 import type { FontBook } from "./fonts/types.js";
 import { sha256 } from "./node/hash.js";
@@ -17,7 +17,7 @@ vi.mock("./syntax/parser.js", async (original) => {
 });
 vi.mock("./compile/compile.js", async (original) => {
   const real = await original<typeof import("./compile/compile.js")>();
-  return { ...real, compileParsed: vi.fn(real.compileParsed) };
+  return { ...real, compileExpanded: vi.fn(real.compileExpanded), expandParsed: vi.fn(real.expandParsed) };
 });
 vi.mock("./timeline/segments.js", async (original) => {
   const real = await original<typeof import("./timeline/segments.js")>();
@@ -66,7 +66,7 @@ function edit(text: string, from: string, to: string): string {
 /** How often each stage has done its work since the counts were last cleared. */
 const runs = () => ({
   parse: vi.mocked(parse).mock.calls.length,
-  compile: vi.mocked(compileParsed).mock.calls.length,
+  compile: vi.mocked(compileExpanded).mock.calls.length,
   keys: vi.mocked(segmentKey).mock.calls.length,
 });
 
@@ -186,6 +186,21 @@ describe("edits and the segments they dirty", () => {
     expect(hashes(b)[0]).not.toBe(hashes(a)[0]);
     expect(hashes(b).slice(1)).toEqual(hashes(a).slice(1));
     expectConsistent(b);
+  });
+
+  test("a palette that changes in one scene dirties what shows it, and only from when it does", () => {
+    const text = edit(edit(edit(SRC, "scene one", "palette tint #ff0000, other #ffffff\nscene one"), "fill #ff0000", "fill tint"), "fill #00ff00", "fill mix(tint, #00ff00, 50%)");
+    const a = project.update(input(text));
+    const changing = (line: string): string => edit(text, "scene two for 2s:\n", `scene two for 2s:\n  ${line}\n`);
+    // The second scene draws with the colour. The first and the third have the piece's own palette.
+    const b = project.update(input(changing("palette tint #0000ff over 5f at 1s")));
+    expect(b.dirty).toEqual([1]);
+    expect(project.update(input(changing("palette tint #0000ff over 6f at 1s"))).dirty).toEqual([1]);
+    // Back to what it was, by an edit or by a change that is none, or one that nothing shows.
+    for (const line of ["palette tint #ff0000 over 5f at 1s", "palette other #0000ff", "note \"same\""]) {
+      const c = project.update(input(changing(line)));
+      expect(hashes(c), line).toEqual(hashes(a));
+    }
   });
 
   test("an edit in the middle scene dirties the middle segment only", () => {
@@ -772,6 +787,13 @@ describe("each stage runs only when what it reads has changed", () => {
     expect(runs()).toEqual({ parse: 1, compile: 2, keys: 6 });
   });
 
+  test("a changed source file is not a reason to write the copies out again, and neither is a second look", () => {
+    project.update(media({ "a.png": PIC, "bed.wav": BED }));
+    project.update(media({ "a.png": { ...PIC, id: "cccccccccccccccc" }, "bed.wav": BED }));
+    project.update(media({ "a.png": { ...PIC, id: "cccccccccccccccc" }, "bed.wav": BED }));
+    expect(vi.mocked(expandParsed).mock.calls.length).toBe(1);
+  });
+
   test("the same sources and fonts given as new objects, or in another order, run nothing again", () => {
     project.update(media({ "a.png": PIC, "bed.wav": BED }));
     project.update({ fonts: boxFonts([...BUNDLED_FONTS]), sources: { "bed.wav": { ...BED }, "a.png": { height: 1080, width: 1920, duration: 0, kind: "image", path: "a.png", id: PIC.id } }, text: MEDIA, file: "t.vs" });
@@ -912,5 +934,46 @@ describe("failure and repeatability", () => {
   test("a state is plain data: it survives a round trip through JSON", () => {
     const s = project.update(media({ "a.png": null, "bed.wav": BED }));
     expect(JSON.parse(JSON.stringify(s))).toEqual(s);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Included files
+// ---------------------------------------------------------------------------
+
+describe("included files", () => {
+  const MAIN = `${P}include "parts.vs"\nscene one for 2s:\n  use dot\nscene two for 2s:\n  rect 300 300\n`;
+  const PARTS = "def dot:\n  ellipse 40 40:\n    fill red\n";
+  const withParts = (parts: string, text = MAIN): CompileInput => input(text, { includes: { "parts.vs": parts } });
+
+  test("changing one gives a new revision, and draws again only where it is used; changing nothing gives none", () => {
+    const project = new Project(SETTINGS, sha256);
+    const first = project.update(withParts(PARTS));
+    expect(first).toMatchObject({ revision: 1, diagnostics: [] });
+    expect(project.update(withParts(PARTS))).toMatchObject({ revision: 1, dirty: [] });
+    const second = project.update(withParts(edit(PARTS, "red", "blue")));
+    expect(second).toMatchObject({ revision: 2, dirty: [0] });
+    expect(second.timeline).toEqual(compile(withParts(edit(PARTS, "red", "blue"))).timeline);
+  });
+
+  test("a file that is not parsed again when only another has changed", () => {
+    const project = new Project(SETTINGS, sha256);
+    project.update(withParts(PARTS));
+    vi.mocked(parse).mockClear();
+    project.update(withParts(PARTS, `${MAIN}# the end\n`));
+    expect(vi.mocked(parse).mock.calls.map(([, file]) => file)).toEqual(["t.vs"]);
+    vi.mocked(parse).mockClear();
+    project.update(withParts(`${PARTS}# the end\n`, `${MAIN}# the end\n`));
+    expect(vi.mocked(parse).mock.calls.map(([, file]) => file)).toEqual(["parts.vs"]);
+  });
+
+  test("one that breaks keeps the picture, and says where it broke; one that is gone is E307 in the script", () => {
+    const project = new Project(SETTINGS, sha256);
+    const good = project.update(withParts(PARTS));
+    const broken = project.update(withParts(edit(PARTS, "fill", "fil")));
+    expect(broken).toMatchObject({ revision: 1, dirty: [], diagnostics: [{ code: "E202", file: "parts.vs", line: 3 }] });
+    expect(broken.timeline).toBe(good.timeline);
+    expect(project.update(input(MAIN))).toMatchObject({ revision: 1, diagnostics: [{ code: "E307", file: "t.vs", line: 2 }] });
+    expect(project.update(withParts(PARTS))).toMatchObject({ revision: 1, dirty: [], diagnostics: [] });
   });
 });

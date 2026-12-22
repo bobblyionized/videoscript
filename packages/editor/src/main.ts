@@ -110,7 +110,7 @@ function take(state: StatePayload, first: boolean): void {
     if (next.timeline) {
       canvas.style.setProperty("--shape", String(next.timeline.width / next.timeline.height));
       player?.setTimeline(next.timeline);
-      timeline.setTimeline(next.timeline, changed);
+      timeline.setTimeline(next.timeline, changed, next.file);
     }
     // After the player has it: the panels are drawn from the player's.
     board.setTimeline(next.timeline);

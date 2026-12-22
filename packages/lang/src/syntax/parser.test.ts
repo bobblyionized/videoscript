@@ -82,13 +82,12 @@ describe("the tests named in the plan", () => {
     const { ast } = parse("zoom 100% -> 120% ease snap over 6f -> 100% ease arrive at 2s\n", "t.vs");
     const p = ast.body[0] as PropStmt;
     expect(p.chain.steps).toHaveLength(2);
-    expect(p.chain.steps[0]!.ease).toBe("snap");
+    expect(p.chain.steps[0]).toMatchObject({ ease: "snap" });
   });
   test("tuple values in a chain", () => {
     const p = parse("tilt 0deg 28deg -> 0deg 0deg ease spring.default over 36f\n", "t.vs").ast.body[0] as PropStmt;
     expect(p.chain.start).toHaveLength(2);
-    expect(p.chain.steps[0]!.values).toHaveLength(2);
-    expect(p.chain.steps[0]!.ease).toBe("spring.default");
+    expect(p.chain.steps[0]).toMatchObject({ values: [{ value: 0 }, { value: 0 }], ease: "spring.default" });
   });
   test("paint functions", () => {
     const p = parse("fill linear(#fff, signal, 45deg)\n", "t.vs").ast.body[0] as PropStmt;
@@ -169,7 +168,7 @@ describe("top-level statements", () => {
     expect(top<MusicStmt>('music "a.wav" from 1s gain -6db\n')).toMatchObject({ from: { base: { value: 1, unit: "s" } }, gain: { value: -6 } });
     expect(top<MusicStmt>('music "a.wav" gain -3db from 2s\n')).toMatchObject({ from: { base: { value: 2, unit: "s" } }, gain: { value: -3 } });
     expect(top<MusicStmt>('music "a.wav" from @5:1 gain -3db\n')).toMatchObject({ from: { base: { kind: "mpos", bar: 5, beat: 1 } }, gain: { value: -3 } });
-    expect(top<MusicStmt>('music "a.wav" from 1s\n').from!.offset).toBeUndefined();
+    expect(top<MusicStmt>('music "a.wav" from 1s\n').from!.offsets).toEqual([]);
     expect(top<MusicStmt>('music "a.wav"\n').gain).toBeUndefined();
   });
   test("image declaration", () => {
@@ -190,11 +189,28 @@ describe("top-level statements", () => {
     expect(top<LensStmt>("lens 50\n")).toMatchObject({ kind: "lens", value: { kind: "num", value: 50, unit: "" } });
   });
   test("bg takes a colour, a name, none or a gradient", () => {
-    expect(top<BgStmt>("bg #fff\n").paint).toMatchObject({ kind: "color", hex: "fff" });
-    expect(top<BgStmt>("bg ink\n").paint).toMatchObject({ kind: "ident", name: "ink" });
-    expect(top<BgStmt>("bg none\n").paint).toMatchObject({ kind: "ident", name: "none" });
-    expect(top<BgStmt>("bg linear(#ffffff, #8fa8ff, 90deg)\n").paint).toMatchObject({
+    expect(top<BgStmt>("bg #fff\n").chain).toMatchObject({ steps: [], start: [{ kind: "color", hex: "fff" }] });
+    expect(top<BgStmt>("bg #fff\n").chain.start[0]).toMatchObject({ kind: "color", hex: "fff" });
+    expect(top<BgStmt>("bg ink\n").chain.start[0]).toMatchObject({ kind: "ident", name: "ink" });
+    expect(top<BgStmt>("bg none\n").chain.start[0]).toMatchObject({ kind: "ident", name: "none" });
+    expect(top<BgStmt>("bg linear(#ffffff, #8fa8ff, 90deg)\n").chain.start[0]).toMatchObject({
       kind: "paint", paint: "linear", angle: 90, stops: [{ kind: "color", hex: "ffffff" }, { kind: "color", hex: "8fa8ff" }],
+    });
+  });
+  test("a gradient says where its colours are, and what it has a name for", () => {
+    const paint = (text: string) => top<BgStmt>(`bg ${text}\n`).chain.start[0] as PaintValue;
+    const bare = paint("radial(red, blue)");
+    expect([bare.places, bare.values, bare.angle]).toEqual([undefined, undefined, undefined]);
+    expect(paint("linear(red 10%, gap, (blue) .5, 90deg)")).toMatchObject({
+      stops: [{ name: "red" }, { name: "gap" }, { name: "blue" }], places: [{ value: 10, unit: "%" }, null, { value: 0.5, unit: "" }], angle: 90,
+    });
+    expect(paint("radial(red, blue, r=80%, x=side)").values).toMatchObject([
+      { name: "r", nameSpan: { col: 22, endCol: 23 }, value: { value: 80, unit: "%", span: { col: 24, endCol: 27 } } }, { name: "x", value: { kind: "ident", name: "side" } },
+    ]);
+  });
+  test("a background can change", () => {
+    expect(top<BgStmt>("bg red -> blue ease linear over 2f -> hold 3f at 1s\n").chain).toMatchObject({
+      start: [{ name: "red" }], steps: [{ values: [{ name: "blue" }], ease: "linear", over: { value: 2 } }, { hold: { value: 3 } }], at: { base: { value: 1 } },
     });
   });
   test("camera and finish properties, flash and elements at the top level", () => {
@@ -236,7 +252,7 @@ describe("scenes", () => {
     expect((body[0] as NoteStmt).text).toMatchObject({ kind: "str", value: "dots orbit in" });
     expect(body[2] as FlashStmt).toMatchObject({ color: { kind: "color", hex: "fff" }, duration: { kind: "num", value: 2, unit: "f" } });
     expect((body[2] as FlashStmt).at).toBeUndefined();
-    expect((body[3] as FlashStmt).at).toMatchObject({ base: { kind: "ident", name: "hit" }, offset: { sign: "+", value: { kind: "num", value: 2, unit: "f" } } });
+    expect((body[3] as FlashStmt).at).toMatchObject({ base: { kind: "ident", name: "hit" }, offsets: [{ sign: "+", value: { kind: "num", value: 2, unit: "f" } }] });
   });
 });
 
@@ -404,8 +420,8 @@ describe("properties and animation chains", () => {
       { values: [{ value: 95 }], ease: "soft", over: { value: 4, unit: "f" } },
       { values: [{ value: 100 }] },
     ]);
-    expect(c.steps[2]!.ease).toBeUndefined();
-    expect(c.steps[2]!.over).toBeUndefined();
+    expect(c.steps[2]).not.toHaveProperty("ease");
+    expect(c.steps[2]).not.toHaveProperty("over");
     expect(c.at).toBeUndefined();
   });
   test("at ends the chain and belongs to the whole of it", () => {
@@ -436,7 +452,7 @@ describe("time expressions", () => {
 
   test("a plain time", () => {
     expect(at("12f")).toMatchObject({ base: { kind: "num", value: 12, unit: "f" } });
-    expect(at("12f")!.offset).toBeUndefined();
+    expect(at("12f")!.offsets).toEqual([]);
   });
   test("marks, scene edges and the element's end", () => {
     expect(at("hit")).toMatchObject({ base: { kind: "ident", name: "hit" } });
@@ -445,19 +461,19 @@ describe("time expressions", () => {
     expect(at("end")).toMatchObject({ base: { kind: "ident", name: "end" } });
   });
   test("offsets, written tight or spaced", () => {
-    expect(at("end-6f")).toMatchObject({ base: { kind: "ident", name: "end" }, offset: { sign: "-", value: { kind: "num", value: 6, unit: "f" } } });
-    expect(at("hit+2f")).toMatchObject({ base: { name: "hit" }, offset: { sign: "+", value: { value: 2, unit: "f" } } });
-    expect(at("card.start + 1s")).toMatchObject({ base: { name: "card.start" }, offset: { sign: "+", value: { value: 1, unit: "s" } } });
-    expect(at("scene.end - 1.5s")).toMatchObject({ base: { name: "scene.end" }, offset: { sign: "-", value: { value: 1.5, unit: "s" } } });
-    expect(at("1s+6f")).toMatchObject({ base: { value: 1, unit: "s" }, offset: { sign: "+", value: { value: 6, unit: "f" } } });
-    expect(at("hit - pad")).toMatchObject({ base: { name: "hit" }, offset: { sign: "-", value: { kind: "ident", name: "pad" } } });
+    expect(at("end-6f")).toMatchObject({ base: { kind: "ident", name: "end" }, offsets: [{ sign: "-", value: { kind: "num", value: 6, unit: "f" } }] });
+    expect(at("hit+2f")).toMatchObject({ base: { name: "hit" }, offsets: [{ sign: "+", value: { value: 2, unit: "f" } }] });
+    expect(at("card.start + 1s")).toMatchObject({ base: { name: "card.start" }, offsets: [{ sign: "+", value: { value: 1, unit: "s" } }] });
+    expect(at("scene.end - 1.5s")).toMatchObject({ base: { name: "scene.end" }, offsets: [{ sign: "-", value: { value: 1.5, unit: "s" } }] });
+    expect(at("1s+6f")).toMatchObject({ base: { value: 1, unit: "s" }, offsets: [{ sign: "+", value: { value: 6, unit: "f" } }] });
+    expect(at("hit - pad")).toMatchObject({ base: { name: "hit" }, offsets: [{ sign: "-", value: { kind: "ident", name: "pad" } }] });
   });
   test("musical positions", () => {
     expect(at("@17:3")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3 } });
-    expect(at("@17:3.2+1b")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3, sixteenth: 2 }, offset: { sign: "+", value: { value: 1, unit: "b" } } });
+    expect(at("@17:3.2+1b")).toMatchObject({ base: { kind: "mpos", bar: 17, beat: 3, sixteenth: 2 }, offsets: [{ sign: "+", value: { value: 1, unit: "b" } }] });
   });
   test("the offset's span leaves out the sign", () => {
-    expect(at("end-6f")!.offset!.value.span).toEqual({ line: 1, col: 27, endLine: 1, endCol: 29 });
+    expect(at("end-6f")!.offsets[0]!.value.span).toEqual({ line: 1, col: 27, endLine: 1, endCol: 29 });
     expect(at("end-6f")!.span).toEqual({ line: 1, col: 23, endLine: 1, endCol: 29 });
   });
 });
@@ -475,7 +491,7 @@ describe("ids, colours and comments at the end of a line", () => {
     expect(top<PropStmt>("color #bed\n")).toMatchObject({ chain: { start: [{ kind: "color", hex: "bed" }] } });
     const fade = top<PropStmt>("fill #f00 -> #00f\n");
     expect(fade.id).toBeUndefined();
-    expect(fade.chain.steps[0]!.values).toMatchObject([{ kind: "color", hex: "00f" }]);
+    expect(fade.chain.steps[0]).toMatchObject({ values: [{ kind: "color", hex: "00f" }] });
     expect(top<PropStmt>("fill #f00 -> #00f  #k\n")).toMatchObject({ id: "k", chain: { steps: [{ values: [{ hex: "00f" }] }] } });
     expect(top<PaletteStmt>("palette ink #0d0d0e, signal #ff5b2e\n").id).toBeUndefined();
     expect(top<PaletteStmt>("palette ink #0d0d0e, signal #ff5b2e  #pal\n")).toMatchObject({ id: "pal" });
@@ -497,7 +513,7 @@ describe("ids, colours and comments at the end of a line", () => {
     expect(top<LensStmt>("lens 50 # wide\n")).toMatchObject({ comment: "wide", value: { value: 50 } });
     expect(top<LensStmt>("lens 50 # wide\n").id).toBeUndefined();
     expect(top<LensStmt>("lens 50 #\n").comment).toBe("");
-    expect(top<BgStmt>("bg #fff # paper\n")).toMatchObject({ paint: { hex: "fff" }, comment: "paper" });
+    expect(top<BgStmt>("bg #fff # paper\n")).toMatchObject({ chain: { start: [{ hex: "fff" }], steps: [] }, comment: "paper" });
     expect(top<LensStmt>("lens 50\n").comment).toBeUndefined();
   });
   test("a comment keeps its own spacing after the first space", () => {
@@ -580,8 +596,8 @@ describe("spans", () => {
     expect(img.nameSpan).toEqual({ line: 1, col: 7, endLine: 1, endCol: 12 });
     expect(img.path.span).toEqual({ line: 1, col: 15, endLine: 1, endCol: 22 });
     const bg = top<BgStmt>("bg linear(#fff, ink, 45deg)\n");
-    expect(bg.paint.span).toEqual({ line: 1, col: 4, endLine: 1, endCol: 28 });
-    expect((bg.paint as PaintValue).stops[1]!.span).toEqual({ line: 1, col: 17, endLine: 1, endCol: 20 });
+    expect(bg.chain.start[0]!.span).toEqual({ line: 1, col: 4, endLine: 1, endCol: 28 });
+    expect((bg.chain.start[0] as PaintValue).stops[1]!.span).toEqual({ line: 1, col: 17, endLine: 1, endCol: 20 });
   });
   test("a byte order mark is skipped and counts as the first column", () => {
     const lens = top<LensStmt>("\uFEFFlens 50\n");
@@ -609,7 +625,9 @@ describe("lexical errors", () => {
   });
   test("E204 for a unit that does not exist", () => {
     expect(diags("zoom 10pt\n")).toMatchObject([{ code: "E204", line: 1, col: 6, endCol: 10 }]);
-    expect(codes("zoom 12fps\n")).toEqual(["E204"]);
+    expect(codes("zoom 12fpm\n")).toEqual(["E204"]);
+    // It is one since a layer can have a rate of its own. Only `step` takes it, which is for the compiler to say.
+    expect(codes("zoom 12fps\n")).toEqual([]);
   });
   test("a number has a limit, and past it is E209", () => {
     expect(codes("lens 1000000000\nroll -1000000000deg\nlens 999999999.999\n")).toEqual([]);
@@ -790,11 +808,11 @@ describe("syntax errors", () => {
 
 describe("unknown statements", () => {
   test("no suggestion when nothing is close", () => {
-    const [d] = diags("wibble 3\n");
+    const [d] = diags("gobble 3\n");
     expect(d).toMatchObject({ code: "E111", severity: "error", file: "t.vs", line: 1, col: 1, endLine: 1, endCol: 7 });
     expect(d!.suggestion).toBeUndefined();
     expect(d!.fix).toBeUndefined();
-    expect(codes("wibble\n")).toEqual(["E111"]);
+    expect(codes("gobble\n")).toEqual(["E111"]);
   });
   test("the nearest keyword comes with a fix, and the block under it does not cascade", () => {
     expect(diags("scen logo for 2s:\n  rect 10 10\n")).toMatchObject([

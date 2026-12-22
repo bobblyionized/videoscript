@@ -97,8 +97,9 @@ export function positionFrames(pos: { bar: number; beat: number; sixteenth?: num
  *   angle     degrees, written `15deg` or bare
  *   number    a bare number
  *   gain      decibels, written `-6db` or bare
+ *   rate      times a second, written `12fps` or bare
  */
-export type NumberKind = "percent" | "length" | "lengthX" | "lengthY" | "angle" | "number" | "gain";
+export type NumberKind = "percent" | "length" | "lengthX" | "lengthY" | "angle" | "number" | "gain" | "rate";
 
 /**
  * A hundredth of a number, taken in decimal: `33.3` gives exactly the number
@@ -136,6 +137,8 @@ export function convert(value: number, unit: Unit, kind: NumberKind, frame: { wi
       return unit === "" ? value : undefined;
     case "gain":
       return unit === "db" || unit === "" ? value : undefined;
+    case "rate":
+      return unit === "fps" || unit === "" ? value : undefined;
   }
 }
 
@@ -156,6 +159,8 @@ export function describeKind(kind: NumberKind): string {
       return "a plain number";
     case "gain":
       return "decibels";
+    case "rate":
+      return 'a rate ("12fps")';
   }
 }
 

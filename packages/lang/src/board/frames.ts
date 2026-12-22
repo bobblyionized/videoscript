@@ -2,8 +2,9 @@
  * Which frames of a scene are worth a panel: where few things are on their way,
  * and where the picture is another one than on the panel before.
  */
+import { isMove } from "../timeline/color.js";
 import { evalEase } from "../timeline/easing.js";
-import type { EaseSpec, Key, Track } from "../timeline/ir.js";
+import type { ColorKey, ColorTrack, EaseSpec, Key, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recipe.js";
 import { outlineIn, seenAt, type Stage } from "./stage.js";
@@ -32,7 +33,7 @@ function onTheWay(ease: EaseSpec | undefined): [number, number] {
 /** Of the finish the pencil drawing has the grade only: the flash, the vignette, the grain and the split hide a layout and are left out of it (see the engine's finish pass, which decides this). */
 const GRADE = ["exposure", "contrast", "saturation", "temperature"] as const;
 
-/** How many things are on their way on each frame of a scene: layers and groups, the camera, the grade. Each counts once, whatever about it changes. */
+/** How many things are on their way on each frame of a scene: layers and groups, the camera, the grade, the palette. Each counts once, whatever about it changes. */
 function busyFrames(stage: Stage): number[] {
   const { tl, first, last } = stage;
   const busy = new Array<number>(last - first + 1).fill(0);
@@ -44,14 +45,15 @@ function busyFrames(stage: Stage): number[] {
     if (way === undefined) ways.set(name, (way = onTheWay(ease)));
     return way;
   };
-  /** The way from one key to the next; 0 when there is none: a cut has nothing between its two values. */
-  const step = (a: Key | undefined, b: Key | undefined): number => (a !== undefined && b !== undefined && b.f > a.f && b.ease?.kind !== "hold" ? b.v - a.v : 0);
+  type AnyKey = Key | ColorKey;
+  /** The way from one key to the next; 0 when there is none: a cut has nothing between its two values. That of a colour has no direction, and no number. */
+  const step = (a: AnyKey | undefined, b: AnyKey | undefined): number => (b === undefined || !isMove(a, b) ? 0 : "v" in a! && "v" in b ? b.v - a.v : NaN);
 
   let thing = 0;
-  const count = (tracks: (Track | undefined)[], from: number, to: number): void => {
+  const count = (tracks: (Track | ColorTrack | undefined)[], from: number, to: number): void => {
     thing++;
     for (const track of tracks) {
-      const keys = track?.keys ?? [];
+      const keys: readonly AnyKey[] = track?.keys ?? [];
       for (let i = 1; i < keys.length; i++) {
         const [a, b] = [keys[i - 1]!, keys[i]!];
         if (b.f <= from || a.f >= to || step(a, b) === 0) continue;
@@ -73,8 +75,9 @@ function busyFrames(stage: Stage): number[] {
   };
   for (const layer of tl.layers) {
     const life = stage.life.get(layer.id)!;
-    count(Object.values(layer.tracks), life.first, life.last);
+    count([...Object.values(layer.tracks), ...Object.values(layer.colors)], life.first, life.last);
   }
+  count(Object.values(stage.colorTracks), first, last);
   count(Object.values(stage.cameraTracks), first, last);
   count(GRADE.map((name) => stage.finishTracks[name]), first, last);
   return busy;

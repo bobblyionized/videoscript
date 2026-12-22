@@ -6,7 +6,7 @@
  * reads the same table to know that a bare number after `scale` is a ratio and
  * one after `pos` is pixels, so the two can never disagree about a property.
  */
-import type { ElementKind } from "../syntax/ast.js";
+import type { ElementKind, PaintValue } from "../syntax/ast.js";
 import type { BlendMode } from "../timeline/ir.js";
 import type { NumberKind } from "./units.js";
 
@@ -31,6 +31,8 @@ export interface PropertySpec {
   min: number;
   /** The tracks it writes, one per slot, when it can change over time; `null` when it is fixed for the whole element. */
   tracks: readonly string[] | null;
+  /** True for what has a colour in it, which can change over time too: paints.ts says on which tracks. */
+  painted?: true;
   /** The value each track has when nothing is written, where that does not depend on the frame or the element. */
   defaults?: readonly number[];
   /** The lowest and highest number any of its values may be, after conversion. */
@@ -79,17 +81,18 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("anchor", DRAWN, "X Y", ["percent", "percent"]),
   element("blend", DRAWN, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
   element("blur", DRAWN, "on or off", ["word"], { words: ["on", "off"] }),
-  element("fill", SHAPE_KINDS, "PAINT", ["paint"], { tracks: ["fillR", "fillG", "fillB", "fillA"], defaults: [1, 1, 1, 1] }),
-  element("stroke", [...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], NOT_NEGATIVE),
+  element("fill", SHAPE_KINDS, "PAINT", ["paint"], { painted: true }),
+  element("stroke", [...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE }),
   element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
   element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
   element("size", ["rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
   element("radius", ["rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
-  element("shadow", DRAWN, "COLOR BLUR X Y", ["color", "length", "length", "length"]),
+  element("shadow", DRAWN, "COLOR BLUR X Y", ["color", "length", "length", "length"], { painted: true }),
+  element("step", EVERY, "RATE", ["rate"], { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" }),
   element("font", ["text"], '"FAMILY"', ["string"]),
   element("weight", ["text"], "WEIGHT", ["number"], { range: [1, 1000], rangeText: "a whole number from 1 to 1000" }),
-  element("color", ["text"], "COLOR", ["color"]),
+  element("color", ["text"], "COLOR", ["color"], { painted: true }),
   element("align", ["text"], "left, center or right", ["word"], { words: ALIGNMENTS }),
   element("tracking", ["text"], "PIXELS", ["length"]),
   element("leading", ["text"], "PERCENT", ["percent"], MORE_THAN_ZERO),
@@ -141,7 +144,26 @@ export function propertiesOf(place: PropertyPlace): string[] {
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
+  "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
+
+/** One of the numbers of a gradient. */
+export interface PaintNumber {
+  kind: NumberKind;
+  /** What it is when nothing is written. */
+  default: number;
+  /** The lowest and highest it may be, after conversion. */
+  range: readonly [number, number];
+}
+
+const place: PaintNumber = { kind: "percent", default: 0.5, range: [-100, 100] };
+/**
+ * What the kinds of gradient have besides their colours, in the order in which it is written. All but the angle, which
+ * stands in the last place, is given by its name.
+ */
+export const GRADIENTS: Readonly<Record<PaintValue["paint"], Readonly<Record<string, PaintNumber>>>> = {
+  linear: { angle: { kind: "angle", default: 0, range: [-Infinity, Infinity] } },
+  radial: { x: place, y: place, r: { ...place, range: [0, 100] } },
+};

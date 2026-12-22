@@ -1,7 +1,8 @@
 /**
  * The compiler: the text of a `.vs` file to a `Timeline`.
  *
- * The parser has already decided what was written; this decides what it means.
+ * The parser has already decided what was written, and the expansion
+ * (expand/expand.ts) has worked out its calculations; this decides what it means.
  * Names are resolved, units are converted to output pixels, ratios, degrees and
  * frames, defaults are filled in, and every property that can change over time
  * becomes keys on a track. The result is plain data that `recipe.ts` can
@@ -14,7 +15,10 @@
  *   values.ts     what a written value stands for, and what a property takes
  *   times.ts      the frame a time falls on; how time is handled is told there
  *   motion.ts     the steps of a property to keys, and keys to tracks
+ *   paints.ts     what has a colour in it, still or changing
+ *   texts.ts      texts and their marked words to the layers their letters are in
  *   elements.ts   elements to layers
+ *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
  *   this file     the order in which all of that happens, and the timeline
  *
@@ -27,12 +31,14 @@
  * script names are described by the caller in `CompileInput.sources`.
  */
 import type { Diagnostic } from "../diagnostics.js";
-import type { File, Value } from "../syntax/ast.js";
+import { expand, type Expanded } from "../expand/expand.js";
+import { plainPath } from "../expand/include.js";
+import type { ExprNode, File, Value } from "../syntax/ast.js";
 import { parse } from "../syntax/parser.js";
-import type { RGBA, Timeline } from "../timeline/ir.js";
+import type { Timeline } from "../timeline/ir.js";
+import { Findings } from "./findings.js";
 import { Piece } from "./piece.js";
 import { FIRST, everyStatement, put, type CompileInput } from "./scope.js";
-import { copyColor } from "./values.js";
 
 export type { CompileInput, SourceMeta, SourceProblem } from "./scope.js";
 
@@ -40,6 +46,8 @@ export type { CompileInput, SourceMeta, SourceProblem } from "./scope.js";
 export interface Refs {
   sources: string[];
   fonts: string[];
+  /** The files it includes, which may name more of all three. */
+  includes: string[];
 }
 
 export interface CompileResult {
@@ -52,33 +60,57 @@ export interface CompileResult {
 /**
  * The files and fonts a script names, for whoever has to find them before
  * `compile` can be called. Works on any tree, including one with lines missing
- * after syntax errors. A font given through a `let` is followed to its string.
+ * after syntax errors. A font given through a `let`, or to a part or a loop, is
+ * followed to its string.
  */
 export function collectRefs(ast: File): Refs {
   const sources: string[] = [];
   const fonts: string[] = [];
-  const lets = new Map<string, Value>();
-  for (const s of ast.body) if (s.kind === "let" && !lets.has(s.name)) lets.set(s.name, s.value);
+  const includes: string[] = [];
+  /** Everything a name is given anywhere: which of it a line comes to see is not known here, and one font too many does no harm. */
+  const given = new Map<string, Value[]>();
+  const give = (name: string | undefined, value: Value | undefined): void => {
+    if (name !== undefined && value !== undefined) given.set(name, [...(given.get(name) ?? []), value]);
+  };
+  const defs = new Map(ast.body.flatMap((s) => (s.kind === "def" ? [[s.name, s] as const] : [])));
+  for (const s of everyStatement(ast.body)) {
+    if (s.kind === "let") give(s.name, s.value);
+    else if (s.kind === "def") for (const p of s.params) give(p.name, p.default);
+    else if (s.kind === "use") s.args.forEach((a, i) => give(a.name ?? defs.get(s.name)?.params[i]?.name, a.value));
+    else if (s.kind === "each") for (const item of s.items) s.names.forEach((name, i) => give(name, item[i]));
+  }
   const add = (list: string[], item: string): void => {
     if (!list.includes(item)) list.push(item);
   };
   for (const s of everyStatement(ast.body)) {
     if (s.kind === "music" || s.kind === "imageDecl") add(sources, s.path.value);
-    else if (s.kind === "prop" && s.name === "font") {
-      let v = s.chain.start[0];
-      for (let hops = 0; v !== undefined && v.kind === "ident" && hops <= lets.size; hops++) v = lets.get(v.name);
-      if (v !== undefined && v.kind === "str") add(fonts, v.value);
+    else if (s.kind === "include") add(includes, s.path.value);
+    else if (s.kind === "prop" && s.name === "font" && s.chain.start[0] !== undefined) {
+      // Of a choice, everything that may be chosen. A text that is put together is only known when it is worked out.
+      const seen = new Set<string>();
+      const look = (node: ExprNode): void => {
+        if ("op" in node) {
+          if (node.op === "call") node.args.forEach(look);
+        } else if (node.kind === "str") add(fonts, node.value);
+        else if (node.kind === "expr") look(node.node);
+        else if (node.kind === "ident" && !seen.has(node.name)) {
+          seen.add(node.name);
+          given.get(node.name)?.forEach(look);
+        }
+      };
+      look(s.chain.start[0]);
     }
   }
-  return { sources, fonts };
+  return { sources, fonts, includes };
 }
 
 class Compiler extends Piece {
   constructor(
     input: Omit<CompileInput, "text">,
+    findings: Findings,
     private readonly ast: File,
   ) {
-    super(input);
+    super(input, findings, ast.copies ?? {});
   }
 
   run(): Timeline {
@@ -88,9 +120,11 @@ class Compiler extends Piece {
     this.readProject();
     this.readTempo();
     this.readLens();
+    this.readSeed();
     for (const rec of this.palette.values()) this.paletteColor(rec);
     this.readScenes(body);
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
+    this.readPalettes();
     this.walk(body);
     this.readMusic();
     const { camera, finish } = this.pieceTracks();
@@ -99,8 +133,6 @@ class Compiler extends Piece {
     }
     this.warnUnused();
 
-    const palette: Record<string, RGBA> = {};
-    for (const [name, rec] of this.palette) if (rec.color !== undefined) put(palette, name, copyColor(rec.color));
     const marks: Record<string, number> = {};
     for (const [name, rec] of this.marks) if (rec.frame !== undefined) put(marks, name, rec.frame);
     return {
@@ -111,7 +143,7 @@ class Compiler extends Piece {
       fps: this.fps,
       duration: this.end,
       tempo: this.tempoStmt !== undefined && this.tempo !== null ? { bpm: this.tempo.bpm, offset: this.tempo.offset } : null,
-      palette,
+      palette: this.colors(),
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
       glyphs: this.glyphs,
@@ -133,21 +165,61 @@ class Compiler extends Piece {
  * in fact there. Its diagnostics are the parser's, as they are.
  */
 export function compile(input: CompileInput): CompileResult {
-  return compileParsed(parse(input.text, input.file), input);
+  const includes = eachInclude(input.includes, (text, path): ParsedFile => parse(text, path, true));
+  return compileParsed(parse(input.text, input.file), input, includes);
+}
+
+/** Something of each file in `includes`, by one spelling of its path: a file that is written in two ways is one file. */
+export function eachInclude<T>(includes: CompileInput["includes"], of: (text: string, path: string) => T): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [written, text] of Object.entries(includes ?? {})) {
+    const path = plainPath(written);
+    if (!Object.hasOwn(out, path)) put(out, path, of(text, path));
+  }
+  return out;
+}
+
+/** What `parse` gives for a file. */
+export interface ParsedFile {
+  ast: File;
+  diagnostics: Diagnostic[];
 }
 
 /**
  * `compile` for a file that is already parsed: `parsed` is what `parse` gave
- * for the file's text. This is all of `compile` after the parse, so the result
- * depends on the tree, the parser's diagnostics, the file name, the sources
- * and the fonts, and on nothing else: the text is never seen here. A caller
- * that keeps the tree (the incremental pipeline) can therefore skip this step
- * whenever those are unchanged.
+ * for the file's text, and `includes` what it gave for the files it includes.
+ * This is all of `compile` after the parse, so the result depends on the trees,
+ * the parser's diagnostics, the file name, the sources and the fonts, and on
+ * nothing else: the text is never seen here. A caller that keeps the trees (the
+ * incremental pipeline) can therefore skip this step whenever those are
+ * unchanged.
  */
-export function compileParsed(parsed: { ast: File; diagnostics: Diagnostic[] }, input: Omit<CompileInput, "text">): CompileResult {
-  if (parsed.diagnostics.some((d) => d.severity === "error")) return { timeline: null, diagnostics: parsed.diagnostics };
-  const compiler = new Compiler(input, parsed.ast);
-  const timeline = compiler.run();
-  const diagnostics = [...parsed.diagnostics, ...compiler.diagnostics].sort((a, b) => a.line - b.line || a.col - b.col);
-  return { timeline: diagnostics.some((d) => d.severity === "error") ? null : timeline, diagnostics };
+export function compileParsed(parsed: ParsedFile, input: Omit<CompileInput, "text">, includes: Readonly<Record<string, ParsedFile>> = {}): CompileResult {
+  return compileExpanded(expandParsed(parsed, input.file, includes), input);
+}
+
+/** The first half of `compileParsed`: everything that does not depend on the sources and the fonts. */
+export function expandParsed(parsed: ParsedFile, file: string, includes: Readonly<Record<string, ParsedFile>> = {}): Expanded {
+  const before = [parsed, ...Object.values(includes)].flatMap((p) => p.diagnostics);
+  if (before.some((d) => d.severity === "error")) return { ast: parsed.ast, diagnostics: before, stopped: true };
+  const trees: Record<string, File> = {};
+  for (const [path, { ast }] of Object.entries(includes)) put(trees, path, ast);
+  const expanded = expand(parsed.ast, trees, file);
+  return before.length === 0 ? expanded : { ...expanded, diagnostics: [...before, ...expanded.diagnostics] };
+}
+
+/** The second half: a tree with nothing left in it to work out, to a timeline. */
+export function compileExpanded(expanded: Expanded, input: Omit<CompileInput, "text">): CompileResult {
+  const { ast, stopped } = expanded;
+  let timeline: Timeline | null = null;
+  let diagnostics = expanded.diagnostics;
+  if (!stopped) {
+    const findings = new Findings(input.file);
+    timeline = new Compiler(input, findings, ast).run();
+    diagnostics = [...diagnostics, ...findings.list(ast.copies)];
+  }
+  // Those of the main file first, then those of each file it includes.
+  const files = [...new Set([input.file, ...diagnostics.map((d) => d.file)])];
+  const sorted = [...diagnostics].sort((a, b) => files.indexOf(a.file) - files.indexOf(b.file) || a.line - b.line || a.col - b.col);
+  return { timeline: sorted.some((d) => d.severity === "error") ? null : timeline, diagnostics: sorted };
 }

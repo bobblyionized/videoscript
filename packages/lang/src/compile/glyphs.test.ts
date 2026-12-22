@@ -7,6 +7,8 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, test } from "vitest";
 import { formatDiagnostic } from "../diagnostics.js";
+import { explainAt } from "../explain.js";
+import { format } from "../fmt.js";
 import { boxFonts } from "../fonts/boxes.js";
 import type { FontBook } from "../fonts/types.js";
 import { bundledFonts } from "../node/fonts.js";
@@ -220,7 +222,7 @@ describe("one word in another face", () => {
     const words = (text: string): (string | null)[] => {
       const tl = compileOk(scene(`text "${text}":  #t\n    em:\n      color red`));
       const pieces = piecesOf(tl, "t");
-      return pieces.length === 0 ? tl.layers.map((l) => l.words) : pieces.map((l) => `${l.fill?.kind === "solid" && l.fill.color[1] === 0 ? "+" : ""}${l.words}`);
+      return pieces.length === 0 ? tl.layers.map((l) => l.words) : pieces.map((l) => `${l.fill?.kind === "solid" && (l.fill.color as number[])[1] === 0 ? "+" : ""}${l.words}`);
     };
     expect(words("*a*")).toEqual(["+a"]);
     expect(words("*a* *b*")).toEqual(["+a", "+b"]);
@@ -252,9 +254,113 @@ describe("one word in another face", () => {
     }
     expect(code("radius 4px")).toEqual([expect.stringMatching(/^E212 /)]);
     expect(code("colr red")).toEqual([expect.stringMatching(/^E202 .*did you mean "color"/)]);
-    expect(code("color red -> white")).toEqual([expect.stringMatching(/^E212 .*cannot change over time/)]);
+    expect(code('font "Inter" -> "Anton"')).toEqual([expect.stringMatching(/^E212 .*cannot change over time/)]);
+    for (const line of ["wiggle rotate 3deg every 1s", "sway pos 3px 0px every 1s"]) expect(code(line), line).toEqual([expect.stringMatching(/^E212 t\.vs:5:7 .*whole text/)]);
     expect(messagesOf(scene('text "a *b*":\n    em:\n      color red\n      color white'))).toEqual([expect.stringMatching(/^E305 t\.vs:6:7 .*line 5/)]);
     expect(messagesOf(scene('text "a *b*":\n    em:\n      color red\n    em:\n      color white'))).toEqual([expect.stringMatching(/^E305 t\.vs:6:5 .*line 4/)]);
+  });
+});
+
+describe("the colours of a text that change", () => {
+  const BLUE: Paint = { kind: "solid", color: [0, 0, 1, 1] };
+  /** What the pieces of the text `t` are filled with on a frame, and the widths of their strokes. */
+  const seen = (tl: Timeline, frame: number): [string, unknown, number | null][] =>
+    frameRecipe(tl, frame).layers.filter((l) => l.id.startsWith("t")).map((l) => [l.id, l.fill?.kind === "solid" ? l.fill.color : l.fill, l.stroke?.width ?? null]);
+  const [white, red, blue] = [WHITE, RED, BLUE].map((p) => (p as { color: unknown }).color);
+
+  it("change in every piece, and in the marked words as their em says", () => {
+    const tl = compileOk(scene([
+      'text "a *b* c":  #t', "  color red -> #0000ff over 10f ease linear", "  stroke white 0px -> white 8px over 10f ease linear",
+      "  em:", "    color #0000ff -> red over 5f ease linear at 10f",
+    ].join("\n  ")));
+    expect(seen(tl, 0)).toEqual([["t:1", red, 0], ["t:2", blue, 0], ["t:3", red, 0]]);
+    expect(seen(tl, 10)).toEqual([["t:1", blue, 8], ["t:2", blue, 8], ["t:3", blue, 8]]);
+    expect(seen(tl, 15)).toEqual([["t:1", blue, 8], ["t:2", red, 8], ["t:3", blue, 8]]);
+    // The group has none of it: it is not drawn.
+    expect(tl.layers[0]).toMatchObject({ id: "t", kind: "group", tracks: {}, colors: {}, fill: null, stroke: null });
+  });
+
+  it("leave a marked word as the others are until its own line begins", () => {
+    const tl = compileOk(scene('text "a *b*":  #t\n    color #0000ff\n    stroke white 2px\n    em:\n      color red at 6f\n      stroke red 4px at 6f'));
+    expect(seen(tl, 5)).toEqual([["t:1", blue, 2], ["t:2", blue, 2]]);
+    expect(seen(tl, 6)).toEqual([["t:1", blue, 2], ["t:2", red, 4]]);
+    expect(seen(compileOk(scene('text "a *b*":  #t\n    em:\n      color red at 6f')), 5)).toEqual([["t:1", white, null], ["t:2", white, null]]);
+  });
+
+  it("move a shadow with every piece", () => {
+    const tl = compileOk(scene('text "a *b*":  #t\n    shadow black 0px 0px 0px -> black 20px 0px 10px over 10f ease linear\n    em:\n      color red'));
+    expect(frameRecipe(tl, 5).layers.map((l) => l.shadow)).toEqual([0, 1].map(() => ({ color: [0, 0, 0, 1], blur: 10, x: 0, y: 5 })));
+  });
+
+  it("follow the palette in one layer and in several, by their colour and their stroke", () => {
+    const text = (em: string): string => `project "t" 1080x1920 @30\npalette tint red, edge white\nscene s for 1s:\n  palette tint #0000ff, edge red at 9f\n  text "a *b* c":  #t\n    color tint\n    stroke edge 2px\n${em}`;
+    for (const [em, pieces] of [["", 1], ["    em:\n      weight 900\n", 3], ["    em:\n      color mix(tint, tint, 50%)\n", 3]] as const) {
+      const tl = compileOk(text(em));
+      const paints = (frame: number): unknown[] => frameRecipe(tl, frame).layers.map((l) => [l.fill, l.stroke!.color]);
+      expect(paints(8), em).toEqual(Array.from({ length: pieces }, () => [RED, white]));
+      expect(paints(9), em).toEqual(Array.from({ length: pieces }, () => [BLUE, red]));
+    }
+  });
+
+  it("are explained for each piece, with what they follow", () => {
+    const tl = compileOk('project "t" 1080x1920 @30\npalette tint red\nscene s for 1s:\n  palette tint #0000ff over 10f at 5f\n  text "a *b*":  #t\n    shadow black 4px 0px 0px -> black 8px 0px 0px over 10f\n    blur off\n    em:\n      color tint\n');
+    const text = explainAt(tl, 6);
+    expect(text).toMatch(/"b": .*color #[0-9a-f]{6} \(follows tint\)/);
+    expect(text).toMatch(/"a": .*color #ffffff(\n|$)/m);
+    expect(text).toMatch(/shadow #000000 .*moving until frame 10\), blur off/);
+  });
+});
+
+describe("marked words in parts and loops", () => {
+  const piece = (top: string, body: string): string => `project "t" 1080x1920 @30\n${top}scene s for 1s:\n  ${body}\n`;
+  const looks = (tl: Timeline, id: string): unknown[] => piecesOf(tl, id).map((l) => [l.words, l.fill?.kind === "solid" ? l.fill.color : null, glyphsOf(l).size]);
+
+  it("takes what is worked out, and what a loop gives", () => {
+    const tl = compileOk(piece("", 'repeat 2:  #n\n    text "a *b*":  #t\n      size 100px\n      em:\n        size (100px + $i * 50px)\n        color if($i > 0, red, white)'));
+    expect(looks(tl, "n.1.t")).toEqual([["a", [1, 1, 1, 1], 100], ["b", [1, 1, 1, 1], 100]]);
+    expect(looks(tl, "n.2.t")).toEqual([["a", [1, 1, 1, 1], 100], ["b", [1, 0, 0, 1], 150]]);
+  });
+
+  it("takes a style, and has one as part of a style", () => {
+    const loud = "def loud(c):\n  size 80px\n  em:\n    color c\n    size 120px\n";
+    const inEm = compileOk(piece("def big:\n  size 200px\n  color red\n", 'text "a *b*":  #t\n    size 100px\n    em:\n      use big\n      color white'));
+    expect(looks(inEm, "t")).toEqual([["a", [1, 1, 1, 1], 100], ["b", [1, 1, 1, 1], 200]]);
+    const styled = compileOk(piece(loud, 'text "a *b*":  #t\n    use loud(red)'));
+    expect(looks(styled, "t")).toEqual([["a", [1, 1, 1, 1], 80], ["b", [1, 0, 0, 1], 120]]);
+    // The text's own lines win over those of the style, one by one.
+    const own = compileOk(piece(loud, 'text "a *b*":  #t\n    use loud(red)\n    em:\n      size 140px'));
+    expect(looks(own, "t")).toEqual([["a", [1, 1, 1, 1], 80], ["b", [1, 0, 0, 1], 140]]);
+    const two = compileOk(piece(`${loud}def quiet:\n  em:\n    color white\n`, 'text "a *b*":  #t\n    use loud(red)\n    use quiet'));
+    expect(looks(two, "t")).toEqual([["a", [1, 1, 1, 1], 80], ["b", [1, 1, 1, 1], 120]]);
+  });
+
+  it("belongs to a text, whatever brings it there", () => {
+    const errors = (body: string): string[] => messagesOf(piece("def loud:\n  em:\n    color red\n", body));
+    expect(errors("rect 1 1:\n    use loud")).toEqual([expect.stringMatching(/^E212 t\.vs:3:3 "em" .* this is a rect/)]);
+    expect(messagesOf(piece("", 'rect 1 1:\n    em:\n      color red'))[0]).toMatch(/^E110 t\.vs:4:5 .*directly under a text/);
+    expect(messagesOf(piece("", 'text "a *b*":\n    em:\n      rect 1 1'))[0]).toMatch(/^E110 t\.vs:5:7 only a group/);
+  });
+
+  it("names its lines in every copy, and says once what is wrong in all of them", () => {
+    const tl = compileOk(piece("", 'repeat 2:  #n\n    text "a *b*":  #t\n      em:  #mark\n        color red  #ink'));
+    expect(Object.keys(tl.statements)).toEqual(expect.arrayContaining(["n.1.mark", "n.2.mark", "n.1.ink", "n.2.ink", "n.2.t:2"]));
+    expect(tl.statements["n.2.t:2"]!.line).toBe(5);
+    expect(messagesOf(piece("", 'repeat 3:\n    text "a *b*":\n      em:\n        wrap 3px'))).toEqual([expect.stringMatching(/^E212 t\.vs:6:9 .*whole text/)]);
+    expect(messagesOf(piece("", 'repeat 3:\n    text "a b":\n      em:\n        color red'))).toEqual([expect.stringMatching(/^W401 t\.vs:5:7 /)]);
+  });
+
+  it("is written once by fmt, and comes back as it was", () => {
+    const text = piece("def loud:\n  em:\n    color red -> blue over 5f  # why\n", 'text "a *b*":\n    em:\n      use loud\n      size (1px + 2px)').replace("use loud\n", "stroke red 2\n");
+    expect(format(format(text, "t.vs"), "t.vs")).toBe(format(text, "t.vs"));
+    expect(format(text, "t.vs")).toContain("    em:\n      stroke red 2px\n      size (1px + 2px)");
+  });
+
+  it("ends in one error, and soon, when copies make too many letters or pieces of them", () => {
+    const words = "*a* b ".repeat(400).trim();
+    const began = performance.now();
+    expect(messagesOf(piece("", `repeat 5000:\n    text "${"word ".repeat(480).trim()}"`))).toEqual([expect.stringMatching(/^E209 t\.vs:4:5 .*200,000 letters/)]);
+    expect(messagesOf(piece("", `repeat 30:\n    text "${words}":\n      em:\n        color red`))).toEqual([expect.stringMatching(/^E209 t\.vs:4:5 .*20,000 layers/)]);
+    expect(performance.now() - began).toBeLessThan(3000);
   });
 });
 

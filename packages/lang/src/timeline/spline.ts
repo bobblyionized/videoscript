@@ -23,8 +23,8 @@ export function arcSpline(through: readonly (readonly number[])[]): { at: number
 
   const points: number[][] = [[...first]];
   for (let i = 0; i < last; i++) {
-    const span = all.slice(i, i + 4) as [number[], number[], number[], number[]];
-    for (let s = 1; s < SAMPLES; s++) points.push(between(span, s / SAMPLES));
+    const at = between(all[i]!, all[i + 1]!, all[i + 2]!, all[i + 3]!);
+    for (let s = 1; s < SAMPLES; s++) points.push(at(s / SAMPLES));
     points.push([...knots[i + 1]!]);
   }
 
@@ -36,15 +36,23 @@ export function arcSpline(through: readonly (readonly number[])[]): { at: number
   return { at, points };
 }
 
-const apart = (a: readonly number[], b: readonly number[]): number => Math.hypot(...a.map((v, axis) => v - b[axis]!));
+function apart(a: readonly number[], b: readonly number[]): number {
+  let sum = 0;
+  for (let axis = 0; axis < a.length; axis++) sum += (a[axis]! - b[axis]!) ** 2;
+  return Math.sqrt(sum);
+}
 
-/** The point at `u` (0 to 1) between the second and the third of four. (P. Barry and R. Goldman's recursion.) */
-function between([a, b, c, d]: readonly [number[], number[], number[], number[]], u: number): number[] {
+/** The point at a `u` (0 to 1) between `b` and `c`, of four in a row. (P. Barry and R. Goldman's recursion.) */
+function between(a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[]): (u: number) => number[] {
   const t1 = Math.sqrt(apart(a, b));
   const t2 = t1 + Math.sqrt(apart(b, c));
   const t3 = t2 + Math.sqrt(apart(c, d));
-  const t = t1 + u * (t2 - t1);
-  const mix = (p: readonly number[], q: readonly number[], from: number, to: number): number[] => p.map((v, axis) => v + ((q[axis]! - v) * (t - from)) / (to - from));
-  const [ab, bc, cd] = [mix(a, b, 0, t1), mix(b, c, t1, t2), mix(c, d, t2, t3)];
-  return mix(mix(ab, bc, 0, t2), mix(bc, cd, t1, t3), t1, t2);
+  return (u) => {
+    const t = t1 + u * (t2 - t1);
+    const mix = (p: number, q: number, from: number, to: number): number => p + ((q - p) * (t - from)) / (to - from);
+    return b.map((_, axis) => {
+      const bc = mix(b[axis]!, c[axis]!, t1, t2);
+      return mix(mix(mix(a[axis]!, b[axis]!, 0, t1), bc, 0, t2), mix(bc, mix(c[axis]!, d[axis]!, t2, t3), t1, t3), t1, t2);
+    });
+  };
 }

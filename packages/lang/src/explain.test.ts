@@ -66,12 +66,17 @@ const TITLES: Record<string, string> = {
   E211: "project needs a size and a frame rate",
   E212: "property does not apply to this element",
   E213: "path on the network",
+  E214: "a calculation without a result",
+  E215: "two paints that cannot turn into each other",
   E301: "scene needs a duration",
   E302: "element extends past its scene",
   E303: "zero or negative duration",
   E304: "time before the start",
   E305: "overlapping animations of one property",
-  W401: "unused `let`, `image` or palette colour",
+  E306: "a part that uses itself",
+  E307: "a file that cannot be included",
+  E308: "nothing before this",
+  W401: "unused `let`, `image`, palette colour or part",
   W404: "no scenes",
   W405: "file not found (an image draws as a placeholder; music is silent)",
   W406: "character not in the font",
@@ -318,7 +323,7 @@ scene s for 2s:
     expect(at("  s/1 ")).toBe([
       "    pos 540px 960px 100px (moving until frame 60)", "scale 100% 50%", "rotate 45deg (moving until frame 60)", "tilt 10deg 20deg", "opacity 100%",
       "size 200px 100px (moving until frame 60)", "radius 14px (moving until frame 60)", "trim 0% 50% (moving until frame 60)",
-      "fill #20002060 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
+      "fill #2a0d1b60 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
     ].join(", "));
     expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, stroke #000000 2px');
     // Half way through the fade.

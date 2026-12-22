@@ -77,6 +77,12 @@ describe("layerRows", () => {
     expect(at("early")).toBe(at("g") + 1);
   });
 
+  test("where a layer is written: the line, and the file when that is not the script", () => {
+    const at = (file: string, line: number): Timeline["statements"][string] => ({ file, line, start: 0, end: 1 });
+    const tl = timeline({ layers: [layer("dot.1"), layer("dot.1.ring"), layer("x")], statements: { "dot.1": at("t.vs", 4), "dot.1.ring": at("parts.vs", 9) } });
+    expect(layerRows(tl, "t.vs").map((r) => r.line)).toEqual(["line 4", "line 9 of parts.vs", null]);
+  });
+
   test("where a layer moves: between keys that differ, not over a hold or a step", () => {
     const track = (...keys: Track["keys"]): Track => ({ keys });
     const [row] = layerRows(timeline({
@@ -112,6 +118,19 @@ describe("layerRows", () => {
       layers: [layer("t", { kind: "group", words: "make it now" }), layer("t:1", { kind: "text", parent: "t", of: "t", words: "make it" }), layer("t:2", { kind: "text", parent: "t", of: "t", words: "now" }), layer("s")],
     }));
     expect(rows.map((r) => [r.id, r.kind, r.words])).toEqual([["t", "text", "make it now"], ["s", "shape", ""]]);
+  });
+
+  test("a text in pieces moves when its colours do, which are on the pieces", () => {
+    const red = { f: 10, v: [1, 0, 0, 1] as const };
+    const colors = (to: number) => ({ fill: { keys: [red, { f: to, v: [0, 0, 1, 1] as const }] } });
+    const [row] = layerRows(timeline({
+      layers: [
+        layer("t", { kind: "group", words: "a b", tracks: { x: { keys: [{ f: 0, v: 0 }, { f: 5, v: 9 }] } } }),
+        layer("t:1", { kind: "text", parent: "t", of: "t", words: "a", colors: colors(20) } as never),
+        layer("t:2", { kind: "text", parent: "t", of: "t", words: "b", colors: colors(30) } as never),
+      ],
+    }));
+    expect(row!.moves).toEqual([[0, 5], [10, 30]]);
   });
 
   test("a layer is on screen only while the groups around it are", () => {

@@ -3,7 +3,7 @@
  * it, where they are on any of its frames, and what of them lies in the picture.
  */
 import { cameraPose, cameraTracks, finishTracks, type CameraPose } from "../timeline/camera.js";
-import type { Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
+import type { ColorTracks, Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
 import { layerIndex, layersAt, type LayersAt } from "../timeline/placement.js";
 
@@ -24,6 +24,8 @@ export interface Stage extends Span {
   /** The tracks that the camera and the finish are on during the scene: its own, and for what it does not set the piece's. */
   cameraTracks: Tracks;
   finishTracks: Tracks;
+  /** The palette names that change during the scene. */
+  colorTracks: ColorTracks;
 }
 
 /** As deep as the frame recipe follows parents. */
@@ -69,6 +71,7 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
     camera: once((frame: number) => cameraPose(own, frame, frame, scene)),
     cameraTracks: cameraTracks(tl, scene),
     finishTracks: finishTracks(tl, scene),
+    colorTracks: scene.colors,
   };
 }
 

@@ -134,6 +134,7 @@ export class Session {
   private readonly paths = new Map<string, string>();
   private current!: ProjectState;
   private source = "";
+  private named: string[] = [];
   private unread: string | null = null;
   /** The refresh that is running or was last asked for, so that two never overlap. */
   private tail: Promise<unknown> = Promise.resolve();
@@ -204,6 +205,11 @@ export class Session {
     return this.source;
   }
 
+  /** The files the script names, those in the files it includes too, as absolute paths. They need not be there. */
+  files(): readonly string[] {
+    return this.named;
+  }
+
   /**
    * Why the last refresh could not read the entry, in a few words; `null` when
    * it did read it. While this is set, the state is older than the disk.
@@ -271,6 +277,7 @@ export class Session {
       }));
     });
     this.source = input.text;
+    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
     this.unread = null;
     this.current = next;
     return next;

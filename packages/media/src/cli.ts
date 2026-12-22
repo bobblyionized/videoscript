@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, collectRefs, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
+  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
@@ -214,7 +214,8 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
     for (let pass = 0; pass < FIX_PASSES; ) {
       // The session's text is the text these diagnostics were made from, so the fixes land where they point.
       const text = session.text();
-      const fixed = applyFixes(text, state.diagnostics);
+      // Those of an included file are for that file, which "vs check" can be given as well.
+      const fixed = applyFixes(text, state.diagnostics.filter((d) => d.file === basename(session.entry)));
       if (fixed === text) break;
       if (await writeText(session.entry, args[0]!, fixed, text)) {
         rewritten = true;
@@ -531,8 +532,7 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
     return 0;
   }
   printDiagnostics(diagnostics, out);
-  const own = [session.entry, ...collectRefs(parse(session.text(), basename(session.entry)).ast).sources.map((path) => resolve(dirname(session.entry), path))];
-  for (const [i, path] of own.entries()) {
+  for (const [i, path] of [session.entry, ...session.files()].entries()) {
     if (await sameFile(path, flags.out)) throw new VsError("X003", `cannot write "${flags.out}": it is ${i === 0 ? "the script itself" : "a file the script uses"}`);
   }
   await writeText(resolve(flags.out), flags.out, `${json}\n`);

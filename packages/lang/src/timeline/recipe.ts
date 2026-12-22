@@ -1,5 +1,7 @@
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, Timeline } from "./ir.js";
+import { meaningAt, type Meaning } from "./color.js";
+import type { BlendMode, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, Timeline } from "./ir.js";
+import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
@@ -14,7 +16,7 @@ const BACKDROP_DEPTH = 1e9;
 /** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
 const THIN = 1e-6;
 
-/** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
+/** One layer of one frame, with every number and every colour resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
   /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
   id: string;
@@ -23,11 +25,11 @@ export interface DrawLayer {
   blend: BlendMode;
   /** Shape with its numbers resolved at the frame. */
   shape: ShapeSpec | null;
-  fill: Paint | null;
+  fill: Paint<RGBA> | null;
   /** What the fill runs over, from the box's left and top; null for the box itself. */
   paintBox: Box | null;
-  stroke: Stroke | null;
-  shadow: Shadow | null;
+  stroke: Stroke<RGBA> | null;
+  shadow: Shadow<RGBA> | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
   source: string | null;
@@ -80,11 +82,11 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
  * part of its size, and one that is larger than the text it stands in by more.
  */
-function reachOf(layer: Layer): number {
+function reachOf(shape: ShapeSpec | null, { stroke, shadow }: Look): number {
   let reach = 0;
-  if (layer.stroke) reach += 2 * Math.abs(layer.stroke.width);
-  if (layer.shadow) reach += 1.5 * Math.abs(layer.shadow.blur) + Math.max(Math.abs(layer.shadow.x), Math.abs(layer.shadow.y));
-  if (layer.shape?.kind === "glyphs") reach += layer.shape.size;
+  if (stroke) reach += 2 * Math.abs(stroke.width);
+  if (shadow) reach += 1.5 * Math.abs(shadow.blur) + Math.max(Math.abs(shadow.x), Math.abs(shadow.y));
+  if (shape?.kind === "glyphs") reach += shape.size;
   return reach;
 }
 
@@ -97,27 +99,26 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
   const rest = cameraAtRest(tl);
   const backdrops: DrawLayer[] = [];
   const placed: { draw: DrawLayer; item: OrderItem }[] = [];
+  const meanings = new Map<string | null, Meaning>();
+  /** What the palette is for the layers of a scene. What is outside every scene has the palette of the one that is on. */
+  const meaningIn = (name: string | null): Meaning => {
+    let meaning = meanings.get(name);
+    if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? scene, frame)));
+    return meaning;
+  };
 
   tl.layers.forEach((layer, order) => {
     if (layer.kind === "group" || !alive(layer)) return;
     const tr = layer.tracks;
     /** When it is for the layer: earlier than the frame, for one whose time moves in steps. */
     const now = clock(layer, frame);
-
-    let fill = layer.fill;
-    if (tr.fillR || tr.fillG || tr.fillB || tr.fillA) {
-      const base: RGBA = layer.fill?.kind === "solid" ? layer.fill.color : [0, 0, 0, 1];
-      fill = {
-        kind: "solid",
-        color: [evalTrack(tr.fillR, now, base[0]), evalTrack(tr.fillG, now, base[1]), evalTrack(tr.fillB, now, base[2]), evalTrack(tr.fillA, now, base[3])],
-      };
-    }
+    const look = lookOf(layer, now, meaningIn(layer.scene));
 
     if (layer.kind === "backdrop") {
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, paintBox: null, stroke: null, shadow: null, trim: null, source: null,
+        shape: null, fill: look.fill, paintBox: null, stroke: null, shadow: null, trim: null, source: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -147,17 +148,17 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     const blurred = layer.motionBlur && !stepped(layer);
 
     placed.push({
-      item: { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of },
+      item: { model, width, height, ax, ay, reach: reachOf(layer.shape, look), depth, order, z, fixed, of },
       draw: {
         id: layer.id,
         kind: layer.kind as "shape" | "text" | "image",
         opacity: opacityOf(layer),
         blend: layer.blend,
         shape: box.shape,
-        fill,
+        fill: look.fill,
         paintBox: layer.paintBox,
-        stroke: layer.stroke,
-        shadow: layer.shadow,
+        stroke: look.stroke,
+        shadow: look.shadow,
         trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
         source: layer.source,
         width,

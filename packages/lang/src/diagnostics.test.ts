@@ -20,8 +20,8 @@ describe("diagnostics", () => {
   test("ALL_CODES is the list in the plan", () => {
     expect(ALL_CODES).toEqual([
       "E101", "E102", "E103", "E110", "E111",
-      "E201", "E202", "E203", "E204", "E205", "E206", "E208", "E209", "E210", "E211", "E212", "E213",
-      "E301", "E302", "E303", "E304", "E305",
+      "E201", "E202", "E203", "E204", "E205", "E206", "E208", "E209", "E210", "E211", "E212", "E213", "E214", "E215",
+      "E301", "E302", "E303", "E304", "E305", "E306", "E307", "E308",
       "W401", "W404", "W405", "W406", "W407",
     ]);
     expect(new Set(ALL_CODES).size).toBe(ALL_CODES.length);

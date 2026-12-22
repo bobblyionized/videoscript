@@ -215,19 +215,23 @@ describe("panels", () => {
   });
 
   test("a fade, a colour change, a resize or a trim is a new panel without an arrow", () => {
-    const changes: Tracks[] = [
+    const moving: Tracks[] = [
       { opacity: ramp(0, 1, 0, 59) },
-      { fillG: ramp(0, 1, 0, 59) },
       { w: ramp(100, 900, 0, 59) },
       { trimEnd: ramp(0, 1, 0, 59) },
       { rotate: ramp(0, 180, 0, 59) },
       { scaleX: ramp(0, 1, 0, 59), scaleY: ramp(0, 1, 0, 59) },
     ];
+    const changes: Pick<Layer, "tracks" | "colors">[] = [
+      ...moving.map((tracks) => ({ tracks, colors: {} })),
+      { tracks: {}, colors: { fill: { keys: [{ f: 0, c: [0, 0, 1, 1] }, { f: 59, c: [0, 1, 1, 1] }] } } },
+    ];
     // Whichever point of its box a thing grows or turns about, it does it in its place.
-    for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [0, 0.5]] as const) for (const tracks of changes) {
-      const p = boardPanels(solo([rect("r", { anchorX, anchorY, tracks })]));
-      expect(labels(p), Object.keys(tracks).join()).toEqual(["start", "pose", "end"]);
-      expect(arrowsOf(p), Object.keys(tracks).join()).toEqual([]);
+    for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [0, 0.5]] as const) for (const change of changes) {
+      const p = boardPanels(solo([rect("r", { anchorX, anchorY, ...change })]));
+      const which = Object.keys({ ...change.tracks, ...change.colors }).join();
+      expect(labels(p), which).toEqual(["start", "pose", "end"]);
+      expect(arrowsOf(p), which).toEqual([]);
     }
   });
 
@@ -591,6 +595,44 @@ describe("arrows", () => {
       expect(first!.arrows.map((a) => a.name)).toEqual(["m0", "m1", "m2", "m3", null, null]);
       // Those without a name are counted.
       expect(first!.also).toEqual({ names: [], more: 4 });
+    });
+
+    describe("copies", () => {
+      const panels = (body: string): Panel[] => {
+        const { timeline, diagnostics } = compile(inputOf(`project "t" 1080x1920 @30\nscene s for 2s:\n${body.split("\n").map((l) => `  ${l}`).join("\n")}\n`));
+        expect(diagnostics.map(formatDiagnostic)).toEqual([]);
+        return boardPanels(timeline!);
+      };
+      const said = (p: Panel[]): (string | null)[] => arrowsOf(p).map((a) => a.name);
+
+      test("that go the same way share one arrow, from their middle, by the loop's name", () => {
+        const p = panels("repeat 30:  #dot\n  pos (15px + $i * 30px) 200px -> (15px + $i * 30px) 1200px over 1s\n  ellipse 20 20");
+        const [arrow] = arrowsOf(p);
+        expect(arrowsOf(p)).toHaveLength(1);
+        expect(arrow!.name).toBe("dot");
+        expect(arrow!.from[0]).toBeCloseTo(450, 0);
+        expect(arrow!.to[1]).toBeGreaterThan(1100);
+        expect(p.flatMap((x) => [...x.also.names, x.also.more])).toEqual(p.map(() => 0));
+      });
+      test("that go apart have an arrow each, as many as there is room for, and the name once", () => {
+        const p = panels("repeat 12:  #dot\n  pos 540px 960px -> (540px + 400px * cos($i * 30deg)) (960px + 400px * sin($i * 30deg)) over 1s\n  ellipse 20 20");
+        expect(said(p)).toEqual(["dot", null, null, null, null, null]);
+        expect(p[0]!.also).toEqual({ names: [], more: 0 });
+      });
+      test("without a name have none, and what is named inside goes by that name", () => {
+        const move = "pos 100px 200px -> 100px 1200px over 1s";
+        expect(said(panels(`repeat 8:\n  ${move}\n  ellipse 20 20`))).toEqual([null]);
+        expect(said(panels(`repeat 8:\n  pos ($i * 100px) 0px\n  ellipse 20 20:  #ball\n    ${move}`))).toEqual(["ball"]);
+        expect(said(panels(`repeat 8:  #row\n  pos ($i * 100px) 0px\n  ellipse 20 20:  #ball\n    ${move}`))).toEqual(["row"]);
+      });
+      test("that go apart leave a place for what else moves", () => {
+        const p = panels("repeat 12:  #dot\n  pos 540px 960px -> (540px + 400px * cos($i * 30deg)) (960px + 400px * sin($i * 30deg)) over 1s\n  ellipse 20 20\nrect 90 90:  #slab\n  pos 100px 1800px -> 250px 1800px over 1s");
+        expect(said(p)).toEqual(["dot", null, null, null, null, "slab"]);
+      });
+      test("that turn alike have one turn", () => {
+        const p = panels("repeat 5:  #tile\n  pos (100px + $i * 200px) 960px\n  rotate 0deg -> 180deg over 1s\n  rect 90 90");
+        expect(p[0]!.turns.map((t) => [t.name, t.degrees])).toEqual([["tile", 180]]);
+      });
     });
 
     test("an arrow that never comes into the picture takes no place: it is named when the thing is seen at all", () => {

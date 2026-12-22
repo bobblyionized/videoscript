@@ -10,6 +10,13 @@ import type { Box } from "./path.js";
 
 export type RGBA = [number, number, number, number];
 
+/**
+ * A colour as a script has it. One that is made from a palette name keeps the name when the name changes its colour in
+ * some scene, and is worked out for every frame (see color.ts). All others are worked out already. `alpha` is multiplied
+ * with what the colour has of its own.
+ */
+export type Color = RGBA | { name: string; alpha: number } | { mix: [Color, Color]; t: number; alpha: number };
+
 /** A 4x4 matrix as 16 numbers in column-major order. */
 export type Mat4 = number[];
 
@@ -17,6 +24,8 @@ export type EaseSpec =
   | { kind: "bezier"; p: [number, number, number, number] }
   | { kind: "spring"; mass: number; stiffness: number; damping: number }
   | { kind: "fn"; name: "bounce" | "shakeDecay" }
+  /** `n` jumps, the last of them at the end, and nothing in between. */
+  | { kind: "steps"; n: number }
   | { kind: "hold" };
 
 /** One keyframe. `ease` shapes the segment that ends at this key; without it the segment is linear. */
@@ -53,17 +62,40 @@ export interface Track {
 
 export type Tracks = Record<string, Track>;
 
-export type BlendMode = "normal" | "add" | "screen" | "multiply";
-
-export interface GradientStop {
-  at: number;
-  color: RGBA;
+/** Like a key of a number. On the way from one colour to the next it goes by even steps to the eye. */
+export interface ColorKey {
+  f: number;
+  c: Color;
+  ease?: EaseSpec;
 }
 
-export type Paint =
-  | { kind: "solid"; color: RGBA }
-  | { kind: "linear"; stops: GradientStop[]; angle: number }
-  | { kind: "radial"; stops: GradientStop[] };
+/** Keys sorted by frame, at least one. */
+export interface ColorTrack {
+  keys: ColorKey[];
+}
+
+export type ColorTracks = Record<string, ColorTrack>;
+
+export type BlendMode = "normal" | "add" | "screen" | "multiply";
+
+/*
+ * What has colours in it is written for any kind of them: `Color` in a timeline, and `RGBA` in the recipe of a frame, where
+ * no name is left.
+ */
+
+export interface GradientStop<C = Color> {
+  at: number;
+  color: C;
+}
+
+/**
+ * A gradient has all of its kind's values:
+ *   linear: `angle`, in degrees
+ *   radial: `x` and `y`, where its middle is, and `r`, how far it reaches; all three are shares of the box's width and height
+ */
+export type Paint<C = Color> =
+  | { kind: "solid"; color: C }
+  | { kind: "linear" | "radial"; stops: GradientStop<C>[]; values: Record<string, number> };
 
 export type ShapeSpec =
   | { kind: "rect"; w: number; h: number; radius: number }
@@ -80,14 +112,14 @@ export type ShapeSpec =
    */
   | { kind: "glyphs"; size: number; w: number; h: number; glyphs: { g: string; x: number; y: number }[]; at?: { x: number; y: number } };
 
-export interface Stroke {
-  color: RGBA;
+export interface Stroke<C = Color> {
+  color: C;
   width: number;
   dash: number[] | null;
 }
 
-export interface Shadow {
-  color: RGBA;
+export interface Shadow<C = Color> {
+  color: C;
   blur: number;
   x: number;
   y: number;
@@ -125,7 +157,7 @@ export interface Effect {
   values: number[];
   /** Those that change over time, by their place in `values`. */
   tracks: Record<number, Track>;
-  colors: RGBA[];
+  colors: Color[];
   /** After how many frames what is random about it is drawn again; 0 for never. */
   every: number;
   seed: number;
@@ -135,8 +167,12 @@ export interface Effect {
  * Track names on a layer:
  *   every layer: posX posY posZ scaleX scaleY rotate tiltX tiltY opacity
  *   added to those: dx dy dz dRotate dTiltX dTiltY, and multiplied with them: dScale dOpacity
- *   shapes also: w h radius trimStart trimEnd fillR fillG fillB fillA
+ *   shapes also: w h radius trimStart trimEnd
  *   a ring, which is a group: radius turn
+ *   a gradient: fill.angle, or fill.x fill.y fill.r, and fill.at.0 fill.at.1 ... for the places of its stops
+ *   a stroke: strokeWidth, and a shadow: shadowBlur shadowX shadowY
+ * Colour tracks: fill for a solid one and for the letters of a text, fill.0 fill.1 ... for the stops of a gradient, stroke
+ * and shadow. What has no track stays as `fill`, `stroke`, `shadow` and `text` say.
  */
 export interface Layer {
   id: string;
@@ -162,6 +198,7 @@ export interface Layer {
   stroke: Stroke | null;
   shadow: Shadow | null;
   tracks: Tracks;
+  colors: ColorTracks;
   /** Null for a layer whose place is all its own. */
   slot: Slot | null;
   /** Anchor inside the layer's own box, 0..1. */
@@ -203,7 +240,7 @@ export interface Transition {
   ease: EaseSpec | null;
   /** Its numbers, in an order that belongs to its kind. */
   values: number[];
-  colors: RGBA[];
+  colors: Color[];
   seed: number;
 }
 
@@ -222,6 +259,11 @@ export interface SceneInfo {
    */
   camera: Tracks;
   finish: Tracks;
+  /**
+   * The palette names that have another colour in this scene than in the piece's palette, at least for a while, and what
+   * they are then, in the frames of the piece. They change for this scene only.
+   */
+  colors: ColorTracks;
   /** Effects on its whole picture. */
   effects: Effect[];
   transition: Transition | null;
@@ -233,6 +275,10 @@ export interface StatementInfo {
   /** Frames the statement affects, [start, end). */
   start: number;
   end: number;
+  /** What the line came to, for one that had something to work out: a line in a loop comes to something else in every copy. */
+  became?: string;
+  /** For a group that a part or a loop has made: the name of the part, or which copy it is, counted from 0, of how many, and how far along that is, from 0 to 1. `d` is how much later than the loop it starts, as it is written, when the loop has a stagger. */
+  copy?: { part?: string; i?: number; n?: number; t?: number; d?: string };
 }
 
 /** The camera of the piece: where no scene has its own. Track names: lookX lookY lookZ zoom yaw pitch roll. */

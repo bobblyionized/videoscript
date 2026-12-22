@@ -120,7 +120,7 @@ const brightness = ([r, g, b]: RGBA): number => 0.2126 * r + 0.7152 * g + 0.0722
  * letters do not need it, and nor do large ones, which are drawn as the shapes
  * they are; in between it fades, so that no size stands out under a zoom.
  */
-export function thinness(paint: Paint, texels: number): number {
+export function thinness(paint: Paint<RGBA>, texels: number): number {
   const colors = paint.kind === "solid" ? [paint.color] : paint.stops.map((stop) => stop.color);
   const light = colors.reduce((sum, color) => sum + brightness(color), 0) / colors.length;
   const small = 1 - Math.log2(texels / SMALL);
