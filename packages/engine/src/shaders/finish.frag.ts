@@ -27,11 +27,19 @@
  *   lines  in #2a2a2a wherever the picture has an edge, found with a Sobel
  *          filter that reaches `uSketch` output pixels each way
  *   paper  the two multiplied onto #f3efe6
+ *   wash   where the picture is strongly coloured, a marker of that colour over
+ *          the fill, under the lines
  *
  * A line is drawn on the darker side of its edge, `uSketch` pixels wide, and
  * a dark stroke thinner than that is all line. So lines never run into each
  * other across a light gap, dark letters keep their shape, light ones stay
  * light inside an outline, and small text can be read.
+ *
+ * Without the wash a piece whose idea is one red dot would have no red dot. It
+ * is for that, and not for the colour of everything: a colour whose strongest
+ * and weakest channel are less than `WASH.x` apart (off-white, slate, wood) gets
+ * none, one whose are `WASH.y` apart gets all of it. It is paler than the colour
+ * and never as red as the arrows that are drawn on a board.
  *
  * An edge is a step in luma or, at half the weight, in any one channel: two
  * colours can have the same luma, and a card must not be missing from the
@@ -60,6 +68,7 @@ out vec4 outColor;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 const vec3 PAPER = vec3(243.0, 239.0, 230.0) / 255.0;
 const vec3 PENCIL = vec3(42.0 / 255.0);
+const vec2 WASH = vec2(0.28, 0.5);
 
 // A 32-bit mixer with low bias ("lowbias32").
 uint hash(uint x) {
@@ -143,7 +152,12 @@ vec3 sketch(ivec2 cell) {
   // A hair up: a grey that is a boundary but for rounding falls on the same side on every GPU.
   float level = min(floor(y * 4.0 + 0.001), 3.0);
   vec3 fill = vec3(0.62 + 0.28 * level / 3.0);
-  return mix(fill, PENCIL, line) * PAPER;
+  vec3 area = fill * PAPER;
+  // The marker is the colour at its brightest, thinned with some white, so that a dark red is red too.
+  float bright = max(here.r, max(here.g, here.b));
+  float chroma = bright - min(here.r, min(here.g, here.b));
+  if (chroma > WASH.x) area = mix(area, mix(here / bright, vec3(1.0), 0.2), 0.42 * smoothstep(WASH.x, WASH.y, chroma));
+  return mix(area, PENCIL * PAPER, line);
 }
 
 void main() {

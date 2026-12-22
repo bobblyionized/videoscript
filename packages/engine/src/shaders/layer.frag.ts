@@ -44,7 +44,7 @@ import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
  * colours and opacity multiplies all four channels. Every test is written so
  * that a NaN fails it and the tap is dropped rather than drawn.
  */
-export const LAYER_FRAG = `#version 300 es
+const layerFrag = (more: string, result: string): string => `#version 300 es
 precision highp float;
 uniform sampler2D uTexture;
 uniform mat3 uInverse[${MAX_BLUR_TAPS}];
@@ -101,7 +101,7 @@ vec4 patchOf(mat3 m, vec3 pixel, vec3 q) {
   return sum / reads;
 }
 
-void main() {
+${more}void main() {
   // gl_FragCoord counts up from the bottom row; output pixels count down from the top.
   vec3 pixel = vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0);
   int taps = clamp(uTaps, 1, ${MAX_BLUR_TAPS});
@@ -123,6 +123,75 @@ void main() {
     }
   }
   if (!found) discard;
-  outColor = sum / float(taps) * uOpacity;
+  outColor = ${result} * uOpacity;
 }
 `;
+
+/** Every layer of a video, and of a storyboard all but its pictures. */
+export const LAYER_FRAG = layerFrag("", "sum / float(taps)");
+
+/**
+ * Draws a picture from a file on the storyboard, whose pencil would draw every
+ * grain of a paper texture.
+ *
+ * It is the shader above, so the alpha is the same, and with it the outline of
+ * a cut-out figure. The colour is taken from what lies around the pixel, in
+ * steps of `uCalm` output pixels. It is a program of its own, and not a branch
+ * of the one above, so that no frame of a video can tell that it exists.
+ *
+ * Twenty-five reads in a square around the pixel, each as wide as the step
+ * between them, make four squares of nine that all have the pixel in a corner.
+ * Beside an edge one of the four lies all on the pixel's side of it, and has
+ * the least variance: it counts for the most, and the edge stays where it is.
+ * On a grain they are all alike, and what is left is the average of all. What
+ * stands out from that by a lot is no grain but a stroke (the letters on a
+ * picture of a screen), and is put back.
+ */
+export const CALM_LAYER_FRAG = layerFrag(`uniform float uCalm;
+
+/** The variance a grain may have, after a read has averaged it, and still be flat. */
+const float GRAIN = 0.004;
+
+/** What was read at a pixel, without its grain. */
+vec4 calmed(mat3 m, vec2 pixel, vec4 sharp) {
+  if (!(sharp.a > 0.0)) return sharp;
+  vec2 size = vec2(textureSize(uTexture, 0));
+  vec2 scale = uTexel.xy * size;
+  vec2 origin = uTexel.zw * size;
+  vec4 reads[25];
+  for (int i = 0; i < 25; i++) {
+    reads[i] = vec4(0.0);
+    vec3 q = m * vec3(pixel + uCalm * vec2(float(i % 5 - 2), float(i / 5 - 2)), 1.0);
+    if (!(q.z > 0.0)) continue;
+    vec2 p = q.xy / q.z;
+    vec2 right = (m[0].xy - p * m[0].z) / q.z * scale;
+    vec2 down = (m[1].xy - p * m[1].z) / q.z * scale;
+    float width = max(1.0, uCalm * sqrt(max(dot(right, right), dot(down, down))));
+    if (!(width < 1e9)) continue;
+    vec2 texel = p * scale + origin;
+    float weight = overlap(texel, size, width);
+    if (weight > 0.0) reads[i] = weight * textureLod(uTexture, texel / size, log2(width));
+  }
+  vec4 sum = vec4(0.0);
+  for (int corner = 0; corner < 4; corner++) {
+    vec4 total = vec4(0.0);
+    float squares = 0.0;
+    for (int i = 0; i < 9; i++) {
+      vec4 one = reads[(i / 3 + 2 * (corner / 2)) * 5 + i % 3 + 2 * (corner % 2)];
+      total += one;
+      if (one.a > 0.0) squares += dot(one.rgb, one.rgb) / one.a;
+    }
+    if (!(total.a > 0.0)) continue;
+    vec3 mean = total.rgb / total.a;
+    // 1 where there is nothing but grain, and next to nothing with an edge inside.
+    float calmness = pow(GRAIN / (GRAIN + max(0.0, squares / total.a - dot(mean, mean))), 4.0);
+    sum += total.a * calmness * vec4(mean, 1.0);
+  }
+  if (!(sum.a > 0.0)) return sharp;
+  vec3 calm = sum.rgb / sum.a;
+  vec3 off = sharp.rgb / sharp.a - calm;
+  float most = max(abs(off.r), max(abs(off.g), abs(off.b)));
+  return vec4(clamp(calm + off * smoothstep(0.35, 0.6, most), 0.0, 1.0), 1.0) * sharp.a;
+}
+
+`, "calmed(uInverse[taps / 2], pixel.xy, sum / float(taps))");

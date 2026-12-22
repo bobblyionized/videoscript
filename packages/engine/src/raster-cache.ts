@@ -94,6 +94,8 @@ export class RasterCache {
       };
       // Only the rasterizer knows the box of a text, and the renderer anchors the text by it.
       if (layer.kind === "text") texture.box = box;
+      // The crossed box in the place of a missing one is a drawing, and is drawn as one.
+      if (layer.kind === "image" && !placeholder) texture.picture = true;
       // The pixels are on the GPU now: give the canvas's memory back at once rather than when it is collected.
       canvas.width = 0;
       canvas.height = 0;

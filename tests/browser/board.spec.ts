@@ -12,7 +12,7 @@ import { findToolchain } from "../../packages/media/src/toolchain.js";
 import { builtEditor } from "../helpers/editor.js";
 import { tempProject } from "../helpers/project.js";
 import {
-  backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, openHarness, px, rect, renderPicture, rgb, source, sources, text, tlOf, image,
+  backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, openHarness, pngOf, px, rect, renderPicture, rgb, source, sources, text, tlOf, image,
   type GpuInfo, type PackedPicture, type Picture,
 } from "./helpers.js";
 
@@ -35,6 +35,8 @@ const fillOf = (pixel: ArrayLike<number>): number => FILLS.findIndex((fill) => f
 
 /** Darker than any fill: part of a line. */
 const isLine = (r: number, g: number, b: number): boolean => Math.max(r, g, b) < 135;
+/** The one colour on a sheet, for whatever says that something moves; the soft pixels on its edges are left out. */
+const isMotion = (r: number, g: number, b: number): boolean => r > 170 && g < 90 && b < 60;
 /** As dark as a line drawn in full. */
 const isFullLine = (r: number, g: number, b: number): boolean => Math.max(r, g, b) < 60;
 
@@ -49,12 +51,13 @@ test.describe("the sketch look", () => {
     const tl = tlOf(200, 200, [backdrop(rgb(74, 144, 226)), rect("card", 100, 100, rgb(220, 30, 30))]);
     const out = await sketch(page, tl);
     expect(out).toHaveLength(100 * 100 * 4);
-    // Paper and pencil: no pixel has a colour of its own.
-    expect(count(out, (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) > 14)).toBe(0);
+    // Paper and pencil, and a marker over it: both fills are light, the brighter one lighter, each with a breath of its own colour.
     const sky = px(out, 100, 5, 5);
-    expect(Math.min(...sky.slice(0, 3))).toBeGreaterThan(180);
-    expect(fillOf(sky)).toBe(2);
-    expect(fillOf(px(out, 100, 50, 50))).toBe(1);
+    const card = px(out, 100, 50, 50);
+    expect(Math.min(...sky.slice(0, 3))).toBeGreaterThan(110);
+    expect(Math.min(...card.slice(0, 3))).toBeGreaterThan(100);
+    expect(sky[2]! - sky[0]!).toBeGreaterThan(25);
+    expect(card[0]! - card[2]!).toBeGreaterThan(25);
     // The rect is 50 px wide on this canvas, from 25 to 75: its edge is drawn on all four sides.
     for (const [x, y] of [[25, 50], [74, 50], [50, 25], [50, 74]] as const) expect(Math.max(...px(out, 100, x, y).slice(0, 3)), `(${x}, ${y})`).toBeLessThan(90);
     // The line is there and nowhere else: on the darker side of the edge, which here is the rect's.
@@ -69,6 +72,85 @@ test.describe("the sketch look", () => {
     const seen = swatches.map((_, i) => fillOf(px(out, 220, 10 + 20 * i, 50)));
     // 0 to 0.2, 0.3 to 0.4, 0.5 to 0.7, 0.8 to 1: four equal parts of the range.
     expect(seen).toEqual([0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 3]);
+  });
+
+  test("a strong colour is a light wash of itself, a weak one is none", async ({ page }) => {
+    const swatch = async (color: RGBA): Promise<number[]> => px(await sketch(page, tlOf(200, 200, [backdrop(color)])), 100, 50, 50).slice(0, 3);
+    const strong: [string, RGBA][] = [
+      ["red", rgb(255, 59, 31)], ["dark red", rgb(150, 20, 20)], ["orange", rgb(255, 140, 0)], ["yellow", rgb(255, 214, 10)], ["green", rgb(40, 190, 80)],
+      ["blue", rgb(20, 60, 235)], ["violet", rgb(130, 60, 230)], ["pink", rgb(255, 80, 160)],
+    ];
+    for (const [name, color] of strong) {
+      const got = await swatch(color);
+      const spread = Math.max(...got) - Math.min(...got);
+      // Its own colour: the channels keep their order. A wash: clearly less of it than there was, and light enough for the pencil's lines to stand on.
+      const order = (c: readonly number[]): number[] => [0, 1, 2].sort((a, b) => c[b]! - c[a]!);
+      expect(order(got)[0], name).toBe(order(color)[0]);
+      expect(order(got)[2], name).toBe(order(color)[2]);
+      expect(spread, name).toBeGreaterThan(40);
+      expect(spread, name).toBeLessThan(0.75 * 255 * (Math.max(...color.slice(0, 3)) - Math.min(...color.slice(0, 3))));
+      expect(Math.max(...got), name).toBeGreaterThan(135);
+      // And never the red of an arrow.
+      expect(isMotion(got[0]!, got[1]!, got[2]!), name).toBe(false);
+    }
+    const weak: [string, RGBA, number][] = [
+      ["off-white", rgb(244, 241, 234), 3], ["cream", rgb(238, 225, 196), 3], ["slate", rgb(86, 98, 116), 1], ["near-black", rgb(13, 13, 26), 0], ["grey", rgb(128, 128, 128), 2],
+    ];
+    for (const [name, color, fill] of weak) expect(fillOf(await swatch(color)), name).toBe(fill);
+  });
+
+  test("a red dot is red on the board, and nothing beside it is", async ({ page }) => {
+    const dot = { ...rect("dot", 0, 0, rgb(232, 52, 28), { posX: 540, posY: 540 }), shape: { kind: "ellipse" as const, w: 120, h: 120 } };
+    const out = await sketch(page, tlOf(1080, 1080, [backdrop(rgb(20, 21, 26)), dot]));
+    const red = (r: number, g: number, b: number): boolean => r - Math.max(g, b) > 40;
+    const box = bounds(out, 540, red)!;
+    expect(box.x0).toBeGreaterThanOrEqual(240);
+    expect(box.x1).toBeLessThan(300);
+    expect(count(out, red)).toBeGreaterThan(0.8 * Math.PI * 30 * 30);
+  });
+
+  test("a picture is drawn by its shapes, not by its grain, and its outline stays sharp", async ({ page }) => {
+    // A disc cut out of paper: every texel its own grey, in clumps too, and a darker square in its middle.
+    let seed = 7;
+    const random = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) / 0x1000000 - 0.5;
+    const clumps = Array.from({ length: 257 * 257 }, random);
+    const size = 1024;
+    const file = pngOf(size, size, (x, y) => {
+      const grey = (Math.abs(x - 512) < 160 && Math.abs(y - 512) < 160 ? 120 : 215) + 50 * random() + 30 * clumps[(y >> 2) * 257 + (x >> 2)]!;
+      return [grey, grey, grey - 6, Math.hypot(x - 512, y - 512) < 480 ? 255 : 0].map(Math.round) as [number, number, number, number];
+    });
+    await page.route("**/gen/grain.png", (route) => route.fulfill({ status: 200, contentType: "image/png", body: file }));
+    const draw = async (tracks: Record<string, number> = {}): Promise<Uint8Array> =>
+      (await renderPicture(page, tlOf(1080, 1080, [backdrop(rgb(252, 252, 252)), image("cut", "grain", { posX: 540, posY: 540, ...tracks })], sources(source("grain", size, size))), 0, { grain: "/gen/grain.png" }, BOARD)).bytes;
+    const lineAt = (out: Uint8Array, x: number, y: number): boolean => isLine(...(px(out, 540, Math.round(x), Math.round(y)).slice(0, 3) as [number, number, number]));
+
+    const out = await draw();
+    // At half size: the disc has a radius of 240 around (270, 270), and the square reaches 80 each way.
+    let grain = 0;
+    let area = 0;
+    for (let y = 0; y < 540; y++) for (let x = 0; x < 540; x++) {
+      const [dx, dy] = [Math.abs(x + 0.5 - 270), Math.abs(y + 0.5 - 270)];
+      if (Math.hypot(dx, dy) > 230 || Math.abs(Math.max(dx, dy) - 80) < 10) continue;
+      area++;
+      if (lineAt(out, x, y)) grain++;
+    }
+    expect(grain / area).toBeLessThan(0.002);
+    /** Whether there is a line within `reach` pixels of a point, looking along a direction. */
+    const near = (x: number, y: number, ux: number, uy: number, reach: number): boolean => Array.from({ length: 2 * reach + 1 }, (_, i) => i - reach).some((d) => lineAt(out, x + d * ux, y + d * uy));
+    let square = 0;
+    for (let i = -70; i < 70; i++) for (const [x, y, ux, uy] of [[270 + i, 190, 0, 1], [270 + i, 350, 0, 1], [190, 270 + i, 1, 0], [350, 270 + i, 1, 0]] as const) if (near(x, y, ux, uy, 4)) square++;
+    expect(square / 560).toBeGreaterThan(0.95);
+    // The outline is where the alpha ends, all the way round.
+    let round = 0;
+    for (let i = 0; i < 360; i++) {
+      const [ux, uy] = [Math.cos((i * Math.PI) / 180), Math.sin((i * Math.PI) / 180)];
+      if (near(269.5 + 239 * ux, 269.5 + 239 * uy, ux, uy, 2)) round++;
+    }
+    expect(round).toBe(360);
+
+    // The same picture as a floor, that reaches from under the camera to far away.
+    const floor = await draw({ w: 2400, h: 2400, tiltX: 80, posY: 800 });
+    expect(count(floor, isLine) / (540 * 540)).toBeLessThan(0.02);
   });
 
   test("grain, flash and the rgb split do not show; the grade does", async ({ page }) => {
@@ -573,9 +655,6 @@ test.describe("renderBoard", () => {
 
 /** The paper of a sheet, #f3efe6. */
 const isPaper = (pixel: ArrayLike<number>): boolean => pixel[0] === 243 && pixel[1] === 239 && pixel[2] === 230;
-/** The one colour on a sheet, for whatever says that something moves; the soft pixels on its edges are left out. */
-const isMotion = (r: number, g: number, b: number): boolean => r > 170 && g < 90 && b < 60;
-
 test.describe("sheets", () => {
   test.beforeEach(async ({ page }) => {
     await openHarness(page, "/board.html");
