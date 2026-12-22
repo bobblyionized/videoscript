@@ -8,9 +8,9 @@
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
 import type {
-  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
+  BgStmt, ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, NoteStmt, PaletteEntry, PaletteLineStmt, PaletteStmt, PalettesStmt, ProjectStmt, SceneStmt, SeedStmt, Stmt, TempoStmt,
 } from "../ast.js";
-import type { Token } from "../lexer.js";
+import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
 import { ELEMENTS, PROPERTIES } from "./elements.js";
 import { Parts } from "./parts.js";
@@ -22,8 +22,16 @@ const KEYWORDS: readonly string[] = [
   ...PROPERTIES,
 ];
 
-/** Where a line sits. `lost` is a block whose header could not be trusted: anything is accepted there, so one mistake is not reported again on every line under it. */
-export type Context = "top" | "scene" | "group" | "leaf" | "use" | "lost";
+/** The words with which a row of palettes says how it goes. Such a line ends with a colon; a colour may have one of these names. */
+const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times", "at"]);
+/** What says when a palette comes, and how. */
+const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
+
+/**
+ * Where a line sits; `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
+ * there, so one mistake is not reported again on every line under it.
+ */
+export type Context = "top" | "scene" | "group" | "leaf" | "use" | "palettes" | "lost";
 
 export class Statements extends Parts {
   protected statement(context: Context): Stmt {
@@ -37,13 +45,14 @@ export class Statements extends Parts {
       return { kind: "comment", text: t.comment, span: t.span };
     }
     if (t.kind !== "ident") return this.fail(t.span, `unexpected ${describe(t)}: a statement starts with a word`);
+    if (context === "palettes") return this.paletteLine(t);
 
     const lost = context === "lost";
     const atTop = context === "top" || lost;
     const inSceneOrTop = context === "scene" || atTop;
     switch (t.name) {
       case "project": this.only(t, atTop, "at the top level"); return this.project(t);
-      case "palette": this.only(t, atTop, "at the top level"); return this.palette(t);
+      case "palette": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.palette(t, context === "top");
       case "tempo": this.only(t, atTop, "at the top level"); return this.tempo(t);
       case "music": this.only(t, atTop, "at the top level"); return this.music(t);
       case "let": this.only(t, atTop, "at the top level"); return this.letDecl(t);
@@ -116,15 +125,84 @@ export class Statements extends Parts {
     return this.finish(stmt, first);
   }
 
-  private palette(first: Token): PaletteStmt {
+  private palette(first: Token, atTop: boolean): PaletteStmt | PalettesStmt {
     this.pos++;
-    const stmt: PaletteStmt = { kind: "palette", entries: [], span: first.span };
+    // No colour begins with a number. One that does is the time of a row, whose colon may be missing.
+    if (this.tok.kind === "ident" && OF_A_ROW.has(this.tok.name) && (this.opensBlock() || this.peek(1).kind === "num")) {
+      if (atTop) this.fail(first.span, "a palette that changes is written directly inside the scene it is for");
+      return this.palettes(first);
+    }
+    const stmt: PaletteStmt = { kind: "palette", entries: this.colours(), span: first.span };
+    const t = this.tok;
+    if (atTop && t.kind === "ident" && WHEN_AND_HOW.has(t.name)) this.fail(t.span, "a palette at the top is the same for the whole piece: one that changes is written in a scene");
+    this.arrival(stmt, () => false);
+    const late = this.tok;
+    if (late.kind === "ident" && WHEN_AND_HOW.has(late.name) && late.name !== "at") this.fail(late.span, `"${late.name}" goes with several palettes, one to a line: palette every 0.5b:`);
+    this.startsAt(stmt);
+    return this.finish(stmt, first);
+  }
+
+  /** `NAME COLOR, NAME COLOR, …`. */
+  private colours(): PaletteEntry[] {
+    const entries: PaletteEntry[] = [];
     for (;;) {
       const name = this.name("a colour name");
-      stmt.entries.push({ name: name.name, nameSpan: name.span, color: this.color(`a colour for "${name.name}"`) });
-      if (!isPunct(this.tok, ",")) break;
+      entries.push({ name: name.name, nameSpan: name.span, color: this.color(`a colour for "${name.name}"`) });
+      if (!isPunct(this.tok, ",")) return entries;
       this.pos++;
     }
+  }
+
+  /** Takes `ease EASE` and `over D` for a palette, and whatever else `own` takes, for as long as there is any. */
+  private arrival(stmt: PaletteStmt | PalettesStmt, own: (t: Token) => boolean): void {
+    let ease: Token | undefined;
+    for (;;) {
+      const t = this.tok;
+      if (isWord(t, "ease")) {
+        this.once(t, ease);
+        ease = t;
+        this.pos++;
+        this.easing(stmt);
+      } else if (isWord(t, "over")) {
+        this.once(t, stmt.over);
+        this.pos++;
+        stmt.over = this.scalar('a duration after "over"');
+      } else if (!own(t)) break;
+    }
+    if (ease !== undefined && stmt.over === undefined) this.fail(ease.span, '"ease" shapes a change that takes some time: give it an "over", as in "ease linear over 6f"');
+  }
+
+  /** A row of palettes, one to a line under this one. */
+  private palettes(first: Token): PalettesStmt {
+    const stmt: PalettesStmt = { kind: "palettes", every: { kind: "lost", span: first.span }, body: [], span: first.span };
+    let every: Token | undefined;
+    this.arrival(stmt, (t) => {
+      if (isWord(t, "every")) {
+        this.once(t, every);
+        every = t;
+        this.pos++;
+        stmt.every = this.scalar('a duration after "every"');
+      } else if (isWord(t, "times")) {
+        this.once(t, stmt.times);
+        this.pos++;
+        stmt.times = this.scalar('a number after "times"');
+      } else return false;
+      return true;
+    });
+    if (every === undefined) this.expected('"every" and how long each palette is there, as in: palette every 0.5b:');
+    this.startsAt(stmt);
+    this.needColon('":" and, under it, one palette to a line');
+    return this.finish(stmt, first);
+  }
+
+  private paletteLine(first: IdentToken): PaletteLineStmt {
+    const next = this.peek(1);
+    if (first.name === "palette" && next.kind === "ident" && !this.endsLine(2) && !isPunct(this.peek(2), ",")) {
+      this.fail(first.span, 'each line here is a palette already: write it without the word, as in "tint red, edge white"');
+    }
+    const stmt: PaletteLineStmt = { kind: "paletteLine", entries: this.colours(), span: first.span };
+    const t = this.tok;
+    if (t.kind === "ident" && WHEN_AND_HOW.has(t.name)) this.fail(t.span, `"${t.name}" goes for the whole row: write it in the line that starts it, before its ":"`);
     return this.finish(stmt, first);
   }
 
@@ -191,9 +269,17 @@ export class Statements extends Parts {
 
   private bg(first: Token): BgStmt {
     this.pos++;
-    const paint = this.value("a colour or a gradient");
-    if (paint.kind !== "color" && paint.kind !== "ident" && paint.kind !== "paint" && paint.kind !== "expr") this.fail(paint.span, "expected a colour or a gradient");
-    return this.finish({ kind: "bg", paint, span: first.span }, first);
+    const chain = this.steps("a colour or a gradient");
+    for (const [paint, more] of [chain.start, ...chain.steps.flatMap((s) => ("hold" in s ? [] : [s.values]))]) {
+      if (paint!.kind !== "color" && paint!.kind !== "ident" && paint!.kind !== "paint" && paint!.kind !== "expr") this.fail(paint!.span, "expected a colour or a gradient");
+      if (more !== undefined) this.fail(more.span, "a background is one colour or one gradient: this value is one too many");
+    }
+    const t = this.tok;
+    if (isWord(t, "at") && chain.steps.length === 0) {
+      this.fail(t.span, 'a background is there from the start, and "at" is when it begins to change: write what it changes to, as in: bg white -> red over 6f at 1s');
+    }
+    this.startsAt(chain);
+    return this.finish({ kind: "bg", chain, span: first.span }, first);
   }
 
   private scene(first: Token): SceneStmt {

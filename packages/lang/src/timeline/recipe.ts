@@ -1,5 +1,7 @@
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import { meaningAt, type Meaning } from "./color.js";
+import type { BlendMode, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import { layerIndex, layersAt, textExtent, type LayerIndex } from "./placement.js";
@@ -13,7 +15,7 @@ const BACKDROP_DEPTH = 1e9;
 /** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
 const THIN = 1e-6;
 
-/** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
+/** One layer of one frame, with every number and every colour resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
   /** What the layer is called. Nothing may be drawn from it: it is not in the key of a segment (see `segmentKey`). */
   id: string;
@@ -22,12 +24,12 @@ export interface DrawLayer {
   blend: BlendMode;
   /** Shape with its numbers resolved at the frame. */
   shape: ShapeSpec | null;
-  fill: Paint | null;
-  stroke: Stroke | null;
-  shadow: Shadow | null;
+  fill: Paint<RGBA> | null;
+  stroke: Stroke<RGBA> | null;
+  shadow: Shadow<RGBA> | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
-  text: TextSpec | null;
+  text: TextSpec<RGBA> | null;
   source: string | null;
   /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
   width: number;
@@ -76,15 +78,15 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
  * so its whole size is guessed from its letters.
  */
-function reachOf(layer: Layer): number {
+function reachOf({ stroke, shadow, text }: Look): number {
   let reach = 0;
-  const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
-  if (stroke) reach += 2 * Math.abs(stroke.width);
-  if (layer.shadow) reach += 1.5 * Math.abs(layer.shadow.blur) + Math.max(Math.abs(layer.shadow.x), Math.abs(layer.shadow.y));
-  if (layer.kind === "text" && layer.text) {
-    const lines = layer.text.text.split("\n");
+  const line = text === null ? stroke : text.stroke;
+  if (line) reach += 2 * Math.abs(line.width);
+  if (shadow) reach += 1.5 * Math.abs(shadow.blur) + Math.max(Math.abs(shadow.x), Math.abs(shadow.y));
+  if (text) {
+    const lines = text.text.split("\n");
     const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-    reach += Math.max(longest * (1.2 * Math.abs(layer.text.size) + Math.abs(layer.text.tracking)), lines.length * 1.2 * Math.abs(layer.text.size));
+    reach += Math.max(longest * (1.2 * Math.abs(text.size) + Math.abs(text.tracking)), lines.length * 1.2 * Math.abs(text.size));
   }
   return reach;
 }
@@ -98,27 +100,26 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
   const rest = cameraAtRest(tl);
   const backdrops: DrawLayer[] = [];
   const placed: { draw: DrawLayer; item: OrderItem }[] = [];
+  const meanings = new Map<string | null, Meaning>();
+  /** What the palette is for the layers of a scene. What is outside every scene has the palette of the one that is on. */
+  const meaningIn = (name: string | null): Meaning => {
+    let meaning = meanings.get(name);
+    if (meaning === undefined) meanings.set(name, (meaning = meaningAt(tl, tl.scenes.find((s) => s.name === name) ?? scene, frame)));
+    return meaning;
+  };
 
   tl.layers.forEach((layer, order) => {
     if (layer.kind === "group" || !alive(layer)) return;
     const tr = layer.tracks;
     /** When it is for the layer: earlier than the frame, for one whose time moves in steps. */
     const now = clock(layer, frame);
-
-    let fill = layer.fill;
-    if (tr.fillR || tr.fillG || tr.fillB || tr.fillA) {
-      const base: RGBA = layer.fill?.kind === "solid" ? layer.fill.color : [0, 0, 0, 1];
-      fill = {
-        kind: "solid",
-        color: [evalTrack(tr.fillR, now, base[0]), evalTrack(tr.fillG, now, base[1]), evalTrack(tr.fillB, now, base[2]), evalTrack(tr.fillA, now, base[3])],
-      };
-    }
+    const look = lookOf(layer, now, meaningIn(layer.scene));
 
     if (layer.kind === "backdrop") {
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null,
+        shape: null, fill: look.fill, stroke: null, shadow: null, trim: null, text: null, source: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -147,7 +148,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
 
-    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of };
+    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(look), depth, order, z, fixed, of };
     if (layer.text) {
       // A text's model stands at its position, and its box is not known here. Taken for a point, a text that runs through
       // a tilted layer would be wholly behind it, or wholly in front: it is given the box it has, near enough.
@@ -162,11 +163,11 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
         opacity: opacityOf(layer),
         blend: layer.blend,
         shape: box.shape,
-        fill,
-        stroke: layer.stroke,
-        shadow: layer.shadow,
+        fill: look.fill,
+        stroke: look.stroke,
+        shadow: look.shadow,
         trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
-        text: layer.text,
+        text: look.text,
         source: layer.source,
         width,
         height,

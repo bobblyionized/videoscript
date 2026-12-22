@@ -95,10 +95,10 @@ declare global {
     vsRenderOffscreen(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<OffscreenResult>;
     vsRenderWithAssets(recipe: FrameRecipe, assets: Record<string, string>, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsAssets(recipe: FrameRecipe, assets: Record<string, string>, disposeEarly?: boolean): Promise<AssetReport>;
-    vsTextBox(spec: TextSpec): ImageSize;
+    vsTextBox(spec: TextSpec<RGBA>): ImageSize;
     vsFonts(): FontReport[];
     vsLoadFonts(baseUrl: string): Promise<string>;
-    vsFontsInWorker(spec: TextSpec, baseUrl: string): Promise<WorkerFontReport>;
+    vsFontsInWorker(spec: TextSpec<RGBA>, baseUrl: string): Promise<WorkerFontReport>;
     vsRasterStats(): RasterStats;
     vsRasterBudget(maxBytes?: number): void;
     vsInfo(): GpuInfo;
@@ -122,7 +122,7 @@ export function rect(id: string, w: number, h: number, color: RGBA, tracks: Reco
     id, kind: "shape", parent: null, scene: null, of: null, words: null, start: 0, end: 90,
     shape: { kind: "rect", w, h, radius: 0 }, text: null, source: null,
     fill: { kind: "solid", color }, stroke: null, shadow: null,
-    tracks: tracksOf(tracks), slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
+    tracks: tracksOf(tracks), colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: false, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,
   };
@@ -278,8 +278,8 @@ export function assetReport(page: Page, tl: Timeline, frame: number, assets: Rec
 }
 
 /** The box the engine measures for a text, in layer pixels. */
-export function textBox(page: Page, spec: Partial<TextSpec> & { text: string }): Promise<ImageSize> {
-  const whole: TextSpec = { font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec };
+export function textBox(page: Page, spec: Partial<TextSpec<RGBA>> & { text: string }): Promise<ImageSize> {
+  const whole: TextSpec<RGBA> = { font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...spec };
   return page.evaluate((s) => window.vsTextBox(s), whole);
 }
 

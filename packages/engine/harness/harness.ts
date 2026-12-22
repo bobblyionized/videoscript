@@ -35,7 +35,10 @@ import {
   AssetPool, QUALITY_FINAL, RasterCache, Renderer, createTexture, deleteTexture, loadFonts, textBox,
   type LayerTexture, type Quality, type TextureLookup,
 } from "@videoscript/engine";
-import type { FrameRecipe, TextSpec } from "@videoscript/lang";
+import type { FrameRecipe, RGBA, TextSpec as AnyText } from "@videoscript/lang";
+
+/** A text as the recipe of a frame has it, with its colours worked out. */
+type TextSpec = AnyText<RGBA>;
 
 /** Where the harness server serves the bundled fonts. */
 const FONTS = "/fonts";

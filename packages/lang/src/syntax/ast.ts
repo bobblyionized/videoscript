@@ -10,10 +10,13 @@
  *
  * What the parser guarantees about where statements sit, so later stages need
  * not check again:
- *   - `project`, `palette`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`,
- *     `seed`, `scene`, `def` and `include` appear only in `File.body`.
- *   - `note` appears only directly in a scene's body.
- *   - `bg` and `flash` appear only in `File.body` or directly in a scene's body.
+ *   - `project`, `tempo`, `music`, `imageDecl`, `let`, `mark`, `lens`, `seed`,
+ *     `scene`, `def` and `include` appear only in `File.body`.
+ *   - `note` and `palettes` appear only directly in a scene's body, and
+ *     `paletteLine` only in that of a `palettes`, where nothing else can but
+ *     `blank` and `comment`.
+ *   - `palette`, `bg` and `flash` appear only in `File.body` or directly in a
+ *     scene's body, and a `palette` says when and how only in a scene.
  *   - an element has other elements in its body only when it is a `group`; so
  *     has a `def`, a `repeat` and an `each`, and they count as elements here.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
@@ -112,16 +115,25 @@ export interface MposValue {
 }
 
 /**
- * A gradient, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`, with at least
- * two stops. A solid paint is not a `PaintValue`: it is a `ColorValue` or an
- * `IdentValue` (which also covers `none`).
+ * A gradient, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or
+ * `radial(C1 [PLACE], C2 [PLACE], …, NAME=VALUE, …)`, with at least two stops.
+ * A solid paint is not a `PaintValue`: it is a `ColorValue` or an `IdentValue`
+ * (which also covers `none`).
  */
 export interface PaintValue {
   kind: "paint";
   paint: "linear" | "radial";
+  /**
+   * The colours. In a `linear` the last one may turn out to be the angle: a
+   * name or a calculation does not say what it stands for.
+   */
   stops: ColorLike[];
-  /** Degrees, for `linear` only; absent when no angle was written. Always a literal: a name in the last place is a stop. */
+  /** Where each stop is on the way, as far as that is written. Absent when no stop says. */
+  places?: (Scalar | null)[];
+  /** Degrees, for `linear` only; absent when no angle was written as a number. */
   angle?: number;
+  /** What is given by name: `x=30%`. */
+  values?: { name: string; nameSpan: Span; value: Scalar }[];
   span: Span;
 }
 
@@ -207,9 +219,8 @@ export interface TimeExpr {
   span: Span;
 }
 
-/** One `-> VALUES [ease EASE] [over DUR]` of an animation. */
-export interface MoveStep {
-  values: Value[];
+/** `[ease EASE] [over DUR]`: how something gets from one value to the next. */
+export interface Moving {
   /** The name of the easing. */
   ease?: string;
   /** The span of the name. */
@@ -217,6 +228,11 @@ export interface MoveStep {
   /** What the easing is given: `spring(0.36)`, `bezier(0.2, 0.8, 0.2, 1)`, `steps(4)`. */
   easeArgs?: Scalar[];
   over?: Scalar;
+}
+
+/** One `-> VALUES [ease EASE] [over DUR]` of an animation. */
+export interface MoveStep extends Moving {
+  values: Value[];
   /** From the arrow to the end of the step. */
   span: Span;
 }
@@ -283,9 +299,26 @@ export interface PaletteEntry {
   used?: true;
 }
 
-/** `palette NAME COLOR, …`. */
-export interface PaletteStmt extends StmtBase {
+/** `palette NAME COLOR, …`; in a scene, where it gives names another colour for a while, `palette NAME COLOR, … [ease EASE] [over D] [at T]`. */
+export interface PaletteStmt extends StmtBase, Moving {
   kind: "palette";
+  entries: PaletteEntry[];
+  at?: TimeExpr;
+}
+
+/** `palette [ease EASE] [over D] every D [times N] [at T]:` and, under it, one palette to a line: the scene goes from each to the next, again and again. */
+export interface PalettesStmt extends StmtBase, Moving {
+  kind: "palettes";
+  every: Scalar;
+  times?: Scalar;
+  at?: TimeExpr;
+  /** Only `paletteLine`, `blank` and `comment`. */
+  body: BlockStmt[];
+}
+
+/** `NAME COLOR, …`, one palette of several. */
+export interface PaletteLineStmt extends StmtBase {
+  kind: "paletteLine";
   entries: PaletteEntry[];
 }
 
@@ -344,10 +377,10 @@ export interface SeedStmt extends StmtBase {
   value: Scalar;
 }
 
-/** `bg PAINT`. */
+/** `bg PAINT`, which can change over time as a property does. Every value in the chain is one paint. */
 export interface BgStmt extends StmtBase {
   kind: "bg";
-  paint: ColorLike | PaintValue;
+  chain: Chain;
 }
 
 /**
@@ -523,7 +556,7 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

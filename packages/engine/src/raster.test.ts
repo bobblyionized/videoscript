@@ -107,7 +107,7 @@ describe("contentKey", () => {
       "shape kind": { shape: { kind: "ellipse", w: 100, h: 100 } },
       "fill colour": { fill: { kind: "solid", color: [1, 1, 0.99, 1] } },
       "fill alpha": { fill: { kind: "solid", color: [1, 1, 1, 0.5] } },
-      "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } },
+      "fill kind": { fill: { kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { x: 0.5, y: 0.5, r: 0.5 } } },
       "no fill": { fill: null },
       stroke: { stroke: { color: BLACK, width: 4, dash: null } },
       shadow: { shadow: { color: BLACK, blur: 10, x: 0, y: 4 } },
@@ -131,7 +131,7 @@ describe("contentKey", () => {
     expect(stroked(4, null)).not.toBe(stroked(5, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, null));
     expect(stroked(4, [20, 20])).not.toBe(stroked(4, [20, 10]));
-    const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], angle } }));
+    const linear = (angle: number) => contentKey(layerOf({ fill: { kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }], values: { angle } } }));
     expect(linear(0)).not.toBe(linear(90));
   });
 
@@ -179,7 +179,7 @@ describe("contentBox", () => {
 
 describe("contentBox of images and text", () => {
   const image = (over: Partial<DrawLayer> = {}) => layerOf({ kind: "image", shape: null, fill: null, source: "badge", width: 640, height: 480, ...over });
-  const text = (over: Partial<TextSpec> = {}, layer: Partial<DrawLayer> = {}) => layerOf({
+  const text = (over: Partial<TextSpec<RGBA>> = {}, layer: Partial<DrawLayer> = {}) => layerOf({
     kind: "text", shape: null, fill: null, width: 0, height: 0,
     text: { text: "Halo", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null, ...over }, ...layer,
   });
@@ -230,7 +230,7 @@ describe("contentBox of images and text", () => {
     expect(contentKey(image())).not.toBe(contentKey(image({ source: "other" })));
     expect(contentKey(image())).not.toBe(contentKey(image({ width: 641 })));
     const base = contentKey(text());
-    const changed: Partial<TextSpec>[] = [
+    const changed: Partial<TextSpec<RGBA>>[] = [
       { text: "Halo " }, { font: "Anton" }, { size: 41 }, { weight: 600 }, { color: [1, 1, 1, 0.5] }, { align: "left" }, { tracking: 1 },
       { stroke: { color: BLACK, width: 2 } },
     ];

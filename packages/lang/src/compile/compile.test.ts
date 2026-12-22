@@ -137,16 +137,14 @@ scene two for 2b:
     const tl = clean(`${P30}\npalette ink #0d0d0e\nbg linear(#ffffff, #000000, 90deg)\nscene s for 1s:\n  rect 10 10:\n    fill ink\n`);
     expect(tl.palette.ink).toEqual([13 / 255, 13 / 255, 14 / 255, 1]);
     expect(tl.layers[0]).toMatchObject({ kind: "backdrop", start: 0, end: 30,
-      fill: { kind: "linear", angle: 90, stops: [{ at: 0, color: [1, 1, 1, 1] }, { at: 1, color: [0, 0, 0, 1] }] } });
+      fill: { kind: "linear", values: { angle: 90 }, stops: [{ at: 0, color: [1, 1, 1, 1] }, { at: 1, color: [0, 0, 0, 1] }] } });
     expect(tl.layers[1]!.fill).toEqual({ kind: "solid", color: [13 / 255, 13 / 255, 14 / 255, 1] });
   });
 
-  test("a solid fill animates as four tracks", () => {
+  test("a solid fill animates as one track of colours", () => {
     const layer = element("rect 10 10", "fill #ff0000 -> #0000ff over 10f");
-    expect(layer.tracks.fillR!.keys).toEqual([{ f: 0, v: 1 }, { f: 10, v: 0, ease: EASINGS.pro }]);
-    expect(layer.tracks.fillG!.keys).toEqual([{ f: 0, v: 0 }, { f: 10, v: 0, ease: EASINGS.pro }]);
-    expect(layer.tracks.fillB!.keys).toEqual([{ f: 0, v: 0 }, { f: 10, v: 1, ease: EASINGS.pro }]);
-    expect(layer.tracks.fillA!.keys).toEqual([{ f: 0, v: 1 }, { f: 10, v: 1, ease: EASINGS.pro }]);
+    expect(layer.colors).toEqual({ fill: { keys: [{ f: 0, c: [1, 0, 0, 1] }, { f: 10, c: [0, 0, 1, 1], ease: EASINGS.pro }] } });
+    expect(layer.tracks).toEqual({});
     expect(layer.fill).toEqual({ kind: "solid", color: [1, 0, 0, 1] });
   });
 
@@ -331,7 +329,7 @@ scene s for 2s:
     opacity 0% -> 100% over beat at later
 `);
     const [bg, rect, text] = tl.layers as [Layer, Layer, Layer];
-    expect(bg.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], angle: 90 });
+    expect(bg.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], values: { angle: 90 } });
     expect(rect).toMatchObject({ shape: { kind: "rect", w: 200, h: 100, radius: 0 }, start: 10, end: 20, fill: { kind: "solid", color: [1, 0, 0, 1] }, blend: "add" });
     expect(keys(rect, "posX")).toEqual([{ f: 10, v: 540 }]);
     expect(keys(rect, "posY")).toEqual([{ f: 10, v: -90 }]);
@@ -353,7 +351,7 @@ scene s for 2s:
     const solid = clean(`${P30}\nbg #101010\nscene s for 1s\n`).layers[0]!;
     expect(solid).toEqual(layerOf("top/bg1", { kind: "backdrop", end: 30, shape: null, fill: { kind: "solid", color: [16 / 255, 16 / 255, 16 / 255, 1] } }));
     const three = clean(`${P30}\nbg linear(red, green, blue)\nscene s for 1s\n`).layers[0]!;
-    expect(three.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: [1, 0, 0, 1] }, { at: 0.5, color: [0, 1, 0, 1] }, { at: 1, color: [0, 0, 1, 1] }], angle: 0 });
+    expect(three.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: [1, 0, 0, 1] }, { at: 0.5, color: [0, 1, 0, 1] }, { at: 1, color: [0, 0, 1, 1] }], values: { angle: 0 } });
     expect(clean(`${P30}\nbg none\nscene s for 1s\n`).layers).toEqual([]);
   });
 
@@ -361,7 +359,7 @@ scene s for 2s:
     const tl = clean(`${P30}\nscene one for 1s:\n  bg radial(white, black)\n  rect 10 10\nscene two for 1s\nbg #101010\n`);
     expect(tl.layers.map((l) => [l.id, l.kind, l.scene, l.start, l.end])).toEqual([
       ["top/bg1", "backdrop", null, 0, 60], ["one/bg1", "backdrop", "one", 0, 30], ["one/1", "shape", "one", 0, 30]]);
-    expect(tl.layers[1]!.fill).toEqual({ kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }] });
+    expect(tl.layers[1]!.fill).toEqual({ kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], values: { x: 0.5, y: 0.5, r: 0.5 } });
     expect(frameRecipe(tl, 0).layers.map((l) => l.id)).toEqual(["top/bg1", "one/bg1", "one/1"]);
     expect(frameRecipe(tl, 45).layers.map((l) => l.id)).toEqual(["top/bg1"]);
   });
@@ -463,7 +461,7 @@ describe("elements", () => {
     expect(element("rect 200 100")).toEqual({
       id: "s/1", kind: "shape", parent: null, scene: "s", of: null, words: null, start: 0, end: 30,
       shape: { kind: "rect", w: 200, h: 100, radius: 0 }, text: null, source: null,
-      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, slot: null,
+      fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     });
@@ -584,8 +582,8 @@ describe("element properties", () => {
     expect(element("rect 1 1", "fill #336699").fill).toEqual({ kind: "solid", color: [0.2, 0.4, 0.6, 1] });
     expect(element("rect 1 1", "fill cyan").fill).toEqual({ kind: "solid", color: [0, 1, 1, 1] });
     expect(element("rect 1 1", "fill none").fill).toBeNull();
-    expect(element("rect 1 1", "fill linear(white, black, 45deg)").fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], angle: 45 });
-    expect(element("rect 1 1", "fill radial(white, #ff0000, black)").fill).toEqual({ kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 0.5, color: [1, 0, 0, 1] }, { at: 1, color: [0, 0, 0, 1] }] });
+    expect(element("rect 1 1", "fill linear(white, black, 45deg)").fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [0, 0, 0, 1] }], values: { angle: 45 } });
+    expect(element("rect 1 1", "fill radial(white, #ff0000, black)").fill).toEqual({ kind: "radial", stops: [{ at: 0, color: WHITE }, { at: 0.5, color: [1, 0, 0, 1] }, { at: 1, color: [0, 0, 0, 1] }], values: { x: 0.5, y: 0.5, r: 0.5 } });
     expect(element("rect 1 1", "fill #336699").tracks).toEqual({});
   });
 
@@ -659,10 +657,12 @@ describe("element properties", () => {
   });
 
   test("tracks come out in one fixed order, whatever order the properties are written in", () => {
-    const layer = element("rect 1 1", "fill red -> blue", "trim 0% 100%", "radius 2", "size 1 1", "opacity 1", "tilt 0 0", "rotate 0", "scale 1", "pos 0 0 0");
+    const layer = element("rect 1 1", "shadow red 1 2 3 -> blue 4 5 6", "stroke red 1 -> blue 2", "fill linear(red, blue, 0deg) -> linear(blue 10%, red 90%, 9deg)", "trim 0% 100%", "radius 2", "size 1 1", "opacity 1", "tilt 0 0", "rotate 0", "scale 1", "pos 0 0 0");
     expect(Object.keys(layer.tracks)).toEqual([
-      "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd", "fillR", "fillG", "fillB", "fillA",
+      "posX", "posY", "posZ", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "w", "h", "radius", "trimStart", "trimEnd",
+      "fill.angle", "fill.at.0", "fill.at.1", "strokeWidth", "shadowBlur", "shadowX", "shadowY",
     ]);
+    expect(Object.keys(layer.colors)).toEqual(["fill.0", "fill.1", "stroke", "shadow"]);
   });
 });
 
@@ -892,14 +892,14 @@ describe("animation", () => {
     expect(keys(element("rect 1 1", "pos 30 40 at 10f"), "posY")).toEqual([{ f: 0, v: 960 }, { f: 10, v: 40, ease: HOLD }]);
   });
 
-  test("a fill that steps or moves is all tracks; its first colour is the layer's fill", () => {
+  test("a fill that steps or moves is one track of colours; its first colour is the layer's fill", () => {
     const layer = element("rect 1 1", "fill red", "fill blue at 10f", "fill blue -> #00ff0080 over 5f at 20f");
     expect(layer.fill).toEqual({ kind: "solid", color: [1, 0, 0, 1] });
-    expect(keys(layer, "fillR")).toEqual([{ f: 0, v: 1 }, { f: 10, v: 0, ease: HOLD }, { f: 20, v: 0, ease: HOLD }, { f: 25, v: 0, ease: EASINGS.pro }]);
-    // Green stays at 0 until the last statement starts at frame 20; only then does it ease up.
-    expect(keys(layer, "fillG")).toEqual([{ f: 0, v: 0 }, { f: 10, v: 0, ease: HOLD }, { f: 20, v: 0, ease: HOLD }, { f: 25, v: 1, ease: EASINGS.pro }]);
-    expect(keys(layer, "fillB")).toEqual([{ f: 0, v: 0 }, { f: 10, v: 1, ease: HOLD }, { f: 20, v: 1, ease: HOLD }, { f: 25, v: 0, ease: EASINGS.pro }]);
-    expect(keys(layer, "fillA")).toEqual([{ f: 0, v: 1 }, { f: 10, v: 1, ease: HOLD }, { f: 20, v: 1, ease: HOLD }, { f: 25, v: 128 / 255, ease: EASINGS.pro }]);
+    // It stays blue until the last statement starts at frame 20; only then does it ease away.
+    expect(layer.colors).toEqual({ fill: { keys: [
+      { f: 0, c: [1, 0, 0, 1] }, { f: 10, c: [0, 0, 1, 1], ease: HOLD }, { f: 20, c: [0, 0, 1, 1], ease: HOLD }, { f: 25, c: [0, 1, 0, 128 / 255], ease: EASINGS.pro },
+    ] } });
+    expect(layer.tracks).toEqual({});
     const tl = clean(scene("rect 1 1:", "  fill red", "  fill blue at 10f", "  fill blue -> #00ff0080 over 5f at 20f"));
     expect(frameRecipe(tl, 5).layers[0]!.fill).toEqual({ kind: "solid", color: [1, 0, 0, 1] });
     expect(frameRecipe(tl, 15).layers[0]!.fill).toEqual({ kind: "solid", color: [0, 0, 1, 1] });
@@ -1551,17 +1551,18 @@ describe("diagnostics", () => {
       }
     });
     test("a property that cannot change over time", () => {
-      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "blur on at 10f", "stroke red 1 -> blue 2", "dash 1 1 -> 2 2", "shadow red 1 0 0 -> red 9 0 0"]) {
+      for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "blur on at 10f", "dash 1 1 -> 2 2"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
-      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "color red -> blue", "align left -> right", "tracking 0 -> 4 over 5f"]) {
+      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "align left -> right", "tracking 0 -> 4 over 5f"]) {
         expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E212"]);
       }
     });
-    test("only a solid colour can be animated", () => {
-      expect(codes(scene("rect 1 1:", "  fill red -> linear(red, blue)"))).toEqual(["E212"]);
+    test("a fill, a stroke, a shadow and the colour of a text can change, and \"none\" cannot", () => {
+      for (const prop of ["stroke red 1 -> blue 2", "shadow red 1 0 0 -> red 9 0 0", "fill linear(red, blue) at 10f"]) expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual([]);
+      expect(codes(scene('text "x":', "  color red -> blue"))).toEqual([]);
       expect(codes(scene("rect 1 1:", "  fill none -> red"))).toEqual(["E212"]);
-      expect(codes(scene("rect 1 1:", "  fill linear(red, blue) at 10f"))).toEqual(["E212"]);
+      expect(codes(scene("rect 1 1:", "  fill red -> linear(red, blue)"))).toEqual(["E215"]);
     });
   });
 
@@ -1986,7 +1987,7 @@ describe("the example of the language reference", () => {
   test("the contents of each layer", () => {
     const ink = [13 / 255, 13 / 255, 14 / 255, 1];
     const [bg, dot, card, face, badge, title] = tl.layers as [Layer, Layer, Layer, Layer, Layer, Layer];
-    expect(bg.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [143 / 255, 168 / 255, 1, 1] }], angle: 90 });
+    expect(bg.fill).toEqual({ kind: "linear", stops: [{ at: 0, color: WHITE }, { at: 1, color: [143 / 255, 168 / 255, 1, 1] }], values: { angle: 90 } });
     expect(dot).toMatchObject({ shape: { kind: "ellipse", w: 28, h: 28 }, fill: { kind: "solid", color: ink } });
     expect(dot.tracks).toEqual({
       posX: { keys: [{ f: 0, v: 540 }] }, posY: { keys: [{ f: 0, v: 806.4 }] },
@@ -2056,10 +2057,10 @@ describe("determinism", () => {
       "version", "name", "width", "height", "fps", "duration", "tempo", "palette", "sources", "layers", "camera", "finish", "audio", "marks", "scenes", "statements",
     ]);
     expect(Object.keys(a.timeline!.layers[0]!)).toEqual([
-      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "slot",
+      "id", "kind", "parent", "scene", "of", "words", "start", "end", "shape", "text", "source", "fill", "stroke", "shadow", "tracks", "colors", "slot",
       "anchorX", "anchorY", "blend", "motionBlur", "step", "fixed", "z", "clip", "flat", "mask", "effects",
     ]);
-    expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "effects", "transition"]);
+    expect(Object.keys(a.timeline!.scenes[0]!)).toEqual(["name", "start", "end", "intent", "notes", "origin", "camera", "finish", "colors", "effects", "transition"]);
   });
 
   test("a timeline is plain data: it survives JSON unchanged", () => {

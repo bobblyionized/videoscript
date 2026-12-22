@@ -3,7 +3,7 @@ import { layerOf, sceneOf, timelineOf } from "../testing.js";
 import { cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
-import type { Key, Layer, Timeline, Tracks } from "./ir.js";
+import type { Key, Layer, RGBA, Timeline, Tracks } from "./ir.js";
 import { identity, project, transformPoint, type Vec3 } from "./mat.js";
 import { shapeBox } from "./placement.js";
 import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
@@ -151,7 +151,8 @@ describe("layers", () => {
   });
 
   test("animated shape numbers and fill are resolved in the recipe", () => {
-    const a = frameRecipe(timeline([layer("a", { tracks: { w: ramp(100, 200, 0, 30), fillR: key(0), fillG: key(0.5), fillB: key(1), fillA: key(1) } })]), 15).layers[0]!;
+    const [blue, sky]: [RGBA, RGBA] = [[0, 0, 1, 1], [0, 0.5, 1, 1]];
+    const a = frameRecipe(timeline([layer("a", { tracks: { w: ramp(100, 200, 0, 30) }, colors: { fill: { keys: [{ f: 0, c: blue }, { f: 15, c: sky, ease: { kind: "hold" } }] } } })]), 15).layers[0]!;
     expect(a.shape).toEqual({ kind: "rect", w: 150, h: 100, radius: 0 });
     expect(a.width).toBe(150);
     expect(a.fill).toEqual({ kind: "solid", color: [0, 0.5, 1, 1] });

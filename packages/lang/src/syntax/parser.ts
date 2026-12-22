@@ -129,6 +129,7 @@ class Parser extends Statements {
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
     if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" ? "group" : "leaf" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };
+    if (stmt.kind === "palettes") return { body: stmt.body, context: "palettes" };
     if (isHeader(stmt)) return { body: stmt.body, context: "group" };
     return lost;
   }

@@ -279,8 +279,9 @@ describe("every and loop", () => {
     expect(codesOf(`${head}scene a for 1s:\n  zoom 100% -> 110% every 20f\n  roll 0deg -> 5deg over 5f loop at end-3f\n`)).toEqual([]);
   });
   it("takes a fill along", () => {
-    const tracks = rectWith("fill red -> blue over 2f every 5f times 2").tracks;
-    expect(pairs(tracks.fillR!)).toEqual([[0, 1], [2, 0], [5, 0], [5, 1], [7, 0]]);
+    const { fill } = rectWith("fill red -> blue over 2f every 5f times 2").colors;
+    const [red, blue] = [[1, 0, 0, 1], [0, 0, 1, 1]];
+    expect(fill!.keys.map((k) => [k.f, k.c])).toEqual([[0, red], [2, blue], [5, blue], [5, red], [7, blue]]);
   });
   it.each([
     ["rotate 0deg -> 9deg over 2f -> 0deg every 5f loop", "E110 4:50", '"loop" starts again as soon as it is over, and "every" after a time: write one of the two'],
@@ -457,7 +458,7 @@ describe("wiggle and sway", () => {
   });
   it.each([
     ["wiggle rotate 5deg", "E110 4:23", 'expected "every" and how long one turn takes, as in: wiggle rotate 5deg every 2s, found the end of the line'],
-    ["wiggle fill red every 1s", "E212 4:12", '"wiggle" adds to numbers that can change over time, and "fill" has none'],
+    ["wiggle fill red every 1s", "E212 4:12", '"wiggle" adds to numbers that can change over time, and "fill" has a colour in it'],
     ["sway font 3 every 1s", "E212 4:10", '"font" does not apply to a rect: it applies to text'],
     ["sway radius 3 every 0s", "E303 4:25", "one turn takes longer than zero"],
     ["sway rotate 3deg every 1s seed 4", "E110 4:31", 'a "sway" is the same every time: only a "wiggle" has a seed'],

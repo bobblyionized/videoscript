@@ -24,7 +24,7 @@ import { Numbers, fullId } from "../compile/ids.js";
 import { everyStatement, put } from "../compile/scope.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type {
-  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, MoveStep, NumValue, PaletteStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
+  BlockStmt, Chain, ChainStep, Copy, DefStmt, EachStmt, ElementStmt, ExprNode, File, MoveStep, Moving, NumValue, PaletteEntry, PaletteStmt, PalettesStmt, RepeatStmt, Scalar, Span, Stmt, StrValue, TimeExpr, Timed, TopStmt,
   UseStmt, Value,
 } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
@@ -474,8 +474,22 @@ class Expansion {
         if (duration === s.duration && origin === s.origin && body === s.body) return s;
         return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
       }
-      case "palette":
-        return this.palette(s, at);
+      case "palette": {
+        const entries = this.entries(s.entries, at);
+        const arrival = this.arrival(s, at);
+        return entries === s.entries && arrival === null ? s : { ...s, entries, ...arrival };
+      }
+      case "palettes": {
+        const arrival = this.arrival(s, at);
+        const every = this.value(s.every, at) as Scalar;
+        const times = this.optional(s.times, at);
+        const body = this.block(s.body, place) as BlockStmt[];
+        return arrival === null && every === s.every && times === s.times && body === s.body ? s : { ...s, ...arrival, every, ...(times && { times }), body };
+      }
+      case "paletteLine": {
+        const entries = this.entries(s.entries, at);
+        return entries === s.entries ? s : { ...s, entries };
+      }
       case "let": {
         if (s.value.kind !== "expr" && s.value.kind !== "paint") return s;
         namesIn(s.value, this.taken);
@@ -483,8 +497,8 @@ class Expansion {
         return { ...s, value: this.scope.get(s.name)! };
       }
       case "bg": {
-        const paint = this.value(s.paint, at) as typeof s.paint;
-        return paint === s.paint ? s : { ...s, paint };
+        const chain = this.chain(s.chain, at);
+        return chain === s.chain ? s : { ...s, chain };
       }
       case "flash": {
         const color = this.value(s.color, at) as typeof s.color;
@@ -517,12 +531,24 @@ class Expansion {
     }
   }
 
-  private palette(s: PaletteStmt, at: At): PaletteStmt {
-    const entries = mapped(s.entries, (e) => {
+  private entries(entries: PaletteEntry[], at: At): PaletteEntry[] {
+    return mapped(entries, (e) => {
       const color = this.value(e.color, at) as typeof e.color;
       return color === e.color ? e : { ...e, color };
     });
-    return entries === s.entries ? s : { ...s, entries };
+  }
+
+  /** When and how a palette comes in a scene; null when nothing of that had to be worked out. */
+  private arrival(s: PaletteStmt | PalettesStmt, at: At): Pick<PaletteStmt, "over" | "easeArgs" | "at"> | null {
+    const over = this.optional(s.over, at);
+    const easeArgs = this.easeArgs(s, at);
+    const start = this.time(s.at, at);
+    if (over === s.over && easeArgs === s.easeArgs && start === s.at) return null;
+    return { ...(over && { over }), ...(easeArgs && { easeArgs }), ...(start && { at: start }) };
+  }
+
+  private easeArgs({ easeArgs }: Moving, at: At): Scalar[] | undefined {
+    return easeArgs && mapped(easeArgs, (v) => this.value(v, at) as Scalar);
   }
 
   // ---- values ----
@@ -573,7 +599,7 @@ class Expansion {
     }
     const values = mapped(step.values, (v) => this.value(v, at));
     const over = this.optional(step.over, at);
-    const easeArgs = step.easeArgs && mapped(step.easeArgs, (v) => this.value(v, at) as Scalar);
+    const easeArgs = this.easeArgs(step, at);
     const ease = this.easing(step, at);
     if (values === step.values && over === step.over && easeArgs === step.easeArgs && ease === step.ease) return step;
     return { ...step, values, ...(over && { over }), ...(easeArgs && { easeArgs }), ...(ease !== undefined && { ease }) };

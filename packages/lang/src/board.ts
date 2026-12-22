@@ -12,7 +12,8 @@ import { cameraWords } from "./board/camera.js";
 import { looksTheSame, poseFrames, recipeAt } from "./board/frames.js";
 import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
 import { areaOf, boxOf, outlineIn, stageOf, wholeFrames, type Stage } from "./board/stage.js";
-import type { Layer, SceneInfo, Timeline, Track, Tracks } from "./timeline/ir.js";
+import { isMove } from "./timeline/color.js";
+import type { ColorTracks, Layer, SceneInfo, Timeline, Track, Tracks } from "./timeline/ir.js";
 
 export interface Panel extends Moves {
   /** Name of the scene. */
@@ -144,9 +145,7 @@ export function boardPanels(tl: Timeline): Panel[] {
  */
 export function hasMotion(tl: Timeline): boolean {
   const moves = (tracks: Tracks): boolean =>
-    Object.values(tracks).some((track) => track !== undefined && ((track.moves ?? []).some((m) => m.amount !== 0) || track.keys.some((k, i) => {
-      const before = track.keys[i - 1];
-      return before !== undefined && k.f > before.f && k.ease?.kind !== "hold" && k.v !== before.v && !Object.is(k.v, before.v);
-    })));
-  return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish)) || tl.layers.some((l) => moves(l.tracks));
+    Object.values(tracks).some((track) => track !== undefined && ((track.moves ?? []).some((m) => m.amount !== 0) || track.keys.some((k, i) => isMove(track.keys[i - 1], k))));
+  const fades = (colors: ColorTracks): boolean => Object.values(colors).some(({ keys }) => keys.some((k, i) => isMove(keys[i - 1], k)));
+  return moves(tl.camera.tracks) || moves(tl.finish) || tl.scenes.some((s) => moves(s.camera) || moves(s.finish) || fades(s.colors)) || tl.layers.some((l) => moves(l.tracks) || fades(l.colors));
 }

@@ -15,7 +15,9 @@
  *   values.ts     what a written value stands for, and what a property takes
  *   times.ts      the frame a time falls on; how time is handled is told there
  *   motion.ts     the steps of a property to keys, and keys to tracks
+ *   paints.ts     what has a colour in it, still or changing
  *   elements.ts   elements to layers
+ *   palettes.ts   what a scene makes of the palette
  *   piece.ts      scenes, camera, finish, flashes and music
  *   this file     the order in which all of that happens, and the timeline
  *
@@ -32,11 +34,10 @@ import { expand, type Expanded } from "../expand/expand.js";
 import { plainPath } from "../expand/include.js";
 import type { ExprNode, File, Value } from "../syntax/ast.js";
 import { parse } from "../syntax/parser.js";
-import type { RGBA, Timeline } from "../timeline/ir.js";
+import type { Timeline } from "../timeline/ir.js";
 import { Findings } from "./findings.js";
 import { Piece } from "./piece.js";
 import { FIRST, everyStatement, put, type CompileInput } from "./scope.js";
-import { copyColor } from "./values.js";
 
 export type { CompileInput, SourceMeta, SourceProblem } from "./scope.js";
 
@@ -123,6 +124,7 @@ class Compiler extends Piece {
     for (const rec of this.palette.values()) this.paletteColor(rec);
     this.readScenes(body);
     for (const rec of this.marks.values()) this.markFrame(rec, rec.stmt.nameSpan);
+    this.readPalettes();
     this.walk(body);
     this.readMusic();
     const { camera, finish } = this.pieceTracks();
@@ -131,8 +133,6 @@ class Compiler extends Piece {
     }
     this.warnUnused();
 
-    const palette: Record<string, RGBA> = {};
-    for (const [name, rec] of this.palette) if (rec.color !== undefined) put(palette, name, copyColor(rec.color));
     const marks: Record<string, number> = {};
     for (const [name, rec] of this.marks) if (rec.frame !== undefined) put(marks, name, rec.frame);
     return {
@@ -143,7 +143,7 @@ class Compiler extends Piece {
       fps: this.fps,
       duration: this.end,
       tempo: this.tempoStmt !== undefined && this.tempo !== null ? { bpm: this.tempo.bpm, offset: this.tempo.offset } : null,
-      palette,
+      palette: this.colors(),
       sources: this.sources,
       layers: [...this.globalBackdrops, ...this.layers],
       camera: { lens: this.lens, tracks: camera },

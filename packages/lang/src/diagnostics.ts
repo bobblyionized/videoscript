@@ -44,6 +44,7 @@ export const ALL_CODES: string[] = [
   "E212", // property does not apply to this element
   "E213", // path on the network
   "E214", // a calculation without a result
+  "E215", // two paints that cannot turn into each other
   "E301", // scene needs a duration
   "E302", // element extends past its scene
   "E303", // zero or negative duration

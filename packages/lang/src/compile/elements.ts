@@ -2,31 +2,37 @@
  * The elements: from the header of a thing that is drawn, and the properties
  * under it, to a layer of the timeline.
  *
- * Built on motion.ts, as one of the classes that make up the compiler
+ * Built on paints.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It owns the list of layers, and the count that gives
  * an element without an ID its name.
  */
 import { correction } from "../diagnostics.js";
 import type { BgStmt, ElementStmt, PropStmt, Scalar, Span, StrValue, Value } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
-import type { Layer, RGBA } from "../timeline/ir.js";
+import type { Layer } from "../timeline/ir.js";
 import { restPosition } from "../timeline/placement.js";
-import { Motions, type Added, type Motion } from "./motion.js";
+import type { Added, Motion } from "./motion.js";
 import { lineOf } from "./findings.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import { suggest } from "./names.js";
+import { Paints, type Painted } from "./paints.js";
 import { isFontFile } from "./paths.js";
-import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS } from "./properties.js";
+import { ALIGNMENTS, BLEND_MODES, LAYER_TRACKS, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { SLACK, nearOf, noted, round, type Block, type Counter } from "./times.js";
 import { tidy, type NumberKind } from "./units.js";
-import { describeValue, isNone } from "./values.js";
+import { describeValue } from "./values.js";
 
 const DEFAULT_FONT = "Inter";
 /** A text's default size, as a percent of the frame's height. */
 const DEFAULT_TEXT_PERCENT = 8;
 const DEFAULT_WEIGHT = 700;
-export class Elements extends Motions {
+/** What `bg` takes, as if it were a property of what it draws. */
+const BACKDROP: PropertySpec = { name: "bg", scope: "element", elements: [], usage: "PAINT", slots: ["paint"], min: 1, tracks: null, painted: true };
+/** The properties with a colour in them, in the order their tracks are written in. */
+const PAINTED: readonly string[] = ["fill", "color", "stroke", "shadow"];
+
+export class Elements extends Paints {
   private readonly unnamed = new Numbers();
   /** How many backdrops the top level has had. */
   private readonly counter: Counter = { backdrops: 0 };
@@ -37,13 +43,13 @@ export class Elements extends Motions {
   private newLayer(id: string, block: Block, parent: string | null): Layer {
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
-      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {}, slot: null,
+      shape: null, text: null, source: null, fill: null, stroke: null, shadow: null, tracks: {}, colors: {}, slot: null,
       anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
       clip: false, flat: false, mask: null, effects: [],
     };
   }
 
-  /** `bg PAINT`: a layer that fills the frame for as long as its block lasts. */
+  /** `bg PAINT`: a layer that fills the frame for as long as its block lasts, and may change in that time. */
   protected backdrop(stmt: BgStmt, block: Block): void {
     this.findings.at(stmt.span, stmt.copy);
     const counter = block.scene?.counter ?? this.counter;
@@ -51,12 +57,18 @@ export class Elements extends Motions {
     const number = ++counter.backdrops;
     const id = stmt.id ?? `${block.scene?.info.name ?? TOP}/bg${number}`;
     this.statement(id, stmt, block.start, block.end);
-    const fill = this.paint(stmt.paint, '"bg"');
-    // `bg none` paints nothing, so it is no layer.
-    if (fill === undefined || fill === null) return;
+    const { span, chain } = stmt;
     const layer = this.newLayer(id, block, null);
     layer.kind = "backdrop";
-    layer.fill = fill;
+    if (chain.steps.length === 0) {
+      const look = this.look(BACKDROP, chain.start);
+      if (look !== undefined) this.lay(layer, look);
+    } else {
+      const moving = this.painted({ kind: "prop", name: "bg", nameSpan: { ...span, endCol: span.col + "bg".length }, chain, span }, BACKDROP, block);
+      if (moving !== undefined) this.paintLayer(layer, [moving], block);
+    }
+    // `bg none` paints nothing, so it is no layer.
+    if (layer.fill === null) return;
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
   }
 
@@ -225,12 +237,12 @@ export class Elements extends Motions {
 
   /** The properties written under an element: the fixed ones go on the layer, the rest become tracks. */
   private properties(stmt: ElementStmt, layer: Layer, block: Block): void {
-    // A fill that is only ever one paint is a fact about the layer. One that steps or moves is four tracks, and then every fill statement is.
-    const movingFill = stmt.body.some((p) => p.kind === "prop" && p.name === "fill" && (p.chain.steps.length > 0 || p.chain.at !== undefined));
     const motions: Motion[] = [];
     const added: Added[] = [];
     const fixed = new Map<string, PropStmt>();
-    let stroke: { color: RGBA; width: number } | null = null;
+    /** What is painted and changes. One statement on a property that does makes every one of them a part of that. */
+    const painted = new Map<string, Painted[]>();
+    const changes = (p: PropStmt): boolean => p.chain.steps.length > 0 || p.chain.at !== undefined;
     let dash: number[] | null = null;
 
     let additions = 0;
@@ -243,15 +255,24 @@ export class Elements extends Motions {
       this.findings.at(p.span, p.copy);
       const id = p.id && fullId(p.copy, p.id);
       const spec = this.property(p, stmt.element);
-      if (spec !== undefined && spec.tracks !== null && (spec.name !== "fill" || movingFill)) {
-        const m = this.motion(p, spec, block);
-        if (m !== undefined) motions.push(m);
+      const paints = spec?.painted && stmt.body.some((q) => q.kind === "prop" && q.name === p.name && changes(q));
+      if (spec !== undefined && (spec.tracks !== null || paints)) {
+        let m: { t0: number } | undefined;
+        if (paints) {
+          const one = this.painted(p, spec, block);
+          if (one !== undefined) painted.set(p.name, [...(painted.get(p.name) ?? []), one]);
+          m = one?.motion;
+        } else {
+          const one = this.motion(p, spec, block);
+          if (one !== undefined) motions.push(one);
+          m = one;
+        }
         if (id !== undefined) this.statement(id, p, m === undefined ? block.start : round(m.t0), block.end, stmt.element);
         continue;
       }
       if (id !== undefined) this.statement(id, p, block.start, block.end, stmt.element);
       if (spec === undefined) continue;
-      if (p.chain.steps.length > 0 || p.chain.at !== undefined) {
+      if (changes(p)) {
         this.report("E212", p.nameSpan, `"${p.name}" is fixed for the whole element: it cannot change over time`);
         continue;
       }
@@ -278,19 +299,12 @@ export class Elements extends Motions {
           if (on !== undefined) layer.motionBlur = on === "on";
           break;
         }
-        case "fill": {
-          const paint = this.count(spec, values) ? this.paint(values[0]!, '"fill"') : undefined;
-          if (paint !== undefined) layer.fill = paint;
-          break;
-        }
-        case "stroke": {
-          if (values.length === 1 && isNone(values[0])) break;
-          if (!this.count(spec, values)) break;
-          const color = this.color(values[0]!, 'the colour of "stroke"');
-          const width = color === undefined ? undefined : this.number(values[1]!, "length", 'the width of "stroke"');
-          if (color === undefined || width === undefined) break;
-          if (width < 0) this.report("E209", values[1]!.span, "the width of a stroke cannot be negative");
-          else stroke = { color, width };
+        case "fill":
+        case "stroke":
+        case "shadow":
+        case "color": {
+          const look = this.look(spec, values);
+          if (look !== undefined) this.lay(layer, look);
           break;
         }
         case "step": {
@@ -302,20 +316,6 @@ export class Elements extends Motions {
         case "dash":
           dash = this.numbers(spec, values) ?? null;
           break;
-        case "shadow": {
-          if (values.length === 1 && isNone(values[0])) break;
-          if (!this.count(spec, values)) break;
-          const color = this.color(values[0]!, 'the colour of "shadow"');
-          const blur = color === undefined ? undefined : this.number(values[1]!, "length", 'the blur of "shadow"');
-          if (blur !== undefined && blur < 0) {
-            this.report("E209", values[1]!.span, "the blur of a shadow cannot be negative");
-            break;
-          }
-          const x = blur === undefined ? undefined : this.number(values[2]!, "length", 'the X of "shadow"');
-          const y = x === undefined ? undefined : this.number(values[3]!, "length", 'the Y of "shadow"');
-          if (color !== undefined && blur !== undefined && x !== undefined && y !== undefined) layer.shadow = { color, blur, x, y };
-          break;
-        }
         case "font": {
           const font = this.count(spec, values) ? this.font(values[0]!) : undefined;
           if (font !== undefined && layer.text !== null) layer.text.font = font;
@@ -333,11 +333,6 @@ export class Elements extends Motions {
           else this.report("E209", values[0]!.span, `"weight" is ${spec.rangeText}`);
           break;
         }
-        case "color": {
-          const color = this.count(spec, values) ? this.color(values[0]!, '"color"') : undefined;
-          if (color !== undefined && layer.text !== null) layer.text.color = color;
-          break;
-        }
         case "align": {
           const align = this.count(spec, values) ? this.word(values[0]!, ALIGNMENTS, "align") : undefined;
           if (align !== undefined && layer.text !== null) layer.text.align = align;
@@ -351,16 +346,9 @@ export class Elements extends Motions {
       }
     }
 
-    // A text draws its own stroke, with the text; a shape's stroke is the layer's, and carries the dashes.
-    if (stroke !== null && layer.text !== null) layer.text.stroke = stroke;
-    else if (stroke !== null) layer.stroke = { color: stroke.color, width: stroke.width, dash };
-
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.atRest(layer, track), added);
-    const { fillR, fillG, fillB, fillA } = layer.tracks;
-    if (fillR !== undefined && fillG !== undefined && fillB !== undefined && fillA !== undefined) {
-      // The colour the tracks start from, so that the layer reads the same with and without them.
-      layer.fill = { kind: "solid", color: [fillR.keys[0]!.v, fillG.keys[0]!.v, fillB.keys[0]!.v, fillA.keys[0]!.v] };
-    }
+    for (const name of painted.size === 0 ? [] : PAINTED) this.paintLayer(layer, painted.get(name) ?? [], block);
+    if (layer.stroke !== null) layer.stroke.dash = dash;
   }
 
   /** A font family, which has to be one the caller offers. */
@@ -407,13 +395,6 @@ export class Elements extends Motions {
         return layer.source !== null ? (this.sources[layer.source]?.height ?? 0) : 0;
       case "radius":
         return shape !== null && shape.kind === "rect" ? shape.radius : 0;
-      case "fillR":
-      case "fillG":
-      case "fillB":
-      case "fillA": {
-        const color: RGBA = layer.fill !== null && layer.fill.kind === "solid" ? layer.fill.color : [1, 1, 1, 1];
-        return color["RGBA".indexOf(track[4]!)]!;
-      }
       default:
         return 0;
     }

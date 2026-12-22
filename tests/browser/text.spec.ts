@@ -407,7 +407,7 @@ test("the fonts are registered with the weights they have", async ({ page }) => 
 });
 
 test("fonts load in a Worker, where a text measures the same", async ({ page }) => {
-  const spec: TextSpec = { text: "Halo One\nHalo", font: "Instrument Serif", size: 77.5, weight: 400, color: [1, 1, 1, 1], align: "left", tracking: 3, stroke: null };
+  const spec: TextSpec<RGBA> = { text: "Halo One\nHalo", font: "Instrument Serif", size: 77.5, weight: 400, color: [1, 1, 1, 1], align: "left", tracking: 3, stroke: null };
   const report = await page.evaluate((s) => window.vsFontsInWorker(s, "/fonts"), spec);
   expect(report.error).toBe("");
   expect(report.fonts.map((f) => f.family).sort()).toEqual([...BUNDLED_FONTS].sort());

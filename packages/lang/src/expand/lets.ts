@@ -88,6 +88,6 @@ export function namesIn(node: ExprNode, into: Set<string>): number {
     }
   } else if (node.kind === "ident") into.add(node.name);
   else if (node.kind === "expr") parts += namesIn(node.node, into);
-  else if (node.kind === "paint") for (const s of node.stops) parts += namesIn(s, into);
+  else if (node.kind === "paint") for (const s of [...node.stops, ...(node.places ?? []), ...(node.values ?? []).map((v) => v.value)]) if (s !== null) parts += namesIn(s, into);
   return parts;
 }

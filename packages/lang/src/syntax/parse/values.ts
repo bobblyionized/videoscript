@@ -14,6 +14,9 @@ import { Expressions, RESERVED, isHexColor, num, unsigned } from "./expressions.
 
 const ident = (t: IdentToken): IdentValue => ({ kind: "ident", name: t.name, span: t.span });
 
+/** What is wrong with a gradient of fewer than two colours. */
+export const fewColours = (paint: PaintValue["paint"]): string => `${paint}() needs at least two colours`;
+
 /** The value as one that has to be worked out, for a place where a plain one of its kind cannot stand: what it says there is for a later stage to find wrong. */
 const asExpr = (v: Value): ExprValue => (v.kind === "expr" ? v : { kind: "expr", node: v, span: v.span });
 
@@ -110,21 +113,14 @@ export class Values extends Expressions {
     return this.nameValue(what);
   }
 
-  /** `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`, from the function name on. */
-  private gradient(fn: IdentToken, paint: "linear" | "radial"): PaintValue {
+  /** `linear(C1 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], …, NAME=VALUE, …)`, from the function name on. */
+  private gradient(fn: IdentToken, paint: PaintValue["paint"]): PaintValue {
     this.pos += 2; // the name and "("
     const value: PaintValue = { kind: "paint", paint, stops: [], span: fn.span };
+    const places: (Scalar | null)[] = [];
     for (;;) {
-      const t = this.tok;
-      if (t.kind === "num") {
-        if (paint === "radial") this.fail(t.span, "radial() takes colours only");
-        if (!isPunct(this.peek(1), ")")) this.fail(t.span, "the angle of linear() goes last, after the colours");
-        if (t.unit !== "" && t.unit !== "deg") this.fail(t.span, `the angle of linear() is in degrees, not "${t.unit}"`, "E204");
-        value.angle = t.value;
-        this.pos++;
-      } else {
-        value.stops.push(this.color("a colour"));
-      }
+      if (this.tok.kind === "ident" && isPunct(this.peek(1), "=")) this.namedValue(value);
+      else this.stop(value, places);
       if (isPunct(this.tok, ")")) {
         this.pos++;
         break;
@@ -132,9 +128,48 @@ export class Values extends Expressions {
       if (!isPunct(this.tok, ",")) this.expected('"," or ")"');
       this.pos++;
     }
+    if (places.some((p) => p !== null)) value.places = places;
     value.span = join(fn.span, this.prevSpan());
-    if (value.stops.length < 2) this.fail(value.span, `${paint}() needs at least two colours`);
+    if (value.stops.length < 2) this.fail(value.span, fewColours(paint));
     return value;
+  }
+
+  /** A colour and where it is; or the angle, which is the last thing in a `linear`. Neither needs brackets of its own when it is worked out. */
+  private stop(value: PaintValue, places: (Scalar | null)[]): void {
+    const { paint } = value;
+    const from = this.pos;
+    if (value.values !== undefined) this.fail(this.tok.span, `the colours of ${paint}() come before what has a name`);
+    const v = this.inBrackets("a colour");
+    if (v.kind === "num") {
+      if (paint === "radial") this.fail(v.span, "radial() has no angle: after its colours come x, y and r, as in radial(white, black, x=30%, y=20%, r=80%)");
+      if (!isPunct(this.tok, ")")) {
+        this.fail(v.span, v.unit === "%" ? 'the place of a colour goes right behind it, as in "red 40%"' : "the angle of linear() goes last, after the colours");
+      }
+      if (v.unit !== "" && v.unit !== "deg") this.fail(v.span, `the angle of linear() is in degrees, not "${v.unit}"`, "E204");
+      value.angle = v.value;
+      return;
+    }
+    if (v.kind === "paint") this.fail(v.span, `a stop of ${paint}() is a colour, not a gradient`, "E204");
+    if (v.kind !== "color" && v.kind !== "ident" && v.kind !== "expr") {
+      this.pos = from;
+      this.expected("a colour");
+    }
+    value.stops.push(v);
+    if (!this.startsValue(this.tok)) {
+      places.push(null);
+      return;
+    }
+    const place = this.inBrackets("where the colour is, as a percent");
+    if (place.kind !== "num" && place.kind !== "ident" && place.kind !== "expr") this.fail(place.span, `the colours of ${paint}() are separated with ",", and what stands behind one is its place, as in "red 40%"`);
+    places.push(place);
+  }
+
+  private namedValue(value: PaintValue): void {
+    const { name, span } = this.name("the name of a value");
+    if (value.paint === "linear") this.fail(span, `"${name}" does not belong to linear(), which has an angle at its end and nothing with a name`);
+    if (value.values?.some((v) => v.name === name)) this.fail(span, `"${name}" is given twice`);
+    this.pos++; // the "="
+    (value.values ??= []).push({ name, nameSpan: span, value: this.scalarInBrackets(`a value for "${name}"`) });
   }
 
   /** A number, or something that stands for one: a name or a calculation. */

@@ -200,8 +200,8 @@ test.describe("the sketch look", () => {
   });
 
   test("what is smooth gets no lines: a gradient, a soft shadow, a vignette, the frame's own border", async ({ page }) => {
-    const gradient = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(255, 255, 255) }, { at: 1, color: rgb(143, 168, 255) }], angle: 90 } });
-    const dark = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(8, 8, 10) }, { at: 1, color: rgb(40, 40, 48) }], angle: 0 } });
+    const gradient = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(255, 255, 255) }, { at: 1, color: rgb(143, 168, 255) }], values: { angle: 90 } } });
+    const dark = backdrop([1, 1, 1, 1], "bg", { fill: { kind: "linear", stops: [{ at: 0, color: rgb(8, 8, 10) }, { at: 1, color: rgb(40, 40, 48) }], values: { angle: 0 } } });
     const card = rect("card", 600, 600, rgb(255, 255, 255), {}, { shadow: { color: [0, 0, 0, 0.35], blur: 60, x: 0, y: 24 } });
     // At both reaches of the line: a panel 540 px wide, and one 960.
     for (const [w, h] of [[1080, 1920], [1920, 1080]] as const) {
@@ -312,7 +312,7 @@ const unpack = (packed: PackedPicture): Picture => ({ width: packed.width, heigh
 
 /** A linear move from `a` at frame `f0` to `b` at frame `f1`. */
 const ramp = (a: number, b: number, f0: number, f1: number): Track => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: { kind: "bezier", p: [0, 0, 1, 1] } }] });
-const scene = (name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0], camera: {}, finish: {}, effects: [], transition: null, ...over });
+const scene = (name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo => ({ name, start, end, intent: null, notes: [], origin: [0, 0, 0], camera: {}, finish: {}, colors: {}, effects: [], transition: null, ...over });
 const during = (start: number, end: number): Partial<Layer> => ({ start, end });
 
 /**

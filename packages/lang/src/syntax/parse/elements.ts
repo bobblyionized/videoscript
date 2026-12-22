@@ -6,7 +6,7 @@
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ElementKind, ElementStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, PropStmt, Timed } from "../ast.js";
+import type { Chain, ElementKind, ElementStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
@@ -95,7 +95,14 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
-    const chain: Chain = { start: this.tuple(`a value for "${first.name}"`, AFTER_VALUES), steps: [] };
+    const chain = this.steps(`a value for "${first.name}"`);
+    this.startsAt(chain);
+    return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+  }
+
+  /** The values of a chain, its steps and how it starts again: all but its `at`. */
+  protected steps(what: string): Chain {
+    const chain: Chain = { start: this.tuple(what, AFTER_VALUES), steps: [] };
     while (isPunct(this.tok, "->")) {
       if (chain.smooth) this.fail(this.tok.span, '"smooth" goes after the last value: it makes one move of all the steps');
       chain.steps.push(this.step(chain));
@@ -103,15 +110,17 @@ export class Elements extends Values {
     // Most lines end here, or go on with their "at".
     if (this.tok.kind === "ident" && this.tok.name !== "at") this.again(chain);
     const t = this.tok;
-    if (isWord(t, "at")) {
-      this.pos++;
-      chain.at = this.time('a time after "at"');
-      const late = this.tok;
-      if (late.kind === "ident" && BEFORE_AT.has(late.name)) this.fail(late.span, `"at" goes last on its line, so "${late.name}" goes before it`);
-    } else if (isWord(t, "ease") || isWord(t, "over")) {
-      this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
-    }
-    return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
+    if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
+    return chain;
+  }
+
+  /** Takes `at T`, the last thing on the line of something that starts at a time. */
+  protected startsAt(stmt: { at?: TimeExpr }): void {
+    if (!isWord(this.tok, "at")) return;
+    this.pos++;
+    stmt.at = this.time('a time after "at"');
+    const late = this.tok;
+    if (late.kind === "ident" && BEFORE_AT.has(late.name)) this.fail(late.span, `"at" goes last on its line, so "${late.name}" goes before it`);
   }
 
   /** One step from its arrow on: values with their easing and duration, or a time in which nothing changes. */
@@ -163,7 +172,7 @@ export class Elements extends Values {
   }
 
   /** What follows "ease": a name, and in brackets right behind it what it is given. */
-  private easing(step: MoveStep): void {
+  protected easing(step: Moving): void {
     const name = this.tok;
     if (name.kind !== "ident" || RESERVED.has(name.name)) return this.expected('the name of an easing after "ease"');
     step.ease = name.name;
@@ -240,12 +249,7 @@ export class Elements extends Values {
       } else break;
     }
     if (every === undefined) this.expected(`"every" and how long one turn takes, as in: ${move} rotate 5deg every 2s`);
-    if (isWord(this.tok, "at")) {
-      this.pos++;
-      stmt.at = this.time('a time after "at"');
-      const late = this.tok;
-      if (late.kind === "ident" && BEFORE_AT.has(late.name)) this.fail(late.span, `"at" goes last on its line, so "${late.name}" goes before it`);
-    }
+    this.startsAt(stmt);
     return this.finish(stmt, first);
   }
 

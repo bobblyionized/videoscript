@@ -12,6 +12,7 @@ import { suggest } from "../compile/names.js";
 import { correction } from "../diagnostics.js";
 import type { ColorLike, ExprNode, ExprValue, IdentValue, MposValue, NumValue, Operator, PaintValue, Scalar, Span, TimeExpr, Value, VarValue } from "../syntax/ast.js";
 import type { Report } from "../syntax/lexer.js";
+import { CALLED } from "../syntax/parse/expressions.js";
 import { FUNCTIONS, between, isSolid } from "./functions.js";
 import type { Random } from "./random.js";
 import type { Scope } from "./scope.js";
@@ -90,15 +91,42 @@ class Evaluator {
     throw new Problem(`a calculation with ${named(v.base)} in it is a point in time, which cannot stand here`);
   }
 
-  /** A gradient whose stops are colours. A let among them stays a name, as it does outside a calculation. */
+  /** A gradient whose stops are colours, with its places and its values worked out. A let among them stays a name, as it does outside a calculation. */
   paint(p: PaintValue): PaintValue {
-    const stop = (s: ColorLike): ColorLike => {
-      const given = s.kind === "ident" ? this.scope.given(s.name) : undefined;
-      const v = s.kind === "expr" ? this.value(s) : given === undefined ? s : placed(given, s.span);
-      if (isSolid(v)) return v;
-      throw v.kind === "lost" ? new Lost() : new Problem(`a stop of a gradient is a colour, not ${named(v)}`, "E204", s.span);
-    };
-    return p.stops.every((s) => s.kind === "color") ? p : { ...p, stops: p.stops.map(stop) };
+    const known = p.stops.every((s) => s.kind === "color") && (p.places ?? []).every((v) => v === null || v.kind === "num") && (p.values ?? []).every((v) => v.value.kind === "num");
+    if (known) return p;
+    const out: PaintValue = { ...p, stops: [] };
+    const places: (Scalar | null)[] = [];
+    p.stops.forEach((s, i) => {
+      const v = this.part(s);
+      const place = p.places?.[i] ?? null;
+      if (isSolid(v)) {
+        out.stops.push(v);
+        places.push(place && this.numberOf(place, "the place of a stop"));
+      } else if (v.kind === "num" && p.paint === "linear" && p.angle === undefined && place === null && i > 0 && i === p.stops.length - 1) {
+        // What the last one stands for could not be seen before.
+        if (partsOf(v).some(({ unit }) => unit !== "" && unit !== "deg")) throw new Problem(`the angle of linear() is in degrees, and this is ${sumText(v)}`, "E204", s.span);
+        out.angle = v.value;
+      } else throw new Problem(`a stop of a gradient is a colour, not ${named(v)}`, "E204", s.span);
+    });
+    if (p.places !== undefined) out.places = places;
+    if (p.values !== undefined) out.values = p.values.map((v) => ({ ...v, value: this.numberOf(v.value, `"${v.name}" of ${p.paint}()`) }));
+    return out;
+  }
+
+  /** A part of a gradient: a colour or a number that is worked out here, or a name for the compiler. */
+  private part(v: ColorLike | Scalar): Value {
+    const given = v.kind === "ident" ? this.scope.given(v.name) : undefined;
+    const found = v.kind === "expr" ? this.value(v) : given === undefined ? v : placed(given, v.span);
+    if (found.kind === "lost") throw new Lost();
+    return found;
+  }
+
+  private numberOf(v: Scalar, what: string): Scalar {
+    const found = this.part(v);
+    if (found.kind === "num") return placed(found, v.span) as NumValue;
+    if (found.kind === "ident") return found;
+    throw new Problem(`${what} is a number, not ${named(found)}`, "E204", v.span);
   }
 
   private variable(v: VarValue): Result {
@@ -219,7 +247,7 @@ class Evaluator {
 
   private call(name: string, args: readonly ExprNode[], span: Span): Result {
     const fn = FUNCTIONS.get(name);
-    if (fn === undefined) throw new Problem(`there is no function "${name}"`, "E201", span, correction(span, suggest(name, [...FUNCTIONS.keys()])));
+    if (fn === undefined) throw new Problem(`there is no function "${name}"`, "E201", span, correction(span, suggest(name, CALLED)));
     if (args.length < fn.min || args.length > fn.max) {
       throw new Problem(`${name}() is written ${fn.usage}, with ${args.length === 0 ? "nothing" : args.length === 1 ? "one value" : `${args.length} values`} here`);
     }
@@ -263,7 +291,14 @@ class Evaluator {
         if (node.op !== "neg") this.skip(node.b);
       }
     } else if (node.kind === "expr") this.skip(node.node);
-    else if (node.kind === "paint") node.stops.forEach((s) => this.skip(s));
+    else if (node.kind === "paint") {
+      node.stops.forEach((s, i) => {
+        this.skip(s);
+        const place = node.places?.[i];
+        if (place) this.skip(place);
+      });
+      node.values?.forEach((v) => this.skip(v.value));
+    }
   }
 }
 

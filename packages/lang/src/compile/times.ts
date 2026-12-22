@@ -54,7 +54,7 @@ const MAX_FRAMES = 1e9;
 const STAND_IN_TEMPO: Tempo = { bpm: 120, offset: 0 };
 
 /** What can count from the one before it with `<` and `>`, each kind for itself. */
-export type Kind = "element" | "animation" | "flash";
+export type Kind = "element" | "animation" | "flash" | "palette";
 
 /** A statement that the next one of its kind can count from. */
 export interface Beside {
@@ -128,6 +128,8 @@ export interface SceneRec {
   motions: Motion[];
   /** What the scene adds to the camera and the finish. */
   added: Added[];
+  /** The palette names that have another colour in the scene, at least for a while. */
+  changing: ReadonlySet<string>;
   /** The scene after it. */
   next?: SceneRec;
 }

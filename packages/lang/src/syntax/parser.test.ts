@@ -189,11 +189,28 @@ describe("top-level statements", () => {
     expect(top<LensStmt>("lens 50\n")).toMatchObject({ kind: "lens", value: { kind: "num", value: 50, unit: "" } });
   });
   test("bg takes a colour, a name, none or a gradient", () => {
-    expect(top<BgStmt>("bg #fff\n").paint).toMatchObject({ kind: "color", hex: "fff" });
-    expect(top<BgStmt>("bg ink\n").paint).toMatchObject({ kind: "ident", name: "ink" });
-    expect(top<BgStmt>("bg none\n").paint).toMatchObject({ kind: "ident", name: "none" });
-    expect(top<BgStmt>("bg linear(#ffffff, #8fa8ff, 90deg)\n").paint).toMatchObject({
+    expect(top<BgStmt>("bg #fff\n").chain).toMatchObject({ steps: [], start: [{ kind: "color", hex: "fff" }] });
+    expect(top<BgStmt>("bg #fff\n").chain.start[0]).toMatchObject({ kind: "color", hex: "fff" });
+    expect(top<BgStmt>("bg ink\n").chain.start[0]).toMatchObject({ kind: "ident", name: "ink" });
+    expect(top<BgStmt>("bg none\n").chain.start[0]).toMatchObject({ kind: "ident", name: "none" });
+    expect(top<BgStmt>("bg linear(#ffffff, #8fa8ff, 90deg)\n").chain.start[0]).toMatchObject({
       kind: "paint", paint: "linear", angle: 90, stops: [{ kind: "color", hex: "ffffff" }, { kind: "color", hex: "8fa8ff" }],
+    });
+  });
+  test("a gradient says where its colours are, and what it has a name for", () => {
+    const paint = (text: string) => top<BgStmt>(`bg ${text}\n`).chain.start[0] as PaintValue;
+    const bare = paint("radial(red, blue)");
+    expect([bare.places, bare.values, bare.angle]).toEqual([undefined, undefined, undefined]);
+    expect(paint("linear(red 10%, gap, (blue) .5, 90deg)")).toMatchObject({
+      stops: [{ name: "red" }, { name: "gap" }, { name: "blue" }], places: [{ value: 10, unit: "%" }, null, { value: 0.5, unit: "" }], angle: 90,
+    });
+    expect(paint("radial(red, blue, r=80%, x=side)").values).toMatchObject([
+      { name: "r", nameSpan: { col: 22, endCol: 23 }, value: { value: 80, unit: "%", span: { col: 24, endCol: 27 } } }, { name: "x", value: { kind: "ident", name: "side" } },
+    ]);
+  });
+  test("a background can change", () => {
+    expect(top<BgStmt>("bg red -> blue ease linear over 2f -> hold 3f at 1s\n").chain).toMatchObject({
+      start: [{ name: "red" }], steps: [{ values: [{ name: "blue" }], ease: "linear", over: { value: 2 } }, { hold: { value: 3 } }], at: { base: { value: 1 } },
     });
   });
   test("camera and finish properties, flash and elements at the top level", () => {
@@ -471,7 +488,7 @@ describe("ids, colours and comments at the end of a line", () => {
     expect(top<LensStmt>("lens 50 # wide\n")).toMatchObject({ comment: "wide", value: { value: 50 } });
     expect(top<LensStmt>("lens 50 # wide\n").id).toBeUndefined();
     expect(top<LensStmt>("lens 50 #\n").comment).toBe("");
-    expect(top<BgStmt>("bg #fff # paper\n")).toMatchObject({ paint: { hex: "fff" }, comment: "paper" });
+    expect(top<BgStmt>("bg #fff # paper\n")).toMatchObject({ chain: { start: [{ hex: "fff" }], steps: [] }, comment: "paper" });
     expect(top<LensStmt>("lens 50\n").comment).toBeUndefined();
   });
   test("a comment keeps its own spacing after the first space", () => {
@@ -554,8 +571,8 @@ describe("spans", () => {
     expect(img.nameSpan).toEqual({ line: 1, col: 7, endLine: 1, endCol: 12 });
     expect(img.path.span).toEqual({ line: 1, col: 15, endLine: 1, endCol: 22 });
     const bg = top<BgStmt>("bg linear(#fff, ink, 45deg)\n");
-    expect(bg.paint.span).toEqual({ line: 1, col: 4, endLine: 1, endCol: 28 });
-    expect((bg.paint as PaintValue).stops[1]!.span).toEqual({ line: 1, col: 17, endLine: 1, endCol: 20 });
+    expect(bg.chain.start[0]!.span).toEqual({ line: 1, col: 4, endLine: 1, endCol: 28 });
+    expect((bg.chain.start[0] as PaintValue).stops[1]!.span).toEqual({ line: 1, col: 17, endLine: 1, endCol: 20 });
   });
   test("a byte order mark is skipped and counts as the first column", () => {
     const lens = top<LensStmt>("\uFEFFlens 50\n");

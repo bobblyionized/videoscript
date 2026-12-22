@@ -28,7 +28,7 @@ export function layerOf(id: string, over: Partial<Layer> = {}): Layer {
     id, kind: "shape", parent: null, scene: null, start: 0, end: 90, of: null, words: null,
     shape: { kind: "rect", w: 100, h: 100, radius: 0 }, text: null, source: null,
     fill: { kind: "solid", color: [1, 1, 1, 1] }, stroke: null, shadow: null,
-    tracks: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
+    tracks: {}, colors: {}, slot: null, anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: false, z: 0,
     clip: false, flat: false, mask: null, effects: [],
     ...over,
   };
@@ -36,7 +36,7 @@ export function layerOf(id: string, over: Partial<Layer> = {}): Layer {
 
 /** A scene in which nothing is set, for the frames [start, end). */
 export function sceneOf(name: string, start: number, end: number, over: Partial<SceneInfo> = {}): SceneInfo {
-  return { name, start, end, intent: null, notes: [], origin: [0, 0, 0], camera: {}, finish: {}, effects: [], transition: null, ...over };
+  return { name, start, end, intent: null, notes: [], origin: [0, 0, 0], camera: {}, finish: {}, colors: {}, effects: [], transition: null, ...over };
 }
 
 /** A piece of 90 frames at 30 fps, 1080 x 1920, without scenes, that has these layers. */

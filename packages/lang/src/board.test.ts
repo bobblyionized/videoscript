@@ -217,19 +217,23 @@ describe("panels", () => {
   });
 
   test("a fade, a colour change, a resize or a trim is a new panel without an arrow", () => {
-    const changes: Tracks[] = [
+    const moving: Tracks[] = [
       { opacity: ramp(0, 1, 0, 59) },
-      { fillG: ramp(0, 1, 0, 59) },
       { w: ramp(100, 900, 0, 59) },
       { trimEnd: ramp(0, 1, 0, 59) },
       { rotate: ramp(0, 180, 0, 59) },
       { scaleX: ramp(0, 1, 0, 59), scaleY: ramp(0, 1, 0, 59) },
     ];
+    const changes: Pick<Layer, "tracks" | "colors">[] = [
+      ...moving.map((tracks) => ({ tracks, colors: {} })),
+      { tracks: {}, colors: { fill: { keys: [{ f: 0, c: [0, 0, 1, 1] }, { f: 59, c: [0, 1, 1, 1] }] } } },
+    ];
     // Whichever point of its box a thing grows or turns about, it does it in its place.
-    for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [0, 0.5]] as const) for (const tracks of changes) {
-      const p = boardPanels(solo([rect("r", { anchorX, anchorY, tracks })]));
-      expect(labels(p), Object.keys(tracks).join()).toEqual(["start", "pose", "end"]);
-      expect(arrowsOf(p), Object.keys(tracks).join()).toEqual([]);
+    for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [0, 0.5]] as const) for (const change of changes) {
+      const p = boardPanels(solo([rect("r", { anchorX, anchorY, ...change })]));
+      const which = Object.keys({ ...change.tracks, ...change.colors }).join();
+      expect(labels(p), which).toEqual(["start", "pose", "end"]);
+      expect(arrowsOf(p), which).toEqual([]);
     }
   });
 

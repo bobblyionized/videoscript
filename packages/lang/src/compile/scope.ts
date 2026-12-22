@@ -205,6 +205,11 @@ export class Declarations {
     return null;
   }
 
+  /** What a name is that a let, a palette colour or a mark could have; undefined when it is nothing. */
+  protected meaningOf(name: string): string | undefined {
+    return TAKEN.get(name) ?? this.names.get(name)?.what;
+  }
+
   /** Takes a name for a let, a palette colour or a mark. False, with a report, when it is not free. */
   private claim(name: string, span: Span, what: string): boolean {
     const meaning = TAKEN.get(name);

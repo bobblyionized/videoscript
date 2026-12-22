@@ -2,7 +2,7 @@
  * What the page knows of the project, and everything it works out from it. All
  * of it is plain functions of plain data: nothing here touches the page.
  */
-import type { Diagnostic, Layer, LayerKind, SceneInfo, Timeline, Tracks } from "@videoscript/lang";
+import { isMove, type Diagnostic, type Layer, type LayerKind, type SceneInfo, type Timeline } from "@videoscript/lang";
 import type { StatePayload } from "./api.js";
 
 /** The project as it is shown. */
@@ -216,7 +216,7 @@ export function layerRows(tl: Timeline, file = ""): Row[] {
     placed.add(layer);
     const start = Math.max(from, layer.start);
     const end = Math.max(start, Math.min(to, layer.end));
-    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer.tracks, start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
+    rows.push({ id: layer.id, kind: layer.kind, depth, start, end, moves: movesOf(layer, start, end), words: wordsOf(tl, layer), line: lineOf(tl, layer.id, file) });
     for (const child of inside.get(layer.id) ?? []) place(child, depth + 1, start, end);
   };
   for (const layer of inside.get(null) ?? []) place(layer, 0, 0, tl.duration);
@@ -237,13 +237,12 @@ function wordsOf(tl: Timeline, layer: Layer): string {
 }
 
 /** The stretches between two keys that differ, over all the tracks, joined where they overlap. A step is not one. */
-function movesOf(tracks: Tracks, start: number, end: number): [number, number][] {
+function movesOf({ tracks, colors }: Layer, start: number, end: number): [number, number][] {
   const spans: [number, number][] = [];
-  for (const { keys } of Object.values(tracks)) {
+  for (const { keys } of [...Object.values(tracks), ...Object.values(colors)]) {
     for (const [i, key] of keys.entries()) {
-      const before = keys[i - 1];
-      if (before === undefined || key.v === before.v || key.ease?.kind === "hold") continue;
-      const from = Math.max(start, before.f);
+      if (!isMove(keys[i - 1], key)) continue;
+      const from = Math.max(start, keys[i - 1]!.f);
       const to = Math.min(end, key.f);
       if (from < to) spans.push([from, to]);
     }

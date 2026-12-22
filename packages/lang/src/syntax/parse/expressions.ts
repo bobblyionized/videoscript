@@ -12,6 +12,8 @@
  */
 import type { ColorValue, ExprNode, NumValue, Operator, Value } from "../ast.js";
 import type { HashToken, IdentToken, NumToken, Token } from "../lexer.js";
+import { suggest } from "../../compile/names.js";
+import { correction } from "../../diagnostics.js";
 import { Cursor, isPunct, join } from "./cursor.js";
 
 /** Words that introduce a clause and so can never be read as a value or used as a name. */
@@ -19,6 +21,9 @@ export const RESERVED: ReadonlySet<string> = new Set(["at", "for", "over", "ease
 
 /** Every function of the language. The parser needs the names in one place only, to tell a function from two values with a space between them; what each does is in expand/functions.ts. */
 export const FUNCTION_NAMES = ["min", "max", "clamp", "abs", "round", "floor", "ceil", "mod", "sin", "cos", "if", "mix", "pick", "rand", "pad", "alpha"] as const;
+
+/** Everything that is written with a bracket behind its name: the functions, and the gradients, which are values. */
+export const CALLED: readonly string[] = [...FUNCTION_NAMES, "linear", "radial"];
 
 /** How many brackets may stand inside each other, and how many operators, functions and brackets one line may hold. What reads the tree recurses, and must not run out of stack. */
 const MAX_NESTING = 32;
@@ -170,6 +175,10 @@ export abstract class Expressions extends Cursor {
     const args: ExprNode[] = [];
     if (!isPunct(this.tok, ")")) {
       for (;;) {
+        // Only a gradient has values with names. Of what looks like one it is the name in front that is wrong.
+        if (this.tok.kind === "ident" && isPunct(this.peek(1), "=") && !CALLED.includes(name.name)) {
+          this.fail(name.span, `there is no function "${name.name}"`, "E201", correction(name.span, suggest(name.name, CALLED)));
+        }
         args.push(this.comparison("a value"));
         if (!isPunct(this.tok, ",")) break;
         this.pos++;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { layerOf, sceneOf, timelineOf } from "../testing.js";
-import type { Layer, Mat4, Slot, Timeline, Track, Tracks } from "./ir.js";
+import { mixColor } from "./color.js";
+import type { Layer, Mat4, RGBA, Slot, Timeline, Track, Tracks } from "./ir.js";
 import { transformPoint, type Vec3 } from "./mat.js";
 import { layersAt, placement } from "./placement.js";
 import { frameRecipe, type DrawLayer } from "./recipe.js";
@@ -132,13 +133,14 @@ describe("time in steps", () => {
   });
 
   test("all that changes on it goes in steps: its size, its fill, its line, its opacity", () => {
-    const all = box({ step: 4 }, {
-      w: ramp(0, 10, 10, 110), h: 10, radius: ramp(0, 0, 10, 10), fillR: ramp(0, 0, 10, 1), fillG: 0, fillB: 0, fillA: 1, opacity: ramp(0, 0, 10, 1),
+    const [black, red]: [RGBA, RGBA] = [[0, 0, 0, 1], [1, 0, 0, 1]];
+    const all = box({ step: 4, colors: { fill: { keys: [{ f: 0, c: black }, { f: 10, c: red }] } } }, {
+      w: ramp(0, 10, 10, 110), h: 10, radius: ramp(0, 0, 10, 10), opacity: ramp(0, 0, 10, 1),
       trimStart: 0, trimEnd: ramp(0, 0, 10, 1),
     });
     const [draw, held] = [drawn(all, 7), drawn(all, 4)];
     expect(draw).toEqual(held);
-    expect(draw).toMatchObject({ shape: { w: 50, radius: 4 }, fill: { color: [0.4, 0, 0, 1] }, trim: [0, 0.4], opacity: 0.4 });
+    expect(draw).toMatchObject({ shape: { w: 50, radius: 4 }, fill: { color: mixColor(black, red, 0.4) }, trim: [0, 0.4], opacity: 0.4 });
   });
 
   test("steps count from where the layer starts, and need not be whole frames", () => {

@@ -1,6 +1,9 @@
-import { type RGBA, type TextSpec } from "@videoscript/lang";
+import type { RGBA, TextSpec as AnyText } from "@videoscript/lang";
 import { cssColor } from "./color.js";
 import { FONT_WEIGHTS, fontsGeneration } from "./fonts.js";
+
+/** A text as the recipe of a frame has it, with its colours worked out. */
+type TextSpec = AnyText<RGBA>;
 
 /**
  * Text: how a `TextSpec` is laid out, measured and drawn.

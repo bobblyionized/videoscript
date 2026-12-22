@@ -9,36 +9,61 @@
  * that for all the statements of a block, whatever they are about: a layer, or
  * the camera and the finish of a scene or of the piece. What `wiggle` and `sway`
  * add is read by `addition` and goes on the same tracks, on top.
+ *
+ * All of that is the same for a number and for a colour, up to the tracks: what
+ * has colours in it is read and put on its layer in paints.ts.
  */
 import { correction } from "../diagnostics.js";
 import { Random } from "../expand/random.js";
-import type { Chain, MovePropStmt, MoveStep, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
+import type { Chain, MovePropStmt, Moving, PropStmt, Scalar, Span, Value } from "../syntax/ast.js";
+import { sameColor } from "../timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "../timeline/easing.js";
-import type { EaseSpec, Key, Move, Track, Tracks } from "../timeline/ir.js";
+import type { Color, EaseSpec, Move, Track, Tracks } from "../timeline/ir.js";
 import { arcSpline } from "../timeline/spline.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { lineOf } from "./findings.js";
 import { fullId } from "./ids.js";
 import type { PropertyPlace, PropertySpec } from "./properties.js";
-import { EPS, SLACK, Times, nearOf, noted, round, type Block } from "./times.js";
+import { EPS, SLACK, Times, nearOf, noted, round, type Block, type Kind } from "./times.js";
 import { tidy } from "./units.js";
-import { isNone } from "./values.js";
 
 /** The most keys one line may ask for, and all that go on by themselves together: each counts once for every track it is on, and so does each point of a curve. */
-const MAX_KEYS = 10_000;
+export const MAX_KEYS = 10_000;
 const MAX_ALL_KEYS = 500_000;
 
+/** What a track can have at a time. */
+export type Point = number | Color;
+export const same = (a: Point, b: Point): boolean => a === b || (typeof a === "object" && typeof b === "object" && sameColor(a, b));
+
+/** A key while its track is being made. */
+export interface PointKey<V> {
+  f: number;
+  v: V;
+  ease?: EaseSpec;
+}
+
+/** A track while it is being made. */
+export type PointTrack<V> = Pick<Track, "curve"> & { keys: PointKey<V>[] };
+
+/** A key of a statement. There are many, so all are made alike: every field is there. */
+interface Stop<V> {
+  f: number;
+  v: V[];
+  ease: EaseSpec | undefined;
+  again: "cut" | "on" | undefined;
+}
+
 /** One property statement, resolved: the keys it asks for on each of its tracks. */
-export interface Motion {
+export interface Motion<V extends Point = number> {
   stmt: PropStmt;
   name: string;
-  /** The tracks it writes; a key's `v` has one number for each. */
+  /** The tracks it writes; a key's `v` has one point for each. */
   tracks: readonly string[];
   /**
    * The first key has no ease. One with `again` is where the chain starts over, and has none either: with a cut, or going
    * on when it ends as it began, be it a whole number of turns further.
    */
-  keys: { f: number; v: number[]; ease?: EaseSpec; again?: "cut" | "on" }[];
+  keys: Stop<V>[];
   /** The way of a `smooth` move, whose keys say with their one value how far along it is. A point has one number for each track. */
   curve?: { at: number[]; points: number[][] };
   /** When the first key and the last one are. Exact, as the keys are: only `write` rounds what has to be. */
@@ -46,6 +71,18 @@ export interface Motion {
   t1: number;
   /** A still value written with `at`: a step at that time, not a value for the whole block. */
   step: boolean;
+}
+
+/** How the values of a statement are read. */
+export interface Reader<V extends Point> {
+  /** One tuple, as what its tracks take; undefined, with a report, when it is not one. They are asked for in the order in which they are written. */
+  tuple(values: readonly Value[]): V[] | undefined;
+  /** The tracks, once the first tuple has been read, which has `parts` parts. */
+  tracks(parts: number): readonly string[];
+  /** Whether a part is an angle, which is the same to the eye after a whole turn. */
+  isAngle(part: number): boolean;
+  /** Whether the values are places or numbers, which a smooth line can go through. */
+  smooth: boolean;
 }
 
 /** One `wiggle` or `sway`, resolved: what it adds to each track that it moves. */
@@ -79,7 +116,7 @@ export const hold = (): EaseSpec => ({ kind: "hold" });
  * a fraction of a frame later ends on that frame instead: a frame shows what
  * was there before the jump or what is there after it, never a bit of both.
  */
-export function jump(keys: Key[], f: number, v: number): void {
+export function jump<V>(keys: PointKey<V>[], f: number, v: V): void {
   for (let i = keys.length - 1; i >= 0 && keys[i]!.f > f; i--) keys[i]!.f = f;
   // A value this leaves no time at all goes. At the start of a track it would even win: `evalTrack` takes the first key there.
   for (let last = keys[keys.length - 1]; last !== undefined && last.f === f; last = keys[keys.length - 1]) {
@@ -100,19 +137,20 @@ export function jump(keys: Key[], f: number, v: number): void {
  * is ahead of it, a second key marks where it starts; when the frame is behind
  * it, no frame lies in between, and the move's own start is the jump.
  */
-export function write(keys: Key[], m: Motion, i: number): void {
+export function write<V extends Point>(keys: PointKey<V>[], m: Motion<V>, i: number): void {
   const t0 = m.keys[0]!.f;
   const v = m.keys[0]!.v[i]!;
-  const steps = m.keys.slice(1);
   const last = keys[keys.length - 1];
-  const start = steps.length === 0 ? round(t0) : t0;
-  if (last !== undefined && last.v !== v) {
+  const start = m.keys.length === 1 ? round(t0) : t0;
+  if (last !== undefined && !same(last.v, v)) {
     const f = Math.min(round(t0), start);
     jump(keys, f, v);
     if (f < start) keys.push({ f: start, v, ease: hold() });
-  } else if (last === undefined || start > last.f + EPS) keys.push({ f: start, v, ease: hold() });
-  for (const k of steps) {
-    if (k.again) {
+  } else if (last === undefined) keys.push({ f: start, v });
+  else if (start > last.f + EPS) keys.push({ f: start, v, ease: hold() });
+  for (let at = 1; at < m.keys.length; at++) {
+    const k = m.keys[at]!;
+    if (k.again !== undefined) {
       startOver(keys, k.f, k.v[i]!, k.again === "on");
       continue;
     }
@@ -131,9 +169,9 @@ export function write(keys: Key[], m: Motion, i: number): void {
  * a wheel does after a whole turn, starts over between two frames: on a whole
  * one it would stumble once a turn.
  */
-function startOver(keys: Key[], t: number, v: number, goesOn: boolean): void {
+function startOver<V extends Point>(keys: PointKey<V>[], t: number, v: V, goesOn: boolean): void {
   const end = keys[keys.length - 1]!;
-  if (end.v === v) {
+  if (same(end.v, v)) {
     if (t > end.f + EPS) keys.push({ f: t, v, ease: hold() });
     return;
   }
@@ -156,24 +194,24 @@ function straightened(m: Motion): Motion {
   const { at, points } = m.curve!;
   const curves = m.tracks.map((_, i): Track => ({ keys: [], curve: { at, v: points.map((p) => p[i]!) } }));
   const pointAt = (along: number): number[] => curves.map((c) => tidy(evalTrack({ ...c, keys: [{ f: 0, v: along }] }, 0, 0)));
-  const keys: Motion["keys"] = [{ f: m.keys[0]!.f, v: pointAt(m.keys[0]!.v[0]!) }];
+  const keys: Motion["keys"] = [{ f: m.keys[0]!.f, v: pointAt(m.keys[0]!.v[0]!), ease: undefined, again: undefined }];
   for (let i = 1; i < m.keys.length; i++) {
     const [a, b] = [m.keys[i - 1]!, m.keys[i]!];
     if (b.again) {
-      keys.push({ f: b.f, v: pointAt(b.v[0]!), again: b.again });
+      keys.push({ f: b.f, v: pointAt(b.v[0]!), ease: undefined, again: b.again });
       continue;
     }
     const count = piecesOf(b.f - a.f);
     const way: Track = { keys: [{ f: 0, v: a.v[0]! }, { f: count, v: b.v[0]!, ...(b.ease && { ease: b.ease }) }] };
-    for (let j = 1; j <= count; j++) keys.push({ f: tidy(a.f + ((b.f - a.f) * j) / count), v: pointAt(evalTrack(way, j, 0)) });
+    for (let j = 1; j <= count; j++) keys.push({ f: tidy(a.f + ((b.f - a.f) * j) / count), v: pointAt(evalTrack(way, j, 0)), ease: undefined, again: undefined });
   }
   const { curve: _, ...rest } = m;
   return { ...rest, keys };
 }
 
 /** Whether the eye sees no jump from the end of a chain to its start: every value is the same there, or a whole number of turns further. */
-const isSeamless = (start: readonly number[], end: readonly number[], { slots }: PropertySpec): boolean =>
-  start.every((v, i) => v === end[i] || (slots[0] === "angle" && (end[i]! - v) % 360 === 0));
+const isSeamless = <V extends Point>(start: readonly V[], end: readonly V[], isAngle: (part: number) => boolean): boolean =>
+  start.every((v, i) => same(v, end[i]!) || (isAngle(i) && ((end[i] as number) - (v as number)) % 360 === 0));
 
 export class Motions extends Times {
   /** What the random numbers of the piece come from. */
@@ -181,7 +219,7 @@ export class Motions extends Times {
   /** How many keys there are so far. */
   private allKeys = 0;
 
-  private ease(step: MoveStep): EaseSpec | undefined {
+  protected ease(step: Moving & { span: Span }): EaseSpec | undefined {
     const name = step.ease ?? DEFAULT_EASE;
     if (step.easeArgs !== undefined) return this.easeFrom(name, step.easeArgs, step.easeSpan!);
     const spec = Object.hasOwn(EASINGS, name) ? EASINGS[name] : undefined;
@@ -231,16 +269,6 @@ export class Motions extends Times {
 
   /** One tuple of a property that can change over time, as the numbers its tracks take. `origin` is added to a scene's `look`. */
   private tuple(spec: PropertySpec, values: readonly Value[], origin: readonly number[] | undefined): number[] | undefined {
-    if (spec.name === "fill") {
-      if (!this.count(spec, values)) return undefined;
-      const v = this.deref(values[0]!);
-      if (v === undefined) return undefined;
-      if (v.kind === "paint" || isNone(v)) {
-        this.report("E212", values[0]!.span, `a fill that changes over time is a solid colour throughout, not ${v.kind === "paint" ? "a gradient" : '"none"'}`);
-        return undefined;
-      }
-      return this.colorOf(v, values[0]!.span, '"fill"');
-    }
     const out = this.numbers(spec, values);
     if (out === undefined) return undefined;
     // One scale is the scale of both axes.
@@ -256,7 +284,17 @@ export class Motions extends Times {
    * its easings, and when each key falls. Notes it for the animation after it.
    */
   protected motion(p: PropStmt, spec: PropertySpec, block: Block, origin?: readonly number[]): Motion | undefined {
-    const m = this.resolved(p, spec, block, origin);
+    return this.animation(p, block, {
+      tuple: (values) => this.tuple(spec, values, origin),
+      tracks: (parts) => spec.tracks!.slice(0, parts),
+      isAngle: () => spec.slots[0] === "angle",
+      smooth: true,
+    });
+  }
+
+  /** The same for whatever a reader can make points of. */
+  protected animation<V extends Point>(p: PropStmt, block: Block, reader: Reader<V>): Motion<V> | undefined {
+    const m = this.resolved(p, block, reader);
     const { steps, at, every, loop, times } = p.chain;
     if (steps.length === 0 && at === undefined) return m;
     const last = steps[steps.length - 1];
@@ -265,26 +303,26 @@ export class Motions extends Times {
     return m;
   }
 
-  private resolved(p: PropStmt, spec: PropertySpec, block: Block, origin: readonly number[] | undefined): Motion | undefined {
+  private resolved<V extends Point>(p: PropStmt, block: Block, reader: Reader<V>): Motion<V> | undefined {
     const { chain } = p;
     // That there is no more room has been said, once.
     if (this.allKeys > MAX_ALL_KEYS && (chain.smooth || chain.every !== undefined || chain.loop)) return undefined;
-    if (chain.smooth && spec.name === "fill") {
+    if (chain.smooth && !reader.smooth) {
       this.report("E212", p.nameSpan, 'a "smooth" move is a line through places or numbers, and a colour has neither');
       return undefined;
     }
-    const start = this.tuple(spec, chain.start, origin);
+    const start = reader.tuple(chain.start);
     if (start === undefined) return undefined;
     // Most lines are one still value.
     if (chain.steps.length === 0) {
       const t = chain.at === undefined ? block.t0 : this.begins(chain.at, `"${p.name}"`, p.span, block);
       if (t === undefined) return undefined;
       const f = tidy(t);
-      return { stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, start.length), keys: [{ f, v: start }], t0: f, t1: f, step: chain.at !== undefined };
+      return { stmt: p, name: p.name, tracks: reader.tracks(start.length), keys: [{ f, v: start, ease: undefined, again: undefined }], t0: f, t1: f, step: chain.at !== undefined };
     }
     const tuples = [start];
     for (const step of chain.steps) {
-      const t = "hold" in step ? tuples[tuples.length - 1] : this.tuple(spec, step.values, origin);
+      const t = "hold" in step ? tuples[tuples.length - 1] : reader.tuple(step.values);
       if (t === undefined) return undefined;
       tuples.push(t);
     }
@@ -320,29 +358,31 @@ export class Motions extends Times {
       length += d;
     }
 
-    const curve = chain.smooth ? arcSpline(tuples) : undefined;
+    // Only what has numbers throughout is smooth: the reader has said so.
+    const curve = chain.smooth ? arcSpline(tuples as number[][]) : undefined;
     if (curve !== undefined) {
       curve.at = curve.at.map(tidy);
       curve.points = curve.points.map((point) => point.map(tidy));
     }
-    const stops = curve === undefined ? tuples : [start.map(() => 0), start.map(() => 1)];
+    const stops = curve === undefined ? tuples : ([start.map(() => 0), start.map(() => 1)] as V[][]);
     const runs = this.runs(p, t0, length, period, block);
     if (runs === undefined) return undefined;
     if ((runs.count > 1 || curve !== undefined) && !this.room(p.span, runs.count * stops.length, parts, (curve?.at.length ?? 0) * parts)) return undefined;
-    const keys: Motion["keys"] = [];
+    const keys: Motion<V>["keys"] = [];
+    const again = runs.count > 1 && isSeamless(start, tuples[tuples.length - 1]!, (i) => reader.isAngle(i)) ? "on" : "cut";
     for (let run = 0; run < runs.count; run++) {
       let t = t0 + run * runs.period;
-      keys.push(run === 0 ? { f: tidy(t), v: stops[0]! } : { f: tidy(t), v: stops[0]!, again: isSeamless(start, tuples[tuples.length - 1]!, spec) ? "on" : "cut" });
-      for (let i = 0; i < lengths.length; i++) keys.push({ f: tidy((t += lengths[i]!)), v: stops[i + 1]!, ease: eases[from + i]! });
+      keys.push({ f: tidy(t), v: stops[0]!, ease: undefined, again: run === 0 ? undefined : again });
+      for (let i = 0; i < lengths.length; i++) keys.push({ f: tidy((t += lengths[i]!)), v: stops[i + 1]!, ease: eases[from + i]!, again: undefined });
     }
-    const m: Motion = { stmt: p, name: spec.name, tracks: spec.tracks!.slice(0, parts), keys, t0: keys[0]!.f, t1: tidy(runs.end), step: false };
+    const m: Motion<V> = { stmt: p, name: p.name, tracks: reader.tracks(parts), keys, t0: keys[0]!.f, t1: tidy(runs.end), step: false };
     if (curve !== undefined) m.curve = curve;
     return m;
   }
 
-  /** When an animation starts that has an `at`. `line` is its own, which `<` and `>` count from. */
-  private begins(at: Exclude<Chain["at"], undefined>, what: string, line: Span, block: Block): number | undefined {
-    const near = nearOf(block, "animation", line);
+  /** When an animation starts that has an `at`, or another `kind` of change. `line` is its own, which `<` and `>` count from. */
+  protected begins(at: Exclude<Chain["at"], undefined>, what: string, line: Span, block: Block, kind: Kind = "animation"): number | undefined {
+    const near = nearOf(block, kind, line);
     const t = this.time(at, block, '"at"', near);
     if (t === undefined) return undefined;
     if (block.sound && t <= block.t0 - SLACK) {
@@ -354,7 +394,7 @@ export class Motions extends Times {
   }
 
   /** The duration after `every`. */
-  private period(every: Scalar, zero: string): number | undefined {
+  protected period(every: Scalar, zero: string): number | undefined {
     const d = this.duration(every, '"every"');
     if (d === undefined || d > 0) return d;
     this.report("E303", every.span, zero);
@@ -397,16 +437,8 @@ export class Motions extends Times {
       this.report("E303", chain.every!.span, `this takes ${frames(length)} frames and starts again after ${frames(period)}: give it less time, or let it start again later`);
       return undefined;
     }
-    let times = Infinity;
-    if (chain.times !== undefined) {
-      const n = this.number(chain.times, "number", '"times"');
-      if (n === undefined) return undefined;
-      if (!Number.isInteger(n) || n < 1) {
-        this.report("E209", chain.times.span, '"times" is a whole number, 1 or more');
-        return undefined;
-      }
-      times = n;
-    }
+    const times = chain.times === undefined ? Infinity : this.times(chain.times);
+    if (times === undefined) return undefined;
     // Those that would start when the block is over are not there. In a block that is not sound one stands for all.
     const fit = block.sound ? Math.max(1, Math.ceil((block.t1 - t0 - EPS) / period)) : 1;
     const count = Math.min(times, fit);
@@ -418,8 +450,16 @@ export class Motions extends Times {
     return { count, period, end: times < Infinity ? t0 + (times - 1) * period + length : block.sound ? block.t1 : t0 + length };
   }
 
+  /** The number after `times`. */
+  protected times(value: Scalar): number | undefined {
+    const n = this.number(value, "number", '"times"');
+    if (n === undefined || (Number.isInteger(n) && n >= 1)) return n;
+    this.report("E209", value.span, '"times" is a whole number, 1 or more');
+    return undefined;
+  }
+
   /** Whether there is room for this many keys, each on so many tracks, and the points of a curve. Said once when there is not. */
-  private room(at: Span, keys: number, tracks: number, points = 0): boolean {
+  protected room(at: Span, keys: number, tracks: number, points = 0): boolean {
     const before = this.allKeys;
     this.allKeys += keys * tracks + points;
     if (this.allKeys <= MAX_ALL_KEYS) return true;
@@ -441,8 +481,8 @@ export class Motions extends Times {
   }
 
   private addition(s: MovePropStmt, spec: PropertySpec, block: Block, place: string): Added | undefined {
-    if (spec.tracks === null || spec.name === "fill") {
-      this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has none`);
+    if (spec.tracks === null) {
+      this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has ${spec.painted ? "a colour in it" : "none"}`);
       return undefined;
     }
     // The range of a property is one for its value, and this is no value of it.
@@ -472,9 +512,9 @@ export class Motions extends Times {
    * overlap an earlier one reported and left out. Two may meet end to start;
    * two may not cover the same time, or start at the same time.
    */
-  protected inOrder(motions: readonly Motion[]): Motion[] {
+  protected inOrder<V extends Point>(motions: readonly Motion<V>[]): Motion<V>[] {
     const sorted = [...motions].sort((a, b) => a.t0 - b.t0 || a.stmt.span.line - b.stmt.span.line);
-    const kept: Motion[] = [];
+    const kept: Motion<V>[] = [];
     for (const m of sorted) {
       const prev = kept[kept.length - 1];
       if (prev !== undefined && (m.t0 < prev.t1 - EPS || m.t0 <= prev.t0 + EPS)) {
@@ -489,13 +529,42 @@ export class Motions extends Times {
   }
 
   /**
-   * The tracks of `names` that the statements of a block make, in that order.
-   * On each track the first statement's start value holds from before its first
+   * The tracks that the statements of a block make, given in `rows`: those on
+   * one property each. On each track the first statement's start value holds from before its first
    * key, as `evalTrack` has it; every later statement holds the value before it
    * until its own start (see `write`). A step (a still value with `at`) that
    * opens a track starts from the value at rest, and so does a track that the
    * first statement leaves out: the Z that only a later `pos` has must not show
    * before that one starts.
+   */
+  protected keysOf<V extends Point>(rows: readonly (readonly Motion<V>[])[], block: Block, atRest: (track: string) => V): Map<string, PointTrack<V>> {
+    const built = new Map<string, PointTrack<V>>();
+    for (const row of rows) this.writeRow(built, row.length === 1 ? row : this.inOrder(row), block, atRest);
+    // Nothing comes before a track's first key, so there is nothing for it to hold.
+    for (const { keys } of built.values()) if (keys[0]!.ease !== undefined) delete keys[0]!.ease;
+    return built;
+  }
+
+  private writeRow<V extends Point>(built: Map<string, PointTrack<V>>, row: readonly Motion<V>[], block: Block, atRest: (track: string) => V): void {
+    row.forEach((one, nth) => {
+      let m = one;
+      if (m.curve !== undefined && row.length > 1) {
+        const pieces = m.keys.reduce((sum, k, i) => sum + (i === 0 || k.again ? 1 : piecesOf(k.f - m.keys[i - 1]!.f)), 0);
+        if (!this.room(m.stmt.span, pieces, m.tracks.length)) return;
+        m = straightened(m as Motion) as Motion<V>;
+      }
+      m.tracks.forEach((name, i) => {
+        let track = built.get(name);
+        if (track === undefined) built.set(name, (track = { keys: [] }));
+        if (m.curve !== undefined) track.curve = { at: [...m.curve.at], v: m.curve.points.map((point) => point[i]!) };
+        if (track.keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start) track.keys.push({ f: block.start, v: atRest(name) });
+        write(track.keys, m, i);
+      });
+    });
+  }
+
+  /**
+   * The tracks of `names` that the statements of a block make, in that order.
    *
    * What is `added` goes on top. Where no statement says anything of a track,
    * it is added to `under`: the value at rest, unless the caller has more.
@@ -504,8 +573,6 @@ export class Motions extends Times {
     motions: readonly Motion[], names: readonly string[], block: Block, atRest: (track: string) => number, added: readonly Added[] = [],
     under = (track: string): Track => ({ keys: [{ f: block.start, v: atRest(track) }] }),
   ): Tracks {
-    const built = new Map<string, Key[]>();
-    let curves: Map<string, Exclude<Track["curve"], undefined>> | undefined;
     /** The statements on each property. */
     const rows: Motion[][] = [];
     for (const m of motions) {
@@ -514,32 +581,11 @@ export class Motions extends Times {
       if (row === undefined) rows.push([m]);
       else row.push(m);
     }
-    for (const written of rows) {
-      const row = written.length === 1 ? written : this.inOrder(written);
-      row.forEach((one, nth) => {
-        let m = one;
-        if (m.curve !== undefined && row.length > 1) {
-          const pieces = m.keys.reduce((sum, k, i) => sum + (i === 0 || k.again ? 1 : piecesOf(k.f - m.keys[i - 1]!.f)), 0);
-          if (!this.room(m.stmt.span, pieces, m.tracks.length)) return;
-          m = straightened(m);
-        }
-        m.tracks.forEach((track, i) => {
-          if (m.curve !== undefined) (curves ??= new Map()).set(track, { at: [...m.curve.at], v: m.curve.points.map((point) => point[i]!) });
-          let keys = built.get(track);
-          if (keys === undefined) built.set(track, (keys = []));
-          if (keys.length === 0 && (m.step || nth > 0) && round(m.t0) > block.start) keys.push({ f: block.start, v: atRest(track) });
-          write(keys, m, i);
-        });
-      });
-    }
-    // Nothing comes before a track's first key, so there is nothing for it to hold.
-    for (const keys of built.values()) delete keys[0]!.ease;
+    const built = this.keysOf(rows, block, atRest);
     const tracks: Tracks = {};
     for (const name of names) {
-      const keys = built.get(name);
-      if (keys !== undefined) tracks[name] = { keys };
-      const curve = curves?.get(name);
-      if (curve !== undefined) tracks[name]!.curve = curve;
+      const own = built.get(name);
+      if (own !== undefined) tracks[name] = own;
       if (added.length === 0) continue;
       const more = added.flatMap((one) => one.filter(([track]) => track === name).map(([, move]) => move));
       if (more.length === 0) continue;

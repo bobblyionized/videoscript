@@ -350,7 +350,7 @@ grain 5%
 
 ### A disc with thickness
 
-Flat discs, 14 px apart, make a wall, and a tilted group shows it. Small things need steps of 8 px. Only a plain colour can change over time, so the light is a layer of its own on top: a gradient from see-through white to see-through black. The colour changes under it and the light stays where it is.
+Flat discs, 14 px apart, make a wall, and a tilted group shows it. Small things need steps of 8 px. The light is a layer of its own on top: a gradient from see-through white to see-through black. The colour changes under it and the light stays where it is.
 
 ```vs-scene
 group:  #puck
@@ -477,14 +477,12 @@ scene after for 1s:
 
 ### Changing what cannot animate
 
-A stroke, a gradient or a text's colour is fixed for the element's life. Lay the second state exactly over the first and fade it in. For something with light on it, see [the disc](#a-disc-with-thickness).
+A colour, a stroke or a gradient moves by itself. A font, a picture, or a gradient that becomes one of another kind does not: lay the second state exactly over the first and fade it in. For something with light on it, see [the disc](#a-disc-with-thickness).
 
 ```vs-scene
 ellipse 420 420:
-  fill none
-  stroke ink 60px
+  fill linear(sun, ink, 90deg)
 ellipse 420 420:
-  fill none
-  stroke sun 60px
+  fill radial(sun, ink, x=35%, y=30%, r=80%)
   opacity 0% -> 100% ease soft over 12f at 1s
 ```

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { frameRecipe, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
+import { frameRecipe, type ColorTrack, type FrameRecipe, type Layer, type Paint, type RGBA, type ShapeSpec, type Stroke, type Timeline, type Track } from "@videoscript/lang";
 import {
   backdrop, bounds, camera, count, coverage, differing, openHarness, px, rasterBudget, rasterStats, rect, render, renderRecipe, rgb, shape, tlOf,
 } from "./helpers.js";
@@ -33,8 +33,10 @@ const full = (r: number) => r === 255;
 const partial = (r: number) => r > 0 && r < 255;
 
 const stroke = (color: RGBA, width: number, dash: number[] | null = null): Stroke => ({ color, width, dash });
-const linear = (angle: number, ...colors: RGBA[]): Paint => ({ kind: "linear", angle, stops: colors.map((color, i) => ({ at: i / (colors.length - 1), color })) });
-const radial = (...colors: RGBA[]): Paint => ({ kind: "radial", stops: colors.map((color, i) => ({ at: i / (colors.length - 1), color })) });
+const linear = (angle: number, ...colors: RGBA[]): Paint => ({ kind: "linear", values: { angle }, stops: colors.map((color, i) => ({ at: i / (colors.length - 1), color })) });
+/** From the middle of the box to its sides, unless it is moved. */
+const HALF = { x: 0.5, y: 0.5, r: 0.5 };
+const radial = (...colors: RGBA[]): Paint => ({ kind: "radial", values: HALF, stops: colors.map((color, i) => ({ at: i / (colors.length - 1), color })) });
 
 /** A track that runs in a straight line from `from` at frame 0 to `to` at frame 30. */
 const ramp = (from: number, to: number): Track => ({ keys: [{ f: 0, v: from }, { f: 30, v: to }] });
@@ -256,6 +258,97 @@ test("linear and radial paints", async ({ page }) => {
   expect(worstDifference(sky, down)).toBeLessThanOrEqual(2);
 });
 
+test("a radial paint has its middle where it is put, and reaches as far as it is told", async ({ page }) => {
+  // The plan's: radial(white, black, x=25%, y=50%, r=50%) on a box 200 wide and 100 high, at the top of the frame.
+  const wide = (values: Record<string, number>, stops = radial(WHITE, BLACK), tracks: Record<string, number | Track> = {}) =>
+    scene([shape("p", { kind: "rect", w: 200, h: 100, radius: 0 }, { fill: { ...stops, values } as Paint }, { posX: 100, posY: 50, ...tracks })]);
+  const left = await render(page, wide({ x: 0.25, y: 0.5, r: 0.5 }), 0);
+  expect(at(left, 50, 50)[0]).toBeGreaterThan(250);
+  expect(at(left, 150, 50)[0]).toBeLessThan(5);
+  // It reaches half the box's width to the side, and half its height up and down: the middle of the way is grey.
+  expect(Math.abs(at(left, 100, 50)[0] - 127)).toBeLessThanOrEqual(4);
+  expect(Math.abs(at(left, 0, 50)[0] - 127)).toBeLessThanOrEqual(4);
+  expect(Math.abs(at(left, 50, 75)[0] - 127)).toBeLessThanOrEqual(5);
+  let brightest = [0, 0, 0];
+  for (let y = 0; y < 100; y++) for (let x = 0; x < 200; x++) if (at(left, x, y)[0] > brightest[2]!) brightest = [x, y, at(left, x, y)[0]];
+  expect(Math.hypot(brightest[0]! - 50, brightest[1]! - 50)).toBeLessThan(4);
+
+  // A middle outside the box, a reach past it, and one that is nothing: the last colour everywhere.
+  const outside = await render(page, wide({ x: -0.5, y: 0.5, r: 1 }), 0);
+  expect(Math.abs(at(outside, 0, 50)[0] - 127)).toBeLessThanOrEqual(4);
+  expect(at(outside, 101, 50)[0]).toBeLessThan(5);
+  expect(at(await render(page, wide({ x: 0.5, y: 0.5, r: 0 }, radial(WHITE, RED)), 0), 60, 50)).toEqual(OPAQUE_RED);
+
+  // Both move: what is written on a track is what is drawn.
+  const moving = wide({ x: 0, y: 0.5, r: 0.5 }, radial(WHITE, BLACK), { "fill.x": ramp(0, 1), "fill.r": ramp(0.5, 0.25) });
+  const half = await render(page, moving, 15);
+  expect(at(half, 100, 50)[0]).toBeGreaterThan(250);
+  expect(Math.abs(at(half, 100 + 0.375 * 100, 50)[0] - 127)).toBeLessThanOrEqual(5);
+  expect(at(half, 180, 50)[0]).toBeLessThan(5);
+});
+
+test("a stop lies where it is put, and a gradient turns on its way", async ({ page }) => {
+  // The plan's: linear(white 0%, white 35%, blue 100%, 90deg).
+  const sky: Paint = { kind: "linear", values: { angle: 90 }, stops: [{ at: 0, color: WHITE }, { at: 0.35, color: WHITE }, { at: 1, color: BLUE }] };
+  const all = { kind: "rect", w: 200, h: 200, radius: 0 } as const;
+  const down = await render(page, scene([shape("p", all, { fill: sky })]), 0);
+  expect(at(down, 100, 66)).toEqual(OPAQUE_WHITE);
+  expect(Math.abs(at(down, 100, 135)[0] - 127)).toBeLessThanOrEqual(4);
+  expect(at(down, 100, 197)[0]).toBeLessThan(5);
+
+  // From top to bottom to left to right, its first colour from white to black, and the hard edge of two stops in one place from a quarter to three.
+  const fill: Paint = { kind: "linear", values: { angle: 90 }, stops: [{ at: 0.25, color: WHITE }, { at: 0.25, color: RED }] };
+  const black: ColorTrack = { keys: [{ f: 0, c: WHITE }, { f: 30, c: BLACK }] };
+  const tl = scene([shape("p", all, { fill, colors: { "fill.0": black } }, { "fill.angle": ramp(90, 0), "fill.at.0": ramp(0.25, 0.75), "fill.at.1": ramp(0.25, 0.75) })], {}, NAVY);
+  const first = await render(page, tl, 0);
+  expect([at(first, 5, 45), at(first, 195, 45), at(first, 5, 55)]).toEqual([OPAQUE_WHITE, OPAQUE_WHITE, OPAQUE_RED]);
+  // Half way it runs from corner to corner, with its edge on the other diagonal, and the first colour is the grey that looks half as light: 99.
+  const half = await render(page, tl, 15);
+  expect([at(half, 60, 60), at(half, 140, 140)]).toEqual([[99, 99, 99, 255], OPAQUE_RED]);
+  expect(at(half, 150, 40)).toEqual([99, 99, 99, 255]);
+  expect(at(half, 160, 50)).toEqual(OPAQUE_RED);
+  const last = await render(page, tl, 30);
+  expect([at(last, 145, 5), at(last, 145, 195), at(last, 155, 100)]).toEqual([OPAQUE_BLACK, OPAQUE_BLACK, OPAQUE_RED]);
+});
+
+test("a stroke and a shadow are drawn as they are on the frame", async ({ page }) => {
+  const layer = shape("r", RECT_100, {
+    stroke: stroke(RED, 0), shadow: { color: [0, 0, 1, 0], blur: 0, x: 0, y: 0 },
+    colors: { stroke: { keys: [{ f: 0, c: RED }, { f: 30, c: GREEN, ease: { kind: "hold" } }] }, shadow: { keys: [{ f: 0, c: [0, 0, 1, 0] }, { f: 30, c: BLUE }] } },
+  }, { strokeWidth: ramp(0, 20), shadowX: ramp(0, 40) });
+  const tl = scene([layer]);
+  // Nothing to see of either.
+  const before = await render(page, tl, 0);
+  expect(count(before, full)).toBe(100 * 100);
+  expect(at(before, 155, 100)).toEqual(OPAQUE_BLACK);
+  // 10 px of a red line, on both sides of the edge, and half a blue shadow, 20 px to the right.
+  const half = await render(page, tl, 15);
+  expect([at(half, 46, 100), at(half, 44, 100), at(half, 154, 100)]).toEqual([OPAQUE_RED, OPAQUE_BLACK, OPAQUE_RED]);
+  const shade = at(half, 170, 100);
+  expect([shade[0], shade[1]]).toEqual([0, 0]);
+  expect(Math.abs(shade[2] - 128)).toBeLessThanOrEqual(1);
+  const after = await render(page, tl, 30);
+  expect([at(after, 42, 100), at(after, 158, 100), at(after, 190, 100)]).toEqual([[0, 255, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
+});
+
+test("a name of the palette is drawn as what it is on the frame", async ({ page }) => {
+  const tint = { name: "tint", alpha: 1 };
+  const layers = [
+    shape("plain", RECT_100, { scene: "a", fill: { kind: "solid", color: tint } }, { posX: 50, posY: 50 }),
+    shape("veil", RECT_100, { scene: "a", fill: { kind: "solid", color: { name: "tint", alpha: 0.5 } } }, { posX: 150, posY: 50 }),
+    shape("wall", RECT_100, { scene: "a", fill: { kind: "linear", values: { angle: 0 }, stops: [{ at: 0, color: tint }, { at: 1, color: tint }] } }, { posX: 50, posY: 150 }),
+    shape("outside", RECT_100, { fill: { kind: "solid", color: { mix: [WHITE, tint], t: 1, alpha: 1 } } }, { posX: 150, posY: 150 }),
+  ];
+  const info = { name: "a", start: 0, end: 90, intent: null, notes: [], origin: [0, 0, 0] as [number, number, number], camera: {}, finish: {}, effects: [], transition: null };
+  const colors = { tint: { keys: [{ f: 0, c: RED }, { f: 10, c: BLUE, ease: { kind: "hold" as const } }] } };
+  const tl = scene(layers, { palette: { tint: GREEN }, scenes: [{ ...info, colors }] });
+  const [red, blue] = [await render(page, tl, 9), await render(page, tl, 10)];
+  expect([at(red, 50, 50), at(red, 50, 150), at(red, 150, 150)]).toEqual([OPAQUE_RED, OPAQUE_RED, OPAQUE_RED]);
+  expect([at(blue, 50, 50), at(blue, 50, 150), at(blue, 150, 150)]).toEqual([[0, 0, 255, 255], [0, 0, 255, 255], [0, 0, 255, 255]]);
+  expect(Math.abs(at(red, 150, 50)[0] - 128)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at(blue, 150, 50)[2] - 128)).toBeLessThanOrEqual(1);
+});
+
 test("fill none with a stroke", async ({ page }) => {
   // The stroke is centred on the outline: 5 px each side of the box edge at 50 and 150.
   const bytes = await render(page, scene([shape("r", RECT_100, { fill: null, stroke: stroke(RED, 10) })]), 0);
@@ -439,8 +532,8 @@ test("shadow", async ({ page }) => {
 });
 
 test("a solid fill animates without a new raster for unchanged content", async ({ page }) => {
-  // Red rises from 0 to 1 over 30 frames under a constant blue.
-  const tl = scene([rect("r", 100, 100, BLUE, { fillR: ramp(0, 1) })]);
+  // From blue to magenta over 30 frames.
+  const tl = scene([rect("r", 100, 100, BLUE, {}, { colors: { fill: { keys: [{ f: 0, c: BLUE }, { f: 30, c: rgb(255, 0, 255) }] } } })]);
   const before = await rasterStats(page);
   expect(before).toEqual({ bytes: 0, textures: 0, rasters: 0 });
 
@@ -451,10 +544,9 @@ test("a solid fill animates without a new raster for unchanged content", async (
   expect(at(await render(page, tl, 0), 100, 100)).toEqual([0, 0, 255, 255]);
   expect((await rasterStats(page)).rasters).toBe(2);
 
-  // A new colour: one raster, for the square alone.
+  // A new colour: one raster, for the square alone. Half way for the eye is a violet, #9038ff.
   const mid = at(await render(page, tl, 15), 100, 100);
-  expect(Math.abs(mid[0] - 128)).toBeLessThanOrEqual(1);
-  expect([mid[1], mid[2], mid[3]]).toEqual([0, 255, 255]);
+  for (const [i, channel] of [144, 56, 255, 255].entries()) expect(Math.abs(mid[i]! - channel)).toBeLessThanOrEqual(1);
   expect((await rasterStats(page)).rasters).toBe(3);
   await render(page, tl, 15);
   expect((await rasterStats(page)).rasters).toBe(3);
@@ -691,7 +783,7 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
     "a stroke of infinite width": (l) => { l.stroke = { color: [1, 0, 0, 1], width: Number.POSITIVE_INFINITY, dash: null }; },
     "a shadow whose blur is not a number": (l) => { l.shadow = { color: [0, 0, 0, 1], blur: Number.NaN, x: 2, y: 2 }; },
     "a trim that is not a number": (l) => { l.trim = [Number.NaN, 1]; },
-    "a gradient stop that is not a number": (l) => { l.fill = { kind: "linear", angle: 0, stops: [{ at: Number.NaN, color: [1, 1, 1, 1] }, { at: 1, color: [0, 0, 0, 1] }] }; },
+    "a gradient stop that is not a number": (l) => { l.fill = { kind: "linear", values: { angle: 0 }, stops: [{ at: Number.NaN, color: [1, 1, 1, 1] }, { at: 1, color: [0, 0, 0, 1] }] }; },
     "no shape at all": (l) => { l.shape = null; },
   };
   for (const [name, breakIt] of Object.entries(broken)) {
@@ -703,7 +795,7 @@ test("content that cannot be drawn is skipped, never drawn as garbage", async ({
   // Odd but drawable: a dash that makes no sense is no dash, and stops out of range are pulled into it.
   const oddDash = await render(page, scene([shape("l", LINE_160, { stroke: stroke(WHITE, 10, [-5, 10]) })]), 0);
   expect(count(oddDash, full)).toBe(160 * 10);
-  const oddStops = await render(page, scene([shape("r", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: { kind: "linear", angle: 0, stops: [{ at: -2, color: WHITE }, { at: 7, color: BLACK }] } })]), 0);
+  const oddStops = await render(page, scene([shape("r", { kind: "rect", w: 200, h: 200, radius: 0 }, { fill: { kind: "linear", values: { angle: 0 }, stops: [{ at: -2, color: WHITE }, { at: 7, color: BLACK }] } })]), 0);
   expect(at(oddStops, 10, 100)[0]).toBeGreaterThan(230);
   expect(at(oddStops, 190, 100)[0]).toBeLessThan(25);
 

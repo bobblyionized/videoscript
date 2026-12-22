@@ -2,21 +2,23 @@
  * The piece as a whole: its scenes, laid end to end, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
- * Built on elements.ts, as one of the classes that make up the compiler
+ * Built on palettes.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It works in three steps, which `run` in compile.ts
  * calls in this order: `readScenes` says when each scene is, `walk` goes
  * through everything written in the piece, and `pieceTracks` makes tracks of
- * what `walk` has found for the camera and the finish.
+ * what `walk` has found for the camera and the finish. Between the first two,
+ * `readPalettes` in palettes.ts says which colours change.
  */
 import type { FlashStmt, MovePropStmt, PropStmt, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
+import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
-import type { AudioClip, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
+import type { AudioClip, Color, Key, RGBA, SceneInfo, Track, Tracks } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
-import { Elements } from "./elements.js";
 import { lineOf } from "./findings.js";
 import { TOP } from "./ids.js";
 import { copyEase, copyTrack, hold, jump, type Added, type Motion } from "./motion.js";
+import { Palettes } from "./palettes.js";
 import { CAMERA_TRACKS, FINISH_TRACKS, PROPERTIES } from "./properties.js";
 import { put } from "./scope.js";
 import { EPS, SLACK, nearOf, noted, round, type Block, type SceneRec } from "./times.js";
@@ -44,9 +46,8 @@ const AT_REST: ReadonlyMap<string, number> = new Map(
 /** The camera's `look`, axis by axis. */
 const LOOK: readonly string[] = ["lookX", "lookY", "lookZ"];
 
-export class Piece extends Elements {
+export class Piece extends Palettes {
   protected lens = DEFAULT_LENS;
-  protected readonly scenes: SceneRec[] = [];
   private readonly sceneOf = new Map<SceneStmt, SceneRec>();
   protected readonly audio: AudioClip[] = [];
   /** The camera and finish statements written at the top level. */
@@ -144,8 +145,8 @@ export class Piece extends Elements {
         this.report("E303", s.duration?.span ?? s.span, `the scene "${s.name}" is shorter than one frame`);
         frames = undefined;
       }
-      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [] };
+      const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], changing: new Set() };
       const before = this.scenes.at(-1);
       if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
@@ -198,13 +199,12 @@ export class Piece extends Elements {
     }
   }
 
-  private sceneBlock(rec: SceneRec): Block {
-    return { t0: rec.t0, t1: rec.t1, start: rec.info.start, end: rec.info.end, scene: rec, kind: "scene", sound: rec.sound, last: {} };
-  }
-
   private scene(rec: SceneRec): void {
     const { stmt, info } = rec;
     const block = this.sceneBlock(rec);
+    // What is outside all scenes is seen in each of them, and keeps every name that changes in one.
+    const outside = this.changing;
+    this.changing = rec.changing;
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
     for (const s of stmt.body) {
       switch (s.kind) {
@@ -231,6 +231,7 @@ export class Piece extends Elements {
           break;
       }
     }
+    this.changing = outside;
   }
 
   // ---- camera and finish ----
@@ -285,8 +286,17 @@ export class Piece extends Elements {
       else t0 = block.sound ? Math.max(at, block.t0) : at;
     }
     noted(block, "flash", { t0, t1: t0 + (length ?? 0), line: stmt.span, sound: !failed, open: undefined, before: undefined });
-    if (!failed && color !== undefined && length !== undefined) this.flashes.push({ stmt, t0, t1: t0 + length, color });
+    if (!failed && color !== undefined && length !== undefined) {
+      this.flashes.push({ stmt, t0, t1: t0 + length, color: this.colorAt(color, block, round(t0)) });
+    }
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, round(t0), round(t0) + (length ?? 0));
+  }
+
+  /** What a colour written in a block is on a frame. */
+  private colorAt(color: Color, block: Block, frame: number): RGBA {
+    if (Array.isArray(color)) return color;
+    const scene = block.scene ?? this.scenes.find(({ info }) => frame < info.end);
+    return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
   }
 
   /** The value of a camera or finish track when nothing is written on it. */

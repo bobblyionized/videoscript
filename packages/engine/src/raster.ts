@@ -127,7 +127,7 @@ export function scaleStep(onScreen: number, boxW: number, boxH: number): number 
 }
 
 /** Whether a paint puts down any colour. */
-function inks(paint: Paint | null): paint is Paint {
+function inks(paint: Paint<RGBA> | null): paint is Paint<RGBA> {
   if (!paint) return false;
   return paint.kind === "solid" ? paint.color[3] > 0 : paint.stops.length > 0;
 }
@@ -203,7 +203,7 @@ function hasSharpCorners(shape: ShapeSpec | null): boolean {
  * the reach of its blur. 0 for a shadow that would not show: no alpha, no
  * offset and no blur, or numbers that are not numbers.
  */
-function shadowReach(shadow: Shadow | null): number {
+function shadowReach(shadow: Shadow<RGBA> | null): number {
   if (!shadow || !(shadow.color[3] > 0) || !Number.isFinite(shadow.blur) || !Number.isFinite(shadow.x) || !Number.isFinite(shadow.y)) return 0;
   return Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + SHADOW_REACH * Math.max(0, shadow.blur);
 }
@@ -278,7 +278,7 @@ function context(canvas: OffscreenCanvas): Context {
   return ctx;
 }
 
-function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
+function addStops(gradient: CanvasGradient, stops: GradientStop<RGBA>[]): void {
   for (const stop of stops) {
     // A stop outside 0..1 would throw; one that is not a number has no place at all.
     if (!Number.isNaN(stop.at)) gradient.addColorStop(unit(stop.at), css(stop.color));
@@ -291,18 +291,23 @@ function addStops(gradient: CanvasGradient, stops: GradientStop[]): void {
  * A linear paint runs through the centre of the box at its angle (0 degrees
  * left to right, 90 top to bottom) and is just long enough for the first and
  * last colours to reach the box's corners, as in CSS. A radial paint runs from
- * the centre to the edge of the ellipse that fits the box, and holds its last
- * colour beyond.
+ * its middle outwards as far as `r`, a share of the box's width and of its
+ * height, and holds its last colour beyond: with a middle and an `r` of a half
+ * it is the ellipse that fits the box.
  */
-function fillPath(ctx: Context, paint: Paint, w: number, h: number): void {
+function fillPath(ctx: Context, paint: Paint<RGBA>, w: number, h: number): void {
   if (!inks(paint)) return;
   if (paint.kind === "solid") {
     ctx.fillStyle = css(paint.color);
     ctx.fill();
     return;
   }
+  const value = (name: string, otherwise: number): number => {
+    const v = paint.values[name];
+    return v !== undefined && Number.isFinite(v) ? v : otherwise;
+  };
   if (paint.kind === "linear") {
-    const angle = (Number.isFinite(paint.angle) ? paint.angle : 0) * RAD;
+    const angle = value("angle", 0) * RAD;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
     const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
@@ -312,12 +317,14 @@ function fillPath(ctx: Context, paint: Paint, w: number, h: number): void {
     ctx.fill();
     return;
   }
-  // A canvas gradient is circular. Drawn in a space where the box is the unit circle's square it
-  // becomes the ellipse; the path was laid down before the change of space and stays where it is.
+  // A canvas gradient is circular. Drawn in a space where the box is a square of side one it becomes
+  // the ellipse; the path was laid down before the change of space and stays where it is. One that
+  // reaches nowhere, as an ease can have it for a moment, is its last colour everywhere: a circle
+  // too small to see, since a canvas paints nothing at all for one without a size.
   ctx.save();
-  ctx.translate(w / 2, h / 2);
-  ctx.scale(w / 2, h / 2);
-  const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  ctx.scale(w, h);
+  const [x, y] = [value("x", 0.5), value("y", 0.5)];
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1e-6, value("r", 0.5)));
   addStops(gradient, paint.stops);
   ctx.fillStyle = gradient;
   ctx.fill();
@@ -434,7 +441,7 @@ function drawMissing(ctx: Context, layer: DrawLayer, source: string, scale: numb
   ctx.stroke();
 
   const name = missingName(source);
-  let spec: TextSpec = {
+  let spec: TextSpec<RGBA> = {
     text: name, font: MISSING_FONT, size: Math.min(w, h) * MISSING_NAME_SIZE, weight: MISSING_WEIGHT,
     color: MISSING_INK, align: "center", tracking: 0, stroke: null,
   };

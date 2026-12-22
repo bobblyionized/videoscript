@@ -185,6 +185,21 @@ describe("edits and the segments they dirty", () => {
     expectConsistent(b);
   });
 
+  test("a palette that changes in one scene dirties what shows it, and only from when it does", () => {
+    const text = edit(edit(edit(SRC, "scene one", "palette tint #ff0000, other #ffffff\nscene one"), "fill #ff0000", "fill tint"), "fill #00ff00", "fill mix(tint, #00ff00, 50%)");
+    const a = project.update(input(text));
+    const changing = (line: string): string => edit(text, "scene two for 2s:\n", `scene two for 2s:\n  ${line}\n`);
+    // The second scene draws with the colour. The first and the third have the piece's own palette.
+    const b = project.update(input(changing("palette tint #0000ff over 5f at 1s")));
+    expect(b.dirty).toEqual([1]);
+    expect(project.update(input(changing("palette tint #0000ff over 6f at 1s"))).dirty).toEqual([1]);
+    // Back to what it was, by an edit or by a change that is none, or one that nothing shows.
+    for (const line of ["palette tint #ff0000 over 5f at 1s", "palette other #0000ff", "note \"same\""]) {
+      const c = project.update(input(changing(line)));
+      expect(hashes(c), line).toEqual(hashes(a));
+    }
+  });
+
   test("an edit in the middle scene dirties the middle segment only", () => {
     project.update(input(SRC));
     const b = project.update(input(edit(SRC, "#00ff00", "#00ff88")));

@@ -3,10 +3,10 @@
 // the box it measures for a text. Started by vsFontsInWorker in harness.ts.
 
 import { loadFonts, textBox } from "@videoscript/engine";
-import type { TextSpec } from "@videoscript/lang";
+import type { RGBA, TextSpec } from "@videoscript/lang";
 
 interface Request {
-  spec: TextSpec;
+  spec: TextSpec<RGBA>;
   baseUrl: string;
 }
 

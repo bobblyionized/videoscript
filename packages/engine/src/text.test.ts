@@ -1,10 +1,12 @@
-import type { TextSpec } from "@videoscript/lang";
+import type { RGBA, TextSpec as AnyText } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import { LINE_HEIGHT, fontOf, layoutText, textBox, textInks, textLayout, textSpill, type LineMeasure, type TextMeasurer } from "./text.js";
 
 // Only the arithmetic of text is tested here: how lines are laid out over a measurer, which
 // font a spec asks the canvas for, and whether a text has anything to draw. Measuring and
 // drawing with real fonts are tested in a real browser: tests/browser/text.spec.ts.
+
+type TextSpec = AnyText<RGBA>;
 
 function specOf(over: Partial<TextSpec> = {}): TextSpec {
   return { text: "abc", font: "Inter", size: 100, weight: 700, color: [1, 1, 1, 1], align: "center", tracking: 0, stroke: null, ...over };

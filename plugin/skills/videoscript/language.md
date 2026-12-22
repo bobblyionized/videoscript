@@ -37,7 +37,7 @@ scene pour for 3s intent "the cup arrives":
 | Statement | Meaning |
 |---|---|
 | `project "NAME" WxH @FPS` | Required, once. Common sizes: 1080x1920, 1920x1080, 1080x1080, 1080x1350. Each side is an even number. |
-| `palette NAME COLOR, …` | Names for colours. A built-in colour's name (`white`, `red`, …) is taken. |
+| `palette NAME COLOR, …` | Names for colours. A built-in colour's name (`white`, `red`, …) is taken. In a scene it gives them other colours (see [Colours that change](#colours-that-change)). |
 | `tempo BPM [offset T]` | Makes beats and bars usable. A bar is four beats. |
 | `music "PATH" [from T] [gain DB]` | One audio file, from the start of the piece. |
 | `image NAME = "PATH"` | A picture, by its path from the script: PNG, JPEG, WebP, AVIF, GIF, BMP or ICO. One that moves is drawn as its first frame. One that is missing is drawn as a crossed box, so you can board before assets exist. SVG, video and paths on the network cannot be used. |
@@ -46,7 +46,7 @@ scene pour for 3s intent "the cup arrives":
 | `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
 | `def NAME(…):`, `include "PATH"` | A part to draw many times, and a file of them (see [Parts and copies](#parts-and-copies)). |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
-| `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
+| `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
 | `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). |
 | `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
 
@@ -61,7 +61,7 @@ Camera and finish properties, `flash` and elements can stand at the top level to
 | Angle | `15deg`, clockwise |
 | Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
 | Colour | `#rgb`, `#rrggbb`, `#rrggbbaa`, a palette name, or `white black red green blue yellow cyan magenta` |
-| Paint | a colour, `none`, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`; the stops are evenly spaced, `0deg` runs left to right and `90deg` top to bottom |
+| Paint | a colour, `none`, `linear(C1 [PLACE], C2 [PLACE], …, ANGLE)` or `radial(C1 [PLACE], C2 [PLACE], …, x=50%, y=50%, r=50%)` |
 | Text | `"…"`, with `\n` for a new line, `\"` and `\\` |
 
 ### Calculations
@@ -91,7 +91,11 @@ rect (2 * 180) max(40, 24):
   opacity 0% -> 100% over (2 * 5f) at (hit - 0.5b)
 ```
 
-To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. To fade to nothing, end on the same colour with `00` for its alpha: `radial(#ffb52ecc, #ffb52e00)`.
+### Gradients
+
+- `linear` runs left to right at `0deg` and top to bottom at `90deg`. The middle of a `radial` is at `x y` of the box, and it reaches `r` of the box's width to the sides and of its height up and down.
+- A colour can say where it is: `linear(white 0%, white 35%, sun 100%, 90deg)` stays white for the first third. Colours without a place are spread evenly between those that have one.
+- To fade to nothing, end on the same colour with none of it left: `radial(sun, alpha(sun, 0%))`.
 
 ## Times
 
@@ -133,6 +137,33 @@ rect 200 200:  #tile
 rect 40 40 at <+6f until end-10f:
   step 12fps
   wiggle pos 12px 12px every 1s
+```
+
+### Colours that change
+
+`fill`, `stroke`, `shadow`, a text's `color` and `bg` move like everything else: `fill sun -> ink over 12f`. Two colours are mixed by even steps for the eye, in moves and in `mix`.
+
+- A gradient goes to one of the same kind with as many colours, and its places, its angle and its `x y r` go along. Write a plain colour as `linear(ink, ink)` to turn it into a gradient (`E215`).
+- `none` cannot change. For a stroke that is not there yet write a width of `0px`, for a fill `alpha(sun, 0%)`.
+
+A `palette` directly in a scene gives names of the palette other colours, for that scene only. Everything with that name in it changes together: shapes, texts, gradients, `mix(tint, ink, 35%)`, and what the palette itself makes from it.
+
+| Written | What it does |
+|---|---|
+| `palette sun #ff5b2e [at T]` | Changes at once, from the start of the scene or at T |
+| `palette sun #ff5b2e, ink white [ease NAME] over 1b [at T]` | Goes there in one beat |
+| `palette [ease NAME] [over D] every 0.5b [times N] [at T]:` | A row of palettes, one to a line under it. Every half beat the next one comes, and after the last the first again, N times or until the scene ends. A name that a line leaves out stays as it is |
+
+The colours on the right are those of the palette at the top, so `palette ink paper, paper ink` swaps the two. `<` and `>` count from the palette before.
+
+```vs-scene
+palette every 0.5b times 2:
+  sun #ff5b2e, paper white
+  sun #4aa3ff
+palette sun ink ease soft over 1b at >  #calm
+rect 300 300:
+  fill radial(white, sun 40%, mix(sun, ink, 40%), x=35%, y=30%, r=80%)
+  stroke sun 0px -> sun 12px over 10f
 ```
 
 ## Elements
@@ -215,17 +246,17 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about | `50% 50%` | no |
 | `blend` | `normal`, `add`, `screen`, `multiply` | `normal` | no |
 | `blur` | `on` or `off`: motion blur | `on` | no |
-| `fill` | paint; shapes | `white` | plain colours |
-| `stroke` | `COLOR WIDTH`, centred on the outline; shapes and text | none | no |
+| `fill` | paint; shapes | `white` | yes |
+| `stroke` | `COLOR WIDTH`, centred on the outline; shapes and text | none | yes |
 | `dash` | `ON OFF` in px; shapes | none | no |
 | `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect | from the header, else `0px` | yes |
-| `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | no |
+| `shadow` | `COLOR BLUR X Y`; everything but a group. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
 | `step` | pictures a second: `12fps` | every frame | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`. None has an italic, and a font file of your own cannot be used yet | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
-| `color` | colour; text | `white` | no |
+| `color` | colour; text | `white` | yes |
 | `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
 | `tracking` | px between letters | `0px` | no |
 

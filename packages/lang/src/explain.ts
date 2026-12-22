@@ -4,17 +4,18 @@
  * Both answers are plain text for a terminal, and both are pure: the same
  * question always gets the same answer.
  */
-import { PROPERTIES } from "./compile/properties.js";
+import { GRADIENTS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
+import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Layer, Paint, RGBA, Timeline, Track } from "./timeline/ir.js";
+import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Timeline, Track } from "./timeline/ir.js";
 import { layersAt, restPosition } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
-import { evalTrack } from "./timeline/tracks.js";
+import { evalTrack, nextKey } from "./timeline/tracks.js";
 
 // ---------------------------------------------------------------------------
 // Codes
@@ -78,7 +79,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E206", "duplicate name or ID",
-        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
+        'Something that has to be unique is defined twice. Statement IDs (the "#name" at the end of a line) are unique in a file, and inside a part or a loop unique in it, since every copy has its own; the names of parts are unique, and so are those of the values one part or loop gives; lets, palette colours and marks share one set of names, which cannot include the names of the built-in colours, "none" or "end"; images have a set of their own, and so have scenes, none of which can be called "top"; a palette in a scene names each colour once; and a file has one project, one tempo, one music, one lens and one seed line. Rename or remove the second definition: the message gives the line of the first.',
       ],
       [
         "E208", "unknown font",
@@ -98,7 +99,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, and when a fill that changes over time is a gradient or "none". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect; "font", "weight", "color", "align" and "tracking" to a text; "fill", "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, and when a "smooth", a "wiggle" or a "sway" is asked of a colour. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -109,12 +110,16 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
         'What stands in brackets, or a function, can be read and comes to nothing. Units are added when one place could take both ("50% - 40px", "1b + 2f") and not otherwise ("10deg + 5px"); "*" and "/" take one plain number ("3 * 30deg"), so two lengths have no product; nothing is divided by zero; two numbers are compared in one unit; and a function was given too few values, too many or the wrong kind: the message shows how it is written. A point in time (a mark, "end", the edge of a scene) can be moved by a time where a time stands, as in "at (hit + 1b - 2f)", and nothing else is done with it: a let cannot hold one, and mark NAME at TIME can. Change the calculation so that the units fit.',
       ],
       [
+        "E215", "two paints that cannot turn into each other",
+        'A move goes from one paint to another, and the two are not of one kind. A colour turns into a colour, and a gradient into one of its own kind with as many colours: each colour, its place and the numbers of the gradient then change by themselves. So "red" does not turn into "linear(red, blue)", nor "linear(...)" into "radial(...)", nor two colours into three. The same holds for all the "fill" lines of one element when one of them changes over time. Write a plain colour as a gradient whose colours are all the same, as in "linear(red, red) -> linear(red, blue)"; write a colour twice where one end has fewer; or draw two elements and fade the upper one with "opacity".',
+      ],
+      [
         "E301", "scene needs a duration",
         'A scene header has no "for". Scenes play one after another and the piece ends when the last one does, so each has to say how long it lasts, as in "scene logo for 2s:". The duration can be in seconds, milliseconds, frames, beats or bars.',
       ],
       [
         "E302", "element extends past its scene",
-        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. What ends with "until" can be there past its scene, up to the end of the piece, when it stands directly in the scene. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
+        'The "at" and "for" of an element put its start or its end after the end of the scene, the group or the piece it is in, where it could never be drawn. The same code is given to a camera or finish animation, or a palette, written in a scene that would still be running when the scene ends, since the value goes back there; to a property or a flash that starts when its block is already over; and to music that starts "from" a point past the end of its file. A bare time on a property of an element counts from the start of that element and not of its scene, which is the usual cause. Another is an "at" after several steps: it moves all of them, and not the last one alone. What ends with "until" can be there past its scene, up to the end of the piece, when it stands directly in the scene. Shorten the "for" or the "over", start earlier, make the scene longer, or write a camera move that should run across scenes at the top level.',
       ],
       [
         "E303", "zero or negative duration",
@@ -126,7 +131,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E305", "overlapping animations of one property",
-        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; and two flashes cannot overlap. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
+        'Two statements set the same property over the same time. Several statements may animate one property of an element one after another, each with its own "at", as long as no two cover the same time or start together. A property that is fixed for the whole element can be set once; two flashes cannot overlap; and two palettes in a scene cannot change one colour at the same time. A scene may set what the top level sets or animates: for the length of the scene its own value counts. Join the statements into one chain with several steps, or move one with "at" so that it starts when the other has ended.',
       ],
       [
         "E306", "a part that uses itself",
@@ -138,7 +143,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E308", "nothing before this",
-        'A time counts from "<" or ">", and there is nothing it could count from. "<" is the start of the statement before and ">" its end: for an element, the element before it in the same scene or group; for an animation, the one before it in the same element, which is any line that changes over time or has an "at"; for a flash, the flash before it. A loop counts as one statement, from its first copy to its last. The code is given to the first of its kind in a block, to a mark or another line that has no such neighbour, and to a ">" after something that has no end of its own and lasts as long as its block: give that one a "for", an "over" or a "times", or count from its start with "<".',
+        'A time counts from "<" or ">", and there is nothing it could count from. "<" is the start of the statement before and ">" its end: for an element, the element before it in the same scene or group; for an animation, the one before it in the same element, which is any line that changes over time or has an "at"; for a flash or a palette in a scene, the one before it. A loop counts as one statement, from its first copy to its last. The code is given to the first of its kind in a block, to a mark or another line that has no such neighbour, and to a ">" after something that has no end of its own and lasts as long as its block: give that one a "for", an "over" or a "times", or count from its start with "<".',
       ],
       [
         "W401", "unused let, image, palette colour or part",
@@ -184,11 +189,35 @@ function hex(color: RGBA): string {
   return `#${byte(color[0])}${byte(color[1])}${byte(color[2])}${alpha === "ff" ? "" : alpha}`;
 }
 
-function paint(p: Paint | null): string {
+/** A paint as the language writes it. The stops of a gradient say where they are unless they are spaced evenly, and its numbers are left out where they are what they always are. */
+function paint(p: Paint<RGBA> | null): string {
   if (p === null) return "none";
   if (p.kind === "solid") return hex(p.color);
-  const stops = p.stops.map((s) => hex(s.color));
-  return p.kind === "linear" ? `linear(${[...stops, deg(p.angle)].join(", ")})` : `radial(${stops.join(", ")})`;
+  const even = p.stops.every((s, i) => Math.abs(s.at - i / (p.stops.length - 1)) < 1e-6);
+  const inside = p.stops.map((s) => `${hex(s.color)}${even ? "" : ` ${percent(s.at)}`}`);
+  for (const [name, { kind, default: usual }] of Object.entries(GRADIENTS[p.kind])) {
+    const v = p.values[name]!;
+    if (kind === "angle") inside.push(deg(v));
+    else if (v !== usual) inside.push(`${name}=${percent(v)}`);
+  }
+  return `${p.kind}(${inside.join(", ")})`;
+}
+
+/** The names in a colour that have a track of their own in a scene. */
+function namesIn(color: Color, changing: SceneInfo["colors"]): string[] {
+  if (Array.isArray(color)) return [];
+  if ("name" in color) return Object.hasOwn(changing, color.name) ? [color.name] : [];
+  return color.mix.flatMap((c) => namesIn(c, changing));
+}
+
+/** What a colour is made of at a frame: itself, or the two that it is on its way between. */
+function partsAt(track: ColorTrack | undefined, still: Color, frame: number): Color[] {
+  const keys = track?.keys ?? [];
+  if (keys.length === 0) return [still];
+  if (frame <= keys[0]!.f) return [keys[0]!.c];
+  if (frame >= keys[keys.length - 1]!.f) return [keys[keys.length - 1]!.c];
+  const next = nextKey(keys, frame);
+  return keys[next]!.ease?.kind === "hold" ? [keys[next - 1]!.c] : [keys[next - 1]!.c, keys[next]!.c];
 }
 
 /** A string in quotes, cut short when it is long: a line of the answer is one layer. */
@@ -208,26 +237,27 @@ const frames = (start: number, end: number): string => `frames ${show(start)} to
  * when the track is at rest there: before its first key, after its last,
  * between two keys of the same value, or waiting for a step.
  */
-function movingUntil(track: Track | undefined, frame: number): number | null {
+function movingUntil(track: Track | ColorTrack | undefined, frame: number): number | null {
   const keys = track?.keys;
   if (keys === undefined) return null;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1]!;
     const b = keys[i]!;
-    if (a.f <= frame && frame < b.f) return b.ease?.kind !== "hold" && a.v !== b.v ? b.f : null;
+    if (a.f <= frame && frame < b.f) return isMove(a, b) ? b.f : null;
   }
   return null;
 }
 
-/** One value of the answer, with a note when it is in the middle of a move, or has one added to it. */
-function entry(text: string, tracks: readonly (Track | undefined)[], frame: number): string {
+/** One value of the answer, with a note when it is in the middle of a move, has one added to it, or has the colour that the palette gives a name now. */
+function entry(text: string, tracks: readonly (Track | ColorTrack | undefined)[], frame: number, follows: readonly string[] = []): string {
   let until: number | null = null;
   for (const track of tracks) {
     const end = movingUntil(track, frame);
     if (end !== null && (until === null || end > until)) until = end;
   }
   const notes = until === null ? [] : [`moving until frame ${show(until)}`];
-  for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]] as const) if (tracks.some((track) => track?.moves?.some((m) => m.kind === kind))) notes.push(does);
+  for (const [kind, does] of [["wiggle", "wiggles"], ["sway", "sways"]] as const) if (tracks.some((track) => track !== undefined && "moves" in track && track.moves?.some((m) => m.kind === kind))) notes.push(does);
+  if (follows.length > 0) notes.push(`follows ${list([...new Set(follows)])}`);
   return notes.length === 0 ? text : `${text} (${notes.join(", ")})`;
 }
 
@@ -300,25 +330,34 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   return out;
 }
 
-/** Everything else written for a drawn layer: its size, its paint, its text. */
-function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
+/** Everything else written for a drawn layer: its size, its paint, its text. `changing` is what its scene makes of the palette. */
+function appearance(layer: Layer, draw: DrawLayer, frame: number, changing: SceneInfo["colors"]): string[] {
   const t = layer.tracks;
+  /** Something with colours in it, each with the name of its track, and with the tracks of its numbers. */
+  const painted = (what: string, colors: readonly (readonly [track: string, still: Color])[], numbers: readonly string[]): string => entry(
+    what, [...numbers.map((n) => t[n]), ...colors.map(([n]) => layer.colors[n])], frame,
+    colors.flatMap(([n, still]) => partsAt(layer.colors[n], still, frame)).flatMap((c) => namesIn(c, changing)),
+  );
   const out: string[] = [];
   if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}`, [t.w, t.h], frame));
   if (t.radius && draw.shape?.kind === "rect") out.push(entry(`radius ${px(draw.shape.radius)}`, [t.radius], frame));
   if (draw.trim !== null) out.push(entry(`trim ${percent(draw.trim[0])} ${percent(draw.trim[1])}`, [t.trimStart, t.trimEnd], frame));
-  if (draw.kind === "shape" || draw.kind === "backdrop") out.push(entry(`fill ${paint(draw.fill)}`, [t.fillR, t.fillG, t.fillB, t.fillA], frame));
+  if (draw.kind === "shape" || draw.kind === "backdrop") {
+    const { fill } = layer;
+    if (fill === null || fill.kind === "solid") out.push(painted(`fill ${paint(draw.fill)}`, fill === null ? [] : [["fill", fill.color]], []));
+    else out.push(painted(`fill ${paint(draw.fill)}`, fill.stops.map((s, i) => [`fill.${i}`, s.color] as const), [...Object.keys(fill.values).map((n) => `fill.${n}`), ...fill.stops.map((_, i) => `fill.at.${i}`)]));
+  }
   if (draw.stroke !== null) {
     const dash = draw.stroke.dash === null ? "" : ` dash ${draw.stroke.dash.map(px).join(" ")}`;
-    out.push(`stroke ${hex(draw.stroke.color)} ${px(draw.stroke.width)}${dash}`);
+    out.push(painted(`stroke ${hex(draw.stroke.color)} ${px(draw.stroke.width)}${dash}`, [["stroke", layer.stroke!.color]], ["strokeWidth"]));
   }
-  if (draw.shadow !== null) out.push(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`);
+  if (draw.shadow !== null) out.push(painted(`shadow ${hex(draw.shadow.color)} ${px(draw.shadow.blur)} ${px(draw.shadow.x)} ${px(draw.shadow.y)}`, [["shadow", layer.shadow!.color]], ["shadowBlur", "shadowX", "shadowY"]));
   const text = draw.text;
   if (text !== null) {
-    out.push(`font ${quoteString(text.font)}`, `size ${px(text.size)}`, `weight ${show(text.weight)}`, `color ${hex(text.color)}`);
+    out.push(`font ${quoteString(text.font)}`, `size ${px(text.size)}`, `weight ${show(text.weight)}`, painted(`color ${hex(text.color)}`, [["fill", layer.text!.color]], []));
     if (text.align !== "center") out.push(`align ${text.align}`);
     if (text.tracking !== 0) out.push(`tracking ${px(text.tracking)}`);
-    if (text.stroke !== null) out.push(`stroke ${hex(text.stroke.color)} ${px(text.stroke.width)}`);
+    if (text.stroke !== null) out.push(painted(`stroke ${hex(text.stroke.color)} ${px(text.stroke.width)}`, [["stroke", layer.text!.stroke!.color]], ["strokeWidth"]));
   }
   if (draw.kind !== "backdrop") {
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
@@ -330,7 +369,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number): string[] {
 
 /**
  * What is on screen at a frame, and which line of the script put it there:
- * the scene, the camera, the finish, every layer that is drawn (back to
+ * the scene and what it makes of the palette, the camera, the finish, every layer that is drawn (back to
  * front, with the values written for it as they stand at that frame), the
  * groups those layers are in, and the other statements with an ID that are in
  * effect. Each layer and statement is named by its ID and its `file:line`. What
@@ -371,6 +410,12 @@ export function explainAt(tl: Timeline, frame: number): string {
 
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]!) === Math.floor(frame));
   if (marks.length > 0) lines.push(`marks on this frame: ${marks.join(", ")}`);
+
+  if (scene !== null && Object.keys(scene.colors).length > 0) {
+    const meaning = meaningAt(tl, scene, frame);
+    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) =>
+      entry(`${color} ${hex(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn(c, scene.colors)))).join(", ")}`);
+  }
 
   // The defaults are those of `camera.ts` and `recipe.ts`.
   const cam = cameraTracks(tl, scene);
@@ -415,7 +460,7 @@ export function explainAt(tl: Timeline, frame: number): string {
     const layer = byId.get(draw.id);
     if (layer === undefined) continue;
     const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, clock(layer, frame), draw.opacity);
-    describe(layer, what(tl, layer, draw), [...placed, ...appearance(layer, draw, frame)]);
+    describe(layer, what(tl, layer, draw), [...placed, ...appearance(layer, draw, frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {})]);
   }
 
   // A group is not drawn, but what is written for it moves everything inside it.

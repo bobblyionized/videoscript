@@ -1,6 +1,6 @@
 /**
  * What a written value stands for: a number in the unit its place takes, a
- * string, a colour, a paint, one of a few words; and what a property takes.
+ * string, a colour, one of a few words; and what a property takes.
  *
  * Built on scope.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). A name is followed through the lets with `deref`,
@@ -11,10 +11,10 @@ import { partsOf, sumText } from "../expand/sums.js";
 import type { PropStmt, Span, Value } from "../syntax/ast.js";
 import { ELEMENTS } from "../syntax/parse/elements.js";
 import { mixColor } from "../timeline/color.js";
-import type { GradientStop, Paint, RGBA } from "../timeline/ir.js";
+import type { Color, RGBA } from "../timeline/ir.js";
 import { readPath } from "../timeline/path.js";
 import { PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf, type PropertyPlace, type PropertySpec } from "./properties.js";
-import { Declarations, type PaletteRec } from "./scope.js";
+import { Declarations, put, type PaletteRec } from "./scope.js";
 import { COLOR_NAMES, convert, describeKind, hexColor, namedColor, tidy, type NumberKind } from "./units.js";
 
 /**
@@ -60,6 +60,8 @@ export function describeValue(v: Value): string {
 export class Values extends Declarations {
   /** Lets already reported as defined in terms of themselves. */
   private readonly circular = new Set<string>();
+  /** The palette names that do not mean the same all the time where a colour is read now. A colour made of one of them keeps the name. */
+  protected changing: ReadonlySet<string> = new Set();
 
   // ---- values ----
 
@@ -149,31 +151,35 @@ export class Values extends Declarations {
     return undefined;
   }
 
-  protected color(value: Value, what: string): RGBA | undefined {
+  protected color(value: Value, what: string): Color | undefined {
     const v = this.deref(value);
     return v === undefined ? undefined : this.colorOf(v, value.span, what);
   }
 
   /** A solid colour from a value the lets have already been followed through. `at` is where the value is used. */
-  protected colorOf(v: Value, at: Span, what: string): RGBA | undefined {
+  protected colorOf(v: Value, at: Span, what: string): Color | undefined {
     if (v.kind === "color") {
       const color = hexColor(v.hex);
       if (color !== undefined) return color;
     } else if (v.kind === "mix") {
-      const parts: RGBA[] = [];
+      const parts: Color[] = [];
       for (const c of v.of) {
         const color = this.color(c, what);
         if (color === undefined) return undefined;
         parts.push(color);
       }
-      const [r, g, b, a] = parts.length === 1 ? parts[0]! : mixColor(parts[0]!, parts[1]!, v.t);
-      return [r, g, b, a * v.alpha];
+      const [a, b] = parts as [Color, Color?];
+      if (b === undefined) return Array.isArray(a) ? [a[0], a[1], a[2], a[3] * v.alpha] : { ...a, alpha: a.alpha * v.alpha };
+      if (!Array.isArray(a) || !Array.isArray(b)) return { mix: [a, b], t: v.t, alpha: v.alpha };
+      const mixed = mixColor(a, b, v.t);
+      return [mixed[0], mixed[1], mixed[2], mixed[3] * v.alpha];
     } else if (v.kind === "ident") {
       const rec = this.palette.get(v.name);
       if (rec !== undefined) {
         rec.used = true;
         const color = this.paletteColor(rec);
-        return color === undefined ? undefined : copyColor(color);
+        if (color === undefined) return undefined;
+        return this.changing.has(v.name) ? { name: v.name, alpha: 1 } : copyColor(color);
       }
       const named = namedColor(v.name);
       if (named !== undefined) return named;
@@ -193,30 +199,18 @@ export class Values extends Declarations {
     }
     if (rec.state === "new") {
       rec.state = "busy";
-      rec.color = this.color(rec.entry.color, `the palette colour "${rec.entry.name}"`);
+      // All of them are asked for before any scene is read, so none changes yet.
+      rec.color = this.color(rec.entry.color, `the palette colour "${rec.entry.name}"`) as RGBA | undefined;
       rec.state = "done";
     }
     return rec.color;
   }
 
-  /** A paint: a solid colour, a gradient, or `null` for `none`. */
-  protected paint(value: Value, what: string): Paint | null | undefined {
-    if (isNone(value)) return null;
-    const v = this.deref(value);
-    if (v === undefined) return undefined;
-    if (isNone(v)) return null;
-    if (v.kind !== "paint") {
-      const color = this.colorOf(v, value.span, what);
-      return color === undefined ? undefined : { kind: "solid", color };
-    }
-    const stops: GradientStop[] = [];
-    for (let i = 0; i < v.stops.length; i++) {
-      const color = this.color(v.stops[i]!, `a stop of ${v.paint}()`);
-      if (color === undefined) return undefined;
-      // Evenly spaced; the parser has made sure there are at least two.
-      stops.push({ at: i / (v.stops.length - 1), color });
-    }
-    return v.paint === "linear" ? { kind: "linear", stops, angle: v.angle ?? 0 } : { kind: "radial", stops };
+  /** The piece's palette as the timeline has it. */
+  protected colors(): Record<string, RGBA> {
+    const out: Record<string, RGBA> = {};
+    for (const [name, rec] of this.palette) if (rec.color !== undefined) put(out, name, copyColor(rec.color));
+    return out;
   }
 
   /** One of a few words, such as a blend mode. A word written directly wins over a let of the same name. */
