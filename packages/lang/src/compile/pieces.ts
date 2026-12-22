@@ -7,7 +7,10 @@
  * are one.
  */
 import type { UnitKind } from "../syntax/ast.js";
+import type { Layer, Track } from "../timeline/ir.js";
 import { pathBounds, type Box } from "../timeline/path.js";
+import { pictureKind } from "../timeline/picture.js";
+import { isOver } from "../timeline/placement.js";
 import type { TextLayout } from "./text.js";
 
 export type { UnitKind };
@@ -96,4 +99,20 @@ export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boole
       marked: judged.every((l) => marked[l.run] === true),
     };
   });
+}
+
+/** What takes a layer out of the plane that it lies in. */
+const OUT_OF_PLANE = ["posZ", "dz", "tiltX", "tiltY", "dTiltX", "dTiltY"] as const;
+const isAnything = (track: Track | undefined): boolean => track !== undefined && ((track.moves?.length ?? 0) > 0 || (track.curve?.v ?? track.keys.map(({ v }) => v)).some((v) => v !== 0));
+
+/**
+ * Makes sheets of the texts in pieces that are drawn as one picture. A shadow, a
+ * blur and the like lie in the plane of a text that is one layer, and tilt with
+ * it, and so they do when it is in pieces. A letter that leaves the plane needs
+ * its depth, and then the picture is made as the text is seen.
+ */
+export function pressTexts(layers: readonly Layer[], masks: ReadonlySet<string>): void {
+  // What lies over a piece goes where that goes, and what lies over the text as a whole is not in its picture.
+  const deep = new Set(layers.flatMap(({ id, of, tracks }) => (of !== null && !isOver({ id, of }) && OUT_OF_PLANE.some((name) => isAnything(tracks[name])) ? [of] : [])));
+  for (const layer of layers) if (layer.words !== null && !deep.has(layer.id) && pictureKind(layer, masks) === "seen") layer.flat = true;
 }

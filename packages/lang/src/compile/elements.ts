@@ -18,6 +18,7 @@ import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import type { Added, Motion } from "./motion.js";
 import { LETTER_LINE, PAINTED, type Painted } from "./paints.js";
+import { pressTexts } from "./pieces.js";
 import { ALIGNMENTS, BLEND_MODES, EM_PROPERTIES, LAYER_TRACKS, isOldSwitch, type PropertySpec } from "./properties.js";
 import { put } from "./scope.js";
 import { changesIn } from "./lettering.js";
@@ -200,6 +201,7 @@ export class Elements extends Texts {
       this.report("E209", at, `"${name}" and this element are masks of each other: one of them has to be drawn by itself`);
     }
     this.maskWithThem();
+    pressTexts(this.layers, masksOf(this.layers));
   }
 
   /** What lies over an element is covered by the same mask; and what lies over a mask is no part of it, and not drawn either. */

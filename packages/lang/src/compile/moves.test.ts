@@ -158,12 +158,12 @@ describe("a block", () => {
     expect([span(back, 5), span(back, 10)]).toEqual([[126, 126], [-6, 126]]);
   });
 
-  it("reaches as far as the ink, and a pixel past what is no text, whatever its scale", () => {
+  it("reaches as far as the ink, and a pixel and a half past what is no text, whatever its scale", () => {
     const deep = { ...word, type: { ...word.type, ink: { x: -20, y: -4, w: 150, h: 130 } } };
     expect(move("in", "cover", deep).over[0]!.box).toEqual({ x: -20, y: -4, w: 150, h: 130 });
-    expect(move("in", "cover").over[0]).toMatchObject({ box: { x: -21, y: -11, w: 42, h: 22 }, past: 1 });
-    expect(move("in", "cover", { scale: { x: 0.5, y: -2 } }).over[0]).toMatchObject({ box: { x: -22, y: -12, w: 44, h: 24 }, past: 2 });
-    expect(move("in", "uncover").over[0]!.box).toEqual({ x: -21, y: -11, w: 42, h: 22 });
+    expect(move("in", "cover").over[0]).toMatchObject({ box: { x: -21.5, y: -11.5, w: 43, h: 23 }, past: 1.5 });
+    expect(move("in", "cover", { scale: { x: 0.5, y: -2 } }).over[0]).toMatchObject({ box: { x: -23, y: -13, w: 46, h: 26 }, past: 3 });
+    expect(move("in", "uncover").over[0]!.box).toEqual({ x: -21.5, y: -11.5, w: 43, h: 23 });
   });
 
   it("stays in the life of what it covers", () => {

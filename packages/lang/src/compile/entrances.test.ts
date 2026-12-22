@@ -225,23 +225,23 @@ describe("a block", () => {
     expect(new Set(["t.1/in", "t.2/in"].map((id) => { const { y, h } = boxOf(tl, id, 3); return `${y} ${h}`; })).size).toBe(1);
   });
 
-  it("has the corners of a card, and grows with it, a pixel past it on every side", () => {
+  it("has the corners of a card, and grows with it, a pixel and a half past it on every side", () => {
     const tl = card("size 40px 20px -> 80px 20px over 10f", "radius 6px", "in cover red 10f");
-    expect(layer(tl, "r/in").shape).toEqual({ kind: "rect", w: 42, h: 22, radius: 1 });
-    expect([0, 10].map((f) => evalTrack(layer(tl, "r/in").tracks.w, f, 0))).toEqual([42, 82]);
-    expect(evalTrack(layer(tl, "r/in").tracks.radius, 5, 0)).toBe(7);
+    expect(layer(tl, "r/in").shape).toEqual({ kind: "rect", w: 43, h: 23, radius: 1.5 });
+    expect([0, 10].map((f) => evalTrack(layer(tl, "r/in").tracks.w, f, 0))).toEqual([43, 83]);
+    expect(evalTrack(layer(tl, "r/in").tracks.radius, 5, 0)).toBe(7.5);
     const { x, y, w, h } = boxOf(tl, "r", 5);
-    expect(boxOf(tl, "r/in", 5)).toEqual({ x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
+    expect(boxOf(tl, "r/in", 5)).toEqual({ x: x - 1.5, y: y - 1.5, w: w + 3, h: h + 3 });
     // One with sharp corners keeps them, and one that is placed by a corner is covered there too.
     const sharp = card("size 40px 20px", "anchor 0% 100%", "in cover red 10f");
-    expect(layer(sharp, "r/in").shape).toEqual({ kind: "rect", w: 42, h: 22, radius: 0 });
+    expect(layer(sharp, "r/in").shape).toEqual({ kind: "rect", w: 43, h: 23, radius: 0 });
     const at = boxOf(sharp, "r", 5);
-    expect(boxOf(sharp, "r/in", 5)).toEqual({ x: at.x - 1, y: at.y - 1, w: 42, h: 22 });
+    expect(boxOf(sharp, "r/in", 5)).toEqual({ x: at.x - 1.5, y: at.y - 1.5, w: 43, h: 23 });
   });
 
   it("goes over a group and all that is in it", () => {
     const tl = compileOk(scene("group:  #g\n  pos 50px 50px\n  in cover red 4f\n  rect 10 10:\n    pos 20px 0px\n  rect 10 10"));
-    expect(boxOf(tl, "g/in", 2)).toEqual({ x: 44, y: 44, w: 32, h: 12 });
+    expect(boxOf(tl, "g/in", 2)).toEqual({ x: 43.5, y: 43.5, w: 33, h: 13 });
     expect(tl.layers.at(-1)!.id).toBe("g/in");
   });
 

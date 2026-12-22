@@ -160,6 +160,17 @@ describe("a text with units", () => {
     for (const l of piecesOf(tl)) expect([l.blend, l.effects, Object.keys(l.tracks)]).toEqual(["normal", [], ["blur"]]);
   });
 
+  it("is a sheet, as the text in one piece is, for what is done to all of it, until a letter leaves its plane", () => {
+    const isSheet = (...lines: string[]): boolean => layer(text("ab", "tilt 20deg 30deg", ...lines), "t").flat;
+    const still = ["each letter:", "  rotate 0deg", "  tilt 0deg 0deg", "  pos 0px 9px 0px -> 0px 0px 0px"];
+    for (const line of ["blur 3px", "shadow black 2px 0px 2px", "blend screen", "in wipe 3f", "in focus 3f"]) expect(isSheet(line, ...still), line).toBe(true);
+    // The picture of it is made for nothing where nothing is done to it.
+    expect(isSheet(...still)).toBe(false);
+    for (const line of ["tilt 0deg 9deg", "tilt 9deg 0deg -> 0deg 0deg", "pos 0px 0px 40px -> 0px 0px 0px", "sway tilt 5deg 0deg every 2s"]) expect(isSheet("blur 3px", "each letter:", `  ${line}`), line).toBe(false);
+    expect(isSheet("blur 3px", "in flip 3f by letter")).toBe(false);
+    expect(isSheet("blur 3px", "in rise 3f by letter")).toBe(true);
+  });
+
   it("turns and grows a letter about the middle of its own place", () => {
     const tl = text("ab", "pos 50px 50px", "each letter:", "  rotate 90deg", "  scale 200%");
     expect(["t.1", "t.2"].map((id) => middleOf(tl, id, 0))).toEqual([[20, 50], [80, 50]]);

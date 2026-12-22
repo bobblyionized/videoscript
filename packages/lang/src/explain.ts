@@ -589,7 +589,7 @@ function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, p
     if (draw.ax !== 0.5 || draw.ay !== 0.5) out.push(`anchor ${percent(draw.ax)} ${percent(draw.ay)}`);
     if (draw.blend !== "normal") out.push(`blend ${draw.blend}`);
     if (layer.kind === "group" && layer.shape !== null && !layer.clip) out.push("clip off");
-    if (layer.kind === "group" && layer.shape === null && layer.flat) out.push("flat on");
+    if (layer.kind === "group" && layer.shape === null && layer.words === null && layer.flat) out.push("flat on");
     if (draw.mask !== null) out.push(`mask ${draw.mask.layer.id}${draw.mask.invert ? " invert" : ""}`);
     if (!layer.motionBlur) out.push("motionblur off");
   }

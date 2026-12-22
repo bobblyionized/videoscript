@@ -146,8 +146,9 @@ function side(m: MoveInput): Record<string, number> {
   return { dx: m.far * Math.cos(angle), dy: m.far * Math.sin(angle) };
 }
 
-/** How far a block reaches past what is no text: a pixel as it is seen. Two edges that lie on each other both let some of what is behind them through, and round the block would be a thin line of what it covers. */
-const pastOf = ({ type, scale }: MoveInput): number => (type === null ? 1 / Math.min(1, Math.max(0.05, Math.min(Math.abs(scale.x), Math.abs(scale.y)))) : 0);
+/** How far a block reaches past what is no text, in pixels as they are seen: an edge is soft for a half of one to each side, and where two such edges meet, a thin line of what is covered would be seen round the block. */
+const PAST = 1.5;
+const pastOf = ({ type, scale }: MoveInput): number => (type === null ? PAST / Math.min(1, Math.max(0.05, Math.min(Math.abs(scale.x), Math.abs(scale.y)))) : 0);
 
 /**
  * The box of a block: a little wider than the letters, and from above the

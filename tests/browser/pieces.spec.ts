@@ -64,6 +64,16 @@ test("a text in letters lies on a tilted card as the text in one piece does", as
   }
 });
 
+test("what is done to a tilted text lies in its plane, whether that is in one piece or in letters", async ({ page }) => {
+  for (const lines of [["shadow #6090d0 60px 40px 6px"], ["blur 14px"], ["shadow #6090d0 60px 40px 6px", "blur 14px"]]) {
+    const tilted = (...more: string[]): Timeline => piece('text "Take\\nfive":  #t', "  size 220px", "  color white", "  tilt 20deg -55deg", ...[...lines, ...more].map((line) => `  ${line}`));
+    const { most, ink: share } = apart(await frameOf(page, tilted("each letter:", "  rotate 0deg")), await frameOf(page, tilted()));
+    const what = `${lines.join(", ")}: ${most} levels, ${((share - 1) * 100).toFixed(3)}% ink`;
+    expect(most, what).toBeLessThanOrEqual(32);
+    expect(Math.abs(share - 1), what).toBeLessThan(0.005);
+  }
+});
+
 test("a text ends its move as the text in one piece", async ({ page }) => {
   const look = ["  size 120px", "  pos 540px 900px"];
   const moving = piece('text "Take\\nfive":  #t', ...look, "  each letter stagger 1f:", "    pos rand(-300px, 300px) 200px -> 0px 0px ease arrive over 10f", "    rotate 40deg -> 0deg over 10f", "    scale 20% -> 100% over 10f", "    opacity 0% -> 100% over 5f");

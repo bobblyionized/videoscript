@@ -26,22 +26,26 @@ const indented = (lines: readonly string[]): string[] => lines.map((line) => `  
 /**
  * How something comes and goes, and for a text how its letters do: nothing at all for most. `d` is a dice of its own, so that
  * the rest of a piece is what it would be without. All of it is on its way for about `length` frames from the start on, and the
- * same number up to the end.
+ * same number up to the end. `never` has the ways that would make two things of what a test holds for one: a `flip` leaves
+ * the plane, by letter also that of the text it is in, and what `scatter` and `decode` do is another thing for every element.
  */
-function comings({ pick, int, some }: Dice, kind: string, length: number): string[] {
+function comings({ pick, int, some }: Dice, kind: string, length: number, never: readonly string[] = []): string[] {
   const isText = kind === "text";
   const outlined = !["group", "flat", "panel"].includes(kind);
   const unit = pick(["letter", "letter", "word", "line"]);
   const move = (way: string, by: string): string => {
-    const name = pick(["fade", "rise", "left", "pop", "focus", "flip", "scatter", "cover", "cover", "uncover", "wipe", "wipe", "wipe", ...(outlined ? ["draw", "draw"] : [])]);
+    const name = pick(["fade", "rise", "left", "pop", "focus", "flip", "scatter", "cover", "cover", "uncover", "wipe", "wipe", "wipe", ...(outlined ? ["draw", "draw"] : [])].filter((way) => !never.includes(way)));
     const args = name === "cover" || name === "uncover" ? ` ${pick(COLORS)}` : name === "wipe" ? ` ${int(0, 359)}deg` : "";
-    return `${way} ${name}${args} ${int(Math.ceil(length / 2), length)}f${by}`;
+    return `${way} ${name}${args} ${int(Math.ceil(length / 2), length)}f${never.includes(`${name} by`) ? "" : by}`;
   };
   const by = (): string => (isText && some(0.6) ? ` by ${unit}${some(0.6) ? ` stagger ${int(1, 2)}f` : ""}` : "");
   const lines: string[] = [];
   if (some(0.3)) lines.push(move("in", by()));
   if (some(0.2)) lines.push(move("out", by()));
-  if (isText && unit === "letter" && some(0.2)) lines.push(pick([`type ${int(1, 3)}f cursor ${pick(["bar", "block"])}`, `decode ${int(4, 10)}f stagger 1f`]));
+  if (isText && unit === "letter" && some(0.2)) {
+    const said = pick([`type ${int(1, 3)}f cursor ${pick(["bar", "block"])}`, `decode ${int(4, 10)}f stagger 1f`]);
+    if (!never.some((way) => said.startsWith(way))) lines.push(said);
+  }
   return lines;
 }
 
@@ -133,7 +137,7 @@ export function randomPlane(seed: number): { plain: string; flat: string } {
     if (some(0.4)) own.push(`rotate ${int(-90, 90)}deg`);
     if (some(0.3)) own.push(`scale ${int(40, 250)}%`);
     if (some(0.3)) own.push(`opacity ${int(20, 100)}%`);
-    own.push(...comings(coming, text ? "text" : "rect", 4));
+    own.push(...comings(coming, text ? "text" : "rect", 4, ["flip"]));
     return [`${text ? `text "${pick(["Ab", "HELLO"])}"` : `${pick(["rect", "ellipse"])} ${int(10, 120)} ${int(10, 80)}`}:`, ...indented(own)];
   }).flat();
   const script = (more: string[]): string => ['project "plane" 240x136 @30', "bg #26282c", "scene a for 5f:", ...indented([...camera, "group:", ...indented([...group, ...more, ...inside])]), ""].join("\n");
@@ -186,7 +190,7 @@ export function randomMask(seed: number): { whole: string; halves: string } {
     // A group that is masked is pressed flat for it, so it is flat without a mask as well.
     else if (kind === "flat" || kind === "group") own.push(...(kind === "flat" || !mask ? ["flat on"] : []), "rect 90 60:", "  fill #7060a0", `  pos -20px 0px ${int(-30, 30)}px`, "ellipse 60 90:", "  fill alpha(#a08030, 60%)", "  pos 20px 0px");
     else own.push("fill #a06040");
-    own.push(...comings(coming, kind, 10));
+    own.push(...comings(coming, kind, 10, ["flip by", "scatter", "decode"]));
     return { head: kind === "text" ? 'text "HELLO"' : kind === "flat" || kind === "group" ? "group" : `${kind} ${int(40, 180)} ${int(30, 110)}`, own };
   };
   const camera: string[] = [];
