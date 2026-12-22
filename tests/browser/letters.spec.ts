@@ -20,12 +20,15 @@ const nameOf = (line: Line): string => `${line.family} ${line.weight} at ${line.
 
 /** The two that have every weight. */
 const VARIES: readonly string[] = ["Inter", "JetBrains Mono"];
+/** The two that have no figures of one width. Edge leaves theirs as they are, and the compiler does not: `book.test.ts` holds what it makes of them. */
+const NO_TABULAR: readonly string[] = ["Anton", "Instrument Serif"];
 const WORDS = ["Halo One", "AVOWAL To Yes.", "fi ffi fl fjord", "a -> b => c", "10:30 1x2 (A) A-B", "11117 0.95%", "Ångström ñandú façade", "“Quote” – it’s", "WAVE, Type; P.T. L’Or"];
 
 test("a line is as wide as Edge makes it", async ({ page }) => {
   await openHarness(page);
-  const lines = BUNDLED_FONTS.flatMap((family) => (VARIES.includes(family) ? [400, 650, 900] : [400]).flatMap((weight) => [15, 24, 100, 300].flatMap((size) =>
+  const every = BUNDLED_FONTS.flatMap((family) => (VARIES.includes(family) ? [400, 650, 900] : [400]).flatMap((weight) => [15, 24, 100, 300].flatMap((size) =>
     WORDS.flatMap((text): Line[] => [{ tracking: 0, tabular: false }, { tracking: size / 10, tabular: false }, { tracking: 0, tabular: true }].map((more) => ({ text, family, weight, size, ...more }))))));
+  const lines = every.filter(({ family, text, tabular }) => !(tabular && NO_TABULAR.includes(family) && /\d/.test(text)));
   const widths = await page.evaluate((lines) => {
     const span = document.body.appendChild(document.createElement("span"));
     Object.assign(span.style, { position: "absolute", whiteSpace: "pre", textRendering: "geometricPrecision", fontKerning: "normal" });

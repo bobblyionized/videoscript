@@ -374,7 +374,8 @@ describe("when the page fails", () => {
       }
     }
     expect((await running).code).toBe("X203");
-    expect(await processesWith(argument)).toEqual([]);
+    // Killed one after another, they are gone when Windows has got round to it, and one may have started another meanwhile, which ends by itself.
+    await expect.poll(() => processesWith(argument), { timeout: 20_000, interval: 500 }).toEqual([]);
     expect(await listing(outDir())).toEqual([]);
   }, 90_000);
 

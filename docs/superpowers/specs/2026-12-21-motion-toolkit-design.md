@@ -149,7 +149,7 @@ A text has one kind of unit; its own lines (`scale`, `opacity`) move the whole. 
 A preset adds to the element's own place, turn and size, and never replaces them. The rules that go for all of them:
 
 - Before its `in` an element is not seen, and after its `out` neither, also when they have an `at`.
-- `out` is the `in` played backwards, except that `rise`, `drop` and `flip` go on in their direction. `left` and `right` name the side it comes from, and the one it leaves to.
+- `out` is the `in` played backwards, except that `rise`, `drop`, `flip` and `wipe` go on in their direction. `left` and `right` name the side it comes from, and the one it leaves to.
 - The fade that comes with a move takes the first 60% of an `in` and the last 60% of an `out`.
 - When both together are longer than the element, both are shortened in proportion, and `W409` says so.
 - The sliver that `uncover` ends with stands for 0.2 s and is gone.
@@ -227,9 +227,9 @@ Milestone 1's `blur on` and `blur off`, the switch for motion blur, become `moti
 
 Usable wherever a colour is: a fill, a text, a background. Their numbers have names and can move.
 
-`rings(A, B, gap=60px, width=50%, phase=0)` · `burst(A, B, rays=24, turn=0deg)` · `dots(A, B, gap=40px, size=50%, angle=0deg, fade=0%)` · `stripes(A, B, gap=40px, width=50%, angle=45deg, phase=0)` · `grid(A, B, gap=60px, width=2px)` · `checker(A, B, size=60px)` · `paper(A, amount=40%)` · `noise(A, B, size=80px)`
+`rings(A, B, gap=60px, width=50%, phase=0)` · `burst(A, B, rays=24, turn=0deg)` · `dots(A, B, gap=40px, size=50%, angle=0deg, fade=0%)` · `stripes(A, B, gap=40px, width=50%, angle=45deg, phase=0)` · `grid(A, B, gap=60px, width=2px)` · `checker(A, B, size=60px)` · `paper(A, amount=40%)` · `noise(A, B, size=80px, phase=0)`
 
-`A` is the ground and `B` the marks. A pattern is laid out from the middle of the box; `rings` and `burst` also take `x` and `y` for a centre elsewhere. `fade` makes the dots shrink from the bottom to the top. Patterns are drawn by the GPU at the size of the screen, so they are sharp at every zoom and cost nothing to animate.
+`A` is the ground and `B` the marks. A pattern is laid out from the middle of the box; `rings` and `burst` also take `x` and `y` for a centre elsewhere. `fade` makes the dots shrink from the bottom to the top. A growing `phase` moves rings outward and stripes along; it changes `noise` in place, and at a whole number the noise is back where it was, so it can run in a loop. Patterns are drawn by the GPU at the size of the screen, so they are sharp at every zoom and cost nothing to animate.
 
 ## 8. Lines
 
@@ -300,7 +300,8 @@ interface Layer {
   effects: Effect[];
   step: number | null; fixed: boolean; z: number;
   paintBox: Box | null;              // what a paint is laid over, when that is not the layer's own box: a letter of a text in a gradient
-  film: { f: number; shape: ShapeSpec; words: string }[] | null;   // what it shows from which frame on: a number that counts, a letter not found yet
+  wipe: { in: number; out: number } | null;   // the directions of the edges that uncover it and take it away
+  film: { f: number; shape: ShapeSpec; words: string; x: number; y: number }[] | null;   // what it shows from which frame on, and where: a number that counts, a letter not found yet
   echo: { count: number; every: number; fade: number } | null;
 }
 ```
@@ -347,4 +348,4 @@ A picture inside a picture has the same type as the frame, so the engine draws b
 - **Colours mix in OKLab from now on**, so the middle of a colour change looks a little different from Milestone 1.
 - **Effects act on what is seen, not on a flattened sheet**, unless `flat on` says so. Otherwise a product that turns could not have a mirror image: it would be a cut-out that vanishes edge on.
 - **A place by name goes along with the thing.** A ball that lands on a card of a turning ring stays on the card.
-- **Small additions while planning Part 2:** `align baseline`, `{,}` in a counted number, and a centre for `rings` and `burst`.
+- **Small additions while planning Part 2:** `align baseline`, `{,}` in a counted number, a centre for `rings` and `burst`, and a `phase` for `noise`. A `wipe` goes on in its direction when it leaves.
