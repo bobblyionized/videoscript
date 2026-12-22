@@ -462,9 +462,20 @@ describe("what comes and goes in a layout, in a drawing, or beside something", (
 
   it("uncovers a drawing part by part, along one edge that goes over all of it", () => {
     const tl = logo("in wipe 5f ease linear");
-    expect(tl.layers.map((l) => [l.id, l.wipe?.box])).toEqual([["l", undefined], ["l.1", { x: -10, y: -5, w: 100, h: 50 }], ["l.2", { x: -70, y: -40, w: 100, h: 50 }]]);
+    expect(tl.layers.map((l) => [l.id, l.wipe?.box])).toEqual([["l", undefined], ["l.1", { x: -11, y: -6, w: 102, h: 52 }], ["l.2", { x: -70, y: -40, w: 100, h: 50 }]]);
+    // The line of the second reaches a pixel further on all sides, so the edge has as far to go for the first: it is one edge, 50 px from the one part to the other.
+    const edge = (id: string, f: number): number => drawnOf(tl, id, f)!.edges![0]!.d;
+    for (const f of [1, 2, 3, 4]) {
+      expect(edge("l.1", f), `at ${f}`).toBeCloseTo(-1 + (102 * f) / 5, 4);
+      expect(edge("l.1", f) - edge("l.2", f), `at ${f}`).toBeCloseTo(60, 4);
+    }
     // The first part is 20 px wide and begins at the edge of the drawing, the second goes on from 60 px to 80.
-    expect([0, 1, 2, 3, 4, 5].map((f) => ["l.1", "l.2"].map((id) => Math.round(seenWidth(tl, id, f))))).toEqual([[0, 0], [20, 0], [20, 0], [20, 0], [20, 20], [20, 20]]);
+    expect([0, 1, 2, 3, 4, 5].map((f) => ["l.1", "l.2"].map((id) => Math.round(seenWidth(tl, id, f))))).toEqual([[0, 0], [19, 0], [20, 0], [20, 0], [20, 20], [20, 20]]);
+  });
+
+  it("draws the parts of a drawing once: by the move, or by what is said of each", () => {
+    const text = `${HEAD}\nsvg logo = "logo.svg"\nscene a for 1s:\n  svg logo:\n    in draw 5f\n    each path:\n      trim 0% 0% -> 0% 100% over 5f\n`;
+    expect(compile(inputOf(text, { drawings: { "logo.svg": LOGO } })).diagnostics.map(formatDiagnostic)).toEqual([expect.stringMatching(/^E305 t\.vs:5:5 "in draw" says .*"trim" on line 7: keep one of them$/)]);
   });
 
   it("covers what is pinned where it is pinned", () => {
@@ -481,6 +492,13 @@ describe("what comes and goes in a layout, in a drawing, or beside something", (
     expect(boxOf(moving, "p", 0)).toEqual(boxOf(still, "p", 0));
     expect(boxOf(moving, "t.2", 8)).toEqual({ x: 35, y: 38, w: 12, h: 24 });
     expect([boxOf(moving, "r", 0).w, boxOf(moving, "r", 6)]).toEqual([0, { x: 57, y: 40, w: 20, h: 20 }]);
+  });
+
+  it.each(["type 1f", "decode 5f stagger 1f", "in scatter 5f", "out drop 3f"])("keeps the room of all letters of a text with \"%s\" from the first frame on", (line) => {
+    const row = (more: string): Timeline => compileOk(scene(`row gap 10px:\n  text "abc":  #t\n    size 20px\n${more}  rect 20 20  #r\nrect around t 4px:  #b\n  fill red`));
+    const [still, moving] = [row(""), row(`    ${line}\n`)];
+    for (const f of [0, 2, 9]) expect(boxOf(moving, "r", f), `at ${f}`).toEqual(boxOf(still, "r", f));
+    expect(boxOf(moving, "b", 6)).toEqual(boxOf(still, "b", 6));
   });
 
   it("goes with its neighbour what is around it or under it, there and back", () => {

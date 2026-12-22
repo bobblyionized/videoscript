@@ -312,6 +312,16 @@ svg logo 480 at 1b:
   scale 104% -> 100% ease arrive over 10f
 ```
 
+`each path:` under an `svg` says what each of its parts does, one after the other in the order of the file, as `each letter:` does for a text (see below). It takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blur`, `trim`, `fill` and `stroke`, and what it says counts instead of the same on the whole drawing.
+
+```vs-scene
+svg logo 480:
+  fill none
+  each path stagger 3f:
+    stroke ink 6px
+    trim 0% 0% -> 0% 100% ease arrive over 12f
+```
+
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
 **Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`, and `pos`, `scale`, `rotate`, `tilt`, `opacity` and `blur`, which add to where the words stand; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
@@ -378,7 +388,7 @@ text "Slowly":
 | `cover COLOR` | under a block that grows over it from the left and leaves to the right | `10f` |
 | `uncover COLOR` | out of a block that lies on it and narrows to a cursor at its right end | `8f` |
 | `wipe [ANGLE]` | behind an edge that runs over it, to the right or at the angle | `8f` |
-| `draw` | its outline draws itself, then its fill comes. Not for what holds other things, nor for `pixels` or an image | `12f` |
+| `draw` | its outline draws itself, then its fill comes; of a drawing, that of every part. Not for what holds other things, nor for `pixels` or an image | `12f` |
 
 ```vs-scene
 text "Loop the *line*":  #title

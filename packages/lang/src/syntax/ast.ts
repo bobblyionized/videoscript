@@ -21,8 +21,8 @@
  *     `panel` or a layout (`holdsOthers`); so has a `def`, a `repeat` and an
  *     `each`, and they count as elements here.
  *   - `em` and `units` appear only directly in the body of a text, or of a
- *     `def` that is used in one, and `cells` and `key` only directly in that of
- *     a `pixels`.
+ *     `def` that is used in one, `units` in that of an `svg` too, and `cells` and
+ *     `key` only directly in that of a `pixels`.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
  *     `use`, of an `em` and of a `units` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
@@ -30,8 +30,9 @@
  * form. The expansion (expand/expand.ts) puts what they come to in their place,
  * and so it does with `def`, `use`, `repeat`, `each` and `include`: the compiler
  * never meets one of them. Only what is written for each letter, word or line of
- * a text is left as it is, with the names it can use (`StmtBase.scope`): how many
- * of those there are is known when the text has been laid out.
+ * a text, or for each part of a drawing, is left as it is, with the names it can
+ * use (`StmtBase.scope`): how many of those there are is known when the text has
+ * been laid out.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
@@ -576,10 +577,10 @@ export interface EmStmt extends StmtBase {
 /** What a text can be taken apart into. */
 export type UnitKind = "letter" | "word" | "line";
 
-/** `each letter [stagger …] [at T]:` under a text, or `each word`, or `each line`: what each of them does by itself. */
+/** `each letter [stagger …] [at T]:` under a text, or `each word`, or `each line`, and `each path` under a drawing: what each of them does by itself. */
 export interface UnitsStmt extends StmtBase {
   kind: "units";
-  by: UnitKind;
+  by: UnitKind | "path";
   stagger?: Stagger;
   at?: TimeExpr;
   body: BlockStmt[];

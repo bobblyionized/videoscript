@@ -3,7 +3,7 @@ import { compile, type CompileInput, type SourceMeta } from "./compile/compile.j
 import { EFFECTS, isEffect } from "./compile/effects.js";
 import { MOVES, MOVE_NAMES } from "./compile/moves.js";
 import { PATTERNS, PATTERN_KINDS, type PatternKind } from "./compile/patterns.js";
-import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
+import { EM_PROPERTIES, PATH_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
 import * as lang from "./index.js";
@@ -1254,8 +1254,9 @@ function generate(seed: number): string {
     const children = holds ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
     const rows = kind === "pixels" ? [pick(["key a red ,b mix( c1,c2,50% )", "key   a none,b #abc"]), ...shuffle(['row "#. a"', 'row   "b"', 'row ("#"+"..#")']).slice(0, int(1, 3))] : [];
-    const comes = chance(0.4) ? comings(kind, specs) : [];
-    const hasBody = specs.length + children + em.length + rows.length + comes.length > 0;
+    const parts = kind === "svg" && depth === 0 && chance(0.4) ? propertiesOf(kind).filter((spec) => PATH_PROPERTIES.includes(spec.name)) : [];
+    const comes = chance(0.4) ? comings(kind, [...specs, ...parts]) : [];
+    const hasBody = specs.length + children + em.length + rows.length + parts.length + comes.length > 0;
     const beside = by === undefined || by === "hug" ? undefined : `beside${++names}`;
     const header = by === undefined ? args[kind]() : [by, ...(beside === undefined ? [] : [beside]), ...Array.from({ length: int(by === "hug" ? 1 : 0, by === "under" ? 1 : 2) }, size)];
     emit(indent, words(kind, ...header, ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
@@ -1268,6 +1269,10 @@ function generate(seed: number): string {
     if (em.length > 0) {
       emit(inner, pick(["em:", "em :"]) + tail());
       for (const spec of em) emit(inner + 2, property(spec) + tail());
+    }
+    if (parts.length > 0) {
+      emit(inner, words("each", "path", ...(chance(0.5) ? ["stagger", pick(["1f", "(1f*1)"])] : [])) + pick([":", " :"]) + tail());
+      for (const spec of parts) emit(inner + 2, property(spec) + tail());
     }
     if (specs.length > 0 && chance(0.15)) emit(inner, added(kind, by === undefined) + tail());
     if (!holds && chance(0.2)) emit(inner, `use ${pick(["quiet", "quiet()", "quiet( 30% )", "quiet(o=(1/4))"])}${pick(["", "  # why", "\t## why"])}`);

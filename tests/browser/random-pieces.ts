@@ -155,6 +155,9 @@ export function randomPiece(seed: number, width: number, height: number): string
         if (kind === "panel" && some(0.15)) own.push("clip off");
       }
       if (["rect", "ellipse", "star", "text", "burst", "svg"].includes(kind) && some(0.25)) own.push(pick([`wobble ${int(1, 9)}px ${int(20, 120)}px${some(0.6) ? ` every ${int(1, 6)}f` : ""}`, `taper ${int(0, 60)}% ${int(0, 60)}%`, `cap ${pick(["round", "square"])}`]));
+      if (kind === "svg" && some(0.4)) {
+        own.push(`each path${some(0.7) ? ` stagger ${int(1, 5)}f` : ""}:`, ...indented([`pos ${chain(() => `${int(-30, 30)}px ${int(-30, 30)}px`)}`, `rotate ${chain(() => `${int(-90, 90)}deg`)}`, ...(some(0.5) ? [`opacity ${chain(percent(0, 100))}`] : []), ...(some(0.4) ? [`fill ${chain(() => pick(COLORS))}`] : [])]));
+      }
       if (some(0.3)) own.push(`shadow ${chain(() => `${pick(["black", "alpha(black, 50%)", "#2d7be8"])} ${int(0, 20)}px ${int(-12, 12)}px ${int(-12, 12)}px`)}`);
       if (some(0.25)) {
         const color = some(0.5) ? ` ${pick(COLORS)}` : "";

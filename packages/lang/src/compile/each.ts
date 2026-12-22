@@ -1,14 +1,14 @@
 /**
- * What the letters, words or lines of a text do by themselves: from the lines
- * under `each letter`, and those under `em` that move something, to the tracks
- * of every one of them.
+ * What the letters, words or lines of a text and the parts of a drawing do by
+ * themselves: from the lines under `each letter` or `each path`, and those under
+ * `em` that move something, to the tracks of every one of them.
  *
  * Built on entries.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). The expansion has left these lines as they are
  * written, since what they come to is another thing for each letter: they are
  * worked out here, once for each. When a unit comes and goes that has a move of
  * its own is for entrances.ts, and which letters there are, and what layers they
- * become, for texts.ts.
+ * become, for texts.ts, and for drawings.ts with the parts of a drawing.
  */
 import { evaluate, evaluateTime } from "../expand/evaluate.js";
 import { lost } from "../expand/lets.js";
@@ -16,19 +16,37 @@ import { workedLine } from "../expand/lines.js";
 import { Random } from "../expand/random.js";
 import { Scope } from "../expand/scope.js";
 import { STAGGER_FROM, delays } from "../expand/stagger.js";
-import type { BlockStmt, MovePropStmt, MoveStmt, NumValue, PropStmt, Stagger, Stmt, UnitKind, UnitsStmt, Value } from "../syntax/ast.js";
+import type { BlockStmt, ElementStmt, MovePropStmt, MoveStmt, NumValue, PropStmt, Stagger, Stmt, UnitsStmt, Value } from "../syntax/ast.js";
 import { written } from "../fmt.js";
 import type { Tracks } from "../timeline/ir.js";
 import { Entries, secondOf, type Entry } from "./entries.js";
+import { lineOf } from "./findings.js";
 import { fullId } from "./ids.js";
 import type { Added, Motion } from "./motion.js";
 import type { Painted, Painting } from "./paints.js";
-import { LAYER_TRACKS, UNIT_PROPERTIES } from "./properties.js";
+import { LAYER_TRACKS, PATH_PROPERTIES, UNIT_PROPERTIES } from "./properties.js";
 import { round, type Block } from "./times.js";
 import { tidy } from "./units.js";
 
+/** What is taken apart: a text, or a drawing. */
+export interface Whole {
+  is: "text" | "drawing";
+  /** The element it is, whose properties its units take. */
+  place: "text" | "svg";
+  /** What one of its units can do by itself. */
+  takes: readonly string[];
+}
+export const TEXT: Whole = { is: "text", place: "text", takes: UNIT_PROPERTIES };
+export const DRAWING: Whole = { is: "drawing", place: "svg", takes: PATH_PROPERTIES };
+
 /** A line that is for one unit at a time. */
 export type OwnLine = PropStmt | MovePropStmt | MoveStmt;
+
+/** What is said of some of the units of something, by the statement that says it, and the lines of it that are worked out for each of them. */
+export interface Lines<S extends Stmt> {
+  stmt: S;
+  lines: OwnLine[];
+}
 
 /** Which of all the units a line is worked out for: the one at `i`, which starts `delay` frames after the first. */
 export interface Turn {
@@ -46,16 +64,33 @@ export function insteadOf(all: readonly OwnLine[], own: readonly OwnLine[]): Own
   return [...all.filter((s) => !said.has(about(s))), ...own];
 }
 
+/** What says how a unit is painted, and not where or how it is. */
+const PAINTS = ["color", "fill", "stroke"] as const;
+
 /** The ready-made moves among the lines for one unit, each with the line that it comes from. */
 export type OwnEntries = Partial<Record<"in" | "out", { entry: Entry; line: MoveStmt }>>;
 
 const nothing = (): Painting => ({ fill: null, stroke: null, tracks: {}, colors: {} });
-/** What stands on the track of something in a text when nothing is said of it: its place counts from where it is set. */
+/** What stands on the track of a unit when nothing is said of it: its place counts from where it is set. */
 const atRest = (track: string): number => (/^(scale|opacity|trimEnd)/.test(track) ? 1 : 0);
 
 export class Each extends Entries {
   /** The lines among these that have an ID, with when they first start for any unit. */
   private readonly named = new Map<Stmt, { line: OwnLine; from: number }>();
+
+  /** What is said of each unit of an element; null when there is nothing. */
+  protected unitLines(stmt: ElementStmt, block: Block): Lines<UnitsStmt> | null {
+    const [first, ...others] = stmt.body.filter((s): s is UnitsStmt => s.kind === "units");
+    for (const s of others) {
+      this.findings.at(s.span, s.copy);
+      const { is } = s.by === "path" ? DRAWING : TEXT;
+      this.report("E110", s.span, `this ${is} is already taken apart on ${lineOf(first!.span, s.span)}: ${is === "text" ? "a text has units of one kind" : "a drawing has one such block"}, so write what they do under that line`);
+    }
+    if (first === undefined) return null;
+    const whole = first.by === "path" ? DRAWING : TEXT;
+    if (first.id !== undefined) this.statement(fullId(first.copy, first.id), first, block.start, block.end, whole.place);
+    return { stmt: first, lines: this.ownLines(first.body, `each ${first.by}`, [], whole) };
+  }
 
   /**
    * When each of the `n` units of a text starts, in the order they are read, and how much later than the first of them.
@@ -69,19 +104,20 @@ export class Each extends Entries {
     const late = block.sound ? starts.findIndex(({ t0 }) => round(t0) >= block.end) : -1;
     if (late < 0) return starts;
     const long = block.end - block.start;
+    const { is } = s.by === "path" ? DRAWING : TEXT;
     const less = s.stagger!.total ? 'a shorter "spread"' : 'a shorter "stagger", or "spread", which is how much later the last starts than the first';
-    this.report("E302", s.stagger!.span, `${s.by} ${late + 1} of ${n} would come ${round(starts[late]!.t0) - block.start} frames into a text that is there for ${long} frame${long === 1 ? "" : "s"}, and never be seen: write ${less}`);
+    this.report("E302", s.stagger!.span, `${s.by} ${late + 1} of ${n} would come ${round(starts[late]!.t0) - block.start} frames into a ${is} that is there for ${long} frame${long === 1 ? "" : "s"}, and never be seen: write ${less}`);
     return undefined;
   }
 
   /** How long each of `n` waits for its turn. `key` is what an order by chance belongs to. */
-  protected waits({ by, from, total }: Stagger, unit: UnitKind, n: number, key: string): number[] | undefined {
+  protected waits({ by, from, total }: Stagger, unit: UnitsStmt["by"], n: number, key: string): number[] | undefined {
     const word = total ? "spread" : "stagger";
     const time = this.duration(by, `"${word}"`);
     const order = from === undefined ? "start" : this.word(from, STAGGER_FROM, "from");
     if (time === undefined || order === undefined) return undefined;
     if (time >= 0) return delays(n, total ? { total: time } : { each: time }, order, new Random(this.seed, key)).map(tidy);
-    this.report("E209", by.span, `a ${unit} cannot start before its text does: "${word}" is zero or more, and "from end" turns the order round`);
+    this.report("E209", by.span, `a ${unit} cannot start before its ${unit === "path" ? "drawing" : "text"} does: "${word}" is zero or more, and "from end" turns the order round`);
     return undefined;
   }
 
@@ -102,20 +138,21 @@ export class Each extends Entries {
   }
 
   /** What lines came to for one unit, as they would be written. */
-  protected cameTo(lines: readonly OwnLine[], turn: Turn): string {
-    return lines.map((s) => written(this.forOne(s, turn), "text")).join("; ");
+  protected cameTo(lines: readonly OwnLine[], turn: Turn, { place }: Whole = TEXT): string {
+    return lines.map((s) => written(this.forOne(s, turn), place)).join("; ");
   }
 
   /**
-   * What lines make of one unit but for its colour. `block` is the time the unit is there for, and `key` what its way through
+   * What lines make of one unit but for its paints. `block` is the time the unit is there for, and `key` what its way through
    * the noise belongs to. The ready-made moves among them are put in `entries`: how they fit in is a question for all units.
    */
-  protected movesOf(lines: readonly OwnLine[], turn: Turn, block: Block, key: string, entries: OwnEntries = {}): Tracks {
+  protected movesOf(lines: readonly OwnLine[], turn: Turn, block: Block, key: string, entries: OwnEntries = {}, whole: Whole = TEXT): Tracks {
+    const { place } = whole;
     const motions: Motion[] = [];
     const added: Added[] = [];
     let additions = 0;
     for (const s of lines) {
-      if (s.kind !== "move" && s.name === "color") continue;
+      if (s.kind !== "move" && PAINTS.some((paint) => paint === s.name)) continue;
       this.findings.back(s.span, s.copy);
       const line = this.forOne(s, turn);
       if (line.kind === "move") {
@@ -125,12 +162,12 @@ export class Each extends Entries {
         continue;
       }
       if (line.kind === "moveProp") {
-        const more = this.addition(line, "text", block, `${key} ${additions++}`);
+        const more = this.addition(line, place, block, `${key} ${additions++}`);
         if (more !== undefined) added.push(more);
         this.noteOwn(s, line, more?.[0]?.[1].from ?? block.start);
         continue;
       }
-      const spec = this.property(line, "text");
+      const spec = this.property(line, place);
       const one = spec && this.motion(line, spec, block);
       if (one !== undefined) motions.push(one);
       this.noteOwn(s, line, one === undefined ? block.start : round(one.t0));
@@ -138,9 +175,12 @@ export class Each extends Entries {
     return this.tracksOf(motions, LAYER_TRACKS, block, atRest, added);
   }
 
-  /** What lines say of the colour of one unit, the layer `id`; null when they say nothing. `under` is what it is painted with until they do. */
-  protected colourOf(lines: readonly OwnLine[], turn: Turn, block: Block, under: Painting, id: string): Painting | null {
-    const colours = lines.filter((s): s is PropStmt => s.kind === "prop" && s.name === "color");
+  /**
+   * What lines say of the colour of one unit, or of another paint; null when they say nothing. `under` is what it is painted
+   * with until they do, and `id` the layer that such a paint runs over: the unit, or the drawing that it is a part of.
+   */
+  protected colourOf(lines: readonly OwnLine[], turn: Turn, block: Block, under: Painting, id: string, paint: (typeof PAINTS)[number] = "color", { place }: Whole = TEXT): Painting | null {
+    const colours = lines.filter((s): s is PropStmt => s.kind === "prop" && s.name === paint);
     if (colours.length === 0) return null;
     const out = nothing();
     const painted: Painted[] = [];
@@ -149,7 +189,7 @@ export class Each extends Entries {
     for (const s of colours) {
       this.findings.back(s.span, s.copy);
       const line = this.forOne(s, turn);
-      const spec = this.property(line, "text")!;
+      const spec = this.property(line, place)!;
       const one = changes ? this.painted(line, spec, block) : undefined;
       this.noteOwn(s, line, one === undefined ? block.start : round(one.motion.t0));
       if (one !== undefined) painted.push(one);
@@ -171,10 +211,10 @@ export class Each extends Entries {
   }
 
   /** Records the lines with an ID once they have been worked out for every unit. */
-  protected recordOwn(lines: readonly OwnLine[], block: Block): void {
+  protected recordOwn(lines: readonly OwnLine[], block: Block, { place }: Whole = TEXT): void {
     for (const s of lines) {
       const known = this.named.get(s);
-      if (known !== undefined) this.statement(fullId(s.copy, s.id!), known.line, known.from, block.end, "text");
+      if (known !== undefined) this.statement(fullId(s.copy, s.id!), known.line, known.from, block.end, place);
     }
   }
 
@@ -193,16 +233,17 @@ export class Each extends Entries {
   }
 
   /**
-   * The lines under `where` that are for one unit at a time. One that is about the whole text is reported, with what
+   * The lines under `where` that are for one unit at a time. One that is about the whole is reported, with what
    * `where` takes; `others` has what else it does, which is read elsewhere.
    */
-  protected ownLines(body: readonly BlockStmt[], where: string, others: readonly string[] = []): OwnLine[] {
+  protected ownLines(body: readonly BlockStmt[], where: string, others: readonly string[] = [], whole: Whole = TEXT): OwnLine[] {
+    const { is, place, takes } = whole;
     const out: OwnLine[] = [];
     const ways = new Map<string, MoveStmt>();
     for (const s of body) {
       if (s.kind === "blank" || s.kind === "comment") continue;
       this.findings.at(s.span, s.copy);
-      if (s.kind === "move") {
+      if (s.kind === "move" && whole === TEXT) {
         const first = ways.get(s.way);
         if (first !== undefined) this.report("E305", s.span, secondOf(s, first));
         else if (this.forOneOf(s, where)) out.push(s);
@@ -211,14 +252,14 @@ export class Each extends Entries {
       }
       if (s.kind !== "prop" && s.kind !== "moveProp") {
         // `type` and `decode`, or what only a style can have brought here.
-        this.report("E212", s.span, `"${s.kind === "units" ? `each ${s.by}` : s.kind}" is for the whole text, and "${where}" for a part of it: write it directly under the text`);
+        this.report("E212", s.span, `"${s.kind === "units" ? `each ${s.by}` : s.kind === "move" ? s.way : s.kind}" is for the whole ${is}, and "${where}" for a part of it: write it directly under the ${is}`);
         continue;
       }
-      // A name that no text knows is reported by this.
-      if (this.property(s, "text") === undefined) continue;
-      if (UNIT_PROPERTIES.includes(s.name)) out.push(s);
+      // A name that the whole does not know is reported by this.
+      if (this.property(s, place) === undefined) continue;
+      if (takes.includes(s.name)) out.push(s);
       else if (s.kind === "moveProp" || !others.includes(s.name)) {
-        this.report("E212", s.nameSpan, `"${s.name}" is about the whole text: write it under the text, not under "${where}", which takes ${[...others, ...UNIT_PROPERTIES.filter((name) => !others.includes(name)), "wiggle", "sway", "in", "out"].join(", ")}`);
+        this.report("E212", s.nameSpan, `"${s.name}" is about the whole ${is}: write it under the ${is}, not under "${where}", which takes ${[...others, ...takes.filter((name) => !others.includes(name)), "wiggle", "sway", ...(whole === TEXT ? ["in", "out"] : [])].join(", ")}`);
       }
     }
     return out;

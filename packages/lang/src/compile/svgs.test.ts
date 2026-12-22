@@ -176,3 +176,121 @@ describe("the lines of an svg", () => {
     expect(explainAt(tl, 0) + explainAt(tl, 3)).not.toMatch(/NaN|undefined/);
   });
 });
+
+describe("each path", () => {
+  const each = (...lines: string[]): Timeline => logo("svg logo:  #l", ...lines.map((l) => `  ${l}`));
+  const last = (l: Layer, track: string): number | undefined => l.tracks[track]?.keys.at(-1)!.v;
+  const keysOf = (l: Layer, track: string): [number, number][] => (l.tracks[track]?.keys ?? []).map(({ f, v }) => [f, v]);
+
+  it("moves every part by itself, one after the other", () => {
+    const tl = each("each path stagger 2f:", "  trim 0% 0% -> 0% 100% over 4f", "  opacity 0% -> 100% over 3f");
+    const [a, b] = partsOf(tl, "l");
+    expect([a!, b!].map((l) => [l.id, l.start, l.end])).toEqual([["l.1", 0, 10], ["l.2", 2, 10]]);
+    expect(keysOf(b!, "trimEnd")).toEqual([[2, 0], [6, 1]]);
+    expect(keysOf(b!, "opacity")).toEqual([[2, 0], [5, 1]]);
+    expect(tl.statements["l.2"]).toMatchObject({ line: 5, start: 2, end: 10 });
+  });
+
+  it("leaves each where it is in the drawing, and turns it about its own middle", () => {
+    const [still, turned] = [logo("svg logo:  #l", "  pos 10px 20px"), each("pos 10px 20px", "each path spread 3f from end:", "  rotate 90deg", "  pos 0px 30px -> 0px 0px over 2f")];
+    for (const id of ["l.1", "l.2"]) middleOf(turned, id, 9).forEach((v, i) => expect(v).toBeCloseTo(middleOf(still, id, 9)[i]!, 6));
+    expect([boxOf(turned, "l.1", 9).w, boxOf(turned, "l.1", 9).h]).toEqual([expect.closeTo(10), expect.closeTo(20)]);
+    expect(partsOf(turned, "l").map((l) => l.start)).toEqual([3, 0]);
+  });
+
+  it("takes its room in a layout as the drawing does", () => {
+    const row = (...lines: string[]): Timeline => logo("row gap 10px:", "  svg logo:  #l", ...lines.map((l) => `    ${l}`), "  rect 20 20  #r");
+    expect(boxOf(row("each path stagger 1f:", "  pos 0px 80px -> 0px 0px over 2f"), "r", 0)).toEqual(boxOf(row("opacity 50%"), "r", 0));
+  });
+
+  it("counts the parts, and draws other numbers for each", () => {
+    const parts = partsOf(each("each path stagger 3f:", "  rotate ($i * 10deg + $n * 1deg)", "  scale (50% + $t * 50%)", "  pos rand(0px, 99px) 0px"), "l");
+    expect(parts.map((l) => [last(l, "rotate"), last(l, "scaleX")])).toEqual([[2, 0.5], [12, 1]]);
+    expect(last(parts[0]!, "posX")).not.toBe(last(parts[1]!, "posX"));
+  });
+
+  it("paints the parts that have such a paint, one by one, and those that have not when none has", () => {
+    const [a, b] = partsOf(each("fill white", "each path:", "  stroke mix(red, blue, $t) 5px"), "l");
+    expect([a!.fill, a!.stroke, b!.fill, b!.stroke]).toEqual([{ kind: "solid", color: WHITE }, null, null, expect.objectContaining({ color: BLUE, width: 5 })]);
+    const only = partsOf(withDrawing('<svg viewBox="0 0 9 9"><path d="M0 0h5v5z"/><path d="M5 5h4v4z"/></svg>', "svg logo:  #l", "  each path stagger 1f:", "    fill none", "    stroke mix(red, blue, $t) 2px"), "l");
+    expect(only.map((l) => [l.fill, l.stroke!.color])).toEqual([[null, RED], [null, BLUE]]);
+  });
+
+  it("has one pattern run over the whole of the drawing, whether that is written for it or for each part", () => {
+    const TWO = '<svg viewBox="0 0 9 9"><path fill="red" d="M0 0h5v5z"/><path fill="red" d="M5 5h4v4z"/></svg>';
+    const painted = (...lines: string[]): unknown[] => partsOf(withDrawing(TWO, "svg logo:  #l", ...lines), "l").map(({ fill, paintBox }) => [fill, paintBox]);
+    const [a, b] = partsOf(withDrawing(TWO, "svg logo:  #l", "  each path:", "    fill noise(red, blue, size=9px)"), "l");
+    expect(a!.fill).toMatchObject({ kind: "noise", values: { seed: expect.any(Number) } });
+    expect(b!.fill).toEqual(a!.fill);
+    expect([a!.paintBox!.x - b!.paintBox!.x, a!.paintBox!.w, b!.paintBox!.w]).toEqual([5, 9, 9]);
+    expect(painted("  each path:", "    fill noise(red, blue, size=9px)")).toEqual(painted("  fill noise(red, blue, size=9px)"));
+  });
+
+  it("draws a part whose fill is taken away as a line, whoever takes it", () => {
+    for (const lines of [["  fill none", "  each path:", "    stroke white 3px"], ["  each path:", "    fill none", "    stroke white 3px"]]) {
+      expect(partsOf(logo("svg logo:  #l", ...lines), "l").map((l) => [l.fill, l.stroke!.width])).toEqual([[null, 3], [null, 3]]);
+    }
+  });
+
+  it("lets a colour change at the turn of each, from what the drawing says or the script", () => {
+    const [a, b] = partsOf(each("each path stagger 2f:", "  fill red -> blue over 4f", "  stroke blue 2px -> red 6px over 4f"), "l");
+    expect(a!.colors.fill!.keys.map(({ f, c }) => [f, c])).toEqual([[0, RED], [4, BLUE]]);
+    expect(b!.colors.fill).toBeUndefined();
+    expect(b!.colors.stroke!.keys.map(({ f, c }) => [f, c])).toEqual([[2, BLUE], [6, RED]]);
+    expect(keysOf(b!, "strokeWidth")).toEqual([[2, 2], [6, 6]]);
+  });
+
+  it("fades a part from and to what its file says it is", () => {
+    const [a] = partsOf(withDrawing('<svg viewBox="0 0 9 9"><path opacity=".5" d="M0 0h5v5z"/></svg>', "svg logo:  #l", "  each path:", "    opacity 0% -> 100% over 3f"), "l");
+    expect(keysOf(a!, "opacity")).toEqual([[0, 0], [3, 0.5]]);
+  });
+
+  it("stands in for what the drawing as a whole has, and leaves the rest of that", () => {
+    const [a] = partsOf(each("trim 0% 50%", "wobble 2px", "each path:", "  trim 25% 100%"), "l");
+    expect([last(a!, "trimStart"), last(a!, "trimEnd"), a!.wobble?.amount]).toEqual([0.25, 1, 2]);
+    const [b] = partsOf(each("trim 0% 50%", "each path:", "  rotate 5deg"), "l");
+    expect([last(b!, "trimEnd"), last(b!, "rotate")]).toEqual([0.5, 5]);
+  });
+
+  it("can stand in a style and in a loop, and be found again by its name", () => {
+    const text = `${HEAD}\nsvg logo = "logo.svg"\ndef draw(gap):\n  each path stagger gap:  #come\n    trim 0% 0% -> 0% 100% over 3f  #line\nscene a for 1s:\n  repeat 2 as k:  #r\n    svg logo:  #l\n      use draw(2f)\n`;
+    const tl = compileOk(text, { drawings: { "logo.svg": LOGO } });
+    expect(partsOf(tl, "r.2.l").map((l) => l.start)).toEqual([0, 2]);
+    expect(Object.keys(tl.statements).filter((id) => /come|line/.test(id))).toHaveLength(4);
+  });
+
+  it("is written in one form", () => {
+    const text = textOf("svg logo:", "  each  path   stagger 2 f from end at 3f :  #e", "    trim 0% 0%->0% 100% over 4f");
+    expect(format(text.replace("2 f", "2f"), "t.vs")).toContain("    each path stagger 2f from end at 3f:  #e\n      trim 0% 0% -> 0% 100% over 4f\n");
+  });
+
+  it("is told of with the drawing", () => {
+    const told = explainAt(each("each path stagger 2f:", "  trim 0% 0% -> 0% 100% over 4f"), 3);
+    expect(told).toContain("2 parts that do something by themselves, each 2 frames after the one before, from frame 0");
+    expect(told).toMatch(/#l\.1 came to: trim 0% 0% -> 0% 100% over 4f/);
+    // Each of them is drawn as far as it is.
+    expect(told).toMatch(/#l\.1 now: trim 0% 94\.72% \(moving until frame 4\)/);
+    expect(told).not.toMatch(/^ {4}trim/m);
+  });
+
+  it("works its lines out when the file is not there, and says what is wrong with them", () => {
+    expect(saidOf(null, "svg logo:", "  each path:", "    rotate 5deg").map((m) => m.slice(0, 4))).toEqual(["W405"]);
+    expect(saidOf(null, "svg logo:", "  each path:", "    rotate red").map((m) => m.slice(0, 4))).toEqual(["W405", "E204"]);
+  });
+
+  it.each([
+    [["svg logo:", "  each letter:", "    rotate 1deg"], /^E110 5:10 a drawing is taken apart by "path", not by "letter"/],
+    [["svg logo:", "  each part:", "    rotate 1deg"], /^E110 5:10 .*"path", not by "part"/],
+    [['text "ab":', "  each path:", "    rotate 1deg"], /^E110 5:10 a text is taken apart by "letter", "word" or "line", not by "path"/],
+    [["svg logo:", "  each path:", "    rotate 1deg", "  each path:", "    scale 50%"], /^E110 7:5 this drawing is already taken apart on line 5/],
+    [["svg logo:", "  each path:", "    size 4px"], /^E202|^E212/],
+    [["svg logo:", "  each path:", "    join round"], /^E212 6:7 .*about the whole drawing.*"each path".*pos, scale/],
+    [["svg logo:", "  each path:", "    in rise 3f"], /^E212 6:7 "in" is for the whole drawing/],
+    [["svg logo:", "  each path:", "    rect 4 4"], /^E110 6:7 only a group/],
+    [["svg logo:", "  each path stagger 6f:", "    rotate 1deg", "  rect 4 4"], /^E110 7:5 only a group/],
+    [["svg logo:", "  each path stagger 20f:", "    rotate 1deg"], /^E302 5:15 path 2 of 2 .*10 frames/],
+    [["rect 4 4:", "  each path:", "    rotate 1deg"], /^E110 5:5 /],
+    [["each path:", "  rotate 1deg"], /^E110 4:3 without a list/],
+    [["svg logo:", "  each x in 1, 2:", "    rotate 1deg"], /^E110 5:/],
+  ])("%j is wrong", (body, message) => expect(saidOf(LOGO, ...body)).toEqual([expect.stringMatching(message)]));
+});

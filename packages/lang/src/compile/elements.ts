@@ -16,7 +16,6 @@ import { Drawings } from "./drawings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { EFFECTS, isEffect } from "./effects.js";
 import { WAYS, isWay, type Body, type Passes, type Ways } from "./entrances.js";
-import { lineOf } from "./findings.js";
 import type { Text } from "./glyphs.js";
 import { Numbers, TOP, fullId } from "./ids.js";
 import { pointName, type PinPoint } from "./layouts.js";
@@ -129,7 +128,7 @@ export class Elements extends Drawings {
       this.layers.push(...overs);
     } else this.comesByItself(layer, block, ways);
     if (stmt.element === "pixels") for (const piece of this.inRows(stmt, layer, block)) this.add(piece);
-    if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines)) this.add(piece);
+    if (stmt.element === "svg") for (const piece of this.inParts(stmt, layer, block, lines, ways)) this.add(piece);
     if (!holdsOthers(stmt.element)) return;
     const within: Block = { ...block, holder: stmt.element, panel: (stmt.element === "panel" ? this.tree.sizeOf(layer) : null) ?? parent.panel };
     for (const child of stmt.body) {
@@ -503,9 +502,9 @@ export class Elements extends Drawings {
       }
       if (isWay(s)) this.comes(s, stmt.element, block, ways);
       // Only a style can bring it to something else than a text.
-      if ((s.kind === "em" || s.kind === "units") && text === null) {
+      if ((s.kind === "em" || s.kind === "units") && text === null && !(s.kind === "units" && s.by === "path" && stmt.element === "svg")) {
         this.findings.at(s.span, s.copy);
-        const what = s.kind === "em" ? '"em" says how the marked words of a text look' : `"each ${s.by}" says what each ${s.by} of a text does`;
+        const what = s.kind === "em" ? '"em" says how the marked words of a text look' : s.by === "path" ? '"each path" says what each part of a drawing does' : `"each ${s.by}" says what each ${s.by} of a text does`;
         this.report("E212", s.span, `${what}, and this is a ${stmt.element}`);
       }
       if (s.kind !== "prop") continue;
@@ -637,14 +636,7 @@ export class Elements extends Drawings {
       }
     }
 
-    const trim = stmt.body.find((s) => s.kind === "prop" && s.name === "trim");
-    for (const way of WAYS) {
-      const entry = ways[way];
-      if (trim === undefined || entry?.name !== "draw") continue;
-      this.findings.at(entry.stmt.span, entry.stmt.copy);
-      this.report("E305", entry.stmt.span, `"${way} draw" says how much of the outline is drawn, and so does "trim" on ${lineOf(trim.span, entry.stmt.span)}: keep one of them`);
-      ways[way] = undefined;
-    }
+    this.drawnOnce(stmt.body.find((s) => s.kind === "prop" && s.name === "trim"), ways);
     // A group is held by its box, which is not known yet; anything else by its own point.
     if (pinned !== null && (layer.shape !== null || !holdsOthers(stmt.element))) [layer.anchorX, layer.anchorY] = [(pinned[0] + 1) / 2, (pinned[1] + 1) / 2];
     layer.tracks = this.tracksOf(motions, LAYER_TRACKS, block, (track) => this.laidAtRest(layer, track, pinned, block) ?? this.atRest(layer, track, isPinned), added);

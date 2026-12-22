@@ -10,6 +10,7 @@
  */
 import type { DecodeStmt, MoveStmt, TypeStmt } from "../ast.js";
 import type { Token } from "../lexer.js";
+import { UNIT_KINDS } from "../../compile/pieces.js";
 import { isWord, join } from "./cursor.js";
 import { RESERVED, isHexColor } from "./expressions.js";
 import { Layouts } from "./layouts.js";
@@ -40,7 +41,7 @@ export class Moves extends Layouts {
       if (isWord(word, "by")) {
         this.once(word, stmt.by);
         this.pos++;
-        stmt.by = this.unitKind('"letter", "word" or "line" after "by"');
+        stmt.by = this.unitKind(UNIT_KINDS, '"letter", "word" or "line" after "by"');
         stmt.bySpan = join(word.span, this.prevSpan());
       } else if (isWord(word, "ease")) {
         this.once(word, stmt.ease);
