@@ -30,11 +30,12 @@ export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
   scale: number;
   /**
-   * Samples across the shutter for motion blur: a layer that moves is drawn at
-   * this many times between shutter open and close, averaged. 1 draws each
-   * layer once, where it is at the frame. A whole number from 1 to
-   * `MAX_BLUR_TAPS`; a larger one is that limit, a fraction counts down, and
-   * anything that is no count is 1.
+   * The most samples across the shutter for motion blur: a layer that moves is
+   * drawn at so many times between shutter open and close, averaged, or at as
+   * many as the way it goes takes, when that is fewer. 1 draws each layer once,
+   * where it is at the frame. A whole number from 1 to `MAX_BLUR_TAPS`; a
+   * larger one is that limit, a fraction counts down, and anything that is no
+   * count is 1.
    */
   blurTaps: number;
   /** Whether the finish pass adds grain. */
@@ -48,7 +49,7 @@ export interface Quality {
 }
 
 /** Export, and the preview when paused. */
-export const QUALITY_FINAL: Quality = Object.freeze({ scale: 1, blurTaps: 12, grain: true, look: "normal" });
+export const QUALITY_FINAL: Quality = Object.freeze({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
 /** The preview while playing or scrubbing. */
 export const QUALITY_PLAY: Quality = Object.freeze({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
 /** Storyboard panels. */
@@ -205,8 +206,9 @@ export class Renderer {
    *
    * With `quality.blurTaps` above 1, a layer that moves during the shutter
    * (by its own `open` and `close`, or by the camera's) is drawn blurred: it
-   * is sampled at that many times between open and close and the samples are
-   * averaged, in one draw over the bounds of all of them. A layer under a
+   * is sampled at several times between open and close, the more the farther it
+   * goes and no more than that many, and the samples are averaged, in one draw
+   * over the bounds of all of them. A layer under a
    * moving camera blurs whether or not its own motion blur is on; a backdrop
    * never does. A layer that is still is drawn once, exactly as with one tap.
    * A layer that is degenerate at any time of the shutter, passes behind the

@@ -12,7 +12,7 @@ import {
 // frame each side of the frame time) and the samples are averaged.
 //
 // Unless a test says otherwise it draws frame 5 of a 200x200 timeline with a black backdrop and
-// the default camera (focal length 277.78 px, a layer at depth 0 drawn one to one), at 12 taps.
+// the default camera (focal length 277.78 px, a layer at depth 0 drawn one to one), at up to 12 taps.
 // A track made with `through(value, perFrame)` has `value` at that frame and changes by
 // `perFrame` every frame, so at shutter open it is a quarter of `perFrame` short of `value` and
 // at shutter close a quarter past it.
@@ -44,7 +44,7 @@ const partial = (r: number) => r > 0 && r < 255;
 
 /** One sample: the layer where it is at the frame. */
 const SHARP = { blurTaps: 1 };
-/** What the final quality asks for. */
+/** So many that every one of them can be told apart in what goes fast. The final quality takes more there (up to 64), and fewer in what goes slowly. */
 const BLURRED = { blurTaps: 12 };
 
 /** Layers made by the helpers have motion blur off; this turns it on. */
@@ -117,7 +117,7 @@ test("a still layer is identical with blur on and off", async ({ page }) => {
   // The picture is not empty: the comparison is of something. (The vignette dims the green square in its corner.)
   expect(count(off, (r, g, b) => r > 200 && g > 200 && b > 200)).toBeGreaterThan(2000);
   expect(count(off, (r, g, b) => g > 100 && r < 40 && b < 40)).toBeGreaterThan(400);
-  // And the same at every other number of taps, and with no quality given (the final quality, 12 taps).
+  // And the same at every other number of taps, and with no quality given (the final quality).
   for (const blurTaps of [2, 3, 16, 32]) expect(differing(await render(page, tl, FRAME, { blurTaps }), off), `${blurTaps} taps`).toBe(0);
   expect(differing(await render(page, tl, FRAME), off)).toBe(0);
   // At the preview's half scale too.
@@ -173,6 +173,45 @@ test("a moving edge becomes a ramp", async ({ page }) => {
 
   // The same recipe draws the same picture again.
   expect(differing(await render(page, tl, FRAME, BLURRED), bytes)).toBe(0);
+});
+
+test("the edge of what goes fast is an even slope, not a row of ghosts, and what goes slowly takes few taps", async ({ page }) => {
+  // The square crosses 80 px while the shutter is open: twice its own width. So it is half there at the most.
+  const fast = row(await render(page, scene([slider(WHITE, { posX: through(100, 160) })]), FRAME), 100);
+  for (let x = 40; x < 160; x++) {
+    const centre = x + 0.5;
+    const share = Math.max(0, Math.min(0.5, (centre - 40) / 80, (160 - centre) / 80));
+    expect(Math.abs(fast[x]! - 255 * share), `column ${x} is ${fast[x]}`).toBeLessThanOrEqual(4);
+  }
+  // At a pixel and a half there are two. The edge is between 79.25 and 80.75, so three parts in sixteen of column 79 are white, and thirteen of column 80.
+  const slow = scene([slider(WHITE, { posX: through(100, 3) })]);
+  const few = await render(page, slow, FRAME);
+  expect(differing(few, await render(page, slow, FRAME, { blurTaps: 2 }))).toBe(0);
+  expect(row(few, 100).slice(76, 84)).toEqual([0, 0, 0, 48, 207, 255, 255, 255]);
+});
+
+test("what is squeezed and goes fast is what it would be if it were drawn at every moment", async ({ page }) => {
+  // Lines and letters on a floor that goes by sideways, 80 px while the shutter is open. A pixel covers many texels of it.
+  // They add their light to one another: then it makes no difference that each of them is blurred by itself.
+  const LIGHT: Partial<Layer> = { ...BLUR, blend: "add" };
+  const floor = (x: number, z: number): Record<string, number | Track> => ({ posX: through(x, 160), posY: 150, posZ: z, tiltX: 78 });
+  const tl = scene([
+    ...Array.from({ length: 9 }, (_, i) => rect(`l${i}`, 6, 700, grey(70), floor(i * 50 - 100, 60), LIGHT)),
+    ...Array.from({ length: 5 }, (_, i) => rect(`c${i}`, 700, 5, rgb(60, 0, 0), floor(100, i * 60 - 100), LIGHT)),
+    text("t", "HILL", { size: 130, color: grey(120) }, floor(120, 40), LIGHT),
+  ]);
+  const recipe = frameRecipe(tl, FRAME);
+  const between = (a: Mat4, b: Mat4, t: number): Mat4 => a.map((v, i) => v + (b[i]! - v) * t);
+  const times = 128;
+  const sum = new Float64Array(SIZE * SIZE * 4);
+  for (let k = 0; k < times; k++) {
+    const layers = recipe.picture.layers.map((layer) => (layer.kind === "backdrop" ? layer : { ...layer, model: between(layer.open, layer.close, (k + 0.5) / times) }));
+    (await renderRecipe(page, { ...recipe, picture: { ...recipe.picture, layers } }, SHARP)).forEach((v, i) => (sum[i]! += v / times));
+  }
+  const now = await renderRecipe(page, recipe);
+  const off = now.map((v, i) => Math.abs(v - sum[i]!));
+  expect(off.reduce((a, b) => Math.max(a, b))).toBeLessThanOrEqual(12);
+  expect(off.filter((v) => v > 6).length / sum.filter((v) => v > 20 && v < 255).length).toBeLessThan(0.01);
 });
 
 test("taps 1 gives a hard edge", async ({ page }) => {
@@ -464,13 +503,11 @@ test("every tap count draws, and one past what the shader holds is clamped", asy
     expect(bounds(bytes, SIZE, lit)!.x1, `${taps} taps`).toBeLessThanOrEqual(149);
   }
 
-  // The shader holds 32 taps. More than that is 32, not a crash and not a different picture.
-  const most = await ghosts(32);
-  for (const taps of [33, 64, 1000, 1e9, Number.POSITIVE_INFINITY]) {
-    const { bytes, seen } = await ghosts(taps);
-    expect(seen, `${taps} taps`).toBe(32);
-    expect(differing(bytes, most.bytes), `${taps} taps`).toBe(0);
-  }
+  // The shader holds 64 taps, and there they are one slope. More than that is 64, not a crash and not a different picture.
+  const most = await ghosts(64);
+  expect(most.seen).toBe(1);
+  expect(Math.abs(coverage(most.bytes) - 120) / 120).toBeLessThan(0.03);
+  for (const taps of [65, 1000, 1e9, Number.POSITIVE_INFINITY]) expect(differing((await ghosts(taps)).bytes, most.bytes), `${taps} taps`).toBe(0);
 
   // A count that is no count draws the layer once, as 1 does; a fraction counts down.
   const one = await ghosts(1);

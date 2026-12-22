@@ -40,6 +40,12 @@ import { DITHER } from "./pass.glsl.js";
  * texel each way, or for more where the patch is wide as well: then it is
  * taken from a coarser level, which the renderer has made.
  *
+ * Of a layer that moves, no tap has to see the whole patch, since the taps are
+ * averaged. Each has its reads at places of its own along the row, by steps of
+ * the golden ratio, which any few taps in a row are spread evenly by. So there
+ * are fewer reads to a tap, and between them the taps read the patch in
+ * `uStrips` parts, each of them more than once.
+ *
  * A coarser level mixes the texels along the texture's border with what is
  * inside it, and clamping would carry that colour outwards for ever. So a read
  * counts for as much as it overlaps the texture, and for nothing beyond it.
@@ -54,6 +60,7 @@ uniform sampler2D uTexture;
 uniform mat3 uInverse[${MAX_BLUR_TAPS}];
 uniform int uTaps;
 uniform int uReads;
+uniform float uStrips;
 uniform vec4 uTexel;
 uniform vec2 uSize;
 uniform float uOpacity;
@@ -61,6 +68,7 @@ uniform bool uEverywhere;
 out vec4 outColor;
 
 const float PLAIN = ${PLAIN_READ.toFixed(9)};
+const float GOLDEN = 0.618033989;
 
 /** How much of a read at p (in texels), width texels wide, lies on the texture. */
 float overlap(vec2 p, vec2 size, float width) {
@@ -68,8 +76,8 @@ float overlap(vec2 p, vec2 size, float width) {
   return on.x * on.y;
 }
 
-/** What the layer shows over the whole of one output pixel. q is the pixel's middle seen through the inverse m. */
-vec4 patchOf(mat3 m, vec3 pixel, vec3 q) {
+/** What tap i shows over the whole of one output pixel. q is the pixel's middle seen through the inverse m. */
+vec4 patchOf(mat3 m, vec3 pixel, vec3 q, int i, int taps) {
   vec2 size = vec2(textureSize(uTexture, 0));
   vec2 scale = uTexel.xy * size;
   vec2 origin = uTexel.zw * size;
@@ -90,13 +98,16 @@ vec4 patchOf(mat3 m, vec3 pixel, vec3 q) {
   way = dot(way, way) > 0.0 ? normalize(way) : vec2(1.0, 0.0);
 
   float reads = float(uReads);
-  float width = max(1.0, max(widest, longest / reads) / PLAIN);
+  float width = max(1.0, max(widest, longest / uStrips) / PLAIN);
   float level = log2(width);
-  vec2 stride = uReads > 1 ? way * max(0.0, 1.0 - width / longest) / (reads - 1.0) : vec2(0.0);
-  vec2 at = pixel.xy - stride * 0.5 * (reads - 1.0);
+  // From one end of the row to the other; and where in its part of the row a read lies, when each tap has its own.
+  vec2 row = way * max(0.0, 1.0 - width / longest);
+  float first = taps == 1 ? 0.0 : fract(0.5 + float(i) * GOLDEN);
+  float parts = taps == 1 ? max(1.0, reads - 1.0) : reads;
+  vec2 at = pixel.xy - row * (uReads == 1 && taps == 1 ? 0.0 : 0.5);
   vec4 sum = vec4(0.0);
-  for (int i = 0; i < uReads; i++) {
-    vec3 r = m * vec3(at + stride * float(i), 1.0);
+  for (int k = 0; k < uReads; k++) {
+    vec3 r = m * vec3(at + row * (float(k) + first) / parts, 1.0);
     if (r.z > 0.0) {
       vec2 texel = r.xy / r.z * scale + origin;
       float weight = overlap(texel, size, width);
@@ -113,7 +124,7 @@ vec4 sharp(vec3 pixel, int taps) {
     vec3 q = uInverse[i] * pixel;
     if (q.z > 0.0) {
       if (uReads > 0) {
-        sum += patchOf(uInverse[i], pixel, q);
+        sum += patchOf(uInverse[i], pixel, q, i, taps);
       } else {
         vec2 uv = (q.xy / q.z) * uTexel.xy + uTexel.zw;
         if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += textureLod(uTexture, uv, 0.0);

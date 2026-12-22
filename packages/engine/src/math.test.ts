@@ -6,7 +6,7 @@ import { timelineOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import {
   MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, reachedBy, shiftHomography, shownPart, stretchAt,
-  tapBounds, tapHomographies,
+  tapBounds, tapHomographies, type Rect,
 } from "./math.js";
 
 const W = 1080;
@@ -405,26 +405,30 @@ describe("filterReads", () => {
   const centred = (m: Mat4, w: number, hgt: number) => layerHomography(vp, multiply(multiply(translation(540, 960, 0), m), translation(-w / 2, -hgt / 2, 0)), 1080, 1920)!;
 
   test("a layer seen square on, from a texture no more than a step too fine, is read as it is", () => {
-    expect(filterReads([centred(identity(), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, levels: false });
-    expect(filterReads([centred(rotationZ(20), 400, 400)], 400, 400, 1, Math.SQRT2, size)).toEqual({ reads: 0, levels: false });
-    expect(filterReads([centred(scaling(0.71, 0.71, 1), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, levels: false });
+    expect(filterReads([centred(identity(), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, strips: 1, levels: false });
+    expect(filterReads([centred(rotationZ(20), 400, 400)], 400, 400, 1, Math.SQRT2, size)).toEqual({ reads: 0, strips: 1, levels: false });
+    expect(filterReads([centred(scaling(0.71, 0.71, 1), 400, 400)], 400, 400, 1, 1, size)).toEqual({ reads: 0, strips: 1, levels: false });
   });
 
   test("a tilted layer is read as many times as a pixel covers texels", () => {
     // Half as high at 60 degrees, and less at the far edge.
-    const { reads, levels } = filterReads([centred(rotationX(60), 100, 100)], 100, 100, 1, 1, size);
-    expect(reads).toBe(3);
-    expect(levels).toBe(false);
+    expect(filterReads([centred(rotationX(60), 100, 100)], 100, 100, 1, 1, size)).toEqual({ reads: 3, strips: 3, levels: false });
   });
 
   test("the reads are limited, and coarser levels take over", () => {
     const steep = filterReads([centred(rotationX(89), 400, 400)], 400, 400, 1, 1, size);
-    expect(steep).toEqual({ reads: 16, levels: true });
+    expect(steep).toEqual({ reads: 16, strips: 16, levels: true });
   });
 
-  test("a blurred layer is read less often at each tap", () => {
-    const taps = Array.from({ length: 12 }, () => centred(rotationX(89), 400, 400));
-    expect(filterReads(taps, 400, 400, 1, 1, size)).toEqual({ reads: 8, levels: true });
+  test("a blurred layer is read less often at each tap, and what one tap leaves out the others read", () => {
+    const steep = (count: number) => filterReads(Array.from({ length: count }, () => centred(rotationX(89), 400, 400)), 400, 400, 1, 1, size);
+    expect(steep(4)).toEqual({ reads: 16, strips: 16, levels: true });
+    expect(steep(12)).toEqual({ reads: 5, strips: 16, levels: true });
+    expect(steep(64)).toEqual({ reads: 1, strips: 16, levels: true });
+    // Nine texels to a pixel: no coarser level is needed for them, however few each tap reads.
+    const less = (count: number) => filterReads(Array.from({ length: count }, () => centred(rotationX(83), 40, 40)), 40, 40, 1, 1, size);
+    expect(less(1)).toEqual({ reads: 9, strips: 9, levels: false });
+    expect(less(16)).toEqual({ reads: 4, strips: 9, levels: false });
   });
 
   test("a layer that shrinks on its way through the shutter is read from coarser levels", () => {
@@ -434,7 +438,7 @@ describe("filterReads", () => {
   });
 
   test("a layer that is off the frame at every tap needs nothing", () => {
-    expect(filterReads([layerHomography(vp, multiply(translation(5000, 960, 0), rotationX(60)), 1080, 1920)!], 100, 100, 1, 1, size)).toEqual({ reads: 0, levels: false });
+    expect(filterReads([layerHomography(vp, multiply(translation(5000, 960, 0), rotationX(60)), 1080, 1920)!], 100, 100, 1, 1, size)).toEqual({ reads: 0, strips: 1, levels: false });
   });
 });
 
@@ -603,11 +607,79 @@ describe("tapHomographies", () => {
   });
 
   test("the tap count is a whole number from 1 to the shader's limit", () => {
-    expect(MAX_BLUR_TAPS).toBe(32);
-    for (const taps of [33, 1000, 1e9, Number.POSITIVE_INFINITY]) expect(tapHomographies(recipeOf(sliding), sliding, taps), `${taps}`).toHaveLength(MAX_BLUR_TAPS);
+    expect(MAX_BLUR_TAPS).toBe(64);
+    for (const taps of [65, 1000, 1e9, Number.POSITIVE_INFINITY]) expect(tapHomographies(recipeOf(sliding), sliding, taps), `${taps}`).toHaveLength(MAX_BLUR_TAPS);
     for (const taps of [0, -3, 0.9, Number.NaN, Number.NEGATIVE_INFINITY]) expect(tapHomographies(recipeOf(sliding), sliding, taps), `${taps}`).toEqual([atFrame]);
     expect(tapHomographies(recipeOf(sliding), sliding, 2.9)).toHaveLength(2);
     expect(tapHomographies(recipeOf(sliding), sliding, 12.5)).toHaveLength(12);
+  });
+
+  describe("with a word on what the layer holds, there are as many as the way it goes takes", () => {
+    const whole = { x0: 0, y0: 0, x1: 400, y1: 300 };
+    const count = (layer: DrawLayer, most = MAX_BLUR_TAPS, holds: Rect | null = whole, output = { width: W, height: H }, drawn: Rect = { x0: 0, y0: 0, x1: output.width, y1: output.height }): number =>
+      tapHomographies(recipeOf(layer), layer, most, output, { holds: () => holds, drawn })!.length;
+
+    test("one for every pixel and a quarter, an even number, two at least, and no more than are asked for", () => {
+      expect(count(sliding)).toBe(24);                          // 30 px
+      expect(count(sliding, 12)).toBe(12);
+      expect(count(sliding, 1)).toBe(1);
+      expect(count(layerOf(at(101), { open: at(100), close: at(102.6) }))).toBe(4);
+      expect(count(layerOf(at(100), { open: at(99.9), close: at(100.1) }))).toBe(2);
+      expect(count(layerOf(at(100), { open: at(-100), close: at(300) }))).toBe(64);
+      expect(count(layerOf(at(100)))).toBe(1);
+      // It is the output's pixels that count.
+      expect(count(sliding, 64, whole, { width: W / 2, height: H / 2 })).toBe(12);
+    });
+
+    test("there and back is as far as it is", () => {
+      expect(count(layerOf(at(120), { open: at(100), close: at(100) }))).toBe(1);
+      expect(count(layerOf(at(120), { open: at(100), close: at(105) }))).toBe(28);  // 20 px, and 15 back
+    });
+
+    test("one that turns goes as far as the farthest point that holds anything", () => {
+      const turned = (by: number): Mat4 => multiply(multiply(translation(540, 960, 0), rotationZ(by)), translation(-200, -150, 0));
+      const turning = layerOf(turned(0), { open: turned(-3), close: turned(3) });
+      // A corner is 250 px from the middle, and goes 2 x 250 x 2 sin 1.5 degrees.
+      expect(count(turning)).toBe(2 * Math.ceil((1000 * Math.sin(Math.PI / 120)) / 2.5));
+      expect(count(turning, 64, { x0: 190, y0: 140, x1: 210, y1: 160 })).toBe(2);
+      // What lies beyond the edge of the box counts where it is: a shadow, or an outline.
+      expect(count(turning, 64, { x0: -300, y0: 0, x1: 400, y1: 300 })).toBeGreaterThan(count(turning));
+    });
+
+    test("only what shows counts, at any time of the shutter", () => {
+      // A strip ten thousand long that turns about the middle of the frame: its ends are far outside.
+      const turned = (by: number): Mat4 => multiply(multiply(translation(540, 960, 0), rotationZ(by)), translation(-5000, -10, 0));
+      const strip = layerOf(turned(0), { open: turned(-1), close: turned(1), width: 10000, height: 20 });
+      const all = { x0: 0, y0: 0, x1: 10000, y1: 20 };
+      const edge = (540 / Math.cos(Math.PI / 180) + 10) * 4 * Math.sin(Math.PI / 360);
+      expect(count(strip, 64, all)).toBeLessThanOrEqual(2 * Math.ceil(edge / 2.5));
+      expect(count(strip, 64, all)).toBeGreaterThanOrEqual(2 * Math.floor((540 * 4 * Math.sin(Math.PI / 360)) / 2.5));
+      // One that is out of the frame at the frame's own time, and comes in while the shutter is open.
+      expect(count(layerOf(at(-420), { open: at(-440), close: at(-390) }))).toBe(40);
+    });
+
+    test("what is drawn need not be the frame: a group's picture has what lies outside of it too", () => {
+      const beside = layerOf(at(-900), { open: at(-915), close: at(-885) });
+      const size = { width: W, height: H };
+      expect(count(beside)).toBe(2);
+      expect(count(beside, 64, whole, size, { x0: -1000, y0: 0, x1: 0, y1: H })).toBe(24);
+      expect(count(sliding, 64, whole, size, { x0: -1000, y0: 0, x1: 0, y1: H })).toBe(2);
+    });
+
+    test("one of which a part passes the camera has all of them", () => {
+      // A floor that the camera stands on. Where it is seen at its feet when the shutter opens, there is none when it closes.
+      const floor = (z: number): Mat4 => multiply(translation(540, 1400, z), multiply(rotationX(90), translation(-2000, -4000, 0)));
+      const all = { x0: 0, y0: 0, x1: 4000, y1: 8000 };
+      const runs = (by: number): DrawLayer => layerOf(floor(0), { open: floor(by), close: floor(-by), width: 4000, height: 8000 });
+      expect(count(runs(800), 64, all)).toBe(64);
+      expect(count(runs(0.1), 64, all)).toBe(2);
+    });
+
+    test("one that holds nothing, or is nowhere in sight, has two", () => {
+      expect(count(sliding, 64, null)).toBe(2);
+      const away = layerOf(at(5000), { open: at(4900), close: at(5100) });
+      expect(count(away)).toBe(2);
+    });
   });
 
   test("homographies are in output pixels: the recipe's frame unless a size is given", () => {

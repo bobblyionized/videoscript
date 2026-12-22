@@ -32,7 +32,7 @@ import { makeLevels, type Target } from "./gl/targets.js";
 import type { Outlines } from "./letters.js";
 import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
-  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, tapBounds, tapHomographies, tapsOver,
   type Rect,
 } from "./math.js";
 import { Passes } from "./passes.js";
@@ -167,6 +167,8 @@ interface Drawn {
   taps: number;
   /** How many reads of the texture each of those samples takes along the way the layer is squeezed; 0 for a plain one. */
   reads: number;
+  /** How many parts that way is read in, by all the samples together. */
+  strips: number;
   /** Whether the texture is read from its coarser levels. */
   levels: boolean;
   calm: number;
@@ -284,7 +286,8 @@ export class Painter {
     const opacity = Math.min(1, layer.opacity);
     if (!(opacity > 0) || !isSound(layer)) return null;
     // One homography for a layer that is still, for a backdrop, and at one tap; one for every tap otherwise.
-    const seen = tapHomographies(view.picture, layer, this.taps, view.full);
+    const drawn: Rect = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
+    const seen = tapHomographies(view.picture, layer, this.taps, view.full, { holds: () => this.holds(layer), drawn });
     if (!seen) return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
     // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
@@ -361,7 +364,7 @@ export class Painter {
    * The layer's box is taken from the texture, not from the recipe: the
    * texture is what is drawn.
    */
-  private cover(homographies: number[][], texture: LayerTexture, size: Size, soft: Soft | null): Pick<Drawn, "rect" | "taps" | "reads" | "levels" | "inverses"> | null {
+  private cover(homographies: number[][], texture: LayerTexture, size: Size, soft: Soft | null): Pick<Drawn, "rect" | "taps" | "reads" | "strips" | "levels" | "inverses"> | null {
     if (!(texture.scale > 0) || !(texture.width > 0) || !(texture.height > 0) || !(texture.pad >= 0)) return null;
     // What the texture holds inside its margin, which is the layer's box rounded up to whole texels:
     // every texel that may have ink in it is covered.
@@ -380,13 +383,13 @@ export class Painter {
       if (!inverse) return null;
       writeNormalized(inverses, i * 9, inverse);
     }
-    const { reads, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
+    const { reads, strips, levels } = filterReads(homographies, boxWidth, boxHeight, texture.pad / texture.scale, texture.scale, size);
     // A pixel whose middle lies just outside a squeezed layer still covers a part of it. The bounds are counted from outside the target: a spread layer covers `past` to each side of them.
     const spare = reads > 0 ? 1 : 0;
     const rect: Rect = bounds === "full" ? { x0: 0, y0: 0, x1: size.width, y1: size.height } : {
       x0: Math.max(0, bounds.x0 - 2 * past - spare), y0: Math.max(0, bounds.y0 - 2 * past - spare), x1: Math.min(size.width, bounds.x1 + spare), y1: Math.min(size.height, bounds.y1 + spare),
     };
-    return rect.x1 > rect.x0 && rect.y1 > rect.y0 ? { rect, taps, reads, levels: levels || soft !== null, inverses } : null;
+    return rect.x1 > rect.x0 && rect.y1 > rect.y0 ? { rect, taps, reads, strips, levels: levels || soft !== null, inverses } : null;
   }
 
   // -------------------------------------------------------------------------
@@ -555,17 +558,22 @@ export class Painter {
     return extent;
   }
 
-  /** What a layer can touch of the picture it is in. */
-  private touchedBy(layer: DrawLayer, picture: Picture): Rect | null {
-    if (!(layer.opacity > 0) || !isSound(layer)) return null;
+  /** The part of its own plane that a layer has anything on, what is done to it included; `null` for nothing. */
+  private holds(layer: DrawLayer): Rect | null {
     let own: Rect | null;
     if (layer.picture !== null) own = this.extentOf(layer.picture);
     else {
       const box = contentBox(layer);
       own = box && grown({ x0: 0, y0: 0, x1: box.width, y1: box.height }, spill(layer, this.glyphs));
     }
-    if (!own) return null;
-    const all = reaching(own, treatmentReach(layer));
+    return own && reaching(own, treatmentReach(layer));
+  }
+
+  /** What a layer can touch of the picture it is in. */
+  private touchedBy(layer: DrawLayer, picture: Picture): Rect | null {
+    if (!(layer.opacity > 0) || !isSound(layer)) return null;
+    const all = this.holds(layer);
+    if (!all) return null;
     const { viewProj, open, close } = cameraOf(picture, layer);
     const moves = this.taps > 1 && layer.picture?.holdsMotion !== true;
     const times = moves ? ([[viewProj, layer.model], [open, layer.open], [close, layer.close]] as const) : ([[viewProj, layer.model]] as const);
@@ -655,7 +663,7 @@ export class Painter {
     const inverses = new Float32Array(9);
     writeNormalized(inverses, 0, [1, 0, -apart.x0, 0, 1, -apart.y0, 0, 0, 1]);
     const texture: LayerTexture = { tex: target.texture, ...size, scale: 1, pad: 0, drawn: { width: target.width, height: target.height } };
-    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, levels: soft !== null, calm: 0, soft, inverses } };
+    return { target, drawn: { texture, opacity, blend, rect, taps: 1, reads: 0, strips: 1, levels: soft !== null, calm: 0, soft, inverses } };
   }
 
   private into(framebuffer: WebGLFramebuffer, { width, height }: Size): void {
@@ -663,7 +671,7 @@ export class Painter {
     this.gl.viewport(0, 0, width, height);
   }
 
-  private drawOne({ texture, opacity, rect, taps, reads, levels, calm, soft, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
+  private drawOne({ texture, opacity, rect, taps, reads, strips, levels, calm, soft, inverses }: Drawn, size: Size, color: Factors, alpha: Factors): void {
     const { gl } = this;
     if ((levels || calm > 0) && !texture.levels) {
       makeLevels(gl, texture.tex);
@@ -682,6 +690,7 @@ export class Painter {
     gl.uniformMatrix3fv(uniform(program, "uInverse"), false, inverses);
     gl.uniform1i(uniform(program, "uTaps"), taps);
     gl.uniform1i(uniform(program, "uReads"), reads);
+    gl.uniform1f(uniform(program, "uStrips"), strips);
     if (calm > 0) gl.uniform1f(uniform(program, "uCalm"), calm);
     else if (soft !== null) {
       gl.uniform3f(uniform(program, "uNear"), ...soft.near);
@@ -703,6 +712,8 @@ export class Painter {
   private drawBox({ at, open, close }: MovingBox, view: View, factors: Factors, color: readonly [number, number, number, number], line: number): void {
     const { gl, boxes } = this;
     const moves = this.taps > 1 && !(["x", "y", "w", "h", "radius"] as const).every((k) => open[k] === close[k]);
+    // How far the edge goes that goes farthest.
+    const far = Math.max(...([["x", "w"], ["y", "h"]] as const).flatMap(([k, l]) => [Math.abs(close[k] - open[k]), Math.abs(close[k] + close[l] - open[k] - open[l])]), Math.abs(close.radius - open.radius));
     const [from, to] = moves ? [open, close] : [at, at];
     const set = (name: string, { x, y, w, h }: RoundBox): void => gl.uniform4f(
       uniform(boxes, name), x * view.scale - view.x, y * view.scale - view.y, (x + w) * view.scale - view.x, (y + h) * view.scale - view.y,
@@ -714,7 +725,7 @@ export class Painter {
     set("uOpen", from);
     set("uClose", to);
     gl.uniform2f(uniform(boxes, "uRadius"), from.radius * view.scale, to.radius * view.scale);
-    gl.uniform1i(uniform(boxes, "uTimes"), moves ? MAX_BLUR_TAPS : 1);
+    gl.uniform1i(uniform(boxes, "uTimes"), moves ? tapsOver(far * view.scale, this.taps) : 1);
     gl.uniform1f(uniform(boxes, "uLine"), line);
     gl.uniform4f(uniform(boxes, "uColor"), ...color);
     gl.uniform2f(uniform(boxes, "uSize"), view.width, view.height);

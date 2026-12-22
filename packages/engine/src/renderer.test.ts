@@ -13,7 +13,7 @@ const neutral: FinishDraw = {
 
 describe("quality", () => {
   test("presets", () => {
-    expect(QUALITY_FINAL).toEqual({ scale: 1, blurTaps: 12, grain: true, look: "normal" });
+    expect(QUALITY_FINAL).toEqual({ scale: 1, blurTaps: 64, grain: true, look: "normal" });
     expect(QUALITY_PLAY).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "normal" });
     expect(QUALITY_BOARD).toEqual({ scale: 0.5, blurTaps: 1, grain: false, look: "sketch" });
     expect(ENGINE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);

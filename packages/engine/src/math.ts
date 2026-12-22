@@ -37,9 +37,17 @@ const SNAP = 1e-6;
  * The most taps a layer is sampled at for motion blur. The layer shader holds
  * an array of this many inverse homographies, so this is also the size of that
  * array; the cost of a blurred layer is set by the taps it is drawn with, not
- * by this.
+ * by this. (Three uniform vectors each: every GPU that has WebGL2 has room for
+ * these and the shader's others.)
  */
-export const MAX_BLUR_TAPS = 32;
+export const MAX_BLUR_TAPS = 64;
+
+/**
+ * How far apart two taps lie at the most, in output pixels, while there may be
+ * more of them. The edge of a layer is about as wide, so when the layer moves
+ * its edge is an even slope, and not as many copies of itself as there are taps.
+ */
+const TAP_GAP = 1.25;
 
 /**
  * Shutter open and shutter close count as one position when no element of the
@@ -412,6 +420,47 @@ function tapCount(taps: number): number {
   return whole >= 1 ? Math.min(whole, MAX_BLUR_TAPS) : 1;
 }
 
+/**
+ * How many taps it takes for the taps of a layer to lie `TAP_GAP` apart: that
+ * comes from the way that the farthest point of it goes from where it is when
+ * the shutter opens, over where it is at the frame, to where it is when the
+ * shutter closes. Two at least, and no more than `most`.
+ *
+ * `holds` is the part of the layer's plane that has anything on it. Of that,
+ * only what is in the `drawn` part of the output at one of those three times
+ * counts.
+ */
+function tapsFor(times: readonly [open: number[], atFrame: number[], close: number[]], holds: Rect | null, drawn: Rect, most: number): number {
+  if (holds === null) return tapsOver(0, most);
+  let farthest = 0;
+  for (const h of times) {
+    const there = shiftHomography(aimHomography(h, drawn.x0, drawn.y0), holds.x0, holds.y0);
+    for (const [x, y] of shownPart(there, holds.x1 - holds.x0, holds.y1 - holds.y0, 0, drawn.x1 - drawn.x0, drawn.y1 - drawn.y0)) {
+      const [a, b, c] = times.map((m) => placeOf(m, x + holds.x0, y + holds.y0));
+      // It passes the camera, and is nowhere then.
+      if (!a || !b || !c) return most;
+      farthest = Math.max(farthest, Math.hypot(b[0] - a[0], b[1] - a[1]) + Math.hypot(c[0] - b[0], c[1] - b[1]));
+    }
+  }
+  return tapsOver(farthest, most);
+}
+
+/**
+ * How many taps lie along a way of so many output pixels: two at least, and no
+ * more than `most`. An even number, so that none of them is halfway: there a
+ * card that turns over has no width, and nothing of it would be drawn.
+ */
+export function tapsOver(distance: number, most: number): number {
+  const wanted = 2 * Math.ceil(distance / TAP_GAP / 2 - 1e-6);
+  return wanted <= most ? Math.max(Math.min(2, most), wanted) : most;
+}
+
+/** The output pixel that a point of a layer lands on; `null` when it is not in front of the camera. */
+function placeOf(h: number[], x: number, y: number): [number, number] | null {
+  const w = h[6]! * x + h[7]! * y + h[8]!;
+  return w > MIN_DEPTH ? [(h[0]! * x + h[1]! * y + h[2]!) / w, (h[3]! * x + h[4]! * y + h[5]!) / w] : null;
+}
+
 /** What a camera sees: a whole frame, or a group that is drawn as one picture. */
 export type Seen = Pick<Picture, "width" | "height" | "camera">;
 
@@ -434,7 +483,11 @@ export function cameraOf({ camera }: Pick<Seen, "camera">, layer: DrawLayer): { 
  *   element), there is one: the layer at the frame, by its `model` and the
  *   camera's `viewProj`. A still layer costs one sample however many are
  *   asked for.
- * - Otherwise there are `taps` of them, clamped to `MAX_BLUR_TAPS`. Tap `i` of
+ * - Otherwise there are `taps` of them, clamped to `MAX_BLUR_TAPS`. When
+ *   `shows` says which part of the layer's plane has anything on it, and which
+ *   part of the output is drawn (a group's picture can be larger than the
+ *   frame, and only some of it seen), there are no more than it takes
+ *   (`tapsFor`), and `taps` is the most. Tap `i` of
  *   `N` is taken at `(i + 0.5) / N` of the way from shutter open to shutter
  *   close: the layer's matrix is `open` and `close` blended element by element
  *   at that point, and the camera's is blended the same way. The taps weigh the
@@ -458,7 +511,7 @@ export function cameraOf({ camera }: Pick<Seen, "camera">, layer: DrawLayer): { 
  * comes to reach through it, is drawn: each tap is cut at the plane.
  */
 export function tapHomographies(
-  picture: Seen, layer: DrawLayer, taps: number, output?: { width: number; height: number },
+  picture: Seen, layer: DrawLayer, taps: number, output?: { width: number; height: number }, shows?: { holds(): Rect | null; drawn: Rect },
 ): number[][] | null {
   const width = output ? output.width : picture.width;
   const height = output ? output.height : picture.height;
@@ -471,8 +524,8 @@ export function tapHomographies(
   const camera = cameraOf(picture, layer);
   const atFrame = layerHomography(camera.viewProj, layer.model, width, height);
   if (!atFrame) return null;
-  const count = tapCount(taps);
-  if (count === 1 || layer.picture?.holdsMotion === true) return [atFrame];
+  const most = tapCount(taps);
+  if (most === 1 || layer.picture?.holdsMotion === true) return [atFrame];
   // A picture without its shutter matrices does not say where the layer is while the shutter is open.
   if (layer.open == null || layer.close == null || camera.open == null || camera.close == null) return null;
   if (isStill(layer.open, layer.close) && isStill(camera.open, camera.close)) return [atFrame];
@@ -497,9 +550,12 @@ export function tapHomographies(
     return true;
   };
   if (!seen(atFrame)) return null;
-  if (!seen(layerHomography(camera.open, layer.open, width, height))) return null;
-  if (!seen(layerHomography(camera.close, layer.close, width, height))) return null;
+  const open = layerHomography(camera.open, layer.open, width, height);
+  if (!seen(open)) return null;
+  const close = layerHomography(camera.close, layer.close, width, height);
+  if (!seen(close)) return null;
 
+  const count = shows === undefined ? most : tapsFor([open, atFrame, close], shows.holds(), shows.drawn, most);
   const homographies: number[][] = [];
   for (let i = 0; i < count; i++) {
     const t = (i + 0.5) / count;
@@ -535,8 +591,10 @@ export function tapBounds(
 
 /** The most times a layer is read along the way it is squeezed, for one tap. */
 const MAX_READS = 16;
-/** The most times a layer is read for one pixel, over all its taps. */
-const MAX_PIXEL_READS = 96;
+/** The most times a layer that moves is read for one pixel, over all its taps. */
+const MAX_PIXEL_READS = 64;
+/** How often each part of a patch is to be read while the shutter is open, at the least, when a tap does not read all of them. */
+const TIMES_EACH = 2;
 /**
  * How many texels an output pixel may cover and still be drawn from one read,
  * with a little room for rounding. Textures come in steps of √2 and are never
@@ -560,6 +618,12 @@ const READ_SLACK = 1.004;
  * drawn through. Where a patch is wide both ways as well, or longer than that
  * many reads can cover, each read is taken from a coarser level of the texture.
  *
+ * With many homographies that would be too many reads, and there is no need for
+ * all of them: the taps are averaged, and what one leaves out the others read.
+ * So a tap may have fewer, at places of its own, and `strips` is how many parts
+ * the patch is read in by all of them together, each part at `TIMES_EACH` taps
+ * or more.
+ *
  * `reads` is 0 when one plain read a pixel does everywhere: nothing about the
  * layer is squeezed. `levels` says whether the coarser levels are needed.
  *
@@ -568,7 +632,7 @@ const READ_SLACK = 1.004;
  */
 export function filterReads(
   homographies: number[][], w: number, hgt: number, pad: number, scale: number, size: { width: number; height: number },
-): { reads: number; levels: boolean } {
+): { reads: number; strips: number; levels: boolean } {
   let longest = 0;
   let widest = 0;
   let strips = 1;
@@ -588,8 +652,11 @@ export function filterReads(
     if (squareOn(h)) note(stretchAt(h, w / 2, hgt / 2));
     else for (const [x, y] of part) note(stretchAt(h, x, y));
   }
-  if (longest <= PLAIN_READ * READ_SLACK) return { reads: 0, levels: false };
-  const most = Math.max(1, Math.min(MAX_READS, Math.floor(MAX_PIXEL_READS / Math.max(1, homographies.length))));
+  if (longest <= PLAIN_READ * READ_SLACK) return { reads: 0, strips: 1, levels: false };
+  const taps = Math.max(1, homographies.length);
   const wanted = strips <= PLAIN_READ * READ_SLACK ? 1 : Math.ceil(strips / READ_SLACK);
-  return { reads: Math.min(most, wanted), levels: widest > PLAIN_READ * READ_SLACK || wanted > most };
+  const reads = Math.min(wanted, Math.max(1, Math.min(MAX_READS, Math.floor(MAX_PIXEL_READS / taps))));
+  // What one tap leaves out the others read.
+  const parts = Math.min(MAX_READS, wanted, reads * Math.max(1, Math.floor(taps / TIMES_EACH)));
+  return { reads, strips: parts, levels: widest > PLAIN_READ * READ_SLACK || wanted > parts };
 }
