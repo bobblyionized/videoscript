@@ -194,7 +194,7 @@ describe("flat, clip and mask", () => {
     expect(only("rect 10 10:", "  mask cutuot", "ellipse 5 5  #cutout")).toMatchObject({ code: "E201", message: expect.stringContaining('"cutuot"'), fix: "cutout" });
     expect(only("rect 10 10:", "  mask hole")).toMatchObject({ code: "E201", message: expect.stringContaining("#hole") });
     // The pieces of a text have names that nobody can write.
-    expect(only("rect 10 10:", "  mask title12", `text "${"a *b* ".repeat(6).trim()}":  #title`, "  em:", "    color red").fix).not.toBe("title:12");
+    expect(only("rect 10 10:", "  mask title12", `text "${"a *b* ".repeat(6).trim()}":  #title`, "  em:", "    color red").fix).toBe("title");
     // Two names of an author's are often near each other on purpose, and a wrong mask is a wrong picture that nobody looks at again.
     const text = scene("rect 10 10:", "  mask cutuot", "ellipse 5 5  #cutout");
     expect(applyFixes(text, compile(inputOf(text)).diagnostics)).toBe(text);
