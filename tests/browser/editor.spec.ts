@@ -535,8 +535,8 @@ test("the storyboard shows at least one panel per scene with its caption", async
 
 test("the storyboard says what turns, what stays unnamed, and what else moves", async ({ page }) => {
   // Eight squares that each go their own way, one of them without a name, and a hand that turns.
-  const ways = Array.from({ length: 8 }, (_, i) => `  rect ${i === 7 ? "" : `go${i} `}90 90 pos ${10 + i * 11}% 12%:\n    fill #0d0d0e\n    pos -> ${90 - i * 11}% ${20 + i * 9}% ease soft over 2s\n`).join("");
-  await writeFile(project.entry, `project "ways" 1080x1080 @30\nbg #f4f1ea\nscene one for 2s:\n  rect hand 60 500 pos 50% 50%:\n    fill #ff5b2e\n    rot 0deg -> 240deg ease soft over 2s\n${ways}`);
+  const ways = Array.from({ length: 8 }, (_, i) => `  rect 90 90:${i === 7 ? "" : `  #go${i}`}\n    fill #0d0d0e\n    pos ${10 + i * 11}% 12% -> ${90 - i * 11}% ${20 + i * 9}% ease soft over 2s\n`).join("");
+  await writeFile(project.entry, `project "ways" 1080x1080 @30\nbg #f4f1ea\nscene one for 2s:\n  rect 60 500:  #hand\n    fill #ff5b2e\n    rotate 0deg -> 240deg ease soft over 2s\n${ways}`);
   await open(page);
   await vs(page, "tab-board").click();
   const first = vs(page, "panel").first();
@@ -549,7 +549,7 @@ test("the storyboard says what turns, what stays unnamed, and what else moves", 
 });
 
 test("a scene of seven panels goes on in a second row, and each of them is drawn", async ({ page }) => {
-  await writeFile(project.entry, `project "long" 1080x1920 @30\nbg #f4f1ea\nscene long for 15s intent "it walks across":\n  rect walker 200 200 pos 10% 50%:\n    fill #ff5b2e\n    pos -> 90% 50% ease linear over 15s\nscene short for 1s:\n  rect 300 300\n`);
+  await writeFile(project.entry, `project "long" 1080x1920 @30\nbg #f4f1ea\nscene long for 15s intent "it walks across":\n  rect 200 200:  #walker\n    fill #ff5b2e\n    pos 10% 50% -> 90% 50% ease linear over 15s\nscene short for 1s:\n  rect 300 300\n`);
   await open(page);
   await vs(page, "tab-board").click();
   await expect(vs(page, "panel")).toHaveCount(8);
@@ -565,6 +565,8 @@ test("a scene of seven panels goes on in a second row, and each of them is drawn
       if (before) expect(box.y > before.y + 1 || box.x >= before.x + before.width, `panel ${i + 1} at ${width}`).toBe(true);
     }
     expect(await spills(page), String(width)).toEqual([]);
+    // What the scene is for is over its panels: under two rows of them nobody would find it.
+    expect((await vs(page, "board").getByText("it walks across").boundingBox())!.y, String(width)).toBeLessThan(boxes[0]!.y);
   }
   // Five poses of one scene have one label: each has its own picture all the same, also after a save.
   const pictures = async (): Promise<string[]> => Promise.all((await vs(page, "panel").all()).slice(0, 7).map((panel) => panel.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())));
