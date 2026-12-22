@@ -98,6 +98,68 @@ describe("the examples", () => {
   });
 });
 
+describe("a line in the middle of a sentence", () => {
+  const TOP = `project "example" 1080x1920 @60
+palette ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73, tint #ff5b2e
+tempo 120
+image pic = "pic.png"
+svg logo = "logo.svg"
+mark hit at 2s
+let margin = 90px
+let lift = 40px
+let gap = 24px
+let size = 48px
+`;
+  /** Every place where a line, or a part of one, can stand in a scene. */
+  const PLACES: readonly ((line: string, under: readonly string[]) => readonly string[])[] = [
+    (line, under) => [line, ...under.map((l) => `  ${l}`)],
+    ...["rect 90 90:", "group:", "panel 90 90:", "svg logo:", 'text "Two {} words":', "ring 90:"].map((around) => (line: string, under: readonly string[]) =>
+      [around, `  ${line}`, ...under.map((l) => `    ${l}`), ...(/^(group|panel|ring)/.test(around) ? ["  rect 9 9"] : [])]),
+    (line) => ['text "Outlined":', "  stroke ink 2px", `  ${line}`],
+    (line) => ['text "By letters":', "  each letter:", `    ${line}`],
+    (line) => ["pixels 9px:", `  ${line}`, '  row "##"'],
+    (line) => ["panel 90 90:", "  rect 9 9:", `    ${line}`],
+    (line) => ["repeat 4x3 as big:", "  rect 9 9:", `    ${line}`],
+    // And what is written after something else on its line.
+    ...["row", "stack", "ring 90", "repeat 3", "repeat 3 stagger 2f"].map((head) => (line: string) => [`${head} ${line}:`, "  rect 9 9"]),
+    (line) => [`rect 9 9 ${line}`],
+    (line) => ["repeat 3:", `  rect 9 9 ${line}`],
+    (line) => ['text "Two words":', `  in rise ${line}`],
+  ];
+  /** The files there are to try: with it at the top level, in the first scene, which has things with the names that the guides use, or in the second. */
+  function* files(line: string, under: readonly string[]): Generator<string> {
+    const lines = (all: readonly string[]): string => all.map((l) => `  ${l}\n`).join("");
+    yield `${TOP}${line}\n${lines(under)}scene pour for 3s:\n  rect 9 9\nscene offer for 3s\n`;
+    for (const place of PLACES) {
+      yield `${TOP}scene pour for 3s:\n  text "Three words here"  #title\n  rect 9 9  #a\n  rect 9 9 for 1s  #b\n${lines(place(line, under))}scene offer for 3s:\n  rect 9 9\n`;
+      yield `${TOP}scene pour for 3s:\n  rect 9 9\nscene offer for 3s:\n${lines(place(line, under))}`;
+    }
+  }
+  const STATEMENTS = [
+    "rect", "ellipse", "poly", "star", "line", "burst", "path", "text", "image", "svg", "group", "panel", "row", "stack", "grid", "ring", "pixels", "key", "repeat", "each", "use", "def", "let", "mark", "scene", "palette",
+    "flash", "note", "expect", "music", "tempo", "seed", "lens", "project", "in", "out", "type", "decode", "wiggle", "sway", "at", "until", "for", "by", "stagger", "spread", "from", "start", "arc", "face", "gap", "em",
+  ];
+  const words = new Set([...PROPERTIES.map(({ name }) => name), ...STATEMENTS]);
+
+  /** Whole lines and parts of lines, of at least two words. What stands for something to be filled in is no line: `NAME`, `[at T]`, `…`. */
+  const lines = pages.flatMap((page) => {
+    const text = read(page).replace(/^```[\s\S]*?^```/gm, (block) => block.replace(/[^\n]/g, ""));
+    return text.split("\n").flatMap((l, i) => [...l.matchAll(/(?<!`)`([^`]+)`(?!`)/g)].map(([, span]) => ({ at: `${page}:${i + 1}`, line: span!.replaceAll("\\|", "|") })));
+  }).filter(({ line }) => words.has(/^\w+/.exec(line)?.[0] ?? "") && /\s/.test(line) && !/…|\[|(?<![#\w])[A-Z][A-Z\d]*(?!\w)/.test(line.replace(/"[^"]*[a-z][^"]*"/g, '""')));
+
+  test("there are many", () => expect(lines.length).toBeGreaterThan(70));
+
+  test("is one that the language has, somewhere", () => {
+    const compiles = (code: string): boolean => compile({ file: "t.vs", text: code, sources: sources(code), drawings: { "logo.svg": LOGO }, fonts }).timeline !== null;
+    const wrong = lines.filter(({ line }) => {
+      const whole = /^repeat [^:]*$/.test(line) ? `${line}:` : line;
+      const under = whole.endsWith(":") ? [["opacity 50%"], ["rect 9 9"]] : [[]];
+      return !under.some((block) => [...files(whole, block)].some(compiles));
+    });
+    expect(wrong).toEqual([]);
+  });
+});
+
 describe("what it says", () => {
   const language = read("language.md");
 

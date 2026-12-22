@@ -346,8 +346,8 @@ text "FIELD TOYS":
 ```
 
 - It takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `color` and `blur`, with `wiggle` and `sway` of them. A `pos` is from where the letter stands in the text, and it turns and grows about its own middle. All else is about the whole text and stands under the text.
-- `$i`, `$n`, `$t` and `$d` count the letters here, whatever loops are around; a space is none. To use the number of a loop as well, name the loop: `repeat 3 as row:`. `rand` draws anew for each letter.
-- `stagger` and `spread` are those of a loop. A letter is not there before its turn, and its times count from then. For a wave through a text that stands there, leave `stagger` out and put the delay on the line: `pos 0px 0px -> 0px -30px over 8f at (1s + $i * 2f) -> 0px 0px over 8f`.
+- `$i`, `$n`, `$t` and `$d` count the letters here, whatever loops are around; a space is none. To use the number of a loop as well, name the loop: `repeat 3 as line:`. `rand` draws anew for each letter.
+- `stagger` and `spread` are those of a loop. A letter is not there before its turn, and its times count from then. For a wave through a text that stands there, leave `stagger` out and put the delay on the line: `pos 0px 0px -> 0px -30px over 8f -> 0px 0px over 8f at (1s + $i * 2f)`.
 - The place the text takes, its lines and its paint stay those of the whole text. With `#title` on the text, `title.2` is its second letter.
 - Words marked for `em:` do what `each` says too, and where `em:` says something about the same property, that counts instead.
 

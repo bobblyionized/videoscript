@@ -158,7 +158,7 @@ scene offer for 1bar intent "the disc opens into a card that carries the promise
 ```
 
 - **A file** is a `project` line, then settings, then elements and scenes. Blocks are indented by two spaces. Scenes play one after another, and the piece ends with the last.
-- **Elements** are `rect W H [radius R]`, `ellipse W H`, `poly SIDES R`, `star POINTS R INNER`, `line X1 Y1 X2 Y2`, `path "svg path data"`, `text "…"`, `image NAME` and `group`. Each can have `at TIME` and `for DURATION`, and a colon when properties follow.
+- **Elements** are `rect W H [radius R]`, `ellipse W H`, `poly SIDES R`, `star POINTS R INNER`, `line X1 Y1 X2 Y2`, `path "M …"`, `text "…"`, `image NAME` and `group`. Each can have `at TIME` and `for DURATION`, and a colon when properties follow.
 - **An animation** is one line: `PROP A -> B ease NAME over DURATION at TIME`. More steps go on the same line: `-> C ease NAME over DURATION`. A property can have several such lines at different times; between them its value holds. Leaving out `ease` gives `pro`. Leaving out `over` on the last step stretches it to the end of the element.
 - **Times** are `12f`, `1.5s`, `2b` (beats) or `1bar`. A bare time counts from the start of the block it stands in: the element, else the scene, else the piece. `SCENE.start`, `SCENE.end` and marks count from the start of the piece, and take `+DUR` or `-DUR`.
 - **Places** are pixels or percent of the frame, from its top left; X runs right, Y down, and Z away from the viewer. Inside a group they are offsets from the group.
