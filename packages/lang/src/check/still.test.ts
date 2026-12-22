@@ -37,6 +37,7 @@ const PIECES: Record<string, string[]> = {
   "a camera": ["rect 10 10", "zoom 100% -> 120% over 1s at 1s", "look 100px 100px -> 90px 100px over 0.5s at 3s"],
   "a colour and an effect": ["rect 10 10:", "  fill white -> black over 0.5s at 1s", "  shadow black 0px 4px 9px -> black 0px 9px 9px over 0.5s at 2.5s"],
   "grain and a finish": ["rect 10 10", "grain 20%", "vignette 0% -> 40% over 1s at 2s"],
+  "a scene that comes into focus": ["rect 10 10", "blur 12px -> 0px over 1s at 1s"],
   "steps": ["rect 10 10:", "  step 4", "  rotate 0deg -> 90deg over 1.5s", "group:", "  step 5", "  rect 4 4:", "    pos 0px 0px -> 50px 0px over 1s at 2s"],
   "letters": ['text "Hello you":', "  size 20px", "  in rise 4f by letter stagger 2f", "  out fade 4f by letter"],
   "typed, found and counted": ['text "typed":', "  type 2f cursor bar", 'text "found" at 2s:', "  decode 5f", 'text "{}":', "  count 0 -> 3 over 1s"],

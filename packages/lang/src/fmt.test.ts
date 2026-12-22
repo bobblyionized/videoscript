@@ -385,8 +385,8 @@ describe("properties", () => {
   });
 
   test("the camera and the finish", () => {
-    expect(inScene("look 540 960 100", "zoom 1.06", "orbit 10 -5", "roll 3", "exposure 0.5", "contrast 1.1", "saturation 0.8", "temperature -0.3", "vignette 0.3", "grain 0.1", "rgbsplit 3")).toEqual([
-      "look 540px 960px 100px", "zoom 106%", "orbit 10deg -5deg", "roll 3deg", "exposure 0.5", "contrast 110%", "saturation 80%", "temperature -0.3", "vignette 30%", "grain 10%", "rgbsplit 3px",
+    expect(inScene("look 540 960 100", "zoom 1.06", "orbit 10 -5", "roll 3", "exposure 0.5", "contrast 1.1", "saturation 0.8", "temperature -0.3", "vignette 0.3", "grain 0.1", "rgbsplit 3", "blur 4 -> 0 over 6f")).toEqual([
+      "look 540px 960px 100px", "zoom 106%", "orbit 10deg -5deg", "roll 3deg", "exposure 0.5", "contrast 110%", "saturation 80%", "temperature -0.3", "vignette 30%", "grain 10%", "rgbsplit 3px", "blur 4px -> 0px over 6f",
     ]);
   });
 

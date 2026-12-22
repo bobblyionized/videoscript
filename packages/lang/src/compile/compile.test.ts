@@ -691,12 +691,12 @@ describe("element properties", () => {
 
 describe("camera and finish", () => {
   test("top-level statements write keys from frame 0 with no revert", () => {
-    const tl = clean(`${P30}\nzoom 120%\norbit 30deg 10deg\nroll 5deg\nlook 25% 50% 100px\nexposure 0.5\ncontrast 110%\nsaturation 80%\ntemperature -0.2\nvignette 30%\ngrain 12%\nrgbsplit 3px\nscene one for 1s\nscene two for 1s\n`);
+    const tl = clean(`${P30}\nzoom 120%\norbit 30deg 10deg\nroll 5deg\nlook 25% 50% 100px\nexposure 0.5\ncontrast 110%\nsaturation 80%\ntemperature -0.2\nvignette 30%\ngrain 12%\nrgbsplit 3px\nblur 4px\nscene one for 1s\nscene two for 1s\n`);
     expect(tl.camera.tracks).toEqual(still({ lookX: 270, lookY: 960, lookZ: 100, zoom: 1.2, yaw: 30, pitch: 10, roll: 5 }));
-    expect(tl.finish).toEqual(still({ exposure: 0.5, contrast: 1.1, saturation: 0.8, temperature: -0.2, vignette: 0.3, grain: 0.12, rgbsplit: 3 }));
+    expect(tl.finish).toEqual(still({ blur: 4, exposure: 0.5, contrast: 1.1, saturation: 0.8, temperature: -0.2, vignette: 0.3, grain: 0.12, rgbsplit: 3 }));
     expect(tl.scenes.map((s) => [s.camera, s.finish])).toEqual([[{}, {}], [{}, {}]]);
     expect(Object.keys(tl.camera.tracks)).toEqual(["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll"]);
-    expect(Object.keys(tl.finish)).toEqual(["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit"]);
+    expect(Object.keys(tl.finish)).toEqual(["blur", "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit"]);
   });
 
   test("with nothing written there are no camera or finish tracks", () => {
@@ -706,13 +706,14 @@ describe("camera and finish", () => {
   });
 
   test("every camera and finish property can be set for one scene, and reverts to its default", () => {
-    const tl = clean(`${P30}\nscene one for 1s:\n  zoom 150%\n  orbit 20deg -10deg\n  roll 3deg\n  exposure 1\n  contrast 120%\n  saturation 0%\n  temperature 0.5\n  vignette 40%\n  grain 20%\n  rgbsplit 6\nscene two for 1s\n`);
+    const tl = clean(`${P30}\nscene one for 1s:\n  zoom 150%\n  orbit 20deg -10deg\n  roll 3deg\n  exposure 1\n  contrast 120%\n  saturation 0%\n  temperature 0.5\n  vignette 40%\n  grain 20%\n  rgbsplit 6\n  blur 10\nscene two for 1s\n`);
     expect([tl.camera.tracks, tl.finish]).toEqual([{}, {}]);
     expect(tl.scenes[0]!.camera).toEqual(still({ zoom: 1.5, yaw: 20, pitch: -10, roll: 3 }));
-    expect(tl.scenes[0]!.finish).toEqual(still({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 }));
+    expect(tl.scenes[0]!.finish).toEqual(still({ blur: 10, exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 }));
     const plain = clean(`${P30}\nscene one for 1s\nscene two for 1s\n`);
     expect(frameRecipe(tl, 29).picture.camera.viewProj).not.toEqual(frameRecipe(plain, 29).picture.camera.viewProj);
     expect(frameRecipe(tl, 29).finish).toMatchObject({ exposure: 1, contrast: 1.2, saturation: 0, temperature: 0.5, vignette: 0.4, grain: 0.2, rgbsplit: 6 });
+    expect(frameRecipe(tl, 29).picture.blur).toBe(10);
     expect(frameRecipe(tl, 30)).toEqual(frameRecipe(plain, 30));
   });
 
@@ -1278,7 +1279,7 @@ describe("diagnostics", () => {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E204"]);
       }
       for (const prop of ["size 10deg", "weight 400px", "tracking 2%", "color 5", 'font 12', "leading 100px", "wrap 10deg", "fit 1s", "figures 5"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E204"]);
-      for (const prop of ["zoom 10px", "look 10deg 0", "orbit 10px 0", "roll 10%", "exposure 10%", "contrast 10px", "temperature 10%", "rgbsplit 10%"]) {
+      for (const prop of ["zoom 10px", "look 10deg 0", "orbit 10px 0", "roll 10%", "exposure 10%", "contrast 10px", "temperature 10%", "rgbsplit 10%", "blur 10%"]) {
         expect(codes(scene(prop)), prop).toEqual(["E204"]);
       }
     });
@@ -1510,7 +1511,7 @@ describe("diagnostics", () => {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E209"]);
       }
       for (const prop of ["weight 0", "weight 1200", "weight 450.5", "size 0", "size -10%", "align middle"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E209"]);
-      for (const prop of ["zoom -10%", "temperature 2", "temperature -1.5", "vignette 150%", "grain -1%", "contrast -10%", "saturation -1"]) expect(codes(scene(prop)), prop).toEqual(["E209"]);
+      for (const prop of ["zoom -10%", "temperature 2", "temperature -1.5", "vignette 150%", "grain -1%", "contrast -10%", "saturation -1", "blur 201", "blur -1"]) expect(codes(scene(prop)), prop).toEqual(["E209"]);
     });
     test("path data that cannot be read, at the place where it stops", () => {
       const d = diag(scene('path "M 0 0 L 10 abc"'), "E209");
@@ -1583,11 +1584,11 @@ describe("diagnostics", () => {
       for (const prop of ["look 0 0", "zoom 1", "orbit 0 0", "roll 0", "exposure 0", "contrast 1", "saturation 1", "temperature 0", "vignette 0", "grain 0"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
-      // The one of the finish that is an effect as well.
-      expect(codes(scene("rect 1 1:", "  rgbsplit 0"))).toEqual([]);
+      // Two of the finish are done to an element as well.
+      for (const prop of ["rgbsplit 0", "blur 0"]) expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual([]);
     });
     test("element properties do not belong in a scene or at the top level", () => {
-      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "blur 1", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
+      for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
         "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);

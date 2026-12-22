@@ -208,7 +208,7 @@ Written as properties on an element, a group or a scene, applied in the order th
 
 | Property | What it does |
 |---|---|
-| `blur R` | soft focus, up to 200 px |
+| `blur R` | soft focus, up to 200 px. It comes after the other effects of the same thing. Of a scene it goes to the edges of the frame, and can stand at the top level too |
 | `glow R [STRENGTH] [COLOR]` | light around bright parts, three radii, added in linear light |
 | `shadow COLOR BLUR X Y` | now of the whole picture for a panel or a group |
 | `reflect GAP [OPACITY] [LENGTH]` | a mirror image below, fading out |

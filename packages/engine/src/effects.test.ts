@@ -170,8 +170,8 @@ describe("what a treatment takes", () => {
   test("a whole frame stays one: no step goes past it", () => {
     const frame: Subject = { texture: textureOf(270, 481, 0.25, 0), box: { x0: 0, y0: 0, x1: 270, y1: 481 }, whole: true };
     const pushed: EffectDraw = { kind: "scramble", values: [6, 400], colors: [], seed: 0 };
-    const plan = planEffects(frame, { effects: [pushed, glow(100), pushed], blur: 0 }, () => frame.box)!;
-    expect(plan.steps.map(({ part }) => part)).toEqual(Array(3).fill({ x0: 0, y0: 0, x1: 270, y1: 482 }));
+    const plan = planEffects(frame, { effects: [pushed, glow(100), pushed], blur: 90 }, () => frame.box)!;
+    expect(plan.steps.map(({ part }) => part)).toEqual(Array(4).fill({ x0: 0, y0: 0, x1: 270, y1: 482 }));
   });
 
   test("no step draws on more than the largest texture, however far it reaches", () => {

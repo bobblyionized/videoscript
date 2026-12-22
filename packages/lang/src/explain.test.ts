@@ -495,8 +495,8 @@ groups:
   });
 
   test("the finish and a flash", () => {
-    const graded = timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  exposure 0.5\n  contrast 110%\n  temperature -0.25\n  vignette 30%\n  grain 10%\n  rgbsplit 3px\n  flash red 10f at 10f  #bang\n');
-    expect(explainAt(graded, 0)).toMatch(/^finish: exposure 0\.5, contrast 110%, temperature -0\.25, vignette 30%, grain 10%, rgbsplit 3px$/m);
+    const graded = timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  exposure 0.5\n  contrast 110%\n  temperature -0.25\n  vignette 30%\n  grain 10%\n  rgbsplit 3px\n  flash red 10f at 10f  #bang\n  blur 8px\n');
+    expect(explainAt(graded, 0)).toMatch(/^finish: blur 8px, exposure 0\.5, contrast 110%, temperature -0\.25, vignette 30%, grain 10%, rgbsplit 3px$/m);
     expect(explainAt(graded, 10)).toMatch(/, rgbsplit 3px, flash 100% #ff0000$/m);
     expect(explainAt(graded, 10)).toMatch(/^ {2}#bang {2}t\.vs:9 {2}frames 10 to 19$/m);
     expect(explainAt(graded, 20)).not.toMatch(/flash|#bang/);

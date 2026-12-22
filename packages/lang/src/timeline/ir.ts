@@ -413,7 +413,7 @@ export interface Timeline {
   glyphs: Record<string, string>;
   camera: CameraSpec;
   /**
-   * Finish track names: exposure contrast saturation temperature vignette grain rgbsplit, and flash flashR flashG flashB.
+   * Finish track names: blur exposure contrast saturation temperature vignette grain rgbsplit, and flash flashR flashG flashB.
    * Every flash is here, whatever scene it is written in: one may last into the next.
    */
   finish: Tracks;

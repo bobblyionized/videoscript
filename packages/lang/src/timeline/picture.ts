@@ -70,6 +70,8 @@ export interface Picture {
   edge: (MovingBox & { stroke: Stroke<RGBA> }) | null;
   /** Done to the finished picture of a whole frame, in this order. Those of a group are its layer's: a shadow that moves leaves the picture of the group as it is. */
   effects: EffectDraw[];
+  /** How far a whole frame is blurred after that, in its pixels. It is 0 for a group, whose layer has it. */
+  blur: number;
   /** Whether the motion of the group as a whole is in it already (see `settle`). The finished picture then lies where it is at the frame, all through the shutter. */
   holdsMotion: boolean;
 }
@@ -181,7 +183,7 @@ export function pictureWith(group: Layer, { fill, stroke }: Look, size: { width:
   const seen = (camera: Before): Mat4 => cameraBefore(camera, width, height);
   const viewProj = seen(cameras.at);
   const picture: Picture = {
-    width, height, layers: [], clip: null, edge: null, effects: [], holdsMotion: false,
+    width, height, layers: [], clip: null, edge: null, effects: [], blur: 0, holdsMotion: false,
     camera: { viewProj, open: seen(cameras.open), close: seen(cameras.close), rest: viewProj },
   };
   if (box === null) return picture;

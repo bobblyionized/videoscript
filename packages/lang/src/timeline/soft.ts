@@ -5,7 +5,7 @@
 import { EFFECTS, slotOf } from "../compile/effects.js";
 import { cameraTracks, type CameraPose } from "./camera.js";
 import { colorAlong, type Meaning } from "./color.js";
-import type { Effect, Focus, Layer, Mat4, SceneInfo, Timeline } from "./ir.js";
+import type { Effect, Focus, Layer, Mat4, SceneInfo, Timeline, Tracks } from "./ir.js";
 import { transformPoint } from "./mat.js";
 import { chance } from "./noise.js";
 import type { EffectDraw } from "./picture.js";
@@ -46,6 +46,8 @@ export function effectsAt(effects: readonly Effect[], now: number, meaning: Mean
 
 /** The blur of a layer, in its own pixels, with what others have added to it. */
 export const blurAt = ({ tracks: { blur, dBlur } }: Layer, now: number): number => clamp(evalTrack(blur, now, 0) + evalTrack(dBlur, now, 0), 0, MAX_BLUR);
+/** The blur of a whole frame, which is written with its finish. */
+export const frameBlurAt = ({ blur }: Tracks, now: number): number => clamp(evalTrack(blur, now, 0), 0, MAX_BLUR);
 
 /**
  * How soft the camera leaves what is not in focus. At a distance `d` along its axis a point is spread over a disc of the

@@ -3,7 +3,7 @@ import { layerOf, sceneOf, textOf, timelineOf } from "../testing.js";
 import { cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
-import type { Key, Layer, RGBA, Timeline, Tracks } from "./ir.js";
+import type { Key, Layer, RGBA, Timeline, Track, Tracks } from "./ir.js";
 import { identity, project, transformPoint, type Vec3 } from "./mat.js";
 import { shapeBox } from "./placement.js";
 import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
@@ -260,6 +260,15 @@ describe("finish", () => {
     expect(r.finish).toMatchObject({ flash: expect.closeTo(0.5, 6), flashColor: [1, 0, 0] });
     expect(r.picture.camera.open).not.toEqual(r.picture.camera.viewProj);
     expect(r.picture.camera.close).not.toEqual(r.picture.camera.viewProj);
+  });
+
+  test("a blur of the whole frame is done to its picture, and is one that can be drawn", () => {
+    const blurs = (blur: Track): number[] => [0, 5, 10].map((f) => frameRecipe(timeline([], { finish: { blur } }), f).picture.blur);
+    expect(blurs(ramp(0, 40, 0, 10))).toEqual([0, 20, 40]);
+    // What is added to it, or an easing that shoots past its end, may ask for less than none, or for more than there is.
+    expect(blurs(ramp(-40, 400, 0, 10))).toEqual([0, 180, 200]);
+    expect(frameRecipe(tl, 0).picture.blur).toBe(0);
+    expect(frameRecipe(tl, 0).finish).not.toHaveProperty("blur");
   });
 });
 

@@ -73,7 +73,10 @@ void main() {
 }
 `;
 
-/** A blurred picture at the size of what it was made from. `uSoftCorner` is the point of the target where it begins. */
+/**
+ * A blurred picture at the size of what it was made from. `uSoftCorner` is the point of the target where it begins. A
+ * whole frame is thinner towards its edge, for nothing comes in from outside: what there is of it counts for all.
+ */
 export const BLURRED_FRAG = `#version 300 es
 precision highp float;
 ${from("Soft")}
@@ -82,6 +85,10 @@ ${HERE}
 ${DITHER}
 uniform vec2 uSoftCorner;
 uniform float uStep;
+uniform float uWhole;
 out vec4 outColor;
-void main() { outColor = dithered(clamp(spreadSoft(here() - uSoftCorner, uStep), 0.0, 1.0), here()); }
+void main() {
+  vec4 soft = spreadSoft(here() - uSoftCorner, uStep);
+  outColor = dithered(clamp(uWhole > 0.0 ? soft / soft.a : soft, 0.0, 1.0), here());
+}
 `;

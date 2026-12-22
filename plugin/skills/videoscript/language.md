@@ -563,10 +563,11 @@ With the default camera, a layer at depth 0 is drawn exactly as written. One at 
 
 ## Finish
 
-In a scene or at the top level. All of them move.
+In a scene or at the top level. All of them move. They are done to the whole picture, after the effects of the scene: the blur first, the grain last.
 
 | Property | Value | Without it |
 |---|---|---|
+| `blur` | px, up to `200px`: everything out of focus, right to the edges of the frame | `0px` |
 | `exposure` | stops | `0` |
 | `contrast` | percent | `100%` |
 | `saturation` | percent | `100%` |

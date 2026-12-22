@@ -512,4 +512,49 @@ test.describe("from the script to the picture", () => {
     const plain = await drawn(page, RAMPED());
     for (const y of [3, 60, 120, 196]) expect(Math.max(...line(y).map((v, x) => Math.abs(v - at(plain, x, y)[0]!)))).toBeLessThanOrEqual(1);
   });
+
+  test.describe("a scene out of focus", () => {
+    const halves = (...effects: string[]): string => piece(...effects, "bg black", "rect 100 200:", "  pos 150px 100px");
+    const row = (p: Pixels, y = 100): number[] => [...Array(p.w).keys()].map((x) => at(p, x, y)[0]!);
+
+    test("is as soft as a thing with the same blur, right to the edges of the frame", async ({ page }) => {
+      for (const scale of [1, 0.655]) {
+        // Of one colour it stays that, in the corners too: what nobody sees past the edges takes nothing away.
+        const flat = await drawn(page, piece("blur 60px", "bg #ff8040"), 0, { scale });
+        expect(flat.bytes.reduce((most, v, i) => Math.max(most, Math.abs(v - [255, 128, 64, 255][i % 4]!)), 0), `${scale}`).toBeLessThanOrEqual(1);
+      }
+      const soft = await drawn(page, halves("blur 12px"));
+      const thing = await drawn(page, piece("bg black", "rect 100 200:", "  pos 150px 100px", "  blur 12px"));
+      const [a, b] = [row(soft), row(thing)];
+      expect(Math.max(...a.slice(0, 150).map((v, x) => Math.abs(v - b[x]!)))).toBeLessThanOrEqual(2);
+      // Of a thing half is gone where it ends, a scene has no end there.
+      expect([a[60]!, a[199]!]).toEqual([0, 255]);
+      expect(Math.abs(b[199]! - 133)).toBeLessThanOrEqual(1);
+      // From the first row to the last the same.
+      expect(Math.max(...[0, 1, 50, 199].flatMap((y) => row(soft, y).map((v, x) => Math.abs(v - a[x]!))))).toBeLessThanOrEqual(1);
+    });
+
+    test("comes after what else is done to it, and before the finish", async ({ page }) => {
+      // The dots are gone, and what is left is as light as they were.
+      const dots = await drawn(page, piece("halftone 10px", "blur 14px", "bg #808080"));
+      const greys = row(dots).slice(40, 160);
+      expect(Math.max(...greys) - Math.min(...greys)).toBeLessThanOrEqual(6);
+      expect(mean(greys)).toBeGreaterThan(100);
+      expect(mean(greys)).toBeLessThan(156);
+      // A contrast that makes a soft edge hard.
+      const hard = row(await drawn(page, halves("contrast 4000%", "blur 12px")));
+      expect(hard.filter((v) => v > 5 && v < 250).length).toBeLessThanOrEqual(4);
+    });
+
+    test("moves, and a pencil draws none of it", async ({ page }) => {
+      const pulled = halves("blur 30px -> 0px over 10f");
+      const [first, half, last] = [await drawn(page, pulled, 0), await drawn(page, pulled, 5), await drawn(page, pulled, 10)];
+      const grey = (p: Pixels): number => row(p).filter((v) => v > 5 && v < 250).length;
+      expect(grey(first)).toBeGreaterThan(grey(half));
+      expect(grey(half)).toBeGreaterThan(grey(last));
+      expect(differing(last.bytes, (await drawn(page, halves())).bytes)).toBe(0);
+      const [sketch, without] = [await drawn(page, pulled, 0, { look: "sketch" }), await drawn(page, halves(), 0, { look: "sketch" })];
+      expect(differing(sketch.bytes, without.bytes)).toBe(0);
+    });
+  });
 });

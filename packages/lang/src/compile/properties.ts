@@ -144,6 +144,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),
   piece("camera", "roll", "DEGREES", ["angle"], ["roll"], { defaults: [0] }),
   piece("camera", "dof", "R [focus NAME]", ["length", "word", "element"], ["dof"], { min: 1, defaults: [0], words: ["focus"], ...SOFT }),
+  piece("finish", "blur", "PIXELS", ["length"], ["blur"], { defaults: [0], ...SOFT }),
   piece("finish", "exposure", "STOPS", ["number"], ["exposure"], { defaults: [0] }),
   piece("finish", "contrast", "PERCENT", ["percent"], ["contrast"], { defaults: [1], ...NOT_NEGATIVE }),
   piece("finish", "saturation", "PERCENT", ["percent"], ["saturation"], { defaults: [1], ...NOT_NEGATIVE }),
@@ -205,7 +206,7 @@ export const LAYER_TRACKS: readonly string[] = [
   "trimStart", "trimEnd", "count",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
-export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
+export const FINISH_TRACKS: readonly string[] = ["blur", "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];
 
 /** One of the numbers of a gradient or a pattern. */
 export type PaintNumber = PatternValue;

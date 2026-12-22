@@ -226,7 +226,7 @@ export function runEffects(passes: Passes, { texture, whole }: Subject, { steps,
       else RUN[does.kind](passes, does, sheet);
     } else {
       const soft = soften(passes, source, sigma, part);
-      passes.draw("blurred", BLURRED_FRAG, stage, { Soft: soft }, { uSoftCorner: cornerIn(stage, soft), uStep: soft.step });
+      passes.draw("blurred", BLURRED_FRAG, stage, { Soft: soft }, { uSoftCorner: cornerIn(stage, soft), uStep: soft.step, uWhole: whole ? 1 : 0 });
       passes.giveBack(soft);
     }
     next(stage);

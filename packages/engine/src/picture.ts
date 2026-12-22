@@ -634,12 +634,12 @@ export class Painter {
   // -------------------------------------------------------------------------
 
   /**
-   * Does the effects of a scene to a whole frame that has been drawn onto `frame`. `scale` is how many texels of that there
+   * Does to a whole frame that has been drawn onto `frame` what is done to its picture. `scale` is how many texels of that there
    * are to a pixel of the frame, and `size` how much of it the frame takes.
    */
-  treatFrame(frame: Target, size: Size, scale: number, effects: Treatment["effects"]): void {
-    const treatment: Treatment = { effects: this.passes.calm > 0 ? sketched(effects) : effects, blur: 0 };
-    if (treatment.effects.length === 0 || !isSound(treatment)) return;
+  treatFrame(frame: Target, size: Size, scale: number, { effects, blur }: Pick<Picture, "effects" | "blur">): void {
+    const treatment: Treatment = this.passes.calm > 0 ? { effects: sketched(effects), blur: 0 } : { effects, blur };
+    if (isUntouched(treatment, scale) || !isSound(treatment)) return;
     const all: Rect = { x0: 0, y0: 0, x1: size.width, y1: size.height };
     const subject: Subject = { texture: { tex: frame.texture, ...size, scale, pad: 0, drawn: { width: frame.width, height: frame.height } }, box: all, whole: true };
     const plan = planEffects(subject, treatment, () => all);

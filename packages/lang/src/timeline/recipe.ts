@@ -12,7 +12,7 @@ import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
 import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "./placement.js";
-import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, type Defocus } from "./soft.js";
+import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, frameBlurAt, type Defocus } from "./soft.js";
 import { evalTrack } from "./tracks.js";
 
 /** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
@@ -453,6 +453,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     return drawOrder(placed.map(({ item }) => item), view, still).map((i) => placed[i]!.draw);
   };
 
+  const f = finishTracks(tl, scene);
   const picture: Picture = {
     width: tl.width,
     height: tl.height,
@@ -466,11 +467,11 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     clip: null,
     edge: null,
     effects: scene === null ? [] : effectsAt(scene.effects, frame, present.meaningIn(scene.name), scene.start, tl.height),
+    blur: frameBlurAt(f, frame),
     holdsMotion: false,
   };
   settle(picture, asSeen);
 
-  const f = finishTracks(tl, scene);
   const flash = evalTrack(f.flash, frame, 0);
   return {
     frame,

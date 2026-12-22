@@ -753,6 +753,7 @@ export function describedAt(tl: Timeline, frame: number): { text: string; of: Re
   const fin = recipe.finish;
   const ft = finishTracks(tl, scene);
   const finish: string[] = [];
+  if (recipe.picture.blur !== 0) finish.push(entry(`blur ${px(recipe.picture.blur)}`, [ft.blur], frame));
   if (fin.exposure !== 0) finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
   if (fin.contrast !== 1) finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));
   if (fin.saturation !== 1) finish.push(entry(`saturation ${percent(fin.saturation)}`, [ft.saturation], frame));
