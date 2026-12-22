@@ -126,5 +126,24 @@ export function frameIn(video: Video, written: string): number {
   return Math.floor(tidy(m[2] === "f" ? value : (value * video.fps) / (m[2] === "s" ? 1 : 1000)));
 }
 
+/** A length of time by itself. */
+const LENGTH = new RegExp(`^(${NUMBER})(f|s|ms|b|bar)$`);
+
+/**
+ * How many frames a length of time takes. That need not be a whole number: a
+ * beat at 128 BPM and 24 fps has 11.25. A video by itself has no `tempo`, and
+ * so no beats.
+ */
+export function framesOf({ fps, tempo }: { fps: number; tempo?: Timeline["tempo"] }, written: string): number {
+  const m = LENGTH.exec(written.replace(/\s+/g, ""));
+  if (m === null) throw new TimeProblem(`"${written}" is not a length of time: write 1b for a beat, 1bar, 0.5s or 12f`);
+  const value = Number(m[1]);
+  if (m[2] === "f") return value;
+  if (m[2] === "s" || m[2] === "ms") return tidy((value * fps) / (m[2] === "s" ? 1 : 1000));
+  if (tempo === undefined) throw new TimeProblem(`"${written}" is in beats, and a video has no tempo: name its .vs file`);
+  if (tempo === null) throw new TimeProblem(`"${written}" is in beats, and the file has no tempo line`);
+  return tidy(((m[2] === "bar" ? value * BEATS_PER_BAR : value) * 60 * fps) / tempo.bpm);
+}
+
 /** The time of a frame, as the language writes it: `1.2s`. */
 export const shownTime = ({ fps }: { fps: number }, frame: number): string => `${Number((frame / fps).toFixed(2))}s`;

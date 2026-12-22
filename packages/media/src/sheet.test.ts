@@ -173,6 +173,95 @@ describe("vs sheet of an .mp4", () => {
     expect(await names(outDir())).toEqual(["many-sheet.png"]);
   });
 
+  describe("--row", () => {
+    /** The frames of a sheet, row by row, each with the column it stands in. */
+    const rowsOf = async (path: string): Promise<{ tiles: Tile[]; rows: Tile[][] }> => {
+      const { tiles } = await tilesOf(path);
+      const rows = [...new Set(tiles.map(({ y }) => y))].map((y) => tiles.filter((tile) => tile.y === y));
+      // Whatever begins a row stands under what began the one before it, and every row goes on without a gap.
+      const step = tiles[1]!.x - tiles[0]!.x;
+      for (const row of rows) for (const [i, tile] of row.entries()) expect(tile.x).toBe(tiles[0]!.x + i * step);
+      return { tiles, rows };
+    };
+
+    test("begins a new row whenever so much time has gone by, with every frame of it", async () => {
+      const file = await video("beat.mp4");
+      const r = await run(file, "--row", "12f");
+      expect(r).toEqual({ code: 0, lines: ["every frame, 0 to 59, a row for each 12f", join(outDir(), "beat-sheet.png")] });
+      const { tiles, rows } = await rowsOf(r.lines[1]!);
+      expectFrames(tiles, steps(0, 59, 1));
+      expect(rows.map((row) => row.length)).toEqual([12, 12, 12, 12, 12]);
+      expect(tiles[0]!.width / tiles[0]!.height).toBeCloseTo(96 / 54, 1);
+      // From where it is told to begin, up to where it is told to end.
+      const part = await run(file, "--row", "0.2s", "--from", "10f", "--to", "30f");
+      expect(part.lines[0]).toBe("every frame, 10 to 30, a row for each 0.2s");
+      const some = await rowsOf(part.lines[1]!);
+      expectFrames(some.tiles, steps(10, 30, 1));
+      expect(some.rows.map((row) => row.length)).toEqual([6, 6, 6, 3]);
+    });
+
+    test("stays in step with a length that is not a whole number of frames", async () => {
+      const file = await video("swing.mp4");
+      // 7.5 frames: the rows begin at 0, 7.5, 15, 22.5 and so on, on the frame that is nearest.
+      const r = await run(file, "--row", "250ms");
+      const { tiles, rows } = await rowsOf(r.lines[1]!);
+      expectFrames(tiles, steps(0, 59, 1));
+      expect(rows.map((row) => row.length)).toEqual([8, 7, 8, 7, 8, 7, 8, 7]);
+      // Their numbers are those of the frames, blank places or not: as on a sheet of the same size without any.
+      const whole = await tilesOf((await run(file, "--row", "8f", "-o", join(dir, "whole.png"))).lines[1]!);
+      for (const frame of [0, 7, 8, 14, 15, 37, 59]) expect(tiles[frame]!.label, `frame ${frame}`).toBe(whole.tiles[frame]!.label);
+    });
+
+    test("leaves out as many frames as it takes to have some twelve in a row, or as it is told", async () => {
+      const file = await video("fast.mp4", { frames: 120 });
+      const usual = await run(file, "--row", "1s");
+      expect(usual.lines[0]).toBe("every 3rd frame, 0 to 119, a row for each 1s");
+      const { tiles, rows } = await rowsOf(usual.lines[1]!);
+      expectFrames(tiles, steps(0, 119, 3));
+      expect(rows.map((row) => row.length)).toEqual([10, 10, 10, 10]);
+      // Every row begins at its own first frame, however many are left out: 0, 10, 20, and not 0, 12, 20.
+      const told = await rowsOf((await run(file, "--row", "10f", "--every", "4", "--to", "39f")).lines[1]!);
+      expectFrames(told.tiles, [0, 4, 8, 10, 14, 18, 20, 24, 28, 30, 34, 38]);
+    });
+
+    test("puts whole rows on more sheets, evenly", async () => {
+      const file = await video("rows.mp4", { frames: 185 });
+      const { lines } = await run(file, "--row", "6f");
+      expect(lines.slice(1).map((path) => basename(path))).toEqual(["rows-sheet-01.png", "rows-sheet-02.png"]);
+      const [first, second] = [await rowsOf(lines[1]!), await rowsOf(lines[2]!)];
+      expect([first.rows.length, second.rows.length]).toEqual([16, 15]);
+      expectFrames([...first.tiles, ...second.tiles], steps(0, 184, 1));
+      for (const path of lines.slice(1)) for (const side of await tilesOf(path).then(({ width, height }) => [width, height])) expect(side).toBeLessThanOrEqual(2000);
+    });
+
+    test("has room for three rows of a tall picture at least, so that they can be compared", async () => {
+      const file = await video("tall.mp4", { frames: 7, width: 54, height: 960 });
+      const { lines } = await run(file, "--row", "2f");
+      expect(lines.slice(1).map((path) => basename(path))).toEqual(["tall-sheet-01.png", "tall-sheet-02.png"]);
+      const { rows, tiles } = await rowsOf(lines[1]!);
+      expect(rows.map((row) => row.length)).toEqual([2, 2]);
+      expect(tiles[0]!.height).toBeGreaterThan(640);
+      expect((await rowsOf((await run(file, "--row", "2f", "--to", "5f")).lines[1]!)).rows.map((row) => row.length)).toEqual([2, 2, 2]);
+    });
+
+    test("says what is wrong with a length", async () => {
+      const file = await video("w.mp4");
+      for (const [args, said] of [
+        [["--row", "1b"], '"1b" is in beats, and a video has no tempo: name its .vs file'],
+        [["--row", "9"], '"9" is not a length of time: write 1b for a beat, 1bar, 0.5s or 12f'],
+        [["--row", "@9f"], '"@9f" is not a length of time: write 1b for a beat, 1bar, 0.5s or 12f'],
+        [["--row", "1f"], '"--row 1f" is 1 frame: a row has 2 or more'],
+        [["--row", "60f", "--every", "2"], '"--row 60f" with every 2nd frame has 30 frames side by side, and there is room for 24: write --every 3, or a shorter row'],
+        [["--row", "9f", "--at", "3f"], '"--at" is one frame: it cannot be used with "--every", "--row", "--from" or "--to"'],
+      ] as const) {
+        const r = await run(file, ...args);
+        expect(r.code, args.join(" ")).toBe(2);
+        expect(r.lines[0], args.join(" ")).toBe(said);
+      }
+      expect(existsSync(outDir())).toBe(false);
+    });
+  });
+
   test("--at is that one frame at full size, with nothing written on it", async () => {
     const file = await video("one.mp4", { frames: 60, width: 320, height: 180 });
     await run(file);
@@ -300,6 +389,31 @@ describe("vs sheet of a .vs file", () => {
     expect(wrong.lines[0]).toMatch(/^unknown mark "nowhere"/);
   });
 
+  test("--row 1b has a beat of it on every row", async () => {
+    const file = await script();
+    await video(".videoscript/out/Halo One.mp4");
+    const r = await run(file, "--row", "1b");
+    expect(r).toEqual({ code: 0, lines: ["every 2nd frame, 0 to 59, a row for each 1b", join(outDir(), "Halo One-sheet.png")] });
+    // 15 frames to a beat: the second row begins with the second beat, and not with the frame after the last one of the first.
+    expectFrames((await tilesOf(r.lines[1]!)).tiles, [...steps(0, 14, 2), ...steps(15, 29, 2), ...steps(30, 44, 2), ...steps(45, 59, 2)]);
+    expect((await run(file, "--row", "0.5bar", "--every", "3")).lines[0]).toBe("every 3rd frame, 0 to 59, a row for each 0.5bar");
+    await writeFile(file, TEXT.replace("tempo 120\n", ""));
+    const none = await run(file, "--row", "1b");
+    expect(none.code).toBe(2);
+    expect(none.lines.at(-1)).toBe('"1b" is in beats, and the file has no tempo line');
+  });
+
+  test("--draft is of the draft", async () => {
+    const file = await script();
+    const none = await run(file, "--draft");
+    expect(none.code).toBe(2);
+    expect(none.lines).toEqual(['X301 no video to take frames from: "piece.vs" has not been rendered to .videoscript/out/Halo One-draft.mp4: run "vs render --draft" first, or name the .mp4']);
+    await video(".videoscript/out/Halo One-draft.mp4");
+    expect(await run(file, "--draft")).toEqual({ code: 0, lines: ["every 2nd frame, 0 to 59", join(outDir(), "Halo One-draft-sheet.png")] });
+    const film = await video("film.mp4");
+    expect((await run(film, "--draft")).lines[0]).toBe('"--draft" is of a .vs file: "film.mp4" is a video already');
+  });
+
   test("without a video it says to render first; with an older one, that it is older", async () => {
     const file = await script();
     const none = await run(file);
@@ -323,6 +437,16 @@ describe("vs sheet of a .vs file", () => {
     expect((await run(file)).lines[0]).toBe('the video is older than pic.png: "vs render" makes it anew');
   });
 
+  test("so does a file of parts that it includes", async () => {
+    const file = await script();
+    await writeFile(join(dir, "parts.vs"), "def dot:\n  rect 10 10\n");
+    await writeFile(file, TEXT.replace("tempo", 'include "parts.vs"\ntempo').replace("rect 10 10", "use dot"));
+    await video(".videoscript/out/Halo One.mp4");
+    expect((await run(file)).lines).toHaveLength(2);
+    await utimes(join(dir, "parts.vs"), new Date(), new Date(Date.now() + 60_000));
+    expect((await run(file)).lines[0]).toBe('the video is older than parts.vs: "vs render" makes it anew');
+  });
+
   test("one with errors prints them and exits 1", async () => {
     const file = join(dir, "bad.vs");
     await writeFile(file, TEXT.replace("rect", "rekt"));
@@ -334,7 +458,7 @@ describe("vs sheet of a .vs file", () => {
   test("the usage text has it, and its code is explained", async () => {
     const lines: string[] = [];
     await main(["--help"], (line) => lines.push(line));
-    expect(lines.join("\n")).toContain("vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]");
+    expect(lines.join("\n")).toContain("vs sheet FILE [--every N] [--row DUR] [--from TIME] [--to TIME] [--at TIME] [--draft] [-o PNG]");
     const said: string[] = [];
     expect(await main(["explain", "X301"], (line) => said.push(line))).toBe(0);
     expect(said[0]).toMatch(/^X301 no video to take frames from\. .{100,}/);

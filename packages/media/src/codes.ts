@@ -75,6 +75,6 @@ export const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X301",
-    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.',
+    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. A draft is a file of its own, which --draft asks for in both commands. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.',
   ],
 ]);

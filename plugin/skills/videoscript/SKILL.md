@@ -39,7 +39,7 @@ node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" COMMAND FILE --data "${CLAUDE_PLUGIN_DA
 | `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
 | `vs render FILE` | Makes the MP4 and prints its path last. It is called after the `project` line, and `-o OUT.mp4` puts it elsewhere. It repeats the warnings of `check`. The first render takes one to seven times as long as the piece lasts; after that, only the two-second parts that changed are drawn again. |
 | `vs frame FILE 2.5s` | Draws that one frame as it will be in the video, at full size, and prints the path of the picture. Nothing has to be rendered first. |
-| `vs sheet FILE` | Lays frames of the finished video out on one picture, each with its number, and prints the path. For the last look, at the file you hand over. |
+| `vs sheet FILE` | Lays frames of the finished video out on one picture, each with its number, and prints the path. For the last look, at the file you hand over. `--row 1b` gives each beat a row of its own (or `1bar`, `0.5s`, `12f`), `--draft` takes the draft. |
 | `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
 | `vs explain CODE` | What a problem code means. |
 | `vs explain FILE 2.5s` | What is on screen at that time, with every value and the line that wrote it. |
@@ -100,7 +100,9 @@ file: "piece.vs", from: "108f", to: "132f", count: 24  every frame around a cut 
 file: "piece.vs", at: ["245f"]                         one frame, large
 ```
 
-The first one shows the rhythm and the layouts. It leaves out most frames, so a jump that lasts one frame is not on it: make the second one for every cut and every fast move.
+The first one shows the layouts. It leaves out most frames, so a jump that lasts one frame is not on it: make the second one for every cut and every fast move.
+
+**Rhythm.** In a piece with a tempo, `vs render FILE --draft` and then `vs sheet FILE --draft --row 1b` lay it out with a beat to each row. A row in which nothing new happens is a hole, five rows that look alike are a stop, and what lands late does not stand in the first column.
 
 ## The language on one page
 

@@ -21,7 +21,7 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
@@ -37,13 +37,13 @@ import { sameFile } from "./disk.js";
 import { assetFolders } from "./folders.js";
 import { renderProject, type RenderProgress } from "./render.js";
 import { Session, unreadable } from "./session.js";
-import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt } from "./sheet.js";
+import { MAX_COLUMNS, MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt, rowsOf, type Shown } from "./sheet.js";
 import { refuseTheirs, writePictures } from "./sheets.js";
 import { StillsPage } from "./stills.js";
 import { prepareProgram } from "./program.js";
 import { openEditor } from "./editors.js";
 import { writeText } from "./textfile.js";
-import { TimeProblem, frameAt, frameIn, shownTime } from "./times.js";
+import { TimeProblem, frameAt, frameIn, framesOf, shownTime } from "./times.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 type Out = (line: string) => void;
@@ -73,12 +73,14 @@ const USAGE: readonly string[] = [
   "                                     its frames in the name; --draft makes it half as wide and high, in less time, as",
   "                                     NAME-draft.mp4. A CPU instead of a GPU is refused unless --allow-software; --raw has FFmpeg",
   "                                     encode in place of the browser; Ctrl+C stops it",
-  "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
+  "  vs sheet FILE [--every N] [--row DUR] [--from TIME] [--to TIME] [--at TIME] [--draft] [-o PNG]",
   "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
   "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
   "                                     NAME-sheet.png in .videoscript/out beside the file, or PNG. --every N takes every Nth",
   "                                     frame, --from and --to a part, --at one frame at full size. More than 60 frames go on more",
-  "                                     sheets, -01, -02, …; their paths are the last lines printed. A TIME is written as for",
+  "                                     sheets, -01, -02, …; their paths are the last lines printed. --row 1b begins a new row with",
+  "                                     every beat, so that whatever is on the beat stands in the first column; a DUR is 1b, 1bar,",
+  "                                     0.5s or 12f. --draft is of the video that vs render --draft made. A TIME is written as for",
   "                                     vs explain, and for an .mp4 as 12f or 1.5s",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
@@ -104,6 +106,7 @@ const OPTIONS = {
   raw: { type: "boolean" },
   draft: { type: "boolean" },
   every: { type: "string" },
+  row: { type: "string" },
   from: { type: "string" },
   to: { type: "string" },
   at: { type: "string" },
@@ -555,16 +558,17 @@ function aborted(signal: AbortSignal): Promise<void> {
   });
 }
 
-/** The video of a `.vs` file: the one a render without -o makes. Says so when it is older than what it is made of. */
-async function videoOf(session: Session, timeline: Timeline, out: Out): Promise<string> {
-  const path = join(dirname(session.cacheDir), "out", exportFileName(timeline.name));
+/** The video of a `.vs` file, or its draft: the one a render without -o makes. Says so when it is older than what it is made of. */
+async function videoOf(session: Session, timeline: Timeline, draft: boolean, out: Out): Promise<string> {
+  const path = join(dirname(session.cacheDir), "out", exportFileName(timeline.name, draft ? "-draft" : ""));
+  const render = `"vs render${draft ? " --draft" : ""}"`;
   const made = await stat(path).catch(() => null);
-  if (made === null) throw new VsError("X301", `no video to take frames from: "${basename(session.entry)}" has not been rendered to .videoscript/out/${basename(path)}: run "vs render" first, or name the .mp4`);
-  const script = await stat(session.entry).catch(() => null);
-  const newer = script !== null && script.mtimeMs > made.mtimeMs
-    ? "the script"
-    : Object.entries(timeline.sources).find(([id]) => (session.sourceFile(id)?.mtimeMs ?? 0) > made.mtimeMs)?.[1].path;
-  if (newer !== undefined) out(`the video is older than ${newer}: "vs render" makes it anew`);
+  if (made === null) throw new VsError("X301", `no video to take frames from: "${basename(session.entry)}" has not been rendered to .videoscript/out/${basename(path)}: run ${render} first, or name the .mp4`);
+  const isNewer = async (file: string): Promise<boolean> => ((await stat(file).catch(() => null))?.mtimeMs ?? 0) > made.mtimeMs;
+  let newer = (await isNewer(session.entry)) ? "the script" : undefined;
+  // What it is made of: the files of parts that it includes, and its pictures, drawings, fonts and music.
+  for (const file of session.files()) if (newer === undefined && (await isNewer(file))) newer = relative(dirname(session.entry), file).replaceAll("\\", "/");
+  if (newer !== undefined) out(`the video is older than ${newer}: ${render} makes it anew`);
   return path;
 }
 
@@ -573,18 +577,23 @@ const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "
 /** About how many frames a sheet shows when nobody says how many. */
 const USUAL_TILES = 40;
 
+/** And about how many of them side by side, in a row that stands for a length of time. */
+const USUAL_COLUMNS = 12;
+
 async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
-  const { every, from, to, at } = flags;
-  if (at !== undefined && (every ?? from ?? to) !== undefined) throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--from" or "--to"');
+  const { every, row, from, to, at } = flags;
+  if (at !== undefined && (every ?? row ?? from ?? to) !== undefined) throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--row", "--from" or "--to"');
   if (every !== undefined && !/^0*[1-9]\d{0,8}$/.test(every)) throw new UsageError(`"--every" takes a whole number from 1, not "${every}"`);
   const target = pictureAt(flags, "a sheet");
   const file = args[0]!;
+  const isVideo = extname(file).toLowerCase() === ".mp4";
+  if (isVideo && flags.draft === true) throw new UsageError(`"--draft" is of a .vs file: "${basename(file)}" is a video already`);
   const tc = toolchain(flags);
 
   return interruptible(run.signal, async (signal) => {
     let path = resolve(file);
     let timeline: Timeline | null = null;
-    if (extname(file).toLowerCase() !== ".mp4") {
+    if (!isVideo) {
       const session = await opened(file, tc);
       const state = session.state();
       timeline = state.timeline;
@@ -592,7 +601,7 @@ async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): P
         printDiagnostics(state.diagnostics, out);
         return 1;
       }
-      path = await videoOf(session, timeline, out);
+      path = await videoOf(session, timeline, flags.draft === true, out);
     }
     const video = await lookAt(tc, path, signal);
     const last = video.frames - 1;
@@ -612,13 +621,19 @@ async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): P
         out(picture);
         return 0;
       }
-      const shown = { from: from === undefined ? 0 : frameOf(from), to: to === undefined ? last : frameOf(to), every: 1 };
+      const shown: Shown = { from: from === undefined ? 0 : frameOf(from), to: to === undefined ? last : frameOf(to), every: 1 };
       if (shown.to < shown.from) throw new TimeProblem(`"--from" is frame ${shown.from} and "--to" frame ${shown.to}: the part has to begin before it ends`);
-      shown.every = every === undefined ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Number(every);
+      if (row !== undefined) shown.row = rowIn(framesOf(timeline ?? { fps: video.fps }, row), row);
+      shown.every = every !== undefined ? Number(every) : shown.row === undefined ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Math.ceil(shown.row / USUAL_COLUMNS);
+      const taken = `every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame`;
       const count = countOf(shown);
       if (count > MAX_SHOWN) throw new TimeProblem(`that is ${count} frames, and ${MAX_SHEETS} sheets have room for ${MAX_SHOWN}: take fewer with --every, --from or --to`);
+      if (shown.row !== undefined) {
+        const { columns } = rowsOf(shown, shown.row);
+        if (columns > MAX_COLUMNS) throw new TimeProblem(`"--row ${row}" with ${taken} has ${columns} frames side by side, and there is room for ${MAX_COLUMNS}: write --every ${Math.ceil(shown.row / MAX_COLUMNS)}, or a shorter row`);
+      }
       const sheets = await drawSheets(tc, video, shown, target, signal);
-      out(`every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame, ${shown.from} to ${shown.to}`);
+      out(`${taken}, ${shown.from} to ${shown.to}${row === undefined ? "" : `, a row for each ${row}`}`);
       for (const path of sheets) out(path);
       return 0;
     } catch (error) {
@@ -627,6 +642,12 @@ async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): P
       return 2;
     }
   });
+}
+
+/** The length of a row in frames, when it is one that rows can have. */
+function rowIn(frames: number, written: string): number {
+  if (frames >= 2) return frames;
+  throw new TimeProblem(`"--row ${written}" is ${frames} ${frames === 1 ? "frame" : "frames"}: a row has 2 or more`);
 }
 
 async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
@@ -658,7 +679,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   frame: { options: ["out", "headed", "browser"], args: [2, 2], takes: "a file and a time", run: frame },
   render: { options: ["out", "from", "to", "draft", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
-  sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
+  sheet: { options: ["every", "row", "from", "to", "at", "draft", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 

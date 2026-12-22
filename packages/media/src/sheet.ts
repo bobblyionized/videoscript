@@ -4,7 +4,9 @@
  * A video cannot be looked at by whoever only reads pictures, and one frame
  * says nothing of what moves. So FFmpeg takes every Nth frame, writes its
  * number in a corner of it, since that is how a note says which frame it is
- * about, and lays the frames out in rows, the first one first.
+ * about, and lays the frames out in rows, the first one first. A row can stand
+ * for a length of time: with a beat to a row, what falls on the beat stands in
+ * one column, and the rhythm of a piece can be seen.
  *
  * Nothing is drawn here and nothing is uploaded: what is on a sheet is what is
  * in the file. Sheets carry this tool's mark, and no picture without it is
@@ -34,6 +36,10 @@ const GAP = 6;
 const GAP_COLOUR = "0x24262c";
 /** A video smaller than this is enlarged, or its tiles would have no room for a number. */
 const MIN_TILE = 160;
+/** The most frames side by side in a row that stands for a length of time. */
+export const MAX_COLUMNS = 24;
+/** So many of such rows a sheet has room for, if there are so many: they are there to be compared. */
+const MIN_ROWS = 3;
 
 const PROBE_TIMEOUT_MS = 60_000;
 /** Counting the frames of a file that does not say how many it has, and taking frames out of it, both decode it. */
@@ -54,6 +60,13 @@ export interface Shown {
   from: number;
   to: number;
   every: number;
+  /**
+   * How many frames go by from one row to the next, which need not be a whole
+   * number. Every row begins with the frame that is nearest to its time, and
+   * the `every` counts from there. Without it the rows are as long as suits the
+   * sheet.
+   */
+  row?: number;
 }
 
 const none = (why: string): VsError => new VsError("X301", `no video to take frames from: ${why}`);
@@ -85,8 +98,27 @@ export async function lookAt(tc: Toolchain, path: string, signal: AbortSignal): 
   return video;
 }
 
-/** How many frames those are. */
+/** How many frames those are, when no row begins anew. */
 export const countOf = ({ from, to, every }: Shown): number => Math.floor((to - from) / every) + 1;
+
+/** Which way a time goes that is just as far from two frames: to the later one, however it was rounded on the way here. */
+const HAIR = 1e-6;
+/** The frame, counted from the first one shown, that row `n` begins with. In FFmpeg's words `rowStart` is the same, for a row in its words. */
+const startOf = (n: number, row: number): number => Math.floor(n * row + 0.5 + HAIR);
+const rowStart = (n: string, row: number): string => `floor((${n})*${row}+${0.5 + HAIR})`;
+/** The row that a frame is in, in FFmpeg's words. */
+const rowOf = (frame: string, row: number): string => `(ceil((${frame}+${0.5 - HAIR})/${row})-1)`;
+
+/** The rows of a sheet whose rows stand for a length of time: how many there are, and how many frames the longest of them shows. */
+export function rowsOf({ from, to, every }: Shown, row: number): { rows: number; columns: number } {
+  let rows = 0;
+  let columns = 1;
+  for (; startOf(rows, row) <= to - from; rows++) {
+    const end = Math.min(startOf(rows + 1, row), to - from + 1);
+    columns = Math.max(columns, Math.ceil((end - startOf(rows, row)) / every));
+  }
+  return { rows, columns };
+}
 
 const SIGNATURE_LENGTH = 8;
 
@@ -146,6 +178,47 @@ export function pictureFolder(video: string): string {
 const stemOf = (path: string): string => basename(path, extname(path));
 
 /**
+/** How the frames of a set of sheets lie: so many sheets, each with these columns and rows of pictures of this size. */
+interface Plan {
+  sheets: number;
+  columns: number;
+  rows: number;
+  width: number;
+  height: number;
+  /** What to do with the frames that were taken before they are laid out, as filters. */
+  between: string[];
+}
+
+function planOf(video: Video, shown: Shown): Plan {
+  const largest = Math.max(1, MIN_TILE / video.width);
+  const { from, every, row } = shown;
+  if (row === undefined) {
+    const count = countOf(shown);
+    const sheets = Math.ceil(count / MAX_TILES);
+    // Spread evenly: a last sheet with one tile on it is easily missed.
+    return { sheets, ...tile(Math.ceil(count / sheets), video, { side: MAX_SIDE, gap: GAP, strip: 0, largest }), between: [] };
+  }
+  const { rows, columns } = rowsOf(shown, row);
+  /** What each of so many has of a side. */
+  const share = (n: number): number => (MAX_SIDE - GAP * (n + 1)) / n;
+  const scale = Math.min(largest, share(columns) / video.width, share(Math.min(rows, MIN_ROWS)) / video.height);
+  const [width, height] = [video.width, video.height].map((side) => Math.max(1, Math.floor(side * scale + HAIR))) as [number, number];
+  const sheets = Math.ceil(rows / Math.floor((MAX_SIDE - GAP) / (height + GAP)));
+  const [line, place] = [`floor(t/${columns})`, `mod(t,${columns})`];
+  const frame = `(T-${from})`;
+  return {
+    sheets, columns, rows: Math.ceil(rows / sheets), width, height,
+    between: [
+      // A frame's time says from here on where it stands: the number of its place, one row after the other.
+      `setpts='(${rowOf(frame, row)}*${columns}+(${frame}-${rowStart(rowOf(frame, row), row)})/${every})/TB'`,
+      // The places that a shorter row leaves free get the picture before them, and then no picture.
+      "fps=fps=1:start_time=0",
+      `drawbox=x=0:y=0:w=iw:h=ih:color=${GAP_COLOUR}:t=fill:enable='gte(${rowStart(line, row)}+${place}*${every},${rowStart(`${line}+1`, row)})'`,
+    ],
+  };
+}
+
+/**
  * Puts frames of a video on sheets, each with its number, and resolves with
  * the paths of the sheets, in order: `out`, or NAME-sheet.png in the project's
  * folder of outputs; with -01, -02 and so on after the name when there are
@@ -156,12 +229,10 @@ const stemOf = (path: string): string => basename(path, extname(path));
  *   cannot be written, or a picture that is not a sheet has its name.
  */
 export async function drawSheets(tc: Toolchain, video: Video, shown: Shown, out: string | undefined, signal: AbortSignal): Promise<string[]> {
-  const { from, to, every } = shown;
-  const count = countOf(shown);
-  const sheets = Math.ceil(count / MAX_TILES);
-  // Spread evenly: a last sheet with one tile on it is easily missed.
-  const tiles = Math.ceil(count / sheets);
-  const { columns, rows, width, height } = tile(tiles, video, { side: MAX_SIDE, gap: GAP, strip: 0, largest: Math.max(1, MIN_TILE / video.width) });
+  const { from, to, every, row } = shown;
+  const { sheets, columns, rows, width, height, between } = planOf(video, shown);
+  const tiles = row === undefined ? Math.ceil(countOf(shown) / sheets) : columns * rows;
+  const frame = `(n-${from})`;
   const target = out ?? join(pictureFolder(video.path), `${stemOf(video.path)}-sheet.png`);
   const stem = stemOf(target);
   const numbered = (sheet: number) => join(dirname(target), `${stem}-${String(sheet).padStart(2, "0")}${extname(target)}`);
@@ -172,11 +243,14 @@ export async function drawSheets(tc: Toolchain, video: Video, shown: Shown, out:
   await take(tc, video, [
     // Ends the video there, so that FFmpeg does not read the rest of it.
     `trim=end_frame=${to + 1}`,
-    `select='gte(n,${from})*not(mod(n-${from},${every}))'`,
+    // The time of every frame is its number, which it keeps when others are left out.
+    "setpts=N/TB",
+    `select='gte(n,${from})*not(mod(${row === undefined ? frame : `${frame}-${rowStart(rowOf(frame, row), row)}`},${every}))'`,
     // The careful arithmetic: the quick one shifts every colour a little, and it is colours that are looked at.
     `scale=${width}:${height}:flags=bicubic+accurate_rnd+full_chroma_int`,
     "format=rgb24",
-    `drawtext=fontfile=${LABEL_FONT}:text='%{eif\\:${from}+n*${every}\\:d}':x=${edge}:y=${edge}:fontsize=${size}:fontcolor=white:box=1:boxborderw=${edge}:boxcolor=black@0.7`,
+    `drawtext=fontfile=${LABEL_FONT}:text='%{eif\\:round(t)\\:d}':x=${edge}:y=${edge}:fontsize=${size}:fontcolor=white:box=1:boxborderw=${edge}:boxcolor=black@0.7`,
+    ...between,
     `tile=${columns}x${rows}:nb_frames=${tiles}:margin=${GAP}:padding=${GAP}:color=${GAP_COLOUR}`,
   ].join(), targets, signal);
 
