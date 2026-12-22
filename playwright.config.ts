@@ -1,7 +1,11 @@
 import { defineConfig } from "@playwright/test";
 
-/** Where Vite serves the engine's test harness. The port is fixed in packages/engine/vite.config.ts. */
-const HARNESS = "http://127.0.0.1:5183";
+/**
+ * Where Vite serves the engine's test harness (packages/engine/vite.config.ts). A server that is running already is
+ * used as it is, so a second checkout needs a port of its own, or it would test the code of the first:
+ * VIDEOSCRIPT_HARNESS_PORT.
+ */
+const HARNESS = `http://127.0.0.1:${process.env.VIDEOSCRIPT_HARNESS_PORT || 5183}`;
 
 /**
  * Browser tests: everything that needs a real GPU. They run in the installed

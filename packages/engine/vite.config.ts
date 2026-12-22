@@ -177,5 +177,5 @@ export default defineConfig({
   worker: { format: "es" },
   // No hot reload: a test must never have its page swapped under it. An edited
   // source is still picked up the next time a test opens the page.
-  server: { host: "127.0.0.1", port: 5183, strictPort: true, hmr: false },
+  server: { host: "127.0.0.1", port: Number(process.env.VIDEOSCRIPT_HARNESS_PORT || 5183), strictPort: true, hmr: false },
 });
