@@ -6,8 +6,8 @@ import { layoutText, type TextInput, type TextLayout, type TextStyle } from "./t
 
 // Every letter of these fonts is a box 0.6 of the font size wide, so that every number here can be worked out in the head.
 const fonts = boxFonts();
-const PLAIN: TextStyle = { family: "Inter", weight: 400, size: 100, tracking: 0, tabular: false };
-const lay = (text: string, over: Partial<TextInput> = {}, style: Partial<TextStyle> = {}): TextLayout =>
+const PLAIN: TextInput["style"] = { family: "Inter", weight: 400, size: 100, tracking: 0, tabular: false };
+const lay = (text: string, over: Partial<TextInput> = {}, style: Partial<TextInput["style"]> = {}): TextLayout =>
   layoutText({ runs: [{ text, style: null }], style: { ...PLAIN, ...style }, align: "center", leading: 1.2, wrap: null, fit: null, ...over }, fonts);
 /** `a *b* c` as runs, with the part between the stars in a style of its own. */
 const runs = (text: string, em: Partial<TextStyle>): TextInput["runs"] =>

@@ -99,7 +99,7 @@ test("the near part of a tilted page is as sharp as the rest", async ({ page }) 
 });
 
 test("small print on a card that is turned a little stays clean", async ({ page }) => {
-  for (const turn of [{ tiltY: 25 }, { tiltY: 55 }, { tiltX: 40, rotate: 30 }]) {
+  for (const turn of [{ tiltY: 25 }, { tiltY: 55 }, { tiltX: 40, rotate: 30 }] as Record<string, number>[]) {
     const tl = scene([shape("p", { kind: "path", d: print(9) }, {}, turn)]);
     expect(wrong(await drawn(page, tl), await truth(page, tl)), JSON.stringify(turn)).toBeLessThanOrEqual(100);
   }

@@ -10,7 +10,7 @@
     "build:editor": "tsc -p packages/editor && vite build --config packages/editor/vite.config.ts",
     "test": "vitest run",
     "test:browser": "playwright test",
-    "typecheck": "tsc -b --noEmit false",
+    "typecheck": "tsc -p tests && tsc -p tests/browser",
     "bundle": "node scripts/bundle-plugin.mjs",
     "demo": "node scripts/demo.mjs",
     "bench": "node bench/run.mjs",

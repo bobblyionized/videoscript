@@ -6,7 +6,7 @@ import { formatDiagnostic } from "./diagnostics.js";
 import { layerOf, sceneOf as scene, timelineOf } from "./testing.js";
 import { EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Layer, TextSpec, Timeline, Tracks } from "./timeline/ir.js";
+import type { Layer, SceneInfo, TextSpec, Timeline, Tracks } from "./timeline/ir.js";
 import { project } from "./timeline/mat.js";
 import { frameRecipe } from "./timeline/recipe.js";
 import { evalTrack } from "./timeline/tracks.js";
@@ -660,7 +660,7 @@ describe("arrows", () => {
 
     test("a position too large to project, or not a number at all: no arrow, no throw, no NaN", () => {
       for (const bad of [1e308, -1e308, Infinity, -Infinity, Number.NaN]) {
-        for (const tracks of [{ posX: ramp(100, bad, 0, 59) }, { posX: ramp(bad, 100, 0, 59) }, { posX: ramp(100, 900, 0, 59), posZ: key(bad) }, { posX: ramp(100, 900, 0, 59), scaleX: key(bad) }, { rotate: ramp(0, bad, 0, 59) }]) {
+        for (const tracks of [{ posX: ramp(100, bad, 0, 59) }, { posX: ramp(bad, 100, 0, 59) }, { posX: ramp(100, 900, 0, 59), posZ: key(bad) }, { posX: ramp(100, 900, 0, 59), scaleX: key(bad) }, { rotate: ramp(0, bad, 0, 59) }] as Tracks[]) {
           const t = solo([rect("wild", { tracks }), group("g", { tracks }), rect("in", { parent: "g" }), rect("ok", { tracks: { posX: ramp(100, 900, 0, 30) } }), text("words", "hi")]);
           let p: Panel[] = [];
           expect(() => { p = boardPanels(t); }, String(bad)).not.toThrow();
@@ -682,8 +682,8 @@ describe("arrows", () => {
 
     test("a camera pushed to its limits", () => {
       for (const zoom of [ramp(0, 1e9, 0, 59), ramp(1e9, 0, 0, 59), ramp(-5, Number.NaN, 0, 59), key(0), key(1e9)]) {
-        for (const tracks of [{ zoom }, { zoom, pitch: ramp(-500, 500, 0, 59), yaw: ramp(0, 720, 0, 59) }, { zoom, lookZ: ramp(-1e7, 1e7, 0, 59) }, { zoom, lookX: ramp(0, Infinity, 0, 59) }]) {
-          const t = solo([backdrop("bg"), rect("side", { tracks: { posX: key(140), scaleX: key(0), scaleY: key(0) } }), text("words", "hi", { tracks: { posY: ramp(0, 1900, 0, 59) } })], camera(tracks as Tracks));
+        for (const tracks of [{ zoom }, { zoom, pitch: ramp(-500, 500, 0, 59), yaw: ramp(0, 720, 0, 59) }, { zoom, lookZ: ramp(-1e7, 1e7, 0, 59) }, { zoom, lookX: ramp(0, Infinity, 0, 59) }] as Tracks[]) {
+          const t = solo([backdrop("bg"), rect("side", { tracks: { posX: key(140), scaleX: key(0), scaleY: key(0) } }), text("words", "hi", { tracks: { posY: ramp(0, 1900, 0, 59) } })], camera(tracks));
           let p: Panel[] = [];
           expect(() => { p = boardPanels(t); }).not.toThrow();
           expect(finite(p)).toBe(true);

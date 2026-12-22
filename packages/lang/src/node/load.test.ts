@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
-import { compile, type SourceMeta } from "../compile/compile.js";
+import { compile, type CompileInput, type SourceMeta } from "../compile/compile.js";
 import { Project } from "../pipeline.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import { sha256 } from "./hash.js";
@@ -12,6 +12,14 @@ import { loadProject, type LoaderIO } from "./load.js";
 const P = 'project "t" 1080x1920 @30\n';
 const image = (id: string, path: string): SourceMeta => ({ id, path, kind: "image", duration: 0, width: 640, height: 480 });
 const audio = (id: string, path: string): SourceMeta => ({ id, path, kind: "audio", duration: 8, width: 0, height: 0 });
+
+/** What the loader found out about each file, for those that it could read. */
+function usable(sources: CompileInput["sources"]): Record<string, SourceMeta | null> {
+  return Object.fromEntries(Object.entries(sources).map(([written, meta]) => {
+    if (meta !== null && "problem" in meta) throw new Error(`${written}: ${meta.problem}`);
+    return [written, meta];
+  }));
+}
 
 /**
  * A loader's view of a disk that is only two tables: text files by path, and
@@ -414,13 +422,13 @@ describe("on a real disk", () => {
 
       expect(input.file).toBe("main ü.vs");
       expect(input.text).toBe(text);
-      expect(Object.entries(input.sources).map(([written, meta]) => [written, meta === null ? null : meta.path])).toEqual([
+      expect(Object.entries(usable(input.sources)).map(([written, meta]) => [written, meta === null ? null : meta.path])).toEqual([
         ["media/odd name ünï.png", join(dir, "media", "odd name ünï.png")],
         ["../shared/logo.png", join(root, "shared", "logo.png")],
         ["media/nope.png", null],
         ["media/../bed track.wav", join(dir, "bed track.wav")],
       ]);
-      expect(input.sources["../shared/logo.png"]!.id).toBe(sha256("a logo").slice(0, 16));
+      expect(usable(input.sources)["../shared/logo.png"]!.id).toBe(sha256("a logo").slice(0, 16));
       await expect(loadProject(join(dir, "nope.vs"), io)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -318,7 +318,7 @@ describe("exportProject", () => {
     const added = vi.spyOn(worker, "addEventListener");
     const removed = vi.spyOn(worker, "removeEventListener");
     await exportProject(player);
-    worker.instead[0] = (job) => worker.say({ t: "exportFailed", job, message: "no" });
+    worker.instead[0] = (job) => worker.say({ t: "exportFailed", job, message: "no", encoder: false });
     server.cached.clear();
     await exportProject(player).catch(() => undefined);
     expect(added.mock.calls.length).toBeGreaterThan(0);

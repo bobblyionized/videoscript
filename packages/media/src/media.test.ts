@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { repository, setupCommand } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
 import * as api from "./index.js";
-import { probe } from "./probe.js";
+import { probe, type ProbeResult } from "./probe.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -287,16 +287,23 @@ describe("toolchain", () => {
 });
 
 describe("probe", () => {
+  /** What there is to know about a file that can be used. */
+  const usable = async (path: string): Promise<ProbeResult> => {
+    const meta = await probe(tc, path);
+    if (meta === null || "problem" in meta) throw new Error(`${path}: ${meta?.problem ?? "it is not there"}`);
+    return meta;
+  };
+
   test("probe reads images and audio", async () => {
     expect(await probe(tc, m("still.png"))).toMatchObject({ kind: "image", width: 1920, height: 1080, duration: 0 });
-    const wav = (await probe(tc, m("click_120bpm.wav")))!;
+    const wav = await usable(m("click_120bpm.wav"));
     expect(wav.kind).toBe("audio");
     expect(wav.duration).toBeCloseTo(8, 1);
   });
 
   test("the result is exactly a source without its id", async () => {
     expect(await probe(tc, m("still.png"))).toEqual({ kind: "image", path: m("still.png"), width: 1920, height: 1080, duration: 0 });
-    const wav = (await probe(tc, m("click_120bpm.wav")))!;
+    const wav = await usable(m("click_120bpm.wav"));
     expect(wav).toEqual({ kind: "audio", path: m("click_120bpm.wav"), width: 0, height: 0, duration: wav.duration });
   });
 
@@ -470,7 +477,7 @@ describe("probe", () => {
     ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x64:rate=1", "-frames:v", "1", t("cover.jpg")]);
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-i", t("cover.jpg"), "-map", "0:a", "-map", "1:v",
       "-c:a", "flac", "-c:v", "copy", "-disposition:v", "attached_pic", t("album.flac")]);
-    const meta = (await probe(tc, t("album.flac")))!;
+    const meta = await usable(t("album.flac"));
     expect(meta).toMatchObject({ kind: "audio", width: 0, height: 0 });
     expect(meta.duration).toBeCloseTo(2, 1);
   });

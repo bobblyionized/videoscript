@@ -283,7 +283,7 @@ describe("the data folder of setup", () => {
 
   test("is never the folder it is run from: without a name for one it stops, and says how to give it", async () => {
     for (const args of [[], ["--data", ""], ["--data"]]) {
-      for (const extra of [{}, { CLAUDE_PLUGIN_DATA: "" }]) {
+      for (const extra of [{}, { CLAUDE_PLUGIN_DATA: "" }] as Record<string, string>[]) {
         const got = run(["--only", "playwright", ...args], { env: extra, cwd: project, script: alone });
         expect(got.code, args.join(" ")).toBe(2);
         expect(got.err, args.join(" ")).toMatch(/^setup failed: .*--data DIR.*VIDEOSCRIPT_DATA/);

@@ -697,7 +697,7 @@ describe("when the page or the browser fails", () => {
     // So is one that is there and is no program, as an install that was cut off leaves it.
     await writeFile(join(dir, "half-ffmpeg.exe"), "MZ, and no more");
     for (const name of ["no-ffmpeg.exe", "half-ffmpeg.exe"]) {
-      for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }]) {
+      for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }] as Toolchain["encoders"][]) {
         const bare = { ...tc, encoders, ffmpeg: join(dir, name) };
         const error = await errorOf(renderFile(await script("mid.vs", SMALL.replace("64x64", "640x360")), bare, { mode: "raw" }));
         expect(error.message, name).toMatch(/^X001 toolchain missing: .*ffmpeg cannot be started/);

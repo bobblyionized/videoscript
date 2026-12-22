@@ -1,0 +1,19 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@videoscript/lang/*": ["../packages/lang/src/*"],
+      "@videoscript/engine/*": ["../packages/engine/src/*"],
+      "@videoscript/*": ["../packages/*/src/index.ts"]
+    }
+  },
+  "include": ["**/*.ts", "../packages/*/src/**/*.test.ts"],
+  "exclude": ["browser"]
+}
