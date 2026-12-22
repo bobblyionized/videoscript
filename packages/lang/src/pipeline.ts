@@ -203,6 +203,29 @@ export class Project {
    * left exactly as it was before the call, and can be updated again.
    */
   update(input: CompileInput): ProjectState {
+    const steps = this.steps(input);
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return step.value;
+    }
+  }
+
+  /**
+   * The same, for a caller that has others waiting: `pause` is called after
+   * each segment that is hashed, which is where the time goes in a long piece,
+   * and the work goes on when what it returns has resolved. The project is as
+   * it was until the end, and must not be updated by anyone else before that.
+   */
+  async updateWithPauses(input: CompileInput, pause: () => Promise<void> | undefined): Promise<ProjectState> {
+    const steps = this.steps(input);
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return step.value;
+      await pause();
+    }
+  }
+
+  private *steps(input: CompileInput): Generator<undefined, ProjectState> {
     // Everything is worked out first and stored at the end, in one go.
     const parsed = this.parseStage(input);
     const compiled = this.compileStage(parsed, input);
@@ -213,7 +236,7 @@ export class Project {
     let revision = this.revision;
     let dirty: number[] = [];
     if (timeline !== null && compiled.print !== null && (before === null || timeline !== before.timeline)) {
-      const segments = before !== null && before.print.picture === compiled.print.picture ? before.segments : this.cut(timeline, before);
+      const segments = before !== null && before.print.picture === compiled.print.picture ? before.segments : yield* this.cut(timeline, before);
       dirty = dirtySegments(before === null ? [] : before.segments, segments);
       good = { timeline, print: compiled.print, segments };
       revision++;
@@ -257,13 +280,12 @@ export class Project {
   }
 
   /** Timeline → segments. Run only when the picture's hash has changed; `before` is what it was last cut into. */
-  private cut(timeline: Timeline, before: Good | null): Segment[] {
-    const segments = segmentRanges(timeline).map((range): Segment => ({
-      index: range.index,
-      start: range.start,
-      end: range.end,
-      hash: this.hash(segmentKey(timeline, range.start, range.end, this.settings)),
-    }));
+  private *cut(timeline: Timeline, before: Good | null): Generator<undefined, Segment[]> {
+    const segments: Segment[] = [];
+    for (const { index, start, end } of segmentRanges(timeline)) {
+      segments.push({ index, start, end, hash: this.hash(segmentKey(timeline, start, end, this.settings)) });
+      yield;
+    }
     // Another picture hash, the same frames: music, a mark, a scene's notes.
     return before !== null && sameSegments(before.segments, segments) ? before.segments : segments;
   }

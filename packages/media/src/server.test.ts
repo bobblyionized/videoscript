@@ -1308,6 +1308,28 @@ describe("other websites", () => {
 // The editor's files and the fonts
 // ---------------------------------------------------------------------------
 
+test("a server at work on a long piece still answers", async () => {
+  // Twenty minutes: hashing its segments takes a second or more, and it is done after every save that may have changed them.
+  const long = `project "long" 64x64 @30\nscene a for 36000f:\n  rect 10 10\n`;
+  const { url, session, entry } = await start({ watch: false });
+  await writeFile(entry, long);
+  let done = false;
+  const update = session.refresh().then((state) => {
+    done = true;
+    return state;
+  });
+  let answers = 0;
+  while (!done) {
+    const { revision } = (await (await fetch(`${url}/api/state`)).json()) as { revision: number };
+    if (!done) {
+      expect(revision).toBe(1); // the piece as it was, until the new one is ready
+      answers++;
+    }
+  }
+  expect(answers).toBeGreaterThan(3);
+  expect(await update).toMatchObject({ revision: 2, diagnostics: [] });
+});
+
 describe("the editor's files", () => {
   let server: Running;
   const shared: { close(): unknown }[] = [];

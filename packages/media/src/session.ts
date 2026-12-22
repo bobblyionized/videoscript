@@ -37,6 +37,9 @@ import { VsError, type Toolchain } from "./toolchain.js";
 export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
 
 
+/** How long the segments of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
+const LONGEST_TURN_MS = 20;
+
 /** What a remembered probe is trusted on. */
 interface Stamp {
   size: number;
@@ -250,7 +253,15 @@ export class Session {
       probe: (path) => this.probeSource(path),
     };
     const input = await loadProject(this.entry, io);
-    const next = this.project.update(input);
+    let since = performance.now();
+    const next = await this.project.updateWithPauses(input, () => {
+      if (performance.now() - since < LONGEST_TURN_MS) return undefined;
+      // Whatever has come in meanwhile gets its turn: a request, a socket, a signal to stop.
+      return new Promise<void>((resume) => setImmediate(() => {
+        since = performance.now();
+        resume();
+      }));
+    });
     this.source = input.text;
     this.unread = null;
     this.current = next;
