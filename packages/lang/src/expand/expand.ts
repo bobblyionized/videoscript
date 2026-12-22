@@ -86,7 +86,24 @@ interface At {
 class Stop {}
 
 /** Which lines of one block are about the same thing, so that one can win over another. Null for a line that nothing else replaces. */
-const subject = (s: Stmt): string | null => (s.kind === "prop" ? s.name : s.kind === "moveProp" ? `${s.move} ${s.name}` : s.kind === "units" ? s.kind : null);
+function subject(s: Stmt): string | null {
+  switch (s.kind) {
+    case "prop":
+      return s.name;
+    case "moveProp":
+      return `${s.move} ${s.name}`;
+    case "move":
+      return s.way;
+    case "units":
+      return s.kind;
+    case "type":
+    case "decode":
+      // Two ways for a text to come letter by letter: the one that is written with the text wins.
+      return "type";
+    default:
+      return null;
+  }
+}
 
 /** What a letter, a word or a line is given, which no style can be told where it is used: it is worked out once for all of them. */
 const OF_A_UNIT: ReadonlySet<string> = new Set(["i", "n", "t", "d"]);
@@ -251,7 +268,7 @@ class Expansion {
           const word = subject(s) ?? s.kind;
           const n = nth(word);
           const path = s.kind === "scene" ? `${place.path}/scene ${s.name}` : `${place.path} ${word} ${n}`;
-          if (place.each && (s.kind === "prop" || s.kind === "moveProp") && UNIT_PROPERTIES.includes(s.name)) {
+          if (place.each && (s.kind === "move" || ((s.kind === "prop" || s.kind === "moveProp") && UNIT_PROPERTIES.includes(s.name)))) {
             wordsIn(s, this.taken);
             out.push(this.stamped({ ...s, scope: new Scope(place.scope, {}, path) }, false, place));
             changed = true;
@@ -494,6 +511,9 @@ class Expansion {
     switch (s.kind) {
       case "prop":
       case "moveProp":
+      case "move":
+      case "type":
+      case "decode":
         return workedLine(s, this.working(at));
       case "scene": {
         const duration = this.optional(s.duration, at);

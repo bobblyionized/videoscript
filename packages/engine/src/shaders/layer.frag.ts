@@ -50,6 +50,9 @@ import { DITHER } from "./pass.glsl.js";
  * inside it, and clamping would carry that colour outwards for ever. So a read
  * counts for as much as it overlaps the texture, and for nothing beyond it.
  *
+ * A layer can be cut by straight edges (`uEdge`): of an output pixel that one of
+ * them runs through, as much is seen as lies on its near side.
+ *
  * The texture holds premultiplied alpha, so the average is of premultiplied
  * colours and opacity multiplies all four channels. Every test is written so
  * that a NaN fails it and the tap is dropped rather than drawn.
@@ -65,6 +68,9 @@ uniform vec4 uTexel;
 uniform vec2 uSize;
 uniform float uOpacity;
 uniform bool uEverywhere;
+uniform int uEdges;
+/** Of a point p of the layer, dot(xy, p) <= z is seen. */
+uniform vec3 uEdge[2];
 out vec4 outColor;
 
 const float PLAIN = ${PLAIN_READ.toFixed(9)};
@@ -74,6 +80,19 @@ const float GOLDEN = 0.618033989;
 float overlap(vec2 p, vec2 size, float width) {
   vec2 on = clamp(min(p + 0.5 * width, size) - max(p - 0.5 * width, vec2(0.0)), 0.0, width) / width;
   return on.x * on.y;
+}
+
+/** How much of an output pixel is on the near side of the edges. q is its middle seen through the inverse m. */
+float within(mat3 m, vec3 q) {
+  vec2 p = q.xy / q.z;
+  float on = 1.0;
+  for (int i = 0; i < uEdges; i++) {
+    vec2 way = uEdge[i].xy;
+    // How much farther along that way it is for one output pixel to the right, and for one down.
+    vec2 step = vec2(dot(way, m[0].xy - p * m[0].z), dot(way, m[1].xy - p * m[1].z)) / q.z;
+    on *= clamp(0.5 - (dot(way, p) - uEdge[i].z) / max(length(step), 1e-9), 0.0, 1.0);
+  }
+  return on;
 }
 
 /** What tap i shows over the whole of one output pixel. q is the pixel's middle seen through the inverse m. */
@@ -123,11 +142,13 @@ vec4 sharp(vec3 pixel, int taps) {
   for (int i = 0; i < taps; i++) {
     vec3 q = uInverse[i] * pixel;
     if (q.z > 0.0) {
+      float on = uEdges > 0 ? within(uInverse[i], q) : 1.0;
+      if (!(on > 0.0)) continue;
       if (uReads > 0) {
-        sum += patchOf(uInverse[i], pixel, q, i, taps);
+        sum += on * patchOf(uInverse[i], pixel, q, i, taps);
       } else {
         vec2 uv = (q.xy / q.z) * uTexel.xy + uTexel.zw;
-        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += textureLod(uTexture, uv, 0.0);
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += on * textureLod(uTexture, uv, 0.0);
       }
     }
   }
@@ -311,7 +332,7 @@ vec4 readAt(mat3 m, vec2 at, vec2 size, vec2 scale, vec2 origin, float share, fl
   if (!(under.x > 0.0)) return vec4(0.0);
   float width = max(1.0, max(under.y * max(share, 1.0 / PLAIN), under.x * row));
   vec2 texel = q.xy / q.z * scale + origin;
-  float weight = overlap(texel, size, width);
+  float weight = overlap(texel, size, width) * (uEdges > 0 ? within(m, q) : 1.0);
   return weight > 0.0 ? weight * textureLod(uTexture, texel / size, log2(width)) : vec4(0.0);
 }
 

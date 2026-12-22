@@ -7,7 +7,7 @@
  * lists them). The names of the elements and the properties are listed here;
  * statements.ts goes by them to decide what a line is.
  */
-import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, PropStmt, TimeExpr, Timed } from "../ast.js";
+import type { Chain, ElementKind, ElementStmt, EmStmt, FlashStmt, HoldStep, MovePropStmt, MoveStep, Moving, NumValue, PropStmt, TimeExpr, Timed } from "../ast.js";
 import type { IdentToken, Token } from "../lexer.js";
 import { isPunct, isWord, join } from "./cursor.js";
 import { RESERVED } from "./expressions.js";
@@ -109,7 +109,9 @@ export class Elements extends Values {
 
   protected prop(first: IdentToken): PropStmt {
     this.pos++;
+    const from = this.pos;
     const chain = this.steps(`a value for "${first.name}"`, LAST_COLORS.get(first.name));
+    if (first.name === "count") this.keepZeros(chain, from);
     this.startsAt(chain);
     return this.finish({ kind: "prop", name: first.name, nameSpan: first.span, chain, span: first.span }, first);
   }
@@ -126,6 +128,15 @@ export class Elements extends Values {
     const t = this.tok;
     if (isWord(t, "ease") || isWord(t, "over")) this.fail(t.span, `"${t.text}" shapes a "->" step, and there is none before it`);
     return chain;
+  }
+
+  /** Notes with how many decimals the numbers of a chain are written that end in zeros. `from` is where the chain begins. */
+  private keepZeros(chain: Chain, from: number): void {
+    const written = new Map(this.tokens.slice(from, this.pos).map((t) => [t.span.col, "text" in t ? t.text : ""]));
+    for (const v of [...chain.start, ...chain.steps.flatMap((step) => ("hold" in step ? [] : step.values))]) {
+      const decimals = v.kind === "num" ? /\.(\d*0)(?!\d)/.exec(written.get(v.span.col) ?? "")?.[1] : undefined;
+      if (decimals !== undefined) (v as NumValue).digits = decimals.length;
+    }
   }
 
   /** Takes `at T`, the last thing on the line of something that starts at a time. */

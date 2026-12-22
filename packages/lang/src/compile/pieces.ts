@@ -44,6 +44,22 @@ function inkOf(key: string, d: string): Box {
   return ink;
 }
 
+/** Where the ink is of the letters `from` to `to` of a layout, that one not included; a box of nothing when they have none. */
+export function inkIn({ letters, sizes }: TextLayout, from: number, to: number): Box {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = from; i < to; i++) {
+    const { run, glyphs } = letters[i]!;
+    const k = sizes[run]! / 1000;
+    for (const { key, d, x, y } of glyphs) {
+      if (d === "") continue;
+      const ink = inkOf(key, d);
+      if (ink.w === 0 && ink.h === 0) continue;
+      [x0, y0, x1, y1] = [Math.min(x0, x + ink.x * k), Math.min(y0, y + ink.y * k), Math.max(x1, x + (ink.x + ink.w) * k), Math.max(y1, y + (ink.y + ink.h) * k)];
+    }
+  }
+  return x0 > x1 ? { x: 0, y: 0, w: 0, h: 0 } : { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) };
+}
+
 const PUNCTUATION = /^\p{P}+$/u;
 
 /**
@@ -53,7 +69,7 @@ const PUNCTUATION = /^\p{P}+$/u;
  * Boxes count from the top left of the layout.
  */
 export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boolean[] = []): Unit[] {
-  const { letters, lines, sizes, height, text } = layout;
+  const { letters, lines, height, text } = layout;
   const groups = new Map<number, { from: number; to: number }>();
   letters.forEach((letter, i) => {
     // What has no ink is part of a unit only when it stands between two letters of it.
@@ -70,23 +86,13 @@ export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boole
     const line = lines[first.line]!;
     const [left, right] = [Math.min(...own.map((l) => l.x)), Math.max(...own.map((l) => l.x + l.width))];
 
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const { run, glyphs } of own) {
-      const k = sizes[run]! / 1000;
-      for (const { key, d, x, y } of glyphs) {
-        const ink = inkOf(key, d);
-        if (ink.w === 0 && ink.h === 0) continue;
-        [x0, y0, x1, y1] = [Math.min(x0, x + ink.x * k), Math.min(y0, y + ink.y * k), Math.max(x1, x + (ink.x + ink.w) * k), Math.max(y1, y + (ink.y + ink.h) * k)];
-      }
-    }
-
     // A comma after the second star is still the end of the marked word.
     const said = own.filter((l) => !l.blank && !PUNCTUATION.test(l.text));
     const judged = said.length > 0 ? said : own;
     return {
       index, words: text.slice(first.at, last.at + last.text.length), from, to,
       box: { x: r(left), y: r(line.top), w: r(right - left), h: r(height / lines.length) },
-      ink: { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) },
+      ink: inkIn(layout, from, to),
       marked: judged.every((l) => marked[l.run] === true),
     };
   });

@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
+import { MOVES, MOVE_NAMES } from "../packages/lang/src/compile/moves.js";
 import { bundledFonts } from "../packages/lang/src/node/fonts.js";
 import { main } from "@videoscript/media";
 import { describe, expect, test } from "vitest";
@@ -103,6 +104,14 @@ describe("what it says", () => {
     const table = language.slice(language.indexOf("## Easings"));
     const named = [...table.slice(0, table.indexOf("\n## ", 5)).matchAll(/^\| `([\w.]+)` \|/gm)].map(([, name]) => name!);
     expect(named.sort()).toEqual(Object.keys(EASINGS).sort());
+  });
+
+  test("the reference has every ready-made move, with what stands behind its name and how long it takes", () => {
+    const table = language.slice(language.indexOf("## Coming and going"), language.indexOf("## Parts and copies"));
+    const rows = [...table.matchAll(/^\| (`[a-z].*?`) \| .* \| `(\d+)f` \|$/gm)].flatMap(([, names, frames]) =>
+      [...names!.matchAll(/`(\w+)( \[?[A-Z]+\]?)?`/g)].map(([, name, takes]) => [name!, takes === undefined ? null : takes.replace(/\W/g, "").toLowerCase(), Number(frames)] as const));
+    expect(rows.map(([name]) => name).sort()).toEqual([...MOVE_NAMES].sort());
+    for (const [name, takes, frames] of rows) expect([takes, frames], name).toEqual([MOVES[name as keyof typeof MOVES].takes, Math.round(MOVES[name as keyof typeof MOVES].seconds * 60)]);
   });
 
   test("the reference has every bundled font", () => {

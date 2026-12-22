@@ -124,7 +124,7 @@ describe("panels", () => {
     expect(p[1]).toEqual({
       scene: "b", index: 1, frame: 60, label: "start", time: "2.00s",
       caption: { title: "b", time: "2.00s – 4.00s", intent: null, notes: [], texts: [] },
-      camera: [], arrows: [{ name: "mover", from: near(200, 960), to: near(560, 960) }], turns: [], also: { names: [], more: 0 },
+      camera: [], changes: [], arrows: [{ name: "mover", from: near(200, 960), to: near(560, 960) }], turns: [], also: { names: [], more: 0 },
     });
     // It goes to the Worker and into JSON as it is: no undefined, no NaN, no negative zero.
     expect(JSON.parse(JSON.stringify(p))).toEqual(p);
@@ -1441,6 +1441,55 @@ scene one for 2s:
     const p = boardPanels(t);
     expect(frames(p)).toEqual([["one", "start", 0], ["one", "pose", 36]]);
     expect(p[0]!.arrows).toEqual([{ name: "hop", from: near(216, 960), to: near(864, 960) }]);
+  });
+
+  test("what comes and goes is said under the panel after which it begins, once", () => {
+    const t = ok(`
+project "t" 1080x1920 @30
+scene one for 2s:
+  text "Loop":  #title
+    size 300px
+    in scatter 8f by letter stagger 2f
+    out fade 5f
+  text "typed":
+    pos 50% 20%
+    type 1f
+  rect 100 100:
+    in cover red
+  repeat 3:
+    ellipse 50 50:  #dot
+      pos ($i * 200px + 300px) 80%
+      in pop
+  rect 10 10
+`);
+    const p = boardPanels(t);
+    expect(frames(p)).toEqual([["one", "start", 0], ["one", "pose", 36], ["one", "end", 59]]);
+    expect(p.map((x) => x.changes)).toEqual([["title: in scatter by letter", '"typed": type', "rect: in cover red", "dot: in pop"], ["title: out fade"], []]);
+    // The letters that fly in are one text, by its name, and what lies over the rect is nothing on the board.
+    expect(p[0]!.arrows).toEqual([]);
+    expect(p.map((x) => x.also)).toEqual(Array(3).fill({ names: [], more: 0 }));
+    expect(p[0]!.caption.texts).toEqual(["Loop", "typed"]);
+  });
+
+  test("a move that begins on the frame of a panel is said under that one, and one that is over before the first panel under that", () => {
+    const changes = (body: string): [number, string[]][] => boardPanels(ok(`\nproject "t" 1080x1920 @30\nscene one for 2s:\n  rect 100 100:  #r\n    ${body}\n`)).map((x) => [x.frame, x.changes]);
+    // Before that there is nothing to see, on frame 0 as on frame 36.
+    expect(changes("in fade 2f at 36f")).toEqual([[36, ["r: in fade"]], [59, []]]);
+    expect(changes("in fade 2f at 34f")).toEqual([[0, ["r: in fade"]], [36, []]]);
+    expect(changes("in fade 2f at 34f\n    out fade 2f at 40f")).toEqual([[0, ["r: in fade"]], [36, ["r: out fade"]], [59, []]]);
+  });
+
+  test("a text that is typed, looked for or counted moves, and gets the panels for it", () => {
+    for (const [words, line] of [["abc", "type 1f"], ["abc", "type 1f cursor none"], ["abc", "decode 10f"], ["{}", "count 0 -> 9 over 1s"], ["{}", "count 0 -> 9 ease steps(9) over 1s"]] as const) {
+      const t = ok(`\nproject "t" 1080x1920 @30\nscene one for 2s:\n  text "${words}":\n    ${line}\n`);
+      expect(hasMotion(t), line).toBe(true);
+      expect(frames(boardPanels(t)).slice(0, 2), line).toEqual([["one", "start", 0], ["one", "pose", 36]]);
+    }
+  });
+
+  test("an edge half way across something is another picture", () => {
+    const t = ok('\nproject "t" 1080x1920 @30\nscene one for 2s:\n  rect 100 100:\n    in wipe 2s ease linear\n');
+    expect(frames(boardPanels(t))).toEqual([["one", "start", 0], ["one", "pose", 36], ["one", "end", 59]]);
   });
 
   test("no scenes: nothing to board", () => {

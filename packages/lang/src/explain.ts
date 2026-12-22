@@ -12,10 +12,11 @@ import { quoteString } from "./syntax/lexer.js";
 import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
 import { isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
+import { entryAt } from "./timeline/film.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Color, ColorTrack, Layer, Paint, RGBA, SceneInfo, Stroke, Timeline, Track } from "./timeline/ir.js";
-import type { EffectDraw } from "./timeline/picture.js";
-import { isGiven, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
+import { isPanel, type EffectDraw } from "./timeline/picture.js";
+import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { focusOf } from "./timeline/soft.js";
 import { evalTrack, nextKey } from "./timeline/tracks.js";
@@ -58,7 +59,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em and each letter, each word or each line; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway; under an element, in and out; and, under a text, type, decode, em and each letter, each word or each line; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -102,7 +103,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" and "each letter" blocks to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" and "each letter" to what is about a whole text, such as "align" or "wrap". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and its place cannot take it. Some belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" and "each letter" blocks to a text; "fill" to shapes and panels, "dash" to shapes, "trim" to shapes and to a text that has a stroke; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed, such as "blend" or "font", is animated, when a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, or one of the last two of an effect, under "em" and "each letter" to what is about a whole text, such as "wrap", to "type" and "decode" under anything but a text, and to "in draw" under what has no outline. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -386,6 +387,20 @@ function shared(shares: readonly (Track | undefined)[], pixels: readonly (Track 
   return ` (${shares.map((track) => percent(at(track))).join(" ")} of its panel${pixels.some((track) => at(track) !== 0) ? " and some pixels" : ""})`;
 }
 
+/** How far something still is from where it rests, or already away from there: what a ready-made move does to it. Nothing at rest. */
+function underway(t: Layer["tracks"], now: number, frame: number): string[] {
+  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, now, fallback);
+  const parts: readonly (readonly [isOn: boolean, text: string, tracks: (Track | undefined)[]])[] = [
+    [at(t.dx, 0) !== 0 || at(t.dy, 0) !== 0, `${px(at(t.dx, 0))} ${px(at(t.dy, 0))} away from there`, [t.dx, t.dy]],
+    [at(t.dScale, 1) !== 1, `at ${percent(at(t.dScale, 1))} of its size`, [t.dScale]],
+    [at(t.dRotate, 0) !== 0, `turned by ${deg(at(t.dRotate, 0))}`, [t.dRotate]],
+    [at(t.dTiltX, 0) !== 0 || at(t.dTiltY, 0) !== 0, `tilted by ${deg(at(t.dTiltX, 0))} ${deg(at(t.dTiltY, 0))}`, [t.dTiltX, t.dTiltY]],
+    [at(t.wipeIn, 1) < 1, `uncovered as far as ${percent(at(t.wipeIn, 1))}`, [t.wipeIn]],
+    [at(t.wipeOut, 0) > 0, `taken away as far as ${percent(at(t.wipeOut, 0))}`, [t.wipeOut]],
+  ];
+  return parts.flatMap(([isOn, text, tracks]) => (isOn ? [entry(text, tracks, frame)] : []));
+}
+
 /**
  * The placement of a layer at a frame: the properties written for it (those
  * that have a track), in the units of the language. What is not listed is at
@@ -409,10 +424,11 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   }
   if (t.rotate) out.push(entry(`rotate ${deg(at(t.rotate, 0))}`, [t.rotate], frame));
   if (t.tiltX || t.tiltY) out.push(entry(`tilt ${deg(at(t.tiltX, 0))} ${deg(at(t.tiltY, 0))}`, [t.tiltX, t.tiltY], frame));
-  const own = Math.min(1, Math.max(0, at(t.opacity, 1)));
+  out.push(...underway(t, now, frame));
+  const own = Math.min(1, Math.max(0, at(t.opacity, 1) * at(t.dOpacity, 1)));
   // An element inside a faded group is fainter than its own opacity says.
   const faded = drawnOpacity !== null && Math.abs(drawnOpacity - own) > 1e-9;
-  if (t.opacity || faded) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity], frame));
+  if (t.opacity || faded || own !== 1) out.push(entry(`opacity ${percent(own)}${faded ? ` (${percent(drawnOpacity)} with its groups)` : ""}`, [t.opacity, t.dOpacity], frame));
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
   return out;
 }
@@ -494,6 +510,10 @@ const OF_A_UNIT: readonly (readonly [what: string, tracks: readonly string[]])[]
 /** How the letters, words or lines of a text follow each other, what the lines written for them came to for the first, and in what the others are different from it. */
 function followed(tl: Timeline, units: readonly Layer[], frame: number): string[] {
   const [first, ...others] = units;
+  const became = Object.hasOwn(tl.statements, first!.id) ? tl.statements[first!.id]!.became : undefined;
+  // Without lines of their own they come and go by a line of the whole text, and that has been told.
+  const alike = new Set(units.map(({ start, tracks }) => (OF_A_UNIT.some(([, names]) => names.some((track) => tracks[track] !== undefined)) ? Number.NaN : start)));
+  if (became === undefined && Object.hasOwn(tl.statements, first!.of ?? "") && tl.statements[first!.of!]!.moves !== undefined && [...alike].every((start) => !Number.isNaN(start))) return [];
   const starts = units.map((u) => u.start);
   const steps = new Set(starts.slice(1).map((start, i) => start - starts[i]!));
   const [step] = steps;
@@ -503,7 +523,6 @@ function followed(tl: Timeline, units: readonly Layer[], frame: number): string[
     : steps.size === 1 && step === 0 ? `all from frame ${show(starts[0]!)}`
     : `the first from frame ${show(Math.min(...starts))} and the last from frame ${show(Math.max(...starts))}`;
   const out = [`${units.length === 1 ? "one part that does" : `${units.length} parts that do`} something by ${units.length === 1 ? "itself" : "themselves"}, ${how}${there < units.length ? `; ${there} of them ${there === 1 ? "is" : "are"} there` : ""}`];
-  const became = Object.hasOwn(tl.statements, first!.id) ? tl.statements[first!.id]!.became : undefined;
   if (became !== undefined) out.push(`${name(first!.id)} ${quoted(first!.words ?? "")} came to: ${became}`);
   if (others.length === 0) return out;
   /** What a unit does, by its own time: the same words for two of them when they do the same. */
@@ -518,10 +537,43 @@ function followed(tl: Timeline, units: readonly Layer[], frame: number): string[
   return out;
 }
 
+/** What the words of a text are while it is typed, looked for or counted, and nothing when they are its last ones. `pieces` are the layers it is drawn in, and `seen` those of them that are drawn. */
+function reading(text: Layer, pieces: readonly Layer[], seen: ReadonlySet<Layer>, now: number): string[] {
+  const words = text.words ?? "";
+  let [said, from] = ["", 0];
+  for (const piece of pieces) {
+    const own = piece.words ?? "";
+    const at = Math.max(from, words.indexOf(own, from));
+    if (seen.has(piece)) said += words.slice(from, at) + (entryAt(piece.film ?? [], now)?.words ?? own);
+    from = at + own.length;
+  }
+  return said.trim() === words.trim() ? [] : [`it reads ${quoted(said.trim())} now`];
+}
+
+/** The ways in which an element comes, goes and changes, each with what it comes to, whether or not it is on at the frame. */
+function ways(tl: Timeline, { id }: Layer, frame: number): string[] {
+  const moves = Object.hasOwn(tl.statements, id) ? (tl.statements[id]!.moves ?? []) : [];
+  return moves.map(({ line, start, end, does, of, others }) => {
+    const first = of === undefined ? "" : `${name(of)} ${quoted(tl.layers.find((l) => l.id === of)?.words ?? "")} `;
+    return `${line}, from frame ${show(start)} to ${show(end)}${frame >= start && frame < end ? ", on now" : ""}: ${first}${does}${others === undefined ? "" : `; ${others}`}`;
+  });
+}
+
+/** What lies over an element at the moment, from the layers that are drawn for it. */
+function laidOver(over: readonly DrawLayer[]): string[] {
+  const things = new Map<string, number>();
+  for (const { id, kind, fill } of over) {
+    const what = id.endsWith("/cursor") ? "the cursor" : fill === null ? "an outline" : `a block ${paint(fill)}`;
+    things.set(what, (things.get(what) ?? 0) + 1);
+  }
+  return things.size === 0 ? [] : [`over it now: ${list([...things].map(([what, n]) => (n === 1 ? what : `${n} times ${what}`)))}`];
+}
+
 /** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. `now` is as in `placement`. */
 function appearance(layer: Layer, draw: DrawLayer, frame: number, now: number, painted: Painted): string[] {
   const t = layer.tracks;
   const out: string[] = [];
+  if (t.count) out.push(entry(`count ${show(evalTrack(t.count, now, 0))}`, [t.count], frame));
   if (t.w || t.h) out.push(entry(`size ${px(draw.width)} ${px(draw.height)}${shared([t.wShare, t.hShare], [t.w, t.h], now)}`, [t.w, t.h, t.wShare, t.hShare], frame));
   const radius = radiusOf(draw);
   if (t.radius && radius !== undefined) out.push(entry(`radius ${px(radius)}`, [t.radius], frame));
@@ -629,6 +681,17 @@ export function explainAt(tl: Timeline, frame: number): string {
   const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);
   const paints = (layer: Layer): Painted => paintedAt(frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
   const shown = new Set<string>();
+  /** What lies over each element for a while, by the element's ID. */
+  const over = new Map<string, DrawLayer[]>();
+  const gather = (layers: readonly DrawLayer[]): void => {
+    for (const draw of layers) {
+      const layer = byId.get(draw.id);
+      if (layer !== undefined && isOver(layer) && draw.opacity > 0) over.set(layer.of!, [...(over.get(layer.of!) ?? []), draw]);
+      if (draw.picture !== null) gather(draw.picture.layers);
+      if (draw.mask !== null) gather([draw.mask.layer]);
+    }
+  };
+  gather(recipe.picture.layers);
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
@@ -637,14 +700,17 @@ export function explainAt(tl: Timeline, frame: number): string {
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
     if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
-    for (const line of more) lines.push(`    ${line}`);
+    for (const line of [...more, ...ways(tl, layer, frame), ...laidOver(over.get(layer.id) ?? [])]) lines.push(`    ${line}`);
   };
+  /** Something of which only what lies over it can be seen yet, or still. */
+  const unseen = (layer: Layer): void =>
+    describe(layer, `${layer.words !== null ? `text ${quoted(layer.words)}` : isPanel(layer) ? "panel" : layer.shape?.kind ?? layer.kind}, of which nothing is seen`, placement(tl, layer, frame, clock(layer, frame), null, panel(layer, frame)));
   /**
    * A text in pieces is one text to whoever wrote it: it is told of once, where its first piece is, and then how its
    * words look, if they do not all look the same. `whole` is its picture, when it is drawn as one.
    */
   const describeText = (text: Layer, whole: DrawLayer | null, among: readonly DrawLayer[]): void => {
-    const pieces = tl.layers.filter((l) => l.of === text.id);
+    const pieces = tl.layers.filter((l) => l.of === text.id && !isOver(l));
     const draws = new Map(among.map((l) => [l.id, l] as const));
     const drawn = pieces.flatMap((piece) => {
       const draw = draws.get(piece.id);
@@ -653,9 +719,10 @@ export function explainAt(tl: Timeline, frame: number): string {
     // What moves by itself has a number behind a dot, and any other piece one behind a colon.
     const units = pieces.filter((piece) => piece.id.startsWith(`${text.id}.`) && !piece.id.includes(":", text.id.length));
     const moves = (piece: Layer): string[] => {
-      const { blur } = piece.tracks;
+      const { blur, dBlur } = piece.tracks;
       const at = clock(piece, frame);
-      return [...placement(tl, piece, frame, at, null, panel(piece, frame)), ...(blur ? [entry(`blur ${px(evalTrack(blur, at, 0))}`, [blur], frame)] : [])];
+      const soft = evalTrack(blur, at, 0) + evalTrack(dBlur, at, 0);
+      return [...placement(tl, piece, frame, at, null, panel(piece, frame)), ...(blur || soft !== 0 ? [entry(`blur ${px(soft)}`, [blur, dBlur], frame)] : [])];
     };
     const looks = new Map<string, string[]>();
     for (const { piece, draw } of drawn) {
@@ -664,10 +731,12 @@ export function explainAt(tl: Timeline, frame: number): string {
     }
     const one = drawn[0]!.draw;
     /** How far a piece is faded by itself, and by what it is in as a part of the text. */
-    const faded = (piece: Layer | undefined): number => (piece === undefined || piece.of === null ? 1 : Math.min(1, Math.max(0, evalTrack(piece.tracks.opacity, clock(piece, frame), 1))) * faded(byId.get(piece.parent ?? "")));
+    const faded = (piece: Layer | undefined): number => (piece === undefined || piece.of === null ? 1 : Math.min(1, Math.max(0, evalTrack(piece.tracks.opacity, clock(piece, frame), 1) * evalTrack(piece.tracks.dOpacity, clock(piece, frame), 1))) * faded(byId.get(piece.parent ?? "")));
     const opacity = (whole?.opacity ?? 1) * Math.max(...drawn.map(({ piece, draw }) => draw.opacity / faded(piece)));
     const now = clock(text, frame);
     const moving = units.find((unit) => frame >= unit.start && frame < unit.end && Object.values(unit.tracks).some((track) => movingUntil(track, frame) !== null));
+    const seen = new Set(drawn.filter(({ draw }) => draw.opacity > 0).map(({ piece }) => piece));
+    const changes = tl.statements[text.id]?.moves?.some(({ line }) => line === "type" || line === "decode") || text.tracks.count !== undefined;
     describe(text, what(tl, text, { ...one, ...around(pieces) }), [
       ...placement(tl, text, frame, now, opacity, panel(text, frame)),
       ...(looks.size === 1 ? looks.keys() : []),
@@ -675,6 +744,7 @@ export function explainAt(tl: Timeline, frame: number): string {
     ], [
       ...(looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look, words]) => `${words.join(", ")}: ${look}`)),
       ...(looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : []),
+      ...(changes ? reading(text, pieces.filter((piece) => piece.shape !== null), seen, now) : []),
       ...(units.length === 0 ? [] : followed(tl, units, frame)),
       ...(moving === undefined ? [] : [`${name(moving.id)} ${quoted(moving.words ?? "")} now: ${moves(moving).join(", ")}`]),
     ]);
@@ -687,6 +757,12 @@ export function explainAt(tl: Timeline, frame: number): string {
       const layer = byId.get(draw.id);
       if (layer === undefined || shown.has(layer.of ?? "")) continue;
       if (draw.mask !== null) masks.set(draw.mask.layer.id, draw.mask.layer);
+      if (isOver(layer)) {
+        const under = byId.get(layer.of!);
+        // What is told of what lies over something stands with that. A group is told of below, and of a text whether it is seen depends on its pieces.
+        if (under !== undefined && !shown.has(under.id) && (under.kind !== "group" || isPanel(under))) unseen(under);
+        continue;
+      }
       const whole = layer.of === null ? undefined : byId.get(layer.of);
       if (whole !== undefined) {
         describeText(whole, null, layers);
@@ -698,7 +774,7 @@ export function explainAt(tl: Timeline, frame: number): string {
       }
       const [now, painted] = [clock(layer, frame), paints(layer)];
       const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, now, draw.opacity, panel(layer, frame));
-      describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, now, painted)]);
+      describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, now, painted)], layer.film === null ? [] : reading(layer, [layer], new Set([layer]), now));
       // The first may be the fill of the group itself, which has been named.
       if (draw.picture !== null) tell(draw.picture.layers.filter((child) => child.id !== draw.id));
     }

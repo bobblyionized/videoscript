@@ -26,7 +26,8 @@ export const PAINTED: readonly string[] = ["fill", "color", "stroke"];
 
 /** What a layer is painted with: what each paint is at first, and the tracks of what changes. */
 export type Painting = Pick<Layer, "fill" | "stroke" | "tracks" | "colors">;
-export const isPaintTrack = (track: string): boolean => /^(fill|stroke)/.test(track);
+/** Whether a track is about how something is drawn, and not where: of a text in several layers each of them has those. */
+export const isPaintTrack = (track: string): boolean => /^(fill|stroke|trim)/.test(track);
 /** The tracks of one of the paints: the name of each begins with that of the paint. */
 export function tracksOfPaint({ tracks, colors }: Painting, paint: "fill" | "stroke"): Pick<Painting, "tracks" | "colors"> {
   const own = <T>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith(paint)));

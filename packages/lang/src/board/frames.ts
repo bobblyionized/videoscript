@@ -156,6 +156,9 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
     if (draw.fill?.kind === "solid" && other.fill?.kind === "solid" && draw.fill.color.some((c, i) => differs(c, (other.fill as { color: number[] }).color[i]!, SAME_SHADE))) return false;
     if ((draw.trim ?? [0, 1]).some((t, i) => differs(t, (other.trim ?? [0, 1])[i]!, SAME_TRIM))) return false;
     if (draw.shape?.kind === "rect" && other.shape?.kind === "rect" && differs(draw.shape.radius, other.shape.radius, least)) return false;
+    // An edge that has come farther, and letters that are others now.
+    if (draw.edges?.length !== other.edges?.length || draw.edges?.some((edge, i) => differs(edge.d, other.edges![i]!.d, least))) return false;
+    if (draw.shape?.kind === "glyphs" && other.shape?.kind === "glyphs" && draw.shape !== other.shape && draw.shape.glyphs.map(({ g }) => g).join() !== other.shape.glyphs.map(({ g }) => g).join()) return false;
     if (differs(draw.picture?.clip?.at.radius ?? 0, other.picture?.clip?.at.radius ?? 0, least)) return false;
     // The same points of the layer, as the other frame has them. A box that has grown has them farther out.
     const [sx, sy] = [draw.width > 0 ? other.width / draw.width : 1, draw.height > 0 ? other.height / draw.height : 1];

@@ -44,6 +44,8 @@ export interface PropertySpec {
   rangeText?: string;
   /** The words a `word` slot accepts. */
   words?: readonly string[];
+  /** How long a step of it takes, in seconds, and how it is eased, when that is not said. A step of any other takes all the time that is left. */
+  pace?: { seconds: number; ease: string };
 }
 
 export const SHAPE_KINDS: readonly ElementKind[] = ["rect", "ellipse", "poly", "star", "line", "path"];
@@ -57,7 +59,7 @@ export const FIGURES = ["normal", "tabular"] as const;
 /** What can be written under `em`, for the marked words of a text alone. The rest of what a text takes is about all of it. */
 export const EM_PROPERTIES: readonly string[] = ["font", "size", "weight", "color", "stroke", "tracking", "figures"];
 /** What a letter, a word or a line of a text can do by itself, and so can a marked word. The expansion leaves these lines as they are written: they are worked out for each of them. */
-export const UNIT_PROPERTIES: readonly string[] = ["pos", "scale", "rotate", "tilt", "opacity", "color", "blur"];
+export const UNIT_PROPERTIES: readonly string[] = ["pos", "scale", "rotate", "tilt", "opacity", "color", "blur", "trim"];
 
 const NOT_NEGATIVE = { range: [0, Infinity], rangeText: "zero or more" } as const;
 const MORE_THAN_ZERO = { range: [Number.MIN_VALUE, Infinity], rangeText: "more than zero" } as const;
@@ -97,7 +99,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("fill", ["panel", ...SHAPE_KINDS], "PAINT", ["paint"], { painted: true }),
   element("stroke", ["panel", ...SHAPE_KINDS, "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE }),
   element("dash", SHAPE_KINDS, "ON OFF", ["length", "length"], NOT_NEGATIVE),
-  element("trim", SHAPE_KINDS, "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
+  element("trim", [...SHAPE_KINDS, "text"], "START END", ["percent", "percent"], { tracks: ["trimStart", "trimEnd"], defaults: [0, 1], ...WHOLE }),
   element("size", ["panel", "rect", "ellipse", "image"], "W H", ["length", "length"], { tracks: ["w", "h"], shares: ["wShare", "hShare"], ...NOT_NEGATIVE }),
   element("size", ["text"], "SIZE", ["lengthY"], MORE_THAN_ZERO),
   element("radius", ["panel", "rect"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
@@ -115,6 +117,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
+  element("count", ["text"], "NUMBER", ["number"], { tracks: ["count"], pace: { seconds: 0.8, ease: "arrive" } }),
   piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
   piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE }),
   piece("camera", "orbit", "YAW PITCH", ["angle", "angle"], ["yaw", "pitch"], { defaults: [0, 0] }),
@@ -173,7 +176,7 @@ export function propertiesOf(place: PropertyPlace): string[] {
  * `recipe.ts` reads.
  */
 export const LAYER_TRACKS: readonly string[] = [
-  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd",
+  "posX", "posY", "posZ", "posXShare", "posYShare", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "blur", "w", "h", "wShare", "hShare", "radius", "trimStart", "trimEnd", "count",
 ];
 export const CAMERA_TRACKS: readonly string[] = ["lookX", "lookY", "lookZ", "zoom", "yaw", "pitch", "roll", "dof"];
 export const FINISH_TRACKS: readonly string[] = ["exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit", "flash", "flashR", "flashG", "flashB"];

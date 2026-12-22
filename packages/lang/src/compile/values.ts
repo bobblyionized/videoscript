@@ -241,7 +241,8 @@ export class Values extends Declarations {
       // Where something can be drawn, the word may as well be meant for that.
       else {
         const drawn = place === "scene" || place === "group" ? ELEMENTS.keys() : [];
-        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...PROPERTY_NAMES, ...drawn]);
+        const comes = place === "scene" ? [] : place === "text" ? ["in", "out", "type", "decode"] : ["in", "out"];
+        this.misspelt("E202", p.nameSpan, `unknown property "${p.name}"`, p.name, [...propertiesOf(place), ...comes, ...PROPERTY_NAMES, ...drawn]);
       }
       return undefined;
     }

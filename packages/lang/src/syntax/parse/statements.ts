@@ -1,8 +1,8 @@
 /**
  * The statements: which one a line is, whether it may stand where it does, and
- * the reading of all but those in elements.ts and parts.ts.
+ * the reading of all but those in elements.ts, parts.ts and moves.ts.
  *
- * Built on parts.ts, as one of the classes that make up the parser
+ * Built on moves.ts, as one of the classes that make up the parser
  * (parser.ts lists them). The way in is `statement`, which reads one line.
  */
 import { suggest } from "../../compile/names.js";
@@ -13,9 +13,9 @@ import type {
 import type { IdentToken, Token } from "../lexer.js";
 import { describe, isPunct, isWord } from "./cursor.js";
 import { ELEMENTS, PROPERTIES } from "./elements.js";
-import { Parts } from "./parts.js";
+import { Moves } from "./moves.js";
 
-/** Every word that can start a line, in the order suggestions are tried. */
+/** Every word that can start a line at the top level or open a block, in the order suggestions are tried. How something comes and goes is said on lines that do neither. */
 const KEYWORDS: readonly string[] = [
   "project", "palette", "tempo", "music", "image", "let", "mark", "lens", "bg", "scene", "note", "flash", "em", "seed", "use", "repeat", "each", "def", "include", "wiggle", "sway",
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
@@ -33,7 +33,7 @@ const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
  */
 export type Context = "top" | "scene" | "group" | "def" | "text" | "units" | "leaf" | "use" | "palettes" | "lost";
 
-export class Statements extends Parts {
+export class Statements extends Moves {
   protected statement(context: Context): Stmt {
     const t = this.tok;
     if (t.kind === "blank") {
@@ -65,6 +65,14 @@ export class Statements extends Parts {
       case "use": return this.use(t);
       case "wiggle":
       case "sway": return this.moveProp(t, t.name);
+      case "in":
+      case "out":
+        this.only(t, context !== "top" && context !== "scene", `under what comes or goes, as in: rect 40 20: and, under it, ${t.name} rise 10f`);
+        return this.move(t, t.name);
+      case "type":
+      case "decode":
+        this.only(t, context !== "top" && context !== "scene" && context !== "units", "directly under a text");
+        return t.name === "type" ? this.type(t) : this.decode(t);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
       case "each":
         if (this.takesApart(context === "text")) {

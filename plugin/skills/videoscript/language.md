@@ -218,7 +218,7 @@ text "Brewed *slowly*,\nby hand.":
     color sun
 ```
 
-**Letters, words and lines that move by themselves.** `each letter:`, `each word:` or `each line:` under a text says what each of them does. A text has one such block.
+**Letters, words and lines that move by themselves.** `each letter:`, `each word:` or `each line:` under a text says what each of them does. A text has one such block. For how they come and go there are [ready-made moves](#coming-and-going) too.
 
 ```vs-scene
 text "FIELD TOYS":
@@ -235,7 +235,63 @@ text "FIELD TOYS":
 - The place the text takes, its lines and its paint stay those of the whole text. With `#title` on the text, `title.2` is its second letter.
 - Words marked for `em:` do what `each` says too, and where `em:` says something about the same property, that counts instead.
 
+**A text that is typed, looked for or counted.** The text takes the place of its last words from the start, so nothing around it moves.
+
+| Line | What it does |
+|---|---|
+| `type [D] [cursor bar\|block\|none] [at T]` | A letter every D (`2f` when left out), and a space takes as long. `type over 1s` takes that for all of them. The cursor stands behind the last letter, and blinks when it is done |
+| `decode [D] [stagger D] [at T]` | Each letter shows others of its kind until it is found: the first after D (`24f`), each of the others `2f` later or as `stagger` says |
+| `count A -> B [ease NAME] [over D]` | The number that stands in place of `{}` in the text, or of `{,}` with commas between its thousands. It has as many decimals as B is written with |
+
+```vs-scene
+text "{,} cups a day":
+  size 90px
+  count 0 -> 12500 over 48f
+text "Slowly":
+  pos 50% 60%
+  type 3f cursor block at 0.5s
+  out fade 6f
+```
+
 **What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
+
+## Coming and going
+
+`in NAME [WHAT] [D] [by letter|word|line] [stagger D] [ease NAME] [at T]` under an element says how it comes, and `out …` how it goes. An element has one of each. They work on every element, a group too, and add to what the element does itself: its place, its size and its opacity stay as they are written.
+
+| Name | How it comes | Without `D` |
+|---|---|---|
+| `fade` | out of nothing | `6f` |
+| `rise`, `drop` | from 40% of its height below, or above, with a fade | `10f` |
+| `left`, `right` | the same from that side; `out left` leaves to it | `10f` |
+| `pop` | from nothing, 10% past its size and back | `10f` |
+| `grow` | from nothing to its size | `12f` |
+| `focus` | out of a blur, with a fade | `10f` |
+| `flip` | turning about its upright middle, like a card | `10f` |
+| `scatter` | every letter from a side of its own, a third of the text's width away | `8f` |
+| `cover COLOR` | under a block that grows over it from the left and leaves to the right | `10f` |
+| `uncover COLOR` | out of a block that lies on it and narrows to a cursor at its right end | `8f` |
+| `wipe [ANGLE]` | behind an edge that runs over it, to the right or at the angle | `8f` |
+| `draw` | its outline draws itself, then its fill comes. Not for a group, a panel or an image | `12f` |
+
+```vs-scene
+text "Loop the *line*":  #title
+  size 120px
+  in scatter 8f by letter stagger 1f
+  out rise by letter stagger 1f from end
+  em:
+    in cover sun 12f at 20f
+rect 600 8:
+  pos 50% 60%
+  in wipe 10f at 0.5s
+  out wipe 180deg
+```
+
+- The times without `D` are for 60 frames a second, and take as long at any other rate. An `in` begins with the element and an `out` ends with it, unless there is an `at`. Before its `in` and after its `out` an element is not seen.
+- `by` takes a text apart, and `stagger` is that of a loop: `by letter stagger 2f from center`. A text has units of one kind, so `by`, `each`, `type` and `decode` have to agree. A line under `em:`, or under `each`, stands in for that of the text; one under `em:` without a `stagger` comes when it is the turn of its word.
+- An `out` is the `in` backwards, but `rise`, `drop`, `flip` and `wipe` go on in their direction, and the easing is mirrored, so that what lands softly leaves softly too.
+- When both have no room in the element they are made shorter alike (`W409`).
+- For the line after it, `>` is the end of a move, unless it goes letter by letter or word by word (`E308`).
 
 ## Parts and copies
 
@@ -304,7 +360,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
 | `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | yes |
 | `dash` | `ON OFF` in px; shapes | none | no |
-| `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
+| `trim` | `START END` percent of the outline; shapes, and a text with a stroke, of which it leaves the outline of every letter and no fill | `0% 100%` | yes |
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect and panel | from the header, else `0px` | yes |
 | `shadow` | `COLOR BLUR X Y`; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint | none | yes |
@@ -318,6 +374,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `leading` | percent of the size: how far apart the lines are | `120%` | no |
 | `wrap` | the width that lines are broken to, between words and as evenly as they go. `\n` still starts a line | no breaking | no |
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
+| `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
 A group takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `shadow`, `glow`, `mask`, `flat` and `step`.

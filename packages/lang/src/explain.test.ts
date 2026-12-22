@@ -618,6 +618,77 @@ scene s for 1s:
     expect(text).toMatch(/^ {4}"b": pos 0px 20px \(moving until frame 10\), blur 4px, font "Inter"/m);
   });
 
+  /** What is told of the first thing that is drawn, without where it is written. */
+  const toldOf = (element: string, frame: number): string[] => {
+    const lines = explainAt(timeline(`project "t" 1080x1920 @30\nscene s for 2s:\n  ${element}\n`), frame).split("\n");
+    const first = lines.findIndex((line) => /^(drawn, back to front|groups):$/.test(line)) + 2;
+    const end = lines.findIndex((line, i) => i > first && !line.startsWith("    "));
+    return lines.slice(first, end).map((line) => line.trim());
+  };
+
+  test("a ready-made move is told as the lines it stands for", () => {
+    expect(toldOf('text "ab":  #t\n    pos 0px 0px\n    size 50px\n    in rise 5f\n    out left 10f', 30)).toEqual([
+      'pos 0px 0px, font "Inter", size 50px, weight 700, color #ffffff',
+      "in rise, from frame 0 to 5: pos 0px 24px -> 0px 0px ease arrive over 5f; opacity 0% -> 100% ease soft over 3f",
+      "out left, from frame 50 to 60: pos 0px 0px -> -24px 0px ease depart over 10f; opacity 100% -> 0% ease soft over 6f at 4f",
+    ]);
+    expect(toldOf("rect 10 10:\n    in pop 12f ease spring(0.4)\n    out flip 8f ease bezier(0.1, 0.2, 0.3, 0.4)", 30)).toEqual([
+      "fill #ffffff", "in pop, from frame 0 to 12: scale 0% -> 100% ease spring(0.4) over 12f", "out flip, from frame 52 to 60: tilt 0deg 0deg -> 0deg -90deg ease bezier(0.1, 0.2, 0.3, 0.4) over 8f",
+    ]);
+  });
+
+  test("while a move is on, it is told how far it has come", () => {
+    const [now, move] = toldOf("rect 10 10:\n    pos 50px 50px\n    in rise 10f ease linear", 3);
+    expect(now).toBe("pos 50px 50px, 0px 2.8px away from there (moving until frame 10), opacity 50% (moving until frame 6), fill #ffffff");
+    expect(move).toMatch(/^in rise, from frame 0 to 10, on now: /);
+    expect(toldOf("rect 10 10:\n    in wipe 45 10f ease linear\n    out focus 10f ease linear", 4)[0]).toBe("uncovered as far as 40% (moving until frame 10), fill #ffffff");
+    expect(toldOf("rect 10 10:\n    in wipe 45 10f ease linear\n    out focus 10f ease linear", 55)[0]).toMatch(/^opacity 93\.\d+% \(moving until frame 60\), fill #ffffff, blur 12px \(moving until frame 60\)$/);
+  });
+
+  test("letters that come one after the other: the first of them, and how the others do it", () => {
+    const [look, now, scatter, ...none] = toldOf('text "abcd":  #t\n    in scatter 8f by letter stagger 2f', 3);
+    expect(look).toMatch(/^font "Inter"/);
+    expect(now).toMatch(/^#t\.1 "a" now: -?[\d.]+px -?[\d.]+px away from there \(moving until frame 8\), opacity/);
+    expect(scatter).toMatch(/^in scatter by letter, from frame 0 to 14, on now: #t\.1 "a" pos -[\d.]+px -?[\d.]+px -> 0px 0px ease arrive over 8f; opacity 0% -> 100% ease soft over 4\.8f; the others come from sides of their own, each 2 frames after the one in front of it$/);
+    expect(none).toEqual([]);
+    const others = (line: string): string => toldOf(`text "abcd":  #t\n    ${line}`, 30).at(-1)!.replace(/^.*?; the/, "the");
+    expect(others("in fade 5f by letter")).toBe("the others do the same, at the same time");
+    expect(others("out fade 5f by letter stagger 1f")).toBe("the others do the same, each a frame after the one in front of it");
+    expect(others("in fade 5f by letter stagger 2f from center")).toBe("the others do the same, the first 2 frames before it and the last together with this one");
+    expect(others("each letter:\n      in fade (3f + $i * 1f)")).toBe("the others do it in their own way, at the same time");
+    expect(toldOf('text "a":  #t\n    in scatter by letter stagger 2f', 30).at(-1)).not.toContain("others");
+  });
+
+  test("what a move lays over something is told in a sentence, and stands with what it lies over", () => {
+    const [hidden, cover, over] = toldOf("rect 10 10:  #r\n    in cover red 10f", 3);
+    expect(hidden).toBe("opacity 0%, fill #ffffff");
+    expect(cover).toBe("in cover red, from frame 0 to 10, on now: a block of red grows over it from the left, it is there after 5 frames, and the block leaves to the right");
+    expect(over).toBe("over it now: a block #ff0000");
+    expect(toldOf("rect 10 10:  #r\n    in cover red 10f", 30)).toEqual(["fill #ffffff", cover!.replace(", on now", "")]);
+    expect(toldOf("rect 10 10:\n    in draw 10f", 5)).toEqual([
+      "opacity 0%, fill #ffffff", "in draw, from frame 0 to 10, on now: its outline: trim 0% 0% -> 0% 100% ease soft over 8f; its fill: opacity 0% -> 100% ease soft over 4f at 6f", "over it now: an outline",
+    ]);
+    // Of letters under blocks there are as many blocks, and not one more piece.
+    const letters = toldOf('text "abc":  #t\n    in cover red 10f by letter', 8);
+    expect(letters.at(-1)).toBe("over it now: 3 times a block #ff0000");
+    expect(letters.filter((line) => line.includes("font"))).toHaveLength(1);
+    // A group is no layer of the picture, and its block is.
+    const text = explainAt(timeline('project "t" 1080x1920 @30\nscene s for 2s:\n  group:  #g\n    in cover red 10f\n    rect 10 10\n'), 8);
+    expect(text).toMatch(/^groups:\n {2}#g {2}t\.vs:3\n {4}in cover red, .*\n {4}over it now: a block #ff0000$/m);
+    expect(text).not.toContain("g/in");
+  });
+
+  test("a text that is typed, looked for or counted says what can be read of it", () => {
+    expect(toldOf('text "Hey you":  #t\n    type 2f', 5).slice(1)).toEqual([
+      'it reads "Hey" now', "type, from frame 0 to 12, on now: 6 letters one after the other, the last of them after 12 frames", "over it now: the cursor",
+    ]);
+    expect(toldOf('text "Hey you":  #t\n    type 2f cursor none', 40).slice(1)).toEqual(["type, from frame 0 to 12: 6 letters one after the other, the last of them after 12 frames"]);
+    expect(toldOf('text "seen {}":  #t\n    count 0 -> 10 ease linear over 1s', 15)).toEqual([expect.stringMatching(/, count 5 \(moving until frame 30\)$/), 'it reads "seen 5" now']);
+    const looked = toldOf('text "found":  #t\n    decode 10f stagger 2f', 12);
+    expect(looked.slice(1)).toEqual([expect.stringMatching(/^it reads "fo[a-z]{3}" now$/), "decode, from frame 0 to 18, on now: each letter shows others until it is found, the first after 10 frames and the last after 18 frames"]);
+    expect(looked[1]).not.toContain("found");
+  });
+
   test("a timeline made by hand, with pieces missing, is still explained", () => {
     const layer = (id: string, over: Partial<Layer>): Layer => layerOf(id, { end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, ...over });
     const odd: Timeline = timelineOf([

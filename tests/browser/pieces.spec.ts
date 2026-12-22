@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { compile, type Paint, type Timeline } from "@videoscript/lang";
-import { coverage, differing, fonts, openHarness, rasterStats, renderPicture, rgb, type Picture } from "./helpers.js";
+import type { Paint, Timeline } from "@videoscript/lang";
+import { apart, differing, openHarness, piece, rasterStats, renderPicture, rgb, type Picture } from "./helpers.js";
 
 // Texts whose letters, words and lines are layers of their own. Whatever they do later, a text that is
 // taken apart and has nothing done to it has to be the text that it was: a cut that shows is a flicker
@@ -12,29 +12,10 @@ const SWEEP: Paint = { kind: "linear", values: { angle: 0 }, stops: [{ at: 0, co
 
 test.beforeEach(async ({ page }) => openHarness(page));
 
-/** The timeline of a scene with this in it, black behind. */
-function piece(...lines: string[]): Timeline {
-  const { timeline, diagnostics } = compile({
-    file: "t.vs", text: ['project "t" 1080x1920 @30', "", "scene one for 3s:", "  bg #000", ...lines.map((line) => `  ${line}`), ""].join("\n"), sources: {}, fonts,
-  });
-  if (!timeline) throw new Error(diagnostics.map((d) => `${d.code} ${d.line}: ${d.message}`).join("\n"));
-  return timeline;
-}
-
 /** Every letter painted with one gradient that runs over the whole text. */
 const swept = (tl: Timeline): Timeline => ({ ...tl, layers: tl.layers.map((layer) => (layer.kind === "text" ? { ...layer, fill: SWEEP } : layer)) });
 
 const frameOf = (page: Page, tl: Timeline, frame = 0): Promise<Picture> => renderPicture(page, tl, frame);
-
-/** All the light in a picture, which is its ink when what is behind it is black. */
-const ink = ({ bytes }: Picture): number => coverage(bytes, 0) + coverage(bytes, 1) + coverage(bytes, 2);
-
-/** How far two pictures are from each other: the largest step of any channel, and the ink of `a` as a share of the ink of `b`. */
-function apart(a: Picture, b: Picture): { most: number; ink: number } {
-  let most = 0;
-  for (let i = 0; i < a.bytes.length; i++) most = Math.max(most, Math.abs(a.bytes[i]! - b.bytes[i]!));
-  return { most, ink: ink(a) / ink(b) };
-}
 
 /** The words that fill the frame at a size without leaving it. */
 const wordsAt = (size: number): string => (size > 100 ? "AVf\\nTo" : "Take AVA, five & Yo\\nfly to Waffle fjord.");

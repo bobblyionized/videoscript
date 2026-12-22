@@ -85,6 +85,8 @@ export interface Reader<V extends Point> {
   isAngle(part: number): boolean;
   /** Whether a tuple of `parts` parts is places or numbers and nothing else, which a smooth line can go through. */
   smooth(parts: number): boolean;
+  /** How long a step takes, in seconds, and how it is eased, when that is not said. */
+  pace?: PropertySpec["pace"];
   /** For each of the parts that a tuple has at its end beside those that are written, how many pixels one of it is. */
   extra?: readonly number[];
 }
@@ -354,6 +356,7 @@ export class Motions extends Times {
       tracks: (parts) => [...spec.tracks!.slice(0, parts - shares.length), ...shares],
       isAngle: () => spec.slots[0] === "angle",
       smooth: () => true,
+      ...(spec.pace !== undefined && { pace: spec.pace }),
       ...(panel !== undefined && shares.length > 0 && { extra: [panel.w, panel.h] }),
     });
   }
@@ -364,7 +367,7 @@ export class Motions extends Times {
     const { steps, at, every, loop, times } = p.chain;
     if (steps.length === 0 && at === undefined) return m;
     const last = steps[steps.length - 1];
-    const open = (every !== undefined || loop) && times === undefined ? 'a "times"' : last !== undefined && "values" in last && last.over === undefined && every === undefined ? 'an "over"' : undefined;
+    const open = (every !== undefined || loop) && times === undefined ? 'a "times"' : last !== undefined && "values" in last && last.over === undefined && every === undefined && reader.pace === undefined ? 'an "over"' : undefined;
     noted(block, "animation", { t0: m?.t0 ?? 0, t1: m?.t1 ?? 0, line: p.span, sound: m !== undefined, open, before: undefined });
     return m;
   }
@@ -401,7 +404,7 @@ export class Motions extends Times {
     }
     const eases: EaseSpec[] = [];
     for (const step of chain.steps) {
-      const ease = "hold" in step ? hold() : this.ease(step);
+      const ease = "hold" in step ? hold() : this.ease(step.ease === undefined && reader.pace !== undefined ? { ...step, ease: reader.pace.ease } : step);
       if (ease === undefined) return undefined;
       eases.push(ease);
     }
@@ -419,7 +422,7 @@ export class Motions extends Times {
     const lengths: number[] = [];
     let length = 0;
     for (let i = from; i < chain.steps.length; i++) {
-      const d = this.stepLength(chain, i, t0 + length, block, period === undefined ? undefined : period - length);
+      const d = this.stepLength(chain, i, t0 + length, block, period === undefined ? undefined : period - length, reader.pace);
       if (d === undefined) return undefined;
       lengths.push(d);
       length += d;
@@ -464,8 +467,8 @@ export class Motions extends Times {
     return undefined;
   }
 
-  /** How long one step of a chain takes that starts at `t`. `left` is what a chain with an `every` has left of that. */
-  private stepLength(chain: Chain, i: number, t: number, block: Block, left: number | undefined): number | undefined {
+  /** How long one step of a chain takes that starts at `t`. `left` is what a chain with an `every` has left of that, and `pace` how long a step is when it does not say so, as long as there is time. */
+  private stepLength(chain: Chain, i: number, t: number, block: Block, left: number | undefined, pace: PropertySpec["pace"]): number | undefined {
     const step = chain.steps[i]!;
     const given = "hold" in step ? step.hold : step.over;
     if (given !== undefined) {
@@ -474,6 +477,7 @@ export class Motions extends Times {
       this.report("E303", given.span, "hold" in step ? "a hold is longer than zero" : "a step takes longer than zero");
       return undefined;
     }
+    if (pace !== undefined && (i < chain.steps.length - 1 || chain.loop)) return pace.seconds * this.fps;
     if (i < chain.steps.length - 1) {
       this.report("E303", step.span, 'this step needs "over": without it, it takes all the time that is left and the next step has none');
       return undefined;
@@ -484,7 +488,7 @@ export class Motions extends Times {
     }
     // The time left in the block. In a block that is not sound that is not known, and one frame stands in.
     const length = left ?? (block.sound ? block.t1 - t : 1);
-    if (length > EPS) return length;
+    if (length > EPS) return pace === undefined ? length : Math.min(pace.seconds * this.fps, length);
     this.report("E303", step.span, left === undefined
       ? `no time is left in ${this.where(block)} for this step: give it "over", or start it earlier`
       : 'no time is left for this step before it all starts again: give it "over", or start again later');

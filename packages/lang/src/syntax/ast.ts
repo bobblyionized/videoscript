@@ -64,6 +64,8 @@ export interface NumValue {
    * where the value is used, and added. No parser writes it, only `evaluate`.
    */
   more?: { value: number; unit: Unit }[];
+  /** How many decimals are written, when the last of them are zeros, which the number does not show: `2.50`. Only what `count` counts to has it. */
+  digits?: number;
   span: Span;
 }
 
@@ -498,6 +500,46 @@ export interface UnitsStmt extends StmtBase {
   body: BlockStmt[];
 }
 
+/**
+ * `in NAME [WHAT] [D] [by letter|word|line] [stagger …] [ease EASE] [at T]`, and the same with `out`: one of the
+ * ready-made ways to come and to go.
+ */
+export interface MoveStmt extends StmtBase, Omit<Moving, "over"> {
+  kind: "move";
+  way: "in" | "out";
+  /** Which move. A name that a part is given can stand for it. */
+  name: IdentValue;
+  /** What stands behind the name: what the move takes, a colour or an angle, and how long it is. Which is which only the table of moves can say. */
+  args: Value[];
+  /** Of a text: what moves by itself. */
+  by?: UnitKind;
+  /** The span of `by letter`. */
+  bySpan?: Span;
+  stagger?: Stagger;
+  at?: TimeExpr;
+}
+
+/** `type [D | over D] [cursor bar|block|none] [at T]` under a text: its letters come one after the other. */
+export interface TypeStmt extends StmtBase {
+  kind: "type";
+  /** How long each letter takes. */
+  each?: Scalar;
+  /** How long all of them take, in place of `each`. */
+  over?: Scalar;
+  /** One of `CURSORS`. */
+  cursor?: IdentValue;
+  at?: TimeExpr;
+}
+
+/** `decode [D] [stagger …] [at T]` under a text: every letter is looked for among others until it is found. */
+export interface DecodeStmt extends StmtBase {
+  kind: "decode";
+  /** How long it takes until the first letter is found. */
+  duration?: Scalar;
+  stagger?: Stagger;
+  at?: TimeExpr;
+}
+
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
@@ -584,7 +626,8 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UnitsStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UnitsStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | MoveStmt | TypeStmt | DecodeStmt
+  | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

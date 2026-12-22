@@ -354,7 +354,7 @@ const three = (): Timeline => tlOf(1080, 1920, [
 /** A panel of a frame, for what only looks at the frame. */
 const panelAt = (frame: number, index = 0): Panel => ({
   scene: "s", index, frame, time: `${(frame / 30).toFixed(2)}s`, label: "pose", caption: { title: "s", time: "0.00s – 1.00s", intent: null, notes: [], texts: [] },
-  camera: [], arrows: [], turns: [], also: { names: [], more: 0 },
+  camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 },
 });
 
 test.describe("renderBoard", () => {

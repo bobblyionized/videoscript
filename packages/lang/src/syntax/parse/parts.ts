@@ -10,7 +10,7 @@
 import { UNIT_KINDS } from "../../compile/pieces.js";
 import { suggest } from "../../compile/names.js";
 import { correction } from "../../diagnostics.js";
-import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, Stagger, UnitsStmt, UseStmt, Value } from "../ast.js";
+import type { Arg, DefStmt, EachStmt, IncludeStmt, Param, RepeatStmt, Stagger, UnitKind, UnitsStmt, UseStmt, Value } from "../ast.js";
 import { STAGGER_FROM } from "../../expand/stagger.js";
 import type { Token } from "../lexer.js";
 import { isPunct, isWord } from "./cursor.js";
@@ -98,7 +98,7 @@ export class Parts extends Elements {
   }
 
   /** Takes `stagger D` or `spread D`, with `from WORD`. False when there is neither here. */
-  private staggered(stmt: { stagger?: Stagger }, one = "copy"): boolean {
+  protected staggered(stmt: { stagger?: Stagger }, one = "copy"): boolean {
     const t = this.tok;
     if (!isWord(t, "stagger") && !isWord(t, "spread")) return false;
     if (stmt.stagger !== undefined) {
@@ -149,16 +149,22 @@ export class Parts extends Elements {
     return inText || (UNIT_KINDS.some((by) => isWord(name, by)) && (isPunct(next, ":") || isWord(next, "stagger") || isWord(next, "spread") || isWord(next, "at") || this.endsLine(2)));
   }
 
-  protected units(first: Token): UnitsStmt {
-    this.pos++;
-    this.live = true;
+  /** What a text is taken apart by. */
+  protected unitKind(what: string): UnitKind {
     const t = this.tok;
     const by = UNIT_KINDS.find((kind) => isWord(t, kind));
     if (by === undefined) {
-      if (t.kind !== "ident") return this.expected('"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
+      if (t.kind !== "ident") return this.expected(what);
       return this.fail(t.span, `a text is taken apart by "letter", "word" or "line", not by "${t.name}"`, "E110", correction(t.span, suggest(t.name, UNIT_KINDS)));
     }
     this.pos++;
+    return by;
+  }
+
+  protected units(first: Token): UnitsStmt {
+    this.pos++;
+    this.live = true;
+    const by = this.unitKind('"letter", "word" or "line" after "each", as in: each letter stagger 2f:');
     const stmt: UnitsStmt = { kind: "units", by, body: [], span: first.span };
     for (;;) {
       const word = this.tok;

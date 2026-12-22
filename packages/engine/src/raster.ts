@@ -165,8 +165,8 @@ export function contentBox(layer: DrawLayer): { width: number; height: number } 
     }
     case "text": {
       const letters = layer.shape;
-      if (letters?.kind !== "glyphs" || letters.glyphs.length === 0 || !(positive(letters.size) > 0)) return null;
-      return inks(layer.fill) || strokeWidth(layer) > 0 ? { width, height } : null;
+      if (letters?.kind !== "glyphs" || letters.glyphs.length === 0 || !(positive(letters.size) > 0) || trimmedAway(layer.trim)) return null;
+      return (inks(layer.fill) && layer.trim === null) || strokeWidth(layer) > 0 ? { width, height } : null;
     }
     case "image":
       return hasArea && layer.source !== null ? { width, height } : null;
@@ -386,7 +386,8 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
 /**
  * Draws a text: its stroke for all the letters, and the fill over it. The
  * stroke is centred on the outline of the letters, so that its outer half shows
- * round them and its inner half lies under the fill.
+ * round them and its inner half lies under the fill. What has a `trim` is lines
+ * and no more: a letter that is half drawn has nothing inside.
  */
 function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: Outlines, scale: number, pad: number): void {
   const [dx, dy] = gridShift(layer, scale);
@@ -396,7 +397,7 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
   const { stroke } = layer;
   if (stroke && width > 0) {
     const { color } = stroke;
-    const path = lettersPath(letters, glyphs, scale, FLATNESS);
+    const path = lettersPath(letters, glyphs, scale, FLATNESS, layer.trim);
     layInk(ctx, { kind: "solid", color }, box, letters.size * scale, new DOMMatrix([scale, 0, 0, scale, left, top]), (on, style) => {
       takeStroke(on, stroke, width);
       on.strokeStyle = style ?? css(color);
@@ -404,7 +405,7 @@ function drawLetters(ctx: Context, layer: DrawLayer, letters: Letters, glyphs: O
     });
   }
   const { fill } = layer;
-  if (inks(fill)) {
+  if (inks(fill) && layer.trim === null) {
     // In texels: the browser would round the sum of a place and the margin, and with another margin a stem would be another one.
     const path = lettersInTexels(letters, glyphs, scale, FLATNESS, [left, top]);
     const over = { x: left + box.x * scale, y: top + box.y * scale, w: box.w * scale, h: box.h * scale };

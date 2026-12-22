@@ -10,6 +10,7 @@
  */
 import type { FontBook } from "../fonts/types.js";
 import type { Layer, ShapeSpec } from "../timeline/ir.js";
+import type { Box } from "../timeline/path.js";
 import { tracksOfPaint, type Painting } from "./paints.js";
 import type { Unit } from "./pieces.js";
 import { layoutText, type Letter, type TextInput, type TextLayout, type TextStyle } from "./text.js";
@@ -97,8 +98,8 @@ const glyphsOf = (letters: readonly Letter[], size: number, { x0, y0, x1, y1 }: 
   glyphs: letters.flatMap((letter) => letter.glyphs).filter((g) => g.d !== "").map(({ key, x, y }) => ({ g: key, x: r(x - x0), y: r(y - y0) })),
 });
 
-/** Lays a text out, and says how it has to be cut: into the stretches of letters that look the same, and those into parts that are not too large, between words. */
-export function setText(text: Text, fonts: FontBook): SetText {
+/** Lays a text out, and says how it has to be cut: into the stretches of letters that look the same, and those into parts that are not too large, between words. `rows` is how many words stand on each line, when that is settled. */
+export function setText(text: Text, fonts: FontBook, rows?: readonly number[]): SetText {
   const { look, em, align, leading, wrap, fit } = text;
   const runs = runsOf(text.words, em !== null);
   const marked = runs.map((run) => run.marked);
@@ -106,7 +107,7 @@ export function setText(text: Text, fonts: FontBook): SetText {
   const style = ({ family, weight, tracking, tabular }: Look): Omit<TextStyle, "size"> => ({ family, weight, tracking, tabular });
   const layout = layoutText({
     runs: runs.map((run) => ({ text: run.text, style: run.marked ? { ...style({ ...look, ...em?.look }), size: em?.look.size ?? null } : null })),
-    style: { ...style(look), size: look.size }, align, leading, wrap, fit,
+    style: { ...style(look), size: look.size }, align, leading, wrap, fit, ...(rows !== undefined && { rows }),
   }, fonts);
   if (!marked.includes(true) && layout.width <= MOST && layout.height <= MOST) return { layout, words, marked, cuts: null };
   const cuts = runsIn(layout, marked, 0, layout.letters.length);
@@ -140,6 +141,14 @@ export function runsIn(layout: TextLayout, marked: readonly boolean[], from: num
 /** A text as one layer: the letters of the whole of it, in the box of the whole of it. Also one without a letter has a size and a place. */
 export const wholeShape = (layout: TextLayout): Glyphs => glyphsOf(layout.letters, layout.size, { x0: 0, y0: 0, x1: layout.width, y1: layout.height });
 
+/** Some letters of a text in a box of their own, and where that is in the layout. */
+export function lettersIn(layout: TextLayout, from: number, to: number): { shape: Glyphs; box: Box } {
+  const letters = layout.letters.slice(from, to);
+  const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
+  const shape = glyphsOf(letters, layout.sizes[letters[0]!.run]!, bounds);
+  return { shape: { ...shape, at: { x: r(bounds.x0), y: r(bounds.y0) } }, box: { x: bounds.x0, y: bounds.y0, w: shape.w, h: shape.h } };
+}
+
 /** Where something in a text is, for a layer in the text's own: `at` is what the layer it is in is placed by, in the layout. */
 const slotAt = (x: number, y: number, at: Corner): Layer["slot"] => ({ x: tidy(x - at.x), y: tidy(y - at.y), z: 0, rotate: 0 });
 
@@ -163,18 +172,16 @@ export function cutText(
   whole: Layer, layout: TextLayout, cut: LetterRun,
   { id, parent, at, fill, stroke }: { id: string; parent: string; at: Corner; fill: Painting; stroke: Painting },
 ): Layer {
-  const letters = layout.letters.slice(cut.from, cut.to);
-  const [first, last] = [letters[0]!, letters.at(-1)!];
-  const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
-  const shape = { ...glyphsOf(letters, layout.sizes[first.run]!, bounds), at: { x: r(bounds.x0), y: r(bounds.y0) } };
+  const [first, last] = [layout.letters[cut.from]!, layout.letters[cut.to - 1]!];
+  const { shape, box } = lettersIn(layout, cut.from, cut.to);
   const [inFill, inStroke] = [tracksOfPaint(fill, "fill"), tracksOfPaint(stroke, "stroke")];
   return {
     ...whole, ...OF_THE_WHOLE, effects: [],
     id, kind: "text", parent, of: whole.id, words: layout.text.slice(first.at, last.at + last.text.length), shape,
     fill: fill.fill, stroke: stroke.stroke,
-    paintBox: fill === whole ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
+    paintBox: fill === whole ? { x: r(-box.x), y: r(-box.y), w: layout.width, h: layout.height } : null,
     tracks: { ...inFill.tracks, ...inStroke.tracks }, colors: { ...inFill.colors, ...inStroke.colors },
-    slot: slotAt(bounds.x0 + shape.w / 2, bounds.y0 + shape.h / 2, at),
+    slot: slotAt(box.x + shape.w / 2, box.y + shape.h / 2, at),
   };
 }
 

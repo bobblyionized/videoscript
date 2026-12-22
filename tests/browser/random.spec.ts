@@ -93,7 +93,7 @@ test("things in one plane look the same when their group is pressed flat", async
   const wrong: string[] = [];
   for (const seed of seeds(80)) {
     const { plain, flat } = randomPlane(seed);
-    const [a, b] = [await drawn(page, recipesOf(plain, [0])![0]!), await drawn(page, recipesOf(flat, [0])![0]!)];
+    const [a, b] = [await drawn(page, recipesOf(plain, [2])![0]!), await drawn(page, recipesOf(flat, [2])![0]!)];
     const { most, mean } = apart(a, b);
     // An edge that lay on the pixels lies between them on the sheet.
     if (most > 24 || mean > 0.8) wrong.push(`${seed}: ${most.toFixed(1)} at most, ${mean.toFixed(2)} on average\n${flat}`);

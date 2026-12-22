@@ -2,6 +2,8 @@ import { reachOfEffects } from "../compile/effects.js";
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
 import type { BlendMode, Layer, Mat4, Paint, RGBA, ShapeSpec, Stroke, Timeline, TransitionKind } from "./ir.js";
+import { edgesAt, edgesOn, type Edge } from "./edges.js";
+import { shownAt } from "./film.js";
 import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
@@ -30,8 +32,10 @@ export interface DrawLayer {
   /** What the fill runs over, from the box's left and top; null for the box itself. */
   paintBox: Box | null;
   stroke: Stroke<RGBA> | null;
-  /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
+  /** Portion of the outline to draw, 0..1 each; null means the whole outline. Of letters it is that of every outline. */
   trim: [number, number] | null;
+  /** What the layer is cut by where it is drawn, with all that is done to it; null for a layer that is seen whole. */
+  edges: Edge[] | null;
   source: string | null;
   /** What is in it, for a `picture`. */
   picture: Picture | null;
@@ -156,6 +160,19 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     return { x: px - panel.anchorX * w, y: py - panel.anchorY * h, w, h, radius };
   };
 
+  /** What the edges that go over a layer leave of it, on the plane it is drawn on. `reach` is how far it is seen past its box. */
+  const cutBy = (layer: Layer, now: number, { width, height, ax, ay }: Pick<DrawLayer, "width" | "height" | "ax" | "ay">, reach: number): Edge[] | "nothing" | null => {
+    const { wipe, tracks } = layer;
+    const box = wipe!.box ?? { x: -ax * width, y: -ay * height, w: width, h: height };
+    const edges = edgesAt(wipe!, evalTrack(tracks.wipeIn, now, 1), evalTrack(tracks.wipeOut, now, 0), box, reach);
+    if (edges === null || edges === "nothing") return edges;
+    // The picture of a group that is tilted faces the camera, and the edges are tilted in it.
+    const inside = pictureKind(layer, index.masks) === "seen" ? inPicture({ ...layer, id: `${layer.id}/`, kind: "shape", parent: layer.id, slot: null, tracks: {}, wipe: null, effects: [], blend: "normal", mask: null, flat: false }, frame) : null;
+    if (inside !== null && inside.some((v, i) => i < 12 && v !== (i % 5 === 0 ? 1 : 0))) return edgesOn(edges, inside, before(layer, frame));
+    const [px, py] = layer.kind === "group" ? pointOf(layer) : [ax * width, ay * height];
+    return edges.map(({ x, y, d }) => ({ x, y, d: Math.round((d + x * px + y * py) * 1e9) / 1e9 + 0 }));
+  };
+
   tl.layers.forEach((layer, order) => {
     if ((layer.kind === "group" && pictureKind(layer, index.masks) === null) || !alive(layer)) return;
     const home = index.home(layer);
@@ -169,14 +186,15 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+        shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, edges: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
     }
 
     const isPicture = layer.kind === "group";
-    const box = isPicture && !isPanel(layer) ? { shape: null, width: tl.width, height: tl.height } : boxOf(layer);
+    const film = layer.film === null ? null : shownAt(layer, now);
+    const box = isPicture && !isPanel(layer) ? { shape: null, width: tl.width, height: tl.height } : (film ?? boxOf(layer));
     /**
      * From the box as it is at the frame to the world at time t. The engine has one picture of the layer, the
      * frame's, so where the size is another at t the picture is stretched to it, about the anchor.
@@ -187,9 +205,9 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
         const [px, py] = pointOf(layer);
         return multiply(inPicture(layer, t), translation(-px, -py, 0));
       }
-      const b = t === frame ? box : boxOf(layer, t);
-      const dx = -layer.anchorX * b.width;
-      const dy = -layer.anchorY * b.height;
+      const b = t === frame || film !== null ? box : boxOf(layer, t);
+      const dx = -ax * b.width;
+      const dy = -ay * b.height;
       const w = inPicture(layer, t);
       let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
       const sx = box.width > THIN && b.width !== box.width ? b.width / box.width : 1;
@@ -197,10 +215,13 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
       return m;
     };
-    const model = withAnchor(frame);
+    const { ax, ay } = isPicture && !isPanel(layer) ? { ax: 0.5, ay: 0.5 } : (film ?? { ax: layer.anchorX, ay: layer.anchorY });
     const { width, height } = box;
+    const [effects, blur] = [effectsAt(layer, now, meaning), blurAt(layer, now)];
+    const edges = layer.wipe === null ? null : cutBy(layer, now, { width, height, ax, ay }, Math.max(...reachOfEffects(effects)) + BLUR_REACH * blur + Math.abs(look.stroke?.width ?? 0) / 2);
+    if (edges === "nothing") return;
+    const model = withAnchor(frame);
     const { z, of } = layer;
-    const [ax, ay] = isPicture && !isPanel(layer) ? [0.5, 0.5] : [layer.anchorX, layer.anchorY];
     // Inside a picture there is one camera, and nothing that could ignore it.
     const fixed = layer.fixed && home === null;
     const view = home === null ? (fixed ? rest.view : cam.view) : viewBefore(before(home, frame));
@@ -216,13 +237,14 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       // A panel's shape, fill and line are in its picture.
       shape: isPicture ? null : box.shape,
       fill: isPicture ? null : look.fill,
-      paintBox: isPicture ? null : layer.paintBox,
+      paintBox: isPicture ? null : film !== null ? film.paintBox : layer.paintBox,
       stroke: isPicture ? null : look.stroke,
       trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
+      edges,
       source: layer.source,
       picture: null,
-      effects: effectsAt(layer, now, meaning),
-      blur: blurAt(layer, now),
+      effects,
+      blur,
       defocus: null,
       mask: null,
       width,

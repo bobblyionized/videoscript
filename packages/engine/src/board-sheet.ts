@@ -99,6 +99,7 @@ const NOTE: Style = { font: face(400, 14), color: INK, lineHeight: 20, maxLines:
 const WORDS: Style = { font: face(400, 14), color: FAINT, lineHeight: 20, maxLines: 3 };
 const CAMERA: Style = { font: face(600, 14), color: MOTION, lineHeight: 20, maxLines: 2 };
 const MOVING: Style = { font: face(500, 14), color: MOTION, lineHeight: 20, maxLines: 3 };
+const CHANGES: Style = { font: face(500, 14), color: MOTION, lineHeight: 20, maxLines: 2 };
 /** The most lines all the notes of a scene take together. */
 const NOTE_LINES = 7;
 /** How far a note's text is set in, to the right of its dash. */
@@ -631,12 +632,15 @@ function sceneLines(ctx: Context, run: Run, width: number): Line[] {
   return lines;
 }
 
-/** What is said under a panel, of what happens until the next one. */
+/** What is said under a panel, of what happens until the next one: what the camera does, what moves without an arrow, and what comes and goes. */
 function panelLines(ctx: Context, panel: Panel, motion: Motion): Line[] {
   const lines: Line[] = wrapText(panel.camera.join(", "), PANEL_WIDTH - CAMERA_INDENT, CAMERA.maxLines, measureIn(ctx, CAMERA.font))
     .map((text, i) => ({ style: CAMERA, text, mark: i === 0 ? "camera" : "none", indent: CAMERA_INDENT }));
   if (motion.also !== null) {
     wrapText(motion.also, PANEL_WIDTH, MOVING.maxLines, measureIn(ctx, MOVING.font)).forEach((text, i) => lines.push({ style: MOVING, text, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
+  }
+  if (panel.changes.length > 0) {
+    wrapText(panel.changes.join("; "), PANEL_WIDTH, CHANGES.maxLines, measureIn(ctx, CHANGES.font)).forEach((text, i) => lines.push({ style: CHANGES, text, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
   }
   return lines;
 }

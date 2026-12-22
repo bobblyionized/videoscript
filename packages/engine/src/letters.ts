@@ -1,4 +1,4 @@
-import { canonicalJson, flattenPath, pathBounds, type Paint, type Polyline, type RGBA, type ShapeSpec } from "@videoscript/lang";
+import { canonicalJson, flattenPath, pathBounds, trimPolylines, type Paint, type Polyline, type RGBA, type ShapeSpec } from "@videoscript/lang";
 
 /**
  * Letters: what a text is drawn with.
@@ -123,12 +123,17 @@ function pathInTexels(key: string, outlines: Outlines, texels: number, flatness:
  * box. It is one path so that it is filled at once and stroked at once: where
  * letters lie over each other a colour that lets light through is not laid
  * down twice. `flatness` is the tolerance, in texels, that curves are
- * flattened to at `scale` texels to the pixel.
+ * flattened to at `scale` texels to the pixel. With a `trim` it is that part of
+ * them: of every line by itself, so that the hole of an "o" is drawn while its
+ * outside is.
  */
-export function lettersPath(letters: Letters, outlines: Outlines, scale: number, flatness: number): Path2D {
+export function lettersPath(letters: Letters, outlines: Outlines, scale: number, flatness: number, trim: readonly [number, number] | null = null): Path2D {
   const all = new Path2D();
   const k = letters.size / UNITS;
-  for (const { g, x, y } of letters.glyphs) all.addPath(outlineOf(g, outlines, letters.size * scale, flatness).path, { a: k, b: 0, c: 0, d: k, e: x, f: y });
+  for (const { g, x, y } of letters.glyphs) {
+    const { path, lines } = outlineOf(g, outlines, letters.size * scale, flatness);
+    all.addPath(trim === null ? path : pathAlong(lines.flatMap((line) => trimPolylines([line], trim[0], trim[1]))), { a: k, b: 0, c: 0, d: k, e: x, f: y });
+  }
   return all;
 }
 

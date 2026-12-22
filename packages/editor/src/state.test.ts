@@ -133,6 +133,17 @@ describe("layerRows", () => {
     expect(row!.moves).toEqual([[0, 5], [10, 30]]);
   });
 
+  test("a block over something is part of what that does, and a text that is typed moves while it is", () => {
+    const rows = layerRows(timeline({
+      layers: [
+        layer("card"), layer("card/in", { of: "card", end: 10, tracks: { wipeIn: { keys: [{ f: 0, v: 0 }, { f: 10, v: 1 }] } } }),
+        layer("t", { kind: "group", words: "ab" }), layer("t.1", { kind: "text", parent: "t", of: "t", words: "a" }), layer("t.2", { kind: "text", parent: "t", of: "t", words: "b", start: 4 }), layer("t/cursor", { parent: "t", of: "t" }),
+      ],
+      statements: { t: { file: "t.vs", line: 3, start: 0, end: 90, moves: [{ line: "type", start: 0, end: 4, does: "" }] } },
+    }));
+    expect(rows.map((r) => [r.id, r.moves])).toEqual([["card", [[0, 10]]], ["t", [[0, 4]]]]);
+  });
+
   test("a text and its letters are one row, also where a word of it is a group", () => {
     const come = (from: number, to: number): Record<string, Track> => ({ opacity: { keys: [{ f: from, v: 0 }, { f: to, v: 1 }] } });
     const piece = (id: string, over: Partial<Layer>): Layer => layer(id, { kind: "text", parent: "t", of: "t", ...over });

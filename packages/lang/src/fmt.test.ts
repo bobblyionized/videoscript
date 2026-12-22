@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { compile, type CompileInput, type SourceMeta } from "./compile/compile.js";
 import { EFFECTS, isEffect } from "./compile/effects.js";
+import { MOVES, MOVE_NAMES } from "./compile/moves.js";
 import { EM_PROPERTIES, PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 import { convert } from "./compile/units.js";
 import { format, formatUnchecked, plainNumber } from "./fmt.js";
@@ -1060,6 +1061,32 @@ function generate(seed: number): string {
     if (chance(0.3)) text = words(text, "at", pick(again.length > 1 ? ["2f", "0.1s"] : ["2f", "0.1s", "end-18f", "end - 19f"]));
     return text;
   };
+  /** How something comes and goes; a text, by its letters, words or lines. The lines of a block have their own lines after them, two further in. */
+  const comings = (kind: ElementKind, specs: readonly PropertySpec[]): string[] => {
+    const has = (name: string): boolean => specs.some((spec) => spec.name === name);
+    const isText = kind === "text";
+    const unit = pick(has("count") ? ["word", "line"] : ["letter", "word", "line"]);
+    const typed = isText && unit === "letter" && chance(0.3);
+    const later = (): string => words(pick(["stagger", "spread"]), pick(["1f", "20ms", "(1f+1f)"]), ...(chance(0.5) ? ["from", pick(["start", "end", "center", "edges", "random"])] : []));
+    const move = (way: "in" | "out", by: boolean): string => {
+      const names = MOVE_NAMES.filter((name) => !(name === "draw" && (kind === "group" || kind === "panel" || kind === "image" || has("trim"))) && !(name === "scatter" && has("count")));
+      const name = pick(names);
+      const { takes } = MOVES[name];
+      const args = takes === "color" ? [colour()] : takes === "angle" && chance(0.5) ? [pick(["45", "90deg", "( 30deg*2)"])] : [];
+      const clauses = [
+        ...(by && chance(0.6) ? [`by${gap()}${unit}`, ...(chance(0.6) ? [later()] : [])] : []),
+        ...(chance(0.3) ? [words("ease", pick(["linear", "pop", "spring( .4 )"]))] : []), ...(chance(0.3) ? [words("at", way === "in" ? pick(["2f", ".1s"]) : pick(["end-9f", "end - .3s"]))] : []),
+      ];
+      return words(way, name, ...args, ...(chance(0.7) ? [pick(["4f", "0.1s", "(2f*2)"])] : []), ...shuffle(clauses));
+    };
+    const lines = (["in", "out"] as const).filter(() => chance(0.5)).map((way) => move(way, isText));
+    if (typed) lines.push(pick(["type", "type 1f cursor  block", "type over .5s at 2f", "type 1f at 1f cursor none", "decode", "decode 6f stagger 1f from end at 2f"]));
+    if (!isText || !chance(0.4)) return shuffle(lines);
+    const block = [words("each", unit, ...(!typed && chance(0.5) ? [later()] : [])) + pick([":", " :"])];
+    if (chance(0.7)) block.push(`  ${words("rotate", pick(["($i*3deg)", "4", "20 -> 0 over 3f"]))}`);
+    block.push(`  ${chance(0.5) ? move("in", false) : words("opacity", "0%", "->", "100%", "over", "3f")}`);
+    return [...shuffle(lines), ...block];
+  };
   /** A motion on top of a property. */
   const added = (place: PropertyPlace): string => {
     const spec = pick(PROPERTIES.filter((p) => p.tracks !== null && !isEffect(p.name) && findProperty(p.name, place) === p));
@@ -1108,6 +1135,9 @@ function generate(seed: number): string {
     if (depth < 2 && chance(0.25)) return copies(indent, depth);
     const kind = pick<ElementKind>(depth < 2 ? ["group", "panel", "rect", "ellipse", "poly", "star", "line", "path", "text", "image"] : ["rect", "ellipse", "text"]);
     const size = (): string => `${int(1, 400)}${chance(0.2) ? "px" : ""}`;
+    const specs = propertiesOf(kind);
+    // The letters of a text are trimmed where they have an outline.
+    if (kind === "text" && specs.some((spec) => spec.name === "trim") && !specs.some((spec) => spec.name === "stroke")) specs.push(findProperty("stroke", kind) as PropertySpec);
     const args: Record<ElementKind, () => string[]> = {
       group: () => [],
       panel: () => [size(), size()],
@@ -1117,7 +1147,7 @@ function generate(seed: number): string {
       star: () => [String(int(3, 8)), size(), size()],
       line: () => [String(int(-100, 0)), "0", size(), size()],
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
-      text: () => [pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
+      text: () => [specs.some((spec) => spec.name === "count") ? pick(['"{}%"', '"{,} of {}"']) : pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
     };
     const clauses: string[] = [];
@@ -1125,14 +1155,15 @@ function generate(seed: number): string {
     // Only an element directly in a scene is moved in time: the times of its children are measured from it.
     if (depth === 0 && chance(0.3)) clauses.push(words("at", pick(["5f", "0.2s", "10f", "(2f+3f )", "(end -2s)+2f"])));
     if (depth === 0 && chance(0.3)) clauses.push(pick(["for 20f", "for  1s", "for 40f", "until 45f", "until  end-5f"]));
-    const specs = propertiesOf(kind);
     const children = kind === "group" || kind === "panel" ? int(specs.length === 0 ? 1 : 0, 3) : 0;
     const em = kind === "text" && chance(0.3) ? propertiesOf(kind).filter((spec) => EM_PROPERTIES.includes(spec.name)) : [];
-    const hasBody = specs.length + children + em.length > 0;
+    const comes = chance(0.4) ? comings(kind, specs) : [];
+    const hasBody = specs.length + children + em.length + comes.length > 0;
     emit(indent, words(kind, ...args[kind](), ...shuffle(clauses)) + (hasBody ? pick([":", " :", ":"]) : "") + tail());
     if (!hasBody) return;
     const inner = indent + int(1, 4);
     for (const spec of specs) emit(inner, property(spec) + tail());
+    for (const line of comes) emit(inner + (line.startsWith("  ") ? 2 : 0), line.trimStart() + tail());
     if (em.length > 0) {
       emit(inner, pick(["em:", "em :"]) + tail());
       for (const spec of em) emit(inner + 2, property(spec) + tail());

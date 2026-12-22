@@ -14,6 +14,7 @@
  *   parse/values.ts       values, paints and points in time
  *   parse/elements.ts     elements, properties and flashes
  *   parse/parts.ts        parts, what uses them, loops and included files
+ *   parse/moves.ts        the ready-made ways to come and to go
  *   parse/statements.ts   which statement a line is, and all the others
  *   this file             lines and blocks: the tree, and what is dropped
  *

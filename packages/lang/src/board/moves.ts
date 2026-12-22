@@ -10,6 +10,7 @@
 import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
 import { identity, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
 import { isPanel } from "../timeline/picture.js";
+import { isOver } from "../timeline/placement.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { boxOf, inFrame, seenAt, type Stage } from "./stage.js";
 
@@ -87,16 +88,10 @@ function lineOf(tl: Timeline, { id }: Layer): string {
   return info === undefined ? id : `${info.file}:${info.line}`;
 }
 
-/** What a thing is called on the board: by its given name, its words or its file; a group without a name by the only thing in it that has one. */
-function nameOf(tl: Timeline, part: Part): string | null {
-  const { layer } = part;
+/** What a layer is called on the board: by its given name, its words or its file. */
+export function nameOfLayer(tl: Timeline, layer: Layer): string | null {
   const given = givenName(layer);
   if (given !== null) return given;
-  // A text in pieces is a group with all of its words.
-  if (part.kids.length > 0 && layer.words === null) {
-    const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
-    return names.size === 1 ? [...names][0]! : null;
-  }
   if (layer.words !== null) {
     const words = [...layer.words.trim().replace(/\s+/g, " ")];
     if (words.length === 0) return null;
@@ -106,6 +101,14 @@ function nameOf(tl: Timeline, part: Part): string | null {
   return null;
 }
 
+/** The same for a thing with parts: a group without a name is called by the only thing in it that has one. A text in pieces is a group with all of its words. */
+function nameOf(tl: Timeline, { layer, kids }: Part): string | null {
+  const own = nameOfLayer(tl, layer);
+  if (own !== null || kids.length === 0 || layer.words !== null) return own;
+  const names = new Set(kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
+  return names.size === 1 ? [...names][0]! : null;
+}
+
 /** Whether a part is a text whose letters, words or lines do something by themselves. The pieces it is only cut into have a colon in their IDs. */
 const isApart = ({ layer, kids }: Part): boolean => layer.kind === "group" && layer.words !== null && kids.some((kid) => kid.layer.of === layer.id && !kid.layer.id.includes(":", layer.id.length));
 
@@ -113,7 +116,8 @@ const isApart = ({ layer, kids }: Part): boolean => layer.kind === "group" && la
 function partsBetween(stage: Stage, from: number, to: number): Part[] {
   const inside = new Map<string | null, Layer[]>();
   for (const layer of stage.tl.layers) {
-    if (layer.kind === "backdrop" || stage.isMask(layer)) continue;
+    // What lies over a thing for a moment does not travel by itself.
+    if (layer.kind === "backdrop" || isOver(layer) || stage.isMask(layer)) continue;
     const parent = stage.parentOf(layer)?.id ?? null;
     const kids = inside.get(parent);
     if (kids === undefined) inside.set(parent, [layer]);

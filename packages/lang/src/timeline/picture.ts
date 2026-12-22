@@ -10,7 +10,7 @@
  *   - `flat`: a panel, `flat on`, and whatever has a mask. The plane is the
  *     group's own, and the camera stands straight before its middle. The
  *     picture tilts with the group like a sheet of paper.
- *   - `seen`: a group that is one picture only because of an effect, a blur or a blend.
+ *   - `seen`: a group that is one picture only because of an effect, a blur, a blend or an edge that goes over it.
  *     The plane faces the scene's camera, and the picture's camera stands where
  *     that one does, so everything in it is seen as it would be without: its
  *     depth and every tilt stay inside the picture, and a thick thing that
@@ -80,8 +80,8 @@ export const isPanel = (layer: Layer): boolean => layer.kind === "group" && laye
 export function pictureKind(layer: Layer, masks: ReadonlySet<string>): "flat" | "seen" | null {
   if (layer.kind !== "group") return null;
   if (isPanel(layer) || layer.flat || layer.mask !== null) return "flat";
-  const { effects, blend, tracks } = layer;
-  return effects.length > 0 || tracks.blur !== undefined || tracks.dBlur !== undefined || blend !== "normal" || masks.has(layer.id) ? "seen" : null;
+  const { effects, blend, tracks, wipe } = layer;
+  return effects.length > 0 || tracks.blur !== undefined || tracks.dBlur !== undefined || blend !== "normal" || wipe !== null || masks.has(layer.id) ? "seen" : null;
 }
 
 /** The most groups a layer is looked for in: a loop of parents ends. */
@@ -197,7 +197,7 @@ export function pictureWith(group: Layer, { fill, stroke }: Look, size: { width:
     // One that is cut to the box is filled to all sides, for an edge that is cut twice shows what is behind it.
     id: group.id, kind: group.clip ? "backdrop" : "shape", opacity: 1, blend: "normal",
     shape: group.clip ? null : { kind: "rect", w: at.w, h: at.h, radius: at.radius }, fill,
-    paintBox: null, stroke: null, trim: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
+    paintBox: null, stroke: null, trim: null, edges: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: at.w, height: at.h, ax: group.anchorX, ay: group.anchorY,
     model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9,
   });

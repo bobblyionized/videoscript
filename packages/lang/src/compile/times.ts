@@ -58,6 +58,7 @@ export type Kind = "element" | "animation" | "flash" | "palette";
 
 /** A statement that the next one of its kind can count from. */
 export interface Beside {
+  /** One that depends on how many letters or words there are is not a number. */
   t0: number;
   t1: number;
   /** Its line; of a copy that of the loop. */
@@ -221,7 +222,11 @@ export class Times extends Values {
     if (near === undefined) this.report("E308", base.span, `"${sign}" is the ${base.edge} of the element or the animation before, and has no meaning in ${what}`);
     else if (near.before === undefined) {
       this.report("E308", base.span, `there is no ${near.kind} before this one in ${this.around(block, near.kind)}, and "<" and ">" are the start and the end of that`);
-    } else if (near.before.sound) return base.edge === "start" ? near.before.t0 : near.before.t1;
+    } else if (near.before.sound) {
+      const t = base.edge === "start" ? near.before.t0 : near.before.t1;
+      if (!Number.isNaN(t)) return t;
+      this.report("E308", base.span, `"${sign}" is the ${base.edge} of the ${near.kind} on ${lineOf(near.before.line, base.span)}, which goes on letter by letter or word by word, so that its ${base.edge} depends on how many there are: write the time itself, as in "at 20f"`);
+    }
     return undefined;
   }
 
