@@ -105,13 +105,13 @@ test("boardInWords tells what is on the panels, scene by scene", () => {
   const caption = { title: "one", time: "0.00s – 2.00s", intent: "a sun rises", notes: ["it swells"], texts: ["Halo", "One"] };
   const panels = [
     panel(0, "one", { label: "start", caption, camera: ["pushes in"], arrows: [{ name: "#sun", from: [0, 0], to: [9, 9] }, { name: null, from: [0, 0], to: [9, 9] }], turns: [{ name: "#dial", at: [0, 0], degrees: 90, reach: 9 }], also: { names: ["#glow"], more: 2 } }),
-    panel(1, "one", { caption }), panel(2, "two", { transition: { name: "wipe", time: "0.20s" } }), panel(3, "two", { changes: ["title: in rise by letter, type", "Halo: out fade"] }),
+    panel(1, "one", { caption, notes: ["it stands", "and rings"] }), panel(2, "two", { transition: { name: "wipe", time: "0.20s" } }), panel(3, "two", { changes: ["title: in rise by letter, type", "Halo: out fade"] }),
   ];
   expect(boardInWords(panels, false)).toEqual([
     "one, 0.00s to 2.00s: a sun rises",
     '  on screen: "Halo", "One"',
     "  1 start 0f: pushes in; #sun, #dial, #glow and 3 more move",
-    "  2 pose 10f: nothing moves",
+    '  2 pose 10f "it stands" "and rings": nothing moves',
     "two, 0.00s to 2.00s, by transition wipe 0.20s",
     "  3 pose 20f: nothing moves",
     "  4 pose 30f: title: in rise by letter, type; Halo: out fade",

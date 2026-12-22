@@ -462,10 +462,11 @@ export interface TransitionClause extends Omit<Moving, "over"> {
   span: Span;
 }
 
-/** `note "…"`, directly inside a scene. */
+/** `note "…" [at T]`, directly inside a scene. With a time it is about that moment, which the storyboard then shows. */
 export interface NoteStmt extends StmtBase {
   kind: "note";
   text: StrValue;
+  at?: TimeExpr;
 }
 
 /** `[at T] [for D | until T]`: when something is there. */

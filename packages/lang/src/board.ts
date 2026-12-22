@@ -4,12 +4,14 @@
  *
  * Each scene gives one to seven panels: a pose for each two and a half seconds
  * of it, taken where few things are on their way, and its first and its last
- * frame. A panel that looks the same as the one before it is left out. What a
- * panel says of motion is what happens from it until the next one: the arrows
- * show what travels and turns, and words say what the camera does.
+ * frame. A panel that looks the same as the one before it is left out. A moment
+ * that the script has a note for has a panel in any case, with the note, and the
+ * poses are for the long stretches between such moments. What a panel says of
+ * motion is what happens from it until the next one: the arrows show what travels
+ * and turns, and words say what the camera does.
  *
  * What two scenes look like while one goes over into the other says nothing of
- * either, and a drawing of it is a smear. So no panel is taken from there: a
+ * either, and a drawing of it is a smear. So none is taken from there unasked: a
  * scene begins where the transition into it is over, and its first panel has the
  * name of that.
  */
@@ -36,6 +38,8 @@ export interface Panel extends Moves {
   transition: { name: string; time: string } | null;
   /** The scene's caption, the same on each of its panels. `texts` are the words that can be seen during the scene. */
   caption: { title: string; time: string; intent: string | null; notes: string[]; texts: string[] };
+  /** What the script says of just this moment. Only when it does. */
+  notes?: string[];
   /** What the camera does until the next panel: `pushes in`, `pans left`. Two at most, and none when it stands still. */
   camera: string[];
   /** What comes and goes until then, by the lines that say so: `Loop: in scatter by letter`. */
@@ -108,25 +112,46 @@ function clearest({ first, last }: Span, { transition }: SceneInfo): number {
   return 2 * comes >= last + 1 - first ? Math.min(last, first + comes - 1) : first + comes;
 }
 
+/** What becomes a panel: a frame, and what the script says of just that. */
+type Shot = Pick<Panel, "label" | "frame" | "notes">;
+
+/** The moments of a scene that the script has a note for, by frame. */
+function momentsOf(scene: SceneInfo): Shot[] {
+  const shots: (Shot & { notes: string[] })[] = [];
+  for (const { frame, note } of scene.moments ?? []) {
+    const same = shots.find((shot) => shot.frame === frame);
+    if (same !== undefined) same.notes.push(note);
+    else shots.push({ label: "pose", frame, notes: [note] });
+  }
+  return shots.sort((a, b) => a.frame - b.frame);
+}
+
 /** The panels of one scene, by frame. */
-function shotsOf(stage: Stage, scene: SceneInfo): { label: Panel["label"]; frame: number }[] {
-  if (stage.alone === null) return [{ label: "pose", frame: clearest(stage, scene) }];
+function shotsOf(stage: Stage, scene: SceneInfo): Shot[] {
+  const moments = momentsOf(scene);
+  if (stage.alone === null) return moments.length > 0 ? moments : [{ label: "pose", frame: clearest(stage, scene) }];
   const { first, last } = stage.alone;
-  const poses = poseFrames(stage, stage.alone).map((frame) => ({ label: "pose" as const, frame }));
-  const start = { label: "start" as const, frame: first, recipe: recipeAt(stage, first) };
-  const shots: { label: Panel["label"]; frame: number; recipe: ReturnType<typeof recipeAt> }[] = poses[0]!.frame > first ? [start] : [];
-  for (const shot of [...poses, ...(poses[poses.length - 1]!.frame < last ? [{ label: "end" as const, frame: last }] : [])]) {
+  const wanted: Shot[] = [...moments, ...poseFrames(stage, stage.alone, moments.map(({ frame }) => frame)).map((frame) => ({ label: "pose" as const, frame }))];
+  for (const [label, frame] of [["start", first], ["end", last]] as const) if (!wanted.some((shot) => shot.frame === frame)) wanted.push({ label, frame });
+
+  const shots: (Shot & { recipe: ReturnType<typeof recipeAt> })[] = [];
+  for (const shot of wanted.sort((a, b) => a.frame - b.frame)) {
     const recipe = recipeAt(stage, shot.frame);
     const before = shots[shots.length - 1];
-    if (before !== undefined && looksTheSame(stage, before.recipe, recipe)) {
-      // A scene in which nothing moves is one pose, and not one start. But what has gone round once has its turn on the start.
+    // With another scene around it, a frame is like none on which this one is alone.
+    if (before !== undefined && before.frame >= first === shot.frame >= first && before.frame <= last === shot.frame <= last && looksTheSame(stage, before.recipe, recipe)) {
       const { arrows, turns } = movesBetween(stage, before.frame, shot.frame);
-      if (before.label !== "start" || arrows.length + turns.length > 0) continue;
-      shots.pop();
+      const isStill = arrows.length + turns.length === 0;
+      // What somebody has asked for stays, and takes the place of what looks the same and nobody has.
+      if (shot.notes === undefined) {
+        // A scene in which nothing moves is one pose, and not one start. But what has gone round once has its turn on the start.
+        if (before.label !== "start" || !isStill) continue;
+        shots.pop();
+      } else if (before.notes === undefined && isStill) shots.pop();
     }
     shots.push({ ...shot, recipe });
   }
-  return shots.map(({ label, frame }) => ({ label, frame }));
+  return shots.map(({ recipe: _, ...shot }) => shot);
 }
 
 /**
@@ -146,13 +171,13 @@ export function boardPanels(tl: Timeline): Panel[] {
     const texts = textsDuring(stage);
     const shots = shotsOf(stage, scene);
     const { transition } = scene;
-    shots.forEach(({ label, frame }, i) => {
+    shots.forEach(({ label, frame, notes }, i) => {
       const next = shots[i + 1]?.frame ?? span.last;
       // What has begun before the first panel is said under that one, and nothing is said twice.
       const changes = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
       const { arrows, turns, also } = movesBetween(stage, i === 0 && transition !== null ? span.first : frame, next, frame);
       panels.push({
-        scene: scene.name, index: panels.length, frame, time: seconds(tl, frame), label, caption: captionOf(tl, scene, texts),
+        scene: scene.name, index: panels.length, frame, time: seconds(tl, frame), label, caption: captionOf(tl, scene, texts), ...(notes !== undefined && { notes }),
         transition: i === 0 && transition !== null ? { name: transition.kind, time: seconds(tl, transition.length) } : null,
         camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
         changes, arrows, turns, also: { ...also, names: also.names.filter((name) => !changes.some((change) => change.startsWith(`${name}: `))) },

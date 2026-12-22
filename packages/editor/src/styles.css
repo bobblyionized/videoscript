@@ -186,6 +186,9 @@ main { position: relative; min-width: 0; min-height: 0; display: grid; }
 .strip .at { color: var(--ink-soft); font-weight: 400; }
 /* What moves from this panel to the next, under its picture. */
 .panel :is(.camera, .moving) { margin-top: 7px; color: var(--motion); font: 500 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.panel .said { display: block; margin-top: 7px; font-weight: 600; overflow-wrap: anywhere; }
+.panel .said > span { display: block; }
+.panel .said > span + span { margin-top: 4px; }
 .panel .camera { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; }
 .panel .camera .icon { flex: none; margin-top: 1px; }
 .panel .moving { display: block; }

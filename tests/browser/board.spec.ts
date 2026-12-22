@@ -817,6 +817,24 @@ test.describe("sheets", () => {
     expect(both!.height).toBeGreaterThanOrEqual(sheet!.height + 40);
   });
 
+  test("what a note says of a moment stands under its panel, in ink, and over what is said of the motion", async ({ page }) => {
+    const list = (over: Partial<Panel>): Panel[] => scenes(3).map((p, i) => (i === 1 ? { ...p, ...over } : p));
+    const [[plain], [sheet], [both]] = [await flatSheets(page, list({}), LANDSCAPE), await flatSheets(page, list({ notes: ["it lands", "and rings"] }), LANDSCAPE), await flatSheets(page, list({ notes: ["it lands"], camera: ["pushes in"] }), LANDSCAPE)];
+    const isInk = (cr: number, cg: number, cb: number): boolean => cr < 110 && Math.abs(cr - cg) < 12 && Math.abs(cg - cb) < 12;
+    /** The words under each panel: how many lines of them are in ink, and whether there are any in the colour of motion under those. */
+    const under = (of: SheetPicture) => of.rects.map((r) => {
+      const inked = (y: number): boolean => boundsIn(of.bytes, of.width, { x0: r.x, y0: y, x1: r.x + r.w - 1, y1: y }, isInk) !== null;
+      let [lines, last] = [0, 0];
+      for (let y = r.y + r.h + 4; y < Math.min(of.height, r.y + r.h + 64); y++) if (inked(y)) [lines, last] = [lines + (inked(y - 1) ? 0 : 1), y];
+      return [lines > 0, boundsIn(of.bytes, of.width, { x0: r.x, y0: Math.max(last, r.y + r.h + 4), x1: r.x + r.w - 1, y1: Math.min(of.height - 1, r.y + r.h + 64) }, isMotion) !== null];
+    });
+    expect(under(plain!)).toEqual([[false, false], [false, false], [false, false]]);
+    expect(under(sheet!)).toEqual([[false, false], [true, false], [false, false]]);
+    expect(under(both!)).toEqual([[false, false], [true, true], [false, false]]);
+    // Two notes are two lines.
+    expect(sheet!.height).toBeGreaterThanOrEqual(plain!.height + 40);
+  });
+
   test("the words of a scene stand once, over all of its panels", async ({ page }) => {
     // In a row of four: two scenes beside each other. In the next: a long one, that goes on in the third.
     const [sheet] = await flatSheets(page, scenes(3, 1, 6), pieceOf(1000, 1010));

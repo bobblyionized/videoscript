@@ -1,6 +1,7 @@
 /**
  * Which frames of a scene are worth a panel: where few things are on their way,
- * and where the picture is another one than on the panel before.
+ * and where the picture is another one than on the panel before. The moments that
+ * the script has a note for are chosen already, and this fills what is between.
  */
 import { EFFECTS, slotOf } from "../compile/effects.js";
 import { PATTERNS, isPattern } from "../compile/patterns.js";
@@ -133,11 +134,21 @@ export function calmFrames({ first, last }: Stage, busy: readonly number[], from
   return calm;
 }
 
-/** The pose frames of a part of a scene, in order: one for each stretch of about two and a half seconds. */
-export function poseFrames(stage: Stage, { first, last }: Span): number[] {
-  const { tl } = stage;
-  const count = Math.min(MOST_POSES, Math.max(1, Math.round((last + 1 - first) / tl.fps / SECONDS_A_POSE)));
-  return calmFrames(stage, busyFrames(stage), first, last + 1, count);
+/**
+ * The pose frames of a part of a scene, in order: one for each stretch of about two and a half seconds. `moments` are the
+ * frames that have a panel anyway. Between two of them there is one only where nothing is shown for that long.
+ */
+export function poseFrames(stage: Stage, { first, last }: Span, moments: readonly number[] = []): number[] {
+  const busy = busyFrames(stage);
+  /** How many of those stretches there are between two frames. */
+  const stretches = (from: number, to: number): number => (to - from) / stage.tl.fps / SECONDS_A_POSE;
+  const inside = moments.filter((f) => f >= first && f <= last);
+  const stops = [first, ...inside, last + 1];
+  return stops.slice(1).flatMap((to, i) => {
+    const from = stops[i]!;
+    const count = Math.min(MOST_POSES, inside.length === 0 ? Math.max(1, Math.round(stretches(from, to))) : Math.floor(stretches(from, to)));
+    return count === 0 ? [] : calmFrames(stage, busy, from, to, count);
+  });
 }
 
 /** What is moved by less than this part of the frame's diagonal looks the same: on a panel it is about a pixel. */

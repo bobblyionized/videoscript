@@ -415,7 +415,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       return out;
     }
     case "note":
-      return `note ${quoteString(s.text.value)}`;
+      return `note ${quoteString(s.text.value)}${timeClause("at", s.at)}`;
     case "element": {
       let out: string = s.element;
       if (s.by !== undefined) out += s.by.word === "hug" ? " hug" : ` ${s.by.word} ${value(s.by.name)}`;

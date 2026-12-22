@@ -555,6 +555,18 @@ test("the storyboard says how one scene goes over into the next, before its firs
   if (before!.y === picture!.y) expect(arrow!.x).toBeGreaterThan(before!.x + before!.width);
 });
 
+test("a moment that the script has a note for has a panel of its own, with the note under it", async ({ page }) => {
+  await writeFile(project.entry, 'project "still" 1080x1080 @30\nscene one for 2s:\n  rect 300 300\n  note "the whole scene"\n  note "<b>the hit</b>" at 21f\n');
+  await open(page);
+  await vs(page, "tab-board").click();
+  await expect(vs(page, "panel")).toHaveCount(1);
+  const panel = vs(page, "panel").first();
+  await expect(panel).toContainText("0.70s21f");
+  await expect(panel.locator("[data-said]")).toHaveText("<b>the hit</b>");
+  await expect(panel).toHaveAttribute("aria-label", /0\.70s\. <b>the hit<\/b>\. Open/);
+  await expect(vs(page, "board").locator(".about")).toHaveText("the whole scene");
+});
+
 test("the bar of the scenes shows where two of them are on, and which is the one of the playhead", async ({ page }) => {
   await writeFile(project.entry, WIPE);
   await open(page);

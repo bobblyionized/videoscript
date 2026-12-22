@@ -100,6 +100,8 @@ const LEGEND: Style = { font: face(500, 14), color: MOTION, lineHeight: 20, maxL
 const TITLE: Style = { font: face(800, 18), color: INK, lineHeight: 24, maxLines: 2 };
 const TIME: Style = { font: face(500, 14), color: FAINT, lineHeight: 21, maxLines: 1 };
 const INTENT: Style = { font: face(600, 14), color: INK, lineHeight: 20, maxLines: 4 };
+/** What a script says of the moment a panel shows. */
+const MOMENT: Style = { font: face(600, 14), color: INK, lineHeight: 20, maxLines: 4 };
 const NOTE: Style = { font: face(400, 14), color: INK, lineHeight: 20, maxLines: 3 };
 const WORDS: Style = { font: face(400, 14), color: FAINT, lineHeight: 20, maxLines: 3 };
 const CAMERA: Style = { font: face(600, 14), color: MOTION, lineHeight: 20, maxLines: 2 };
@@ -661,9 +663,10 @@ function sceneLines(ctx: Context, run: Run, width: number): Line[] {
   return lines;
 }
 
-/** What is said under a panel: how its scene comes in, and of what happens until the next one what the camera does, what moves without an arrow, and what comes and goes. */
+/** What is said under a panel: what its script says of that moment, how its scene comes in, and of what happens until the next one what the camera does, what moves without an arrow, and what comes and goes. */
 function panelLines(ctx: Context, panel: Panel, motion: Motion): Line[] {
-  const lines: Line[] = panel.transition === null ? [] : [{ style: CAMERA, text: `transition ${panel.transition.name} ${panel.transition.time}`, mark: "transition", indent: MARK_INDENT }];
+  const lines: Line[] = (panel.notes ?? []).flatMap((note, n) => wrapText(note, PANEL_WIDTH, MOMENT.maxLines, measureIn(ctx, MOMENT.font)).map((text, i) => ({ style: MOMENT, text, above: i === 0 && n > 0 ? PART_GAP : 0 })));
+  if (panel.transition !== null) lines.push({ style: CAMERA, text: `transition ${panel.transition.name} ${panel.transition.time}`, mark: "transition", indent: MARK_INDENT, above: lines.length > 0 ? PART_GAP : 0 });
   wrapText(panel.camera.join(", "), PANEL_WIDTH - MARK_INDENT, CAMERA.maxLines, measureIn(ctx, CAMERA.font))
     .forEach((text, i) => lines.push({ style: CAMERA, text, mark: i === 0 ? "camera" : "none", indent: MARK_INDENT, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
   if (motion.also !== null) {

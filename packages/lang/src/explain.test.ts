@@ -183,6 +183,11 @@ describe("explainCode", () => {
 const shown = (n: number): string => String(Math.round(n * 1000) / 1000);
 
 describe("explainAt", () => {
+  test("the notes of a scene, and those of a moment with its frame", () => {
+    const said = explainAt(timeline('project "t" 100x100 @10\nscene a for 2s:\n  note "a square grows"\n  note "it lands" at 1s\n  note "it starts" at 0f\n  rect 9 9\n'), 3).split("\n");
+    expect(said.slice(1, 5)).toEqual(["scene a, frames 0 to 19", "  note: a square grows", "  note of frame 0: it starts", "  note of frame 10: it lands"]);
+  });
+
   test("a frame in the middle of a scene: the scene, the camera, the finish, every layer drawn, the groups, the named statements", () => {
     const scale = shown(100 * (1 + evalEase(EASINGS.pro!, 0.25)));
     expect(scale).toMatch(/^1\d\d\.\d+$/);

@@ -57,7 +57,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 1. **Concept.** Tell the user in a few sentences: the one idea, what carries the eye from the first scene to the last, the palette (five colours or fewer), the typefaces (two or fewer), the length and the tempo. If they gave a reference, break it down first into scenes, palette, type, layout, motion and transitions. Take its techniques and its level of finish, never its footage, words or artwork. Ask only what you cannot decide well yourself.
 2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing: what lives through a cut gets one still value for each scene, as in `pos 540px 960px at offer.start`. Run `vs_check`, then `vs_board`, and judge the sheet by the list below; the other sheets, if there are more, open with the Read tool. Fix it and board it again until the stills work without any motion.
 3. **Show the board.** Give the user the sheet and say in a line or two what will move. Wait for their go before you animate, unless they told you not to.
-4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. `vs_apply` shows you the frames of each step. Board it again at the end: the panels now show start, pose and end, with arrows.
+4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. `vs_apply` shows you the frames of each step. Board it again at the end: the panels now show start, pose and end, with arrows. Give each moment that matters a note with a time (`note "it drops to the floor" at hit`): it gets a panel of its own.
 5. **Watch it.** Look at the whole with `vs_sheet`, then at every cut, every transition and every fast move frame by frame. Write down what is wrong with frame numbers, fix it, look again. Stills hide timing, so go round at least twice, and more for a piece that matters.
 6. **Hand over.** Run `vs fmt --write`, then `vs_render`. Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
 
@@ -71,7 +71,7 @@ Work in this order. A mistake costs a minute in the step it belongs to and an ho
 - `also moving:` lists what there was no room for. A long list means that too much moves at once.
 - `on screen:` lists only words that can be seen. A line that is missing there is outside the picture or too faint.
 - Colour is a hint: strong colours are a pale wash, weak ones are grey. Judge colour, texture, light and focus on a frame of the piece (`vs_sheet` with one time), not on the board, where nothing is blurred.
-- A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes.
+- A scene has a pose for about every two and a half seconds, five at most, and panels that look alike are left out. One panel for a whole scene means that nothing in it visibly changes. A long scene without a cut hides its best moments that way: name them with notes that have a time.
 
 **What to look for on a board**
 

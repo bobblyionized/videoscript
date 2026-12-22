@@ -388,6 +388,25 @@ describe("scenes", () => {
     })]);
   });
 
+  test("a note with a time says something of a moment, and the moments are in the order of time", () => {
+    const tl = clean(`${P30}\nmark hit at 1.5s\nscene one for 1s:\n  rect 1 1\nscene two for 1s:\n  note "of the scene"\n  note "it lands" at hit+2f  #lands\n  note "it starts" at 0f\n  note "the last of it" at end-1f\n  rect 1 1\n`);
+    expect(tl.scenes[0]).not.toHaveProperty("moments");
+    expect(tl.scenes[1]).toMatchObject({ notes: ["of the scene"], moments: [{ frame: 30, note: "it starts" }, { frame: 47, note: "it lands" }, { frame: 59, note: "the last of it" }] });
+    expect(tl.statements["lands"]).toMatchObject({ line: 7, start: 47, end: 48 });
+    expect(tl.duration).toBe(60);
+  });
+
+  test("the moment of a note is in its scene", () => {
+    const wrong = (at: string) => compile(inputOf(`${P30}\nscene one for 1s:\n  rect 1 1\nscene two for 1s:\n  rect 1 1\n  note "x" at ${at}\n`)).diagnostics.map((d) => formatDiagnostic(d).split("\n")[0]);
+    expect(wrong("-1f")).toEqual([expect.stringContaining('E304')]);
+    expect(wrong("-1f")[0]).toContain('6:15 a note cannot be of a moment before the scene "two" starts');
+    expect(wrong("1s")).toEqual([expect.stringContaining("E302")]);
+    expect(wrong("1s")[0]).toContain('6:15 a note cannot be of a moment after the scene "two" is over (it is on frame 60, and the scene ends on frame 60)');
+    // Nothing comes before a note that it could count from.
+    expect(wrong("<")).toEqual([expect.stringContaining("E308")]);
+    expect(wrong("nowhere")).toEqual([expect.stringContaining("E205")]);
+  });
+
   test("durations in seconds, milliseconds, frames, beats and bars", () => {
     const tl = clean(`${P30}\ntempo 120\nscene a for 1.5s\nscene b for 500ms\nscene c for 12f\nscene d for 2b\nscene e for 1bar\n`);
     expect(tl.scenes.map((s) => [s.start, s.end])).toEqual([[0, 45], [45, 60], [60, 72], [72, 102], [102, 162]]);

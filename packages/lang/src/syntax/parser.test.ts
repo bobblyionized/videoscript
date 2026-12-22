@@ -278,6 +278,13 @@ describe("scenes", () => {
     expect((body[2] as FlashStmt).at).toBeUndefined();
     expect((body[3] as FlashStmt).at).toMatchObject({ base: { kind: "ident", name: "hit" }, offsets: [{ sign: "+", value: { kind: "num", value: 2, unit: "f" } }] });
   });
+  test("a note of a moment", () => {
+    const [whole, moment] = sceneBody('note "dots orbit in"', 'note "the mark pops" at hit+2f  #pop') as NoteStmt[];
+    expect(whole!.at).toBeUndefined();
+    expect(moment).toMatchObject({ text: { value: "the mark pops" }, id: "pop", at: { base: { kind: "ident", name: "hit" }, offsets: [{ sign: "+", value: { value: 2, unit: "f" } }] } });
+    expect(codes('scene s for 2s:\n  note "x" at\n')).toEqual(["E110"]);
+    expect(codes('scene s for 2s:\n  note "x" for 2f\n')).toEqual(["E110"]);
+  });
 });
 
 describe("elements", () => {

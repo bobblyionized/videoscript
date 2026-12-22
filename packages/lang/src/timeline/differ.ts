@@ -178,7 +178,7 @@ class Version {
     const on = scenesAt(tl, frame);
     const [old, next] = on;
     for (const s of on) {
-      const { name: _n, intent: _i, notes: _o, start, end: _e, camera: _c, finish: _f, colors: _p, focus: _u, effects, transition, ...rest } = s;
+      const { name: _n, intent: _i, notes: _o, moments: _m, start, end: _e, camera: _c, finish: _f, colors: _p, focus: _u, effects, transition, ...rest } = s;
       // How it has come is seen for as long as the other one is there.
       const comes = s === next ? transition : null;
       const [colors, done] = [this.colorsOf(namesIn(JSON.stringify([comes, effects])), s), this.effectsOf(effects, start)];

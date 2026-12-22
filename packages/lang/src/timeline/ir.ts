@@ -319,6 +319,8 @@ export interface SceneInfo {
   end: number;
   intent: string | null;
   notes: string[];
+  /** What the script says of single moments, in the order of time: the storyboard shows each. Only when it does. */
+  moments?: { frame: number; note: string }[];
   /** Where the scene's elements sit in the world. */
   origin: [number, number, number];
   /**

@@ -402,6 +402,11 @@ export class Statements extends Moves {
 
   private note(first: Token): NoteStmt {
     this.pos++;
-    return this.finish({ kind: "note", text: this.string("the note in quotes"), span: first.span }, first);
+    const stmt: NoteStmt = { kind: "note", text: this.string("the note in quotes"), span: first.span };
+    if (isWord(this.tok, "at")) {
+      this.pos++;
+      stmt.at = this.time('a time after "at"');
+    }
+    return this.finish(stmt, first);
   }
 }

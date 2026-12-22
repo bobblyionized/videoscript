@@ -11,7 +11,7 @@
  * two `readNames` gives its place to what goes to something by its name.
  */
 import type { Expected } from "../check/expect.js";
-import type { Expectation, ExpectStmt, FlashStmt, MovePropStmt, PropStmt, Scalar, SceneStmt, TopStmt } from "../syntax/ast.js";
+import type { Expectation, ExpectStmt, FlashStmt, MovePropStmt, NoteStmt, PropStmt, Scalar, SceneStmt, TopStmt } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
 import { resolveColor } from "../timeline/color.js";
 import { EASINGS } from "../timeline/easing.js";
@@ -221,8 +221,7 @@ export class Piece extends Followers {
     for (const s of stmt.body) {
       switch (s.kind) {
         case "note":
-          info.notes.push(s.text.value);
-          if (s.id !== undefined) this.statement(s.id, s, info.start, info.end);
+          this.note(s, info, block);
           break;
         case "bg":
           this.backdrop(s, block);
@@ -314,6 +313,27 @@ export class Piece extends Followers {
     const list = block.scene?.added ?? this.pieceAdded;
     const more = this.moveProp(s, "scene", block, `${block.scene?.info.name ?? TOP} ${list.length}`);
     if (more !== undefined) list.push(more);
+  }
+
+  /** A note is about its scene, or with a time about one moment of it. */
+  private note(stmt: NoteStmt, info: SceneInfo, block: Block): void {
+    this.findings.at(stmt.span, stmt.copy);
+    const { at, text, id } = stmt;
+    if (at === undefined) {
+      info.notes.push(text.value);
+      if (id !== undefined) this.statement(id, stmt, info.start, info.end);
+      return;
+    }
+    const t = this.time(at, block, "a note");
+    if (t === undefined || !block.sound) return;
+    const frame = round(t);
+    if (frame < block.start) this.report("E304", at.span, `a note cannot be of a moment before ${this.where(block)} starts`);
+    else if (frame >= block.end) this.report("E302", at.span, `a note cannot be of a moment after ${this.where(block)} is over (it is on frame ${frame}, and the scene ends on frame ${block.end})`);
+    else {
+      (info.moments ??= []).push({ frame, note: text.value });
+      info.moments.sort((a, b) => a.frame - b.frame);
+      if (id !== undefined) this.statement(id, stmt, frame, frame + 1);
+    }
   }
 
   private flash(stmt: FlashStmt, block: Block): void {

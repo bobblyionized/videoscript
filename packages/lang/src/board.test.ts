@@ -1487,6 +1487,43 @@ scene card for 3s intent "the card tilts in and settles":
     expect(hasMotion(t)).toBe(true);
   });
 
+  describe("moments that a note names", () => {
+    /** One scene of so many seconds in which a square goes from side to side at one speed, so that no two frames look the same. */
+    const going = (length: number, ...notes: string[]): Panel[] => boardPanels(ok(`project "t" 1000x1000 @20\nscene a for ${length}s:\n  rect 100 100:  #box\n    pos 0px 500px -> 1000px 500px ease linear over ${length}s\n${notes.map((note) => `  ${note}\n`).join("")}`));
+    const shown = (panels: Panel[]) => panels.map((p) => [p.label, p.frame, ...(p.notes ?? [])]);
+
+    test("have a panel each, with the note, and what is between them is shown as before where there is much of it", () => {
+      expect(shown(going(4))).toEqual([["start", 0], ["pose", 24], ["pose", 64], ["end", 79]]);
+      // Two and a half seconds and more without a moment have a pose for each of them; less has none.
+      expect(shown(going(4, 'note "it is half way" at 2s'))).toEqual([["start", 0], ["pose", 40, "it is half way"], ["end", 79]]);
+      expect(shown(going(8, 'note "early" at 0.5s', 'note "late" at 7s'))).toEqual([["start", 0], ["pose", 10, "early"], ["pose", 49], ["pose", 114], ["pose", 140, "late"], ["end", 159]]);
+    });
+
+    test("stand in the order of time, on the first and the last frame too, and two of one moment share a panel", () => {
+      expect(shown(going(2, 'note "last" at end-1f', 'note "first" at 0f', 'note "then" at 1s', 'note "and this" at 1s'))).toEqual([["pose", 0, "first"], ["pose", 20, "then", "and this"], ["pose", 39, "last"]]);
+    });
+
+    test("are not in what is said of the scene, and the notes of the scene are", () => {
+      const p = going(2, 'note "a square crosses"', 'note "half way" at 1s');
+      expect(p.map((x) => x.caption.notes)).toEqual(Array(3).fill(["a square crosses"]));
+      expect(p.map((x) => x.notes)).toEqual([undefined, ["half way"], undefined]);
+    });
+
+    test("are shown even when they look like the panel before; what nobody asked for gives way", () => {
+      const still = (...notes: string[]): Panel[] => boardPanels(ok(`project "t" 1000x1000 @20\nscene a for 2s:\n  rect 100 100\n${notes.map((note) => `  ${note}\n`).join("")}`));
+      expect(shown(still())).toEqual([["pose", 24]]);
+      expect(shown(still('note "the hit" at 5f', 'note "the echo" at 1s'))).toEqual([["pose", 5, "the hit"], ["pose", 20, "the echo"]]);
+    });
+
+    test("can be in the middle of a transition, where nothing else has a panel", () => {
+      const p = boardPanels(ok('project "t" 1000x1000 @20\nscene a for 1s:\n  rect 100 100\nscene b for 1s transition wipe 10f:\n  ellipse 90 90\n  note "both are there" at 4f\n'));
+      expect(p.map((x) => [x.scene, x.frame, x.transition?.name, ...(x.notes ?? [])])).toEqual([["a", 6, undefined], ["b", 14, "wipe", "both are there"], ["b", 26, undefined]]);
+      // A scene that is never alone has a panel at its clearest frame, and the named one in place of it.
+      const short = (note: string) => boardPanels(ok(`project "t" 1000x1000 @20\nscene a for 10f:\n  rect 100 100\n${note}scene b for 1s transition fade 10f:\n  ellipse 90 90\n`)).map((x) => [x.scene, x.frame, ...(x.notes ?? [])]);
+      expect(short('  note "it goes" at 3f\n')[0]).toEqual(["a", 3, "it goes"]);
+    });
+  });
+
   test("a storyboard written before anything is animated: scene origins and per-scene looks are not motion", () => {
     const t = ok(`
 project "t" 1080x1920 @30

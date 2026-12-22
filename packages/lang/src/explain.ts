@@ -820,6 +820,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
       lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
       if (scene.intent !== null) lines.push(`  intent: ${scene.intent}`);
       for (const note of scene.notes) lines.push(`  note: ${note}`);
+      for (const { frame: at, note } of scene.moments ?? []) lines.push(`  note of frame ${show(at)}: ${note}`);
     }
   };
   if (transition === null) heading();

@@ -282,8 +282,8 @@ describe("top-level statements", () => {
 
 describe("statements inside a scene", () => {
   test("notes, backdrops, flashes and camera and finish properties", () => {
-    expect(inScene('note   "dots orbit in"', "bg   radial(#fff,#000)", "flash  white  2f  at  10f", "zoom 1 -> 1.2", "saturation 0.8")).toEqual([
-      'note "dots orbit in"', "bg radial(#fff, #000)", "flash white 2f at 10f", "zoom 100% -> 120%", "saturation 80%",
+    expect(inScene('note   "dots orbit in"', 'note "it pops"   at  hit + 2f', "bg   radial(#fff,#000)", "flash  white  2f  at  10f", "zoom 1 -> 1.2", "saturation 0.8")).toEqual([
+      'note "dots orbit in"', 'note "it pops" at hit+2f', "bg radial(#fff, #000)", "flash white 2f at 10f", "zoom 100% -> 120%", "saturation 80%",
     ]);
   });
 

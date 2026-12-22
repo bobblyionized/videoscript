@@ -49,7 +49,7 @@ scene pour for 3s intent "the cup arrives":
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
 | `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
 | `scene NAME for D [origin X Y Z] [intent "…"] [transition …]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). With a `transition` it begins while the scene before it is still there (see [From scene to scene](#from-scene-to-scene)); without one there is a hard cut. |
-| `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
+| `note "…" [at T]` | In a scene: what moves, in words. It is printed on the storyboard. With a time it is about that moment, and the board has a panel of it |
 | `expect …` | What the piece, or in a scene that scene, has to keep to (see [Expectations](#expectations)). |
 
 Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
