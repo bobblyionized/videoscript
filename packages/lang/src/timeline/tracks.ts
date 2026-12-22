@@ -12,17 +12,17 @@ import { wander } from "./noise.js";
  */
 export function evalTrack(track: Track | undefined, f: number, fallback: number): number {
   if (track === undefined) return fallback;
-  return track.keys.length === 0 ? moved(track, fallback, f) : finished(track, valueOf(track.keys, f), f);
+  return finished(track, track.keys.length === 0 ? fallback : valueOf(track.keys, f), f);
 }
 
-/** What a track makes at frame `f` of the value its keys have. */
+/** What a track makes at frame `f` of the value its keys have there. */
 function finished(track: Track, value: number, f: number): number {
-  return moved(track, track.curve === undefined ? value : along(track.curve.at, track.curve.v, value), f);
-}
-
-function moved({ moves }: Track, value: number, f: number): number {
-  if (moves === undefined) return value;
-  return moves.reduce((sum, move) => sum + offset(move, f), value);
+  const { keys, curve, moves } = track;
+  // Nearly every track has neither, and a frame reads thousands.
+  if (curve === undefined && moves === undefined) return value;
+  let v = curve === undefined || keys.length === 0 ? value : along(curve.at, curve.v, value);
+  if (moves !== undefined) for (const move of moves) v += offset(move, f);
+  return v;
 }
 
 function offset({ kind, amount, period, from, seed }: Move, f: number): number {
@@ -52,8 +52,14 @@ function along(at: readonly number[], v: readonly number[], p: number): number {
   };
   if (p <= at[0]!) return v[0]! + slope(0) * (p - at[0]!);
   if (p >= at[last]!) return v[last]! + slope(last) * (p - at[last]!);
+  // The piece of the line that `p` is in: at[i] <= p < at[i + 1].
   let i = 0;
-  while (at[i + 1]! <= p) i++;
+  let end = last;
+  while (end - i > 1) {
+    const mid = (i + end) >> 1;
+    if (at[mid]! <= p) i = mid;
+    else end = mid;
+  }
   const w = width(i);
   const u = (p - at[i]!) / w;
   const [a, b] = [slope(i) * w, slope(i + 1) * w];
