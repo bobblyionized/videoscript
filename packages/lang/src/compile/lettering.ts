@@ -180,7 +180,7 @@ export class Lettering extends Entrances {
     if (first === undefined || track === undefined) return null;
     this.findings.back(first.span, first.copy);
     if (!hasPlace(text.words)) {
-      this.report("E216", first.span, 'this text has no place for the number: write {} where it stands, as in "{}%", or {,} for one with commas between its thousands');
+      this.report("E216", first.span, 'this text has no place for the number: write {} where it stands, as in "{}%", {,} for one with commas between its thousands, or {:} for seconds as on a clock');
       return null;
     }
     if (apart?.by === "letter") {

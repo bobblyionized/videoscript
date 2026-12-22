@@ -104,12 +104,19 @@ describe("a letter that is looked for", () => {
 });
 
 describe("a number that counts", () => {
-  it("knows its place", () => expect(["{}", "a {} b", "{,}", "{}%", "", "{ }", "{x}", "}{"].map(hasPlace)).toEqual([true, true, true, true, false, false, false, false]));
+  it("knows its place", () => expect(["{}", "a {} b", "{,}", "{:}", "{}%", "", "{ }", "{x}", "{,:}", "}{"].map(hasPlace)).toEqual([true, true, true, true, true, false, false, false, false, false]));
 
   it.each<[string, number, number, string]>([
     ["{}%", 50, 0, "50%"], ["{}", 1.755, 1, "1.8"], ["{}", 2, 2, "2.00"], ["{,} users", 6250, 0, "6,250 users"], ["{,}", 1234567.891, 2, "1,234,567.89"],
     ["{,}", 999, 0, "999"], ["{}", -5, 0, "\u22125"], ["{,}", -12500, 0, "\u221212,500"], ["{}", -0.4, 0, "0"], ["{}", -0.04, 1, "0.0"], ["{} of {,}", 1000, 0, "1000 of 1,000"], ["{}", 2.5, 0, "3"], ["{}", -2.5, 0, "\u22123"], ["{}", 1.005, 2, "1.01"],
   ])("fills %j with %d to %i places", (words, value, decimals, want) => expect(counted(words, value, decimals, "\u2212")).toBe(want));
+
+  it.each<[number, number, string]>([
+    [600, 0, "10:00"], [599, 0, "9:59"], [65, 0, "1:05"], [7, 0, "0:07"], [0, 0, "0:00"], [3600, 0, "1:00:00"], [3725, 0, "1:02:05"], [36000, 0, "10:00:00"],
+    // A minute is never sixty seconds, whatever is rounded.
+    [59.6, 0, "1:00"], [3599.7, 0, "1:00:00"], [59.996, 2, "1:00.00"], [9.5, 1, "0:09.5"], [75.25, 2, "1:15.25"],
+    [-14, 0, "\u22120:14"], [-0.4, 0, "0:00"],
+  ])("shows %d seconds as a clock does, to %i places", (seconds, decimals, want) => expect(counted("{:}", seconds, decimals, "\u2212")).toBe(want));
 
   it("has an entry for each frame on which it changes", () => {
     expect(counting("{}%", track([0, 0], [8, 2]), { from: 0, to: 20 }, 0, "-")).toEqual([{ f: 0, words: "0%" }, { f: 2, words: "1%" }, { f: 6, words: "2%" }]);

@@ -133,10 +133,22 @@ export function looking(letter: string, choices: readonly string[], { from, land
 // Counting
 // ---------------------------------------------------------------------------
 
-/** Where a number stands in a text: `{}`, or `{,}` for one with commas between its thousands. */
-const PLACE = /\{(,?)\}/g;
+/** Where a number stands in a text: `{}`, `{,}` for one with commas between its thousands, or `{:}` for seconds that are shown as on a clock. */
+const PLACE = /\{([,:]?)\}/g;
 
 export const hasPlace = (words: string): boolean => words.search(PLACE) >= 0;
+
+/** The three ways a number is written, by what stands between the braces. What they are given is rounded already, so no minute has sixty seconds. */
+const WRITTEN: Record<string, (digits: string) => string> = {
+  "": (digits) => digits,
+  ",": (digits) => digits.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ","),
+  ":": (digits) => {
+    const [whole = "", part] = digits.split(".");
+    const seconds = Number(whole), two = (n: number): string => String(Math.floor(n)).padStart(2, "0");
+    const minutes = seconds < 3600 ? String(Math.floor(seconds / 60)) : `${Math.floor(seconds / 3600)}:${two((seconds % 3600) / 60)}`;
+    return `${minutes}:${two(seconds % 60)}${part === undefined ? "" : `.${part}`}`;
+  },
+};
 
 /** A text with a number in every place for one. `minus` is the sign the font has for it. */
 export function counted(words: string, value: number, decimals: number, minus: string): string {
@@ -144,7 +156,7 @@ export function counted(words: string, value: number, decimals: number, minus: s
   // What easing leaves behind must not decide which way a half is rounded.
   const digits = (Math.round(tidy(Math.abs(value) * unit)) / unit).toFixed(decimals);
   const sign = value < 0 && /[1-9]/.test(digits) ? minus : "";
-  return words.replace(PLACE, (_, commas: string) => sign + (commas === "" ? digits : digits.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ",")));
+  return words.replace(PLACE, (_, way: string) => sign + WRITTEN[way]!(digits));
 }
 
 /** What a text says while its number counts: an entry for each frame of its life on which that changes. */

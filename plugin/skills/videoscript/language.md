@@ -357,7 +357,7 @@ text "FIELD TOYS":
 |---|---|
 | `type [D] [cursor bar\|block\|none] [at T]` | A letter every D (`2f` when left out), and a space takes as long. `type over 1s` takes that for all of them. The cursor stands behind the last letter, and blinks when it is done |
 | `decode [D] [stagger D] [at T]` | Each letter shows others of its kind until it is found: the first after D (`24f`), each of the others `2f` later or as `stagger` says |
-| `count A -> B [ease NAME] [over D]` | The number that stands in place of `{}` in the text, or of `{,}` with commas between its thousands. It has as many decimals as B is written with |
+| `count A -> B [ease NAME] [over D]` | The number that stands in place of `{}` in the text, of `{,}` with commas between its thousands, or of `{:}` as seconds on a clock: 600 is 10:00. It has as many decimals as B is written with |
 
 ```vs-scene
 text "{,} cups a day":

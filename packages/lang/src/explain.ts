@@ -121,7 +121,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E216", "nothing to count in this text",
-        'A text has a "count" line, and nothing in its string says where the number goes. That place is a pair of braces: text "{}%" with count 0 -> 100 runs from 0% to 100%, and "{,}" puts commas between the thousands. The number keeps the decimals that the last value of the count is written with. Put the braces into the text, or take the "count" line out.',
+        'A text has a "count" line, and nothing in its string says where the number goes. That place is a pair of braces: text "{}%" with count 0 -> 100 runs from 0% to 100%, "{,}" puts commas between the thousands, and "{:}" shows seconds as a clock does, so that count 600 -> 0 runs from 10:00 to 0:00. The number keeps the decimals that the last value of the count is written with. Put the braces into the text, or take the "count" line out.',
       ],
       [
         "E217", "a drawing that cannot be read",

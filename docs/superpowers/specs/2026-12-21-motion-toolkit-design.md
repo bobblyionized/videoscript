@@ -157,7 +157,7 @@ A preset adds to the element's own place, turn and size, and never replaces them
 
 - **`type D [cursor bar|block|none]`**: one letter every `D`; `type over D` for all of it. The cursor stands after the last letter and blinks once every 0.5 s when it is done.
 - **`decode D [stagger …]`**: random letters of the same kind (capitals for capitals, digits for digits) that change every 2 frames until each lands.
-- **`count A -> B [ease NAME] [over D]`**: a number where the string has `{}`: `text "{}%"`. It keeps the decimals `B` is written with and uses figures of equal width; `{,}` puts commas between the thousands.
+- **`count A -> B [ease NAME] [over D]`**: a number where the string has `{}`: `text "{}%"`. It keeps the decimals `B` is written with and uses figures of equal width; `{,}` puts commas between the thousands, and `{:}` shows seconds as a clock does, `10:00` for 600.
 
 ## 5. Layout
 

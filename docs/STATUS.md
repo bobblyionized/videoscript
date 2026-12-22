@@ -9,7 +9,7 @@ This file is the single place that says where the build is. Claude reads it at t
 - A timer in the session (every 30 minutes) picks the work up again after a usage limit has reset: it resumes a stopped agent or starts the next task. It does nothing while this section says paused.
 - Every build agent runs on Opus 5.6 at extra effort (`xhigh`), by the owner's instruction of 2026-12-21. A resumed agent keeps the model it was started with, so one that was started on another model is replaced, not resumed.
 
-**In progress:** Part 2 of Milestone 2. The whole language of the milestone is there and in `main`: text, layouts, lines, effects, patterns, the checks, Claude's tools, and since Task 17 places by name (`pos card.3`, `look title.1 -> title.2`) and seven transitions between scenes. Next is Task 20: the four studies are finished as examples, judged against the references with fresh eyes, and the guide is written again around them.
+**In progress:** Part 2 of Milestone 2. The whole language of the milestone is there and in `main`: text, layouts, lines, effects, patterns, the checks, Claude's tools, and since Task 17 places by name (`pos card.3`, `look title.1 -> title.2`) and seven transitions between scenes. Task 20 is in work: the four studies are finished as examples, judged against the references with fresh eyes, and the guide is written again around them. Three of the four are done: `examples/cards` (R5), `examples/type` (R2 and R3) and `examples/scramble` (R1). Next is the last one, from R4: the reference is read frame by frame, then the piece is made.
 
 ## Where things are
 
@@ -89,8 +89,9 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 - 2026-12-22: The light of a `glow` comes up behind what stands in the old scene before it swallows that, because it does in R2. The plan had one light over everything, and it ate a hole into the letter.
 - 2026-12-22: `scramble` between two scenes was built a second time, from the reference read frame by frame. It is one strip, the old picture, bars, the new picture, that runs to the left and is cut into rows, each at another place on the same way; the first one threw its rows about by chance and had no direction. How far it has come on each picture is within a few percent of R1.
 - 2026-12-22: A `note "…" at T` names a moment, and the storyboard has a panel of it with the note under it. The board chooses frames by where a scene is at rest, and a piece without a cut, like R5, had its best moments on none of them.
-- 2026-12-22: Making the pieces is what finds the gaps in the language, so what a piece needs and any other would need too is built at once, with its tests: a loop hands on parts by their names (`each thing in radio, bell:` and `use thing`), and a background changes at once (`bg ink at hit`), as everything else could already.
+- 2026-12-22: Making the pieces is what finds the gaps in the language, so what a piece needs and any other would need too is built at once, with its tests: a loop hands on parts by their names (`each thing in radio, bell:` and `use thing`), a background changes at once (`bg ink at hit`), as everything else could already, and a number that counts can be a clock (`text "{:}"` with `count 600 -> 0`).
 - 2026-12-22: Sound is made in TypeScript, not in Python, so that the preview and the export run the same code and nothing large has to be installed. A test on the lamp piece came first: 65 sounds whose moment, force, place and pitch come from the piece's own motion, all made in under four seconds. Python stays for the models of Milestone 4.
+- 2026-12-22: Every script in `examples/` is held to the same as the guide's: it compiles with the real fonts, there is nothing to say about it, and it is in canonical form (`tests/examples.test.ts`).
 
 ## Known limits
 

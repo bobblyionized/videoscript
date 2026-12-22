@@ -96,10 +96,37 @@ The captions of the tutorial say how it was made: three plain layers side by sid
 
 ## R4, silhouettes and lyrics (14.7 s)
 
+The post was taken down before it could be read frame by frame like R1 and R2. What follows comes from two sheets of frames made earlier, one every 0.125 s and one every 0.129 s, so a time here is right to about 0.06 s, and something that lasts a single frame may be missing.
+
 - **One composition, many palettes.** The same drawing is recoloured every 0.125 to 0.25 s on the beat (cyan, magenta, orange, lime). Few cuts change the drawing itself.
 - **Figures are one flat colour** with a second, white or black, copy shifted a few pixels behind them. On accents the two swap.
 - **Words come one at a time** in two faces, a high-contrast serif and a thin condensed italic, one dissolving through blur into the other in 3 frames.
 - **Backgrounds** are concentric rings, halftone dots that grow across the frame, brush stripes, stars and star bursts, each in two tones of one colour.
 - **A white rounded frame** never moves and holds it all together.
+
+| Time | What happens | How it is done |
+|---|---|---|
+| 0.00 to 0.60 | One drawing: a large and a small figure, rings, four small aircraft. The first word pops in over the figure | Blue and white, pink on near black (0.25), orange and yellow (0.38); at last the figures themselves turn blue. All of it grows slowly |
+| 0.75 to 1.00 | The next drawing, one figure from the waist up | The new colour comes over the old picture from the left with a torn edge. The figure is black, then white with a black copy behind it (0.88) |
+| 1.13 to 1.90 | Pink, lime, pink, blue, crimson, 0.13 to 0.25 s each. The words add up one under the other, three and then two | The figure is black with a white copy again, and moves a little with each colour. Trails run through the picture |
+| 2.00 to 2.42 | A word half as wide as the frame, in the other face, behind the figure | Letter by letter from the left out of a blur, in about 0.3 s. The background has no pattern any more. The figure turns white, then **into a shadow that lets the rest of the word be read through it** (75%, then 50%) |
+| 2.50 to 2.63 | The next figure stands in front of the last one | Out of a blur, while the old one fades. Then for a moment the picture of 1.50 once more, sharp |
+| 2.67 to 2.93 | Dark green. The next word, in the thin face, over the figure | Its pattern comes a moment later than the colour. At 2.88 **figure and word change places**: white on black, black on white |
+| 3.00 to 3.25 | The figure is very near and out of focus, then small and far, then sharp | It stands in front of the word now and hides its middle |
+| 3.32 | A picture without any colour, in dark greys | For at most three frames |
+| 3.38 to 3.75 | Light blue. A word in the serif, black, letter by letter | The word before it stays behind it, white and out of focus. The figure steps to the right, turns white, and its black copy is now 8% of the width away |
+| 3.84 to 4.38 | Yellow. The figure ten times, five from each side, mirrored, smallest in the middle | They come nearer all the time, until two are left. The next word is seen between them, as far as there is room |
+| 4.48 to 4.75 | Pink. The two are larger than the frame and **go apart like a curtain** | The word is dark where they were in front of it, and turns white as they go |
+| 4.87 to 5.13 | One question mark, two, three | One each 0.13 s, black serif on the word, which goes out of focus |
+| 5.25 to 6.13 | A poster in lime: a white figure between an aircraft behind it and one in front | Out of focus for the first 0.2 s. Nothing is cut for 0.9 s: the head turns, and everything drifts, the nearer the faster |
+| 6.25 to 7.88 | The next poster in grey, orange, light grey, black, grey, orange | 0.13 to 0.5 s each, one drawing. The shadow of what comes next already stands in the last one |
+| 8.00 to 9.13 | One place in the middle, and always another aircraft in it: yellow, green, blue, yellow, pink | A new one every 0.13 to 0.38 s, all with their nose on one point, each a print in its own colour on grey, with a white copy. Four words add up at the left |
+| 9.25 to 10.63 | A poster in blue | **1.4 s of rest.** Only drift, and rings that breathe |
+| 10.75 to 11.75 | The middle once more, with the figure as twins, one black, one white | Yellow, pink, green, blue |
+| 11.88 to 12.88 | A poster in crimson, the figure black before a white brush stroke | A second of rest |
+| 13.00 to 14.38 | Hands grow from behind the figure, one after the other, until about ten stand there like a fan | One every 0.13 s. Everything can be seen through. Green, blue (13.63), a grey print (13.88) |
+| 14.50 | The first picture comes in slanting strips | |
+
+**Its rhythm.** In a fast part one thing changes every 0.13 to 0.25 s, and only one: the colours, or black and white, or a word, or what stands in the middle. After each fast part, of 5, 1.1 and 1.1 s, a poster stands for about a second and only drifts.
 
 **What it needs:** palettes that can change as a whole; offset copies; ring, dot, stripe and burst generators; text dissolves; a frame that clips everything.

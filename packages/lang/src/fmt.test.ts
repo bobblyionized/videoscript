@@ -1242,7 +1242,7 @@ function generate(seed: number): string {
       burst: () => [String(int(1, 9)), size(), size()],
       pixels: () => [size()],
       path: () => [pick(['"M 0 0 L 100 0 L 50 80 Z"', '"M0 0C10 0 20 10 20 20"'])],
-      text: () => [specs.some((spec) => spec.name === "count") ? pick(['"{}%"', '"{,} of {}"']) : pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
+      text: () => [specs.some((spec) => spec.name === "count") ? pick(['"{}%"', '"{,} of {}"', '"{:}"']) : pick(['"Hi"', '"two words"', '"say \\"hi\\""', '"a\\\\b"', '"line\\nbreak"', '"# not a comment"', '"one *marked* word"'])],
       image: () => ["pic"],
       svg: () => pick([["logo"], ["logo", size()]]),
     };

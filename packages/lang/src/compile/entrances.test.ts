@@ -412,7 +412,7 @@ describe("a text that is decoded", () => {
 describe("a number that counts", () => {
   it.each([
     ['"{}%"', "count 0 -> 100 over 8f ease linear", ["0%", "50%", "100%"]], ['"{}"', "count 1 -> 2.50 over 8f ease linear", ["1.00", "1.75", "2.50"]],
-    ['"{,} users"', "count 0 -> 12500 over 8f ease linear", ["0 users", "6,250 users", "12,500 users"]], ['"{}"', "count 5 -> -5 over 8f ease linear", ["5", "0", "-5"]],
+    ['"{,} users"', "count 0 -> 12500 over 8f ease linear", ["0 users", "6,250 users", "12,500 users"]], ['"{:} left"', "count 600 -> 0 over 8f ease linear", ["10:00 left", "5:00 left", "0:00 left"]], ['"{}"', "count 5 -> -5 over 8f ease linear", ["5", "0", "-5"]],
   ])("counts %s with %s", (words, line, want) => expect([0, 4, 8].map((f) => shownAt(`text ${words}:  #t\n  ${line}`, f))).toEqual(want));
 
   it("takes 48 frames at 60 a second when nothing is said, and stands still with one number", () => {
