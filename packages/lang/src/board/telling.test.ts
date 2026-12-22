@@ -57,6 +57,19 @@ describe("tellingFrames", () => {
     for (const frame of frames) expect(runs.some(({ from, to }) => frame >= from && frame < to)).toBe(true);
   });
 
+  it("shows a transition by itself, evenly spread, and the scenes beside it at rest", () => {
+    const tl = piece([
+      "scene a for 2s:", "  rect 10 10:", "    pos 0px 50px -> 50px 50px over 0.5s ease linear", "scene b for 2s transition fade 8f:", "  rect 20 20:", "    pos 0px 50px -> 50px 50px over 1.2s ease linear", "",
+    ].join("\n"));
+    // It is on from frame 12 to 20. One second has three pictures at the most, and one more.
+    expect(tellingFrames(tl, [run(12, 20)], 3)).toEqual([12, 16, 19]);
+    const frames = tellingFrames(tl, all(tl), 12);
+    expect(frames.filter((frame) => frame >= 12 && frame < 20).length).toBeGreaterThanOrEqual(2);
+    expect(frames.some((frame) => frame >= 5 && frame < 12)).toBe(true);
+    // What moves in the second scene is on its way until frame 24.
+    expect(frames.some((frame) => frame >= 24)).toBe(true);
+  });
+
   it("shows both sides of a cut that a change goes over", () => {
     const tl = piece("scene a for 1s:\n  bg red\nscene b for 1s:\n  bg blue\nscene c for 1s:\n  bg red\n");
     const frames = tellingFrames(tl, [run(8, 12)], 12);

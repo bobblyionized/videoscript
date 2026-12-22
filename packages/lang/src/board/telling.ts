@@ -2,7 +2,7 @@
  * Which frames to look at: those that say most about a part of a piece, and
  * those that are evenly spread, to judge a move by.
  */
-import { sceneAt } from "../timeline/camera.js";
+import { scenesAt } from "../timeline/camera.js";
 import { looksSame } from "../timeline/changes.js";
 import type { Run } from "../timeline/differ.js";
 import type { SceneInfo, Timeline } from "../timeline/ir.js";
@@ -14,9 +14,9 @@ import { stageOf, wholeFrames } from "./stage.js";
 /** So many pictures show a second of something that goes on, beside the one that shows it at all. */
 const A_SECOND = 3;
 
-/** The stretches cut where a scene begins or ends: what goes over a cut has two pictures at least. */
+/** The stretches cut where a scene begins or ends, and where a transition is over: what goes over a cut has two pictures at least. */
 function cutAtScenes(tl: Timeline, runs: readonly Run[]): Run[] {
-  const cuts = [...new Set(tl.scenes.flatMap(({ start, end }) => [Math.ceil(start), Math.ceil(end)]))].sort((a, b) => a - b);
+  const cuts = [...new Set(tl.scenes.flatMap(({ start, end, transition }) => [Math.ceil(start), Math.ceil(start) + (transition?.length ?? 0), Math.ceil(end)]))].sort((a, b) => a - b);
   return runs.flatMap(({ from, to }) => {
     const ends = [...cuts.filter((cut) => cut > from && cut < to), to];
     return ends.map((end, i) => ({ from: ends[i - 1] ?? from, to: end })).filter((part) => part.to > part.from);
@@ -47,8 +47,9 @@ const PASSING = new Set(["frame", "seed", "open", "close"]);
  * Every stretch has one, on both sides of a cut in it, and the long ones have
  * more; when there are more stretches than pictures, those shown are spread
  * over all of them. Of each part of a stretch it is the moment where the fewest
- * things are on their way, which is where something has just arrived. A frame
- * that looks the same as the one before it is left out.
+ * things are on their way, which is where something has just arrived. While one
+ * scene goes over into another all is on its way, and the pictures of that are
+ * evenly spread. A frame that looks the same as the one before it is left out.
  */
 export function tellingFrames(tl: Timeline, runs: readonly Run[], most: number): number[] {
   const parts = cutAtScenes(tl, runs);
@@ -68,9 +69,10 @@ export function tellingFrames(tl: Timeline, runs: readonly Run[], most: number):
   const out: number[] = [];
   let before: FrameRecipe | null = null;
   for (const [i, { from, to }] of shown.entries()) {
-    const scene = sceneAt(tl, from);
-    if (scene !== null && !known.has(scene)) known.set(scene, look(scene));
-    const of = scene === null ? null : known.get(scene)!;
+    const [scene, next] = scenesAt(tl, from);
+    const isAlone = scene !== undefined && next === undefined;
+    if (isAlone && !known.has(scene)) known.set(scene, look(scene));
+    const of = isAlone ? known.get(scene)! : null;
     for (const frame of of === null ? evenFrames(from, to, counts[i]!) : calmFrames(of.stage, of.busy, from, to, counts[i]!)) {
       const recipe = frameRecipe(tl, frame, index);
       if (before !== null && looksSame(before, recipe, PASSING)) continue;

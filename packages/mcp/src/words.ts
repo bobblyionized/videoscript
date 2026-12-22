@@ -60,7 +60,7 @@ export function problemsInWords(problems: readonly Diagnostic[], script: { name:
 export function lengthInWords(tl: Timeline): string {
   const size = `${tl.width}x${tl.height} at ${tl.fps} fps`;
   if (tl.scenes.length === 0) return `${size}; no scenes yet`;
-  const scenes = tl.scenes.slice(0, MOST_SCENES).map(({ name, start, end }) => `${name} ${at(tl, start)} to ${at(tl, end)}`);
+  const scenes = tl.scenes.slice(0, MOST_SCENES).map(({ name, start, end, transition }) => `${name} ${at(tl, start)} to ${at(tl, end)}${transition === null ? "" : ` (${transition.kind})`}`);
   const left = tl.scenes.length - scenes.length;
   return `${at(tl, tl.duration)} (${counted(tl.duration, "frame")}), ${size}; scene${tl.scenes.length === 1 ? "" : "s"} ${scenes.join(", ")}${left > 0 ? ` and ${left} more` : ""}`;
 }
@@ -107,10 +107,10 @@ export function linesMoved(moved: readonly Shift[]): string | null {
 export function boardInWords(panels: readonly Panel[], all: boolean): string[] {
   const out: string[] = [];
   let scene: string | null = null;
-  for (const { caption, scene: name, index, frame, label, camera, changes, arrows, turns, also } of panels) {
+  for (const { caption, scene: name, index, frame, label, transition, camera, changes, arrows, turns, also } of panels) {
     if (name !== scene) {
       scene = name;
-      out.push(`${caption.title}, ${caption.time.replace("–", "to")}${caption.intent === null ? "" : `: ${caption.intent}`}`);
+      out.push(`${caption.title}, ${caption.time.replace("–", "to")}${transition === null ? "" : `, by transition ${transition.name} ${transition.time}`}${caption.intent === null ? "" : `: ${caption.intent}`}`);
       if (all) out.push(...caption.notes.map((note) => `  note: ${note}`));
       if (caption.texts.length > 0) out.push(`  on screen: ${caption.texts.map((text) => JSON.stringify(text)).join(", ")}`);
     }

@@ -21,6 +21,10 @@ import type { Panel } from "@videoscript/lang";
  *   +----------------------+   +----------------------+
  *   [mark] pushes in           also moving: pick       what is said of this panel alone
  *
+ * Where one scene goes over into the next, an arrow stands before the first
+ * panel of the next one, in the space between the pictures, and the name of the
+ * transition is the first thing under it.
+ *
  * A scene that goes on in the next row, or on the next sheet, has its name
  * there again and says that it continues.
  *
@@ -581,14 +585,38 @@ function drawCameraMark(ctx: Context, x: number, y: number): void {
   ctx.restore();
 }
 
+/** What stands before the name of a transition: a picture that comes over another. 20 px wide and 18 high, its top left corner at (x, y). */
+function drawTransitionMark(ctx: Context, x: number, y: number): void {
+  ctx.strokeStyle = MOTION;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 2, 11, 9);
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(x + 4, y + 5, 15, 13);
+  ctx.fillStyle = MOTION;
+  ctx.fillRect(x + 6, y + 7, 13, 11);
+}
+
+/** The way from one scene to the next: a short arrow that points at the picture whose left edge is `x`, in the space before it. */
+function drawComing(ctx: Context, x: number, y: number): void {
+  const tip = x - ARROW_INSET;
+  ctx.fillStyle = MOTION;
+  ctx.fillRect(x - COLUMN_GAP + ARROW_INSET, y - 1.5, COLUMN_GAP - 2 * ARROW_INSET - HEAD_LENGTH + 1, 3);
+  ctx.beginPath();
+  ctx.moveTo(tip, y);
+  ctx.lineTo(tip - HEAD_LENGTH, y - HEAD_WIDTH / 2);
+  ctx.lineTo(tip - HEAD_LENGTH, y + HEAD_WIDTH / 2);
+  ctx.closePath();
+  ctx.fill();
+}
+
 /** A line of words. */
 interface Line {
   style: Style;
   text: string;
   /** Written at the right end of the same line. */
   right?: string;
-  /** Set in under the dash of a note, or behind the camera's mark; "dash" and "camera" have the mark itself. */
-  mark?: "dash" | "camera" | "none";
+  /** Set in under the dash of a note, or behind the mark of the camera or of a transition; those that are not "none" have the mark itself. */
+  mark?: "dash" | "camera" | "transition" | "none";
   indent?: number;
   /** Space above the line, in pixels: the first line of a part has some. */
   above?: number;
@@ -598,7 +626,7 @@ interface Line {
 const PART_GAP = 5;
 /** Between two things on one line. */
 const WORD_GAP = 16;
-const CAMERA_INDENT = 30;
+const MARK_INDENT = 30;
 
 /** What is said of a scene, over its panels: all of it, or when it has begun in a row before, its name and that it goes on. */
 function sceneLines(ctx: Context, run: Run, width: number): Line[] {
@@ -633,10 +661,11 @@ function sceneLines(ctx: Context, run: Run, width: number): Line[] {
   return lines;
 }
 
-/** What is said under a panel, of what happens until the next one: what the camera does, what moves without an arrow, and what comes and goes. */
+/** What is said under a panel: how its scene comes in, and of what happens until the next one what the camera does, what moves without an arrow, and what comes and goes. */
 function panelLines(ctx: Context, panel: Panel, motion: Motion): Line[] {
-  const lines: Line[] = wrapText(panel.camera.join(", "), PANEL_WIDTH - CAMERA_INDENT, CAMERA.maxLines, measureIn(ctx, CAMERA.font))
-    .map((text, i) => ({ style: CAMERA, text, mark: i === 0 ? "camera" : "none", indent: CAMERA_INDENT }));
+  const lines: Line[] = panel.transition === null ? [] : [{ style: CAMERA, text: `transition ${panel.transition.name} ${panel.transition.time}`, mark: "transition", indent: MARK_INDENT }];
+  wrapText(panel.camera.join(", "), PANEL_WIDTH - MARK_INDENT, CAMERA.maxLines, measureIn(ctx, CAMERA.font))
+    .forEach((text, i) => lines.push({ style: CAMERA, text, mark: i === 0 ? "camera" : "none", indent: MARK_INDENT, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
   if (motion.also !== null) {
     wrapText(motion.also, PANEL_WIDTH, MOVING.maxLines, measureIn(ctx, MOVING.font)).forEach((text, i) => lines.push({ style: MOVING, text, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
   }
@@ -657,6 +686,7 @@ function drawLines(ctx: Context, lines: readonly Line[], x: number, top: number,
     ctx.fillStyle = style.color;
     if (mark === "dash") ctx.fillRect(x, baseline - 5, 8, 2);
     if (mark === "camera") drawCameraMark(ctx, x, baseline - 13);
+    if (mark === "transition") drawTransitionMark(ctx, x, baseline - 14);
     ctx.font = style.font;
     ctx.textAlign = "left";
     ctx.fillText(text, x + (indent ?? 0), baseline);
@@ -844,6 +874,7 @@ export function composeSheet(plan: SheetPlan, bitmaps: readonly ImageBitmap[], p
         ctx.strokeStyle = INK;
         ctx.lineWidth = 1;
         ctx.strokeRect(x - 0.5, below - 0.5, picture.width + 1, picture.height + 1);
+        if (panel.transition !== null) drawComing(ctx, x, below + picture.height / 2);
         drawLines(ctx, said, x, below + picture.height + 1 + CAPTION_GAP, PANEL_WIDTH);
         const [left, top, w, h] = [x, below, picture.width, picture.height].map((n) => Math.round(n * scale)) as [number, number, number, number];
         rects.push({ index: panel.index, x: left, y: top, w, h });

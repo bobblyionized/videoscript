@@ -267,11 +267,11 @@ function crosses(tl: Timeline, from: Point, to: Point): boolean {
   return enters < leaves;
 }
 
-/** The moves between two frames of a scene, for the panel of the first. */
-export function movesBetween(stage: Stage, from: number, to: number): Moves {
+/** The moves between two frames of a scene, for the panel of the first or of the frame `panel`. */
+export function movesBetween(stage: Stage, from: number, to: number, panel = from): Moves {
   const { tl } = stage;
   const diagonal = Math.hypot(tl.width, tl.height);
-  const see = (part: Part, p: Vec3): Point | null => seenAt(tl, stage.viewOf(part, from), p);
+  const see = (part: Part, p: Vec3): Point | null => seenAt(tl, stage.viewOf(part, panel), p);
 
   /** The middle of a layer's box, in its own coordinates. */
   const boxMiddle = (layer: Layer, frame: number): Vec3 => {

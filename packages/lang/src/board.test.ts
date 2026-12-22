@@ -123,7 +123,7 @@ describe("panels", () => {
   test("a panel is plain data with exactly the fields of the interface", () => {
     const p = boardPanels(tl);
     expect(p[1]).toEqual({
-      scene: "b", index: 1, frame: 60, label: "start", time: "2.00s",
+      scene: "b", index: 1, frame: 60, label: "start", time: "2.00s", transition: null,
       caption: { title: "b", time: "2.00s – 4.00s", intent: null, notes: [], texts: [] },
       camera: [], changes: [], arrows: [{ name: "mover", from: near(200, 960), to: near(560, 960) }], turns: [], also: { names: [], more: 0 },
     });
@@ -343,6 +343,51 @@ describe("short scenes", () => {
         expect(labels(p).join(), `${start}+${length}`).toMatch(/^(start,)?pose(,pose){0,4}(,end)?$/);
       }
     }
+  });
+});
+
+describe("a scene that begins while the one before is still there", () => {
+  /** Two scenes of two seconds at ten frames a second, the second of which begins in the last half second of the first. */
+  const cut = (inA: string[], inB: string[], transition = "wipe 5f", more: string[] = []): Timeline => compileOk(
+    ['project "t" 1000x1000 @10', "scene a for 2s:", ...inA.map((l) => `  ${l}`), `scene b for 2s transition ${transition}:`, ...inB.map((l) => `  ${l}`), ...more, ""].join("\n"));
+  const moves = (id: string): string[] => [`rect 100 100:  #${id}`, "  pos 100px 500px -> 900px 500px ease linear over 2s"];
+
+  test("has no panel of the time in which one goes over into the other, and says on its first how it does", () => {
+    const p = boardPanels(cut(moves("box"), moves("dot")));
+    // The first ends on frame 20, and the second is on from frame 15 to 35.
+    expect(frames(p)).toEqual([["a", "start", 0], ["a", "pose", 9], ["a", "end", 14], ["b", "start", 20], ["b", "pose", 29], ["b", "end", 34]]);
+    expect(p.map(({ transition }) => transition)).toEqual([null, null, null, { name: "wipe", time: "0.50s" }, null, null]);
+    expect(p[3]!.caption.time).toBe("1.50s – 3.50s");
+  });
+
+  test("has only what is its own, and what stands outside of both", () => {
+    const p = boardPanels(cut([...moves("box"), 'text "first"'], ['text "second"', ...moves("dot")], "fade 5f", ['text "always" at 0s for 3.5s:', "  pos 500px 50px"]));
+    const moving = (scene: string): string[] => [...new Set(p.filter((panel) => panel.scene === scene).flatMap(({ arrows, also }) => [...arrows.map(({ name }) => name!), ...also.names]))];
+    expect([moving("a"), moving("b")]).toEqual([["box"], ["dot"]]);
+    expect([p[0]!, p.at(-1)!].map(({ caption }) => caption.texts)).toEqual([["first", "always"], ["second", "always"]]);
+  });
+
+  test("shows under its first panel what has moved until then, where it is seen on that panel", () => {
+    // The camera has come twice as near by then, and what the box comes from is twice as far from the middle.
+    const own = boardPanels(cut(["rect 9 9"], ["zoom 100% -> 200% ease linear over 0.5s", "rect 100 100:  #box", "  pos 300px 500px -> 700px 500px ease arrive over 0.6s", "rect 9 9:  #dot", "  in fade 0.2s"], "fade 5f")).find(({ transition }) => transition !== null)!;
+    expect(own.frame).toBeGreaterThanOrEqual(20);
+    expect(own.arrows).toEqual([{ name: "box", from: near(100, 500), to: near(900, 500) }]);
+    expect(own.changes).toEqual(["dot: in fade"]);
+  });
+
+  test("has one panel when it is nothing but transitions, on the frame that has most of it", () => {
+    const three = (length: string, comes: string, goes: string): [string, string, number][] => frames(boardPanels(compileOk([
+      'project "t" 1000x1000 @10', "scene a for 2s:", "  rect 9 9", `scene b for ${length} transition fade ${comes}:`, "  rect 9 9", `scene c for 2s transition fade ${goes}:`, "  rect 9 9", ""].join("\n")))).filter(([scene]) => scene === "b");
+    // It begins on frame 14 or 16, and is over on 24 or 26.
+    expect(three("10f", "6f", "4f")).toEqual([["b", "pose", 19]]);
+    expect(three("10f", "4f", "6f")).toEqual([["b", "pose", 20]]);
+    expect(three("10f", "5f", "5f")).toEqual([["b", "pose", 19]]);
+    expect(three("11f", "6f", "4f")).toEqual([["b", "pose", 20]]);
+  });
+
+  test("is a piece with motion", () => {
+    expect(hasMotion(compileOk('project "t" 100x100 @10\nscene a for 1s:\n  bg red\nscene b for 1s:\n  bg blue\n'))).toBe(false);
+    expect(hasMotion(compileOk('project "t" 100x100 @10\nscene a for 1s:\n  bg red\nscene b for 1s transition fade 2f:\n  bg blue\n'))).toBe(true);
   });
 });
 
@@ -753,8 +798,8 @@ describe("arrows", () => {
           expect(() => { p = boardPanels(t); }, String(bad)).not.toThrow();
           expect(p.flatMap((x) => x.arrows).map((a) => a.name).filter((name) => name === "ok"), String(bad)).toEqual(["ok"]);
           expect(finite(p), String(bad)).toBe(true);
-          // A number JSON cannot hold is written as null. The only null these panels may have is their scene's missing intent.
-          expect(JSON.stringify(p).replaceAll('"intent":null', "")).not.toContain("null");
+          // A number JSON cannot hold is written as null. The only nulls these panels may have are the intent and the transition that their scene has not.
+          expect(JSON.stringify(p).replaceAll(/"(intent|transition)":null/g, "")).not.toContain("null");
           expect(hasMotion(t)).toBe(true);
         }
       }

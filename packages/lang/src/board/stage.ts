@@ -15,8 +15,10 @@ export interface Span {
 }
 
 export interface Stage extends Span {
-  /** The piece with the layers that are there during the scene, and no others: a long piece has thousands. */
+  /** The piece with this scene and the layers that are there during it, and no others: a long piece has thousands. While another scene is there as well, that one is not in it. */
   tl: Timeline;
+  /** The frames that are the scene's alone, between its transitions; null when there are none. */
+  alone: Span | null;
   /** When each of those layers is there: within the scene, and only while all the groups around it are. */
   life: Map<string, Span>;
   parentOf(layer: Layer): Layer | undefined;
@@ -45,6 +47,13 @@ export function wholeFrames(start: number, end: number): Span | null {
   return first <= last ? { first, last } : null;
 }
 
+/** The frames of a scene on which no other one is seen: without the transition into it, and without that into the next. */
+export function aloneIn({ scenes }: Timeline, scene: SceneInfo, { first, last }: Span): Span | null {
+  const next = scenes[scenes.indexOf(scene) + 1];
+  const [from, to] = [scene.start + (scene.transition?.length ?? 0), next !== undefined && next.transition !== null ? next.start : Infinity];
+  return wholeFrames(Math.max(first, from), Math.min(last + 1, to));
+}
+
 /** What `make` gives for a key, made once. */
 function once<K, V>(make: (key: K) => V): (key: K) => V {
   const made = new Map<K, V>();
@@ -58,6 +67,7 @@ function once<K, V>(make: (key: K) => V): (key: K) => V {
 export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo, { first, last }: Span): Stage {
   const life = new Map<string, Span>();
   const layers = tl.layers.filter((layer) => {
+    if (layer.scene !== null && layer.scene !== scene.name) return false;
     const span = { first, last };
     let cur: Layer | undefined = layer;
     for (let i = 0; cur !== undefined && i < MAX_PARENT_DEPTH; i++) {
@@ -69,12 +79,12 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
     life.set(layer.id, span);
     return true;
   });
-  const own = { ...tl, layers };
+  const own = { ...tl, layers, scenes: [scene] };
   const index = layerIndex(own);
   const camera = once((frame: number) => cameraPose(own, frame, frame, scene));
   const rest = cameraAtRest(own).viewProj;
   return {
-    tl: own, first, last, life,
+    tl: own, first, last, life, alone: aloneIn(tl, scene, { first, last }),
     parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
     isMask: (layer) => index.masks.has(layer.id) || around(layer, index.byId, (group) => index.masks.has(group.id)) !== null,
     at: once((frame: number) => layersAt(own, frame, index, scene)),

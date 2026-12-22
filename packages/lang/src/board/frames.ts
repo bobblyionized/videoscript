@@ -14,7 +14,7 @@ import { frameRecipe, type DrawLayer, type FrameRecipe } from "../timeline/recip
 import type { EffectDraw, Picture } from "../timeline/picture.js";
 import { isOver } from "../timeline/placement.js";
 import { tracksOfEffects, tracksOfLayer } from "../timeline/tracks.js";
-import { areaOf, outlineIn, seenAt, type Corner, type Stage } from "./stage.js";
+import { areaOf, outlineIn, seenAt, type Corner, type Span, type Stage } from "./stage.js";
 
 /** A pose for so many seconds of a scene, and so many at most. */
 const SECONDS_A_POSE = 2.5;
@@ -133,9 +133,9 @@ export function calmFrames({ first, last }: Stage, busy: readonly number[], from
   return calm;
 }
 
-/** The pose frames of a scene, in order: one for each stretch of about two and a half seconds. */
-export function poseFrames(stage: Stage): number[] {
-  const { tl, first, last } = stage;
+/** The pose frames of a part of a scene, in order: one for each stretch of about two and a half seconds. */
+export function poseFrames(stage: Stage, { first, last }: Span): number[] {
+  const { tl } = stage;
   const count = Math.min(MOST_POSES, Math.max(1, Math.round((last + 1 - first) / tl.fps / SECONDS_A_POSE)));
   return calmFrames(stage, busyFrames(stage), first, last + 1, count);
 }
