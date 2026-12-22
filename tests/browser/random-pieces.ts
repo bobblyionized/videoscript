@@ -83,6 +83,8 @@ export function randomPiece(seed: number, width: number, height: number): string
   if (!/^(rgbsplit|grit|reflect|$)/.test(onFrame)) camera.push(onFrame);
 
   let names = 0;
+  // Every copy is a picture of its own while something in it moves, and one that is blown up nine times over takes tens of megabytes.
+  let trails = 3;
   const things = (depth: number, masks: readonly string[]): string[] => {
     const known = [...masks];
     const lines: string[] = [];
@@ -123,7 +125,11 @@ export function randomPiece(seed: number, width: number, height: number): string
         if (some(0.5) && second.split(" ")[0] !== first.split(" ")[0]) own.push(second);
       }
       if (some(0.25)) own.push(`blur ${chain(() => `${int(0, 14)}px`)}`);
-      if (some(0.12)) own.push(`echo ${int(1, 3)} every ${int(1, 5)}f fade ${int(0, 100)}%`);
+      const copies = some(0.15) ? int(1, 3) : 0;
+      if (copies > 0 && copies <= trails) {
+        trails -= copies;
+        own.push(`echo ${copies} every ${int(1, 5)}f fade ${int(0, 100)}%`);
+      }
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
       if (kind === "panel" || kind === "flat") own.push(...things(depth + 1, []));
       else if (kind === "group") own.push(...things(depth + 1, known));
