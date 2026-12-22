@@ -369,6 +369,22 @@ test.describe("what it costs", () => {
     expect((await rasterStats(page)).pictures - before.pictures).toBe(1);
   });
 
+  test("a frame looks the same, whatever was drawn before it", async () => {
+    // A card comes in and stops between two pixels. What is in it lies on the pixels from then on, which it could not before.
+    const comes = (from: number, to: number): Track => ({ keys: [{ f: 0, v: from }, { f: 10, v: to, ease: LINEAR }] });
+    // Where its texels lie is another matter for each size of the text, and for each place.
+    for (const [x, y, size] of [[100.4, 90.7], [99.75, 100.8]].flatMap(([x, y]) => Array.from({ length: 12 }, (_, i) => [x!, y!, 22 + i] as const))) {
+      const tl = on([panel("p", 81, 80, { posX: comes(-60, x), posY: comes(100.3, y) }, { ...solid(WHITE), motionBlur: true }, 10), text("t", "Hill", { size, color: rgb(0, 0, 0) }, {}, inside("p"))]);
+      for (const frame of [5, 11]) {
+        await render(page, tl, 3);
+        await render(page, tl, 9);
+        const played = await render(page, tl, frame);
+        await render(page, on([]), 0);
+        expect(most(await render(page, tl, frame), played), `at ${x} ${y}, a text of ${size}, frame ${frame}`).toBe(0);
+      }
+    }
+  });
+
   test("two that are alike are drawn once, and one in which something moves on every frame", async () => {
     const card = (id: string, x: number): Layer[] => [panel(id, 60, 60, { posX: x }, solid(WHITE)), rect(`${id}a`, 20, 20, BLUE, { posX: ramp(-20, 20) }, inside(id))];
     const before = await rasterStats(page);

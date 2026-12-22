@@ -101,6 +101,8 @@ const SMALL = 512 * 512;
 const FAR_OUT = 1e5;
 /** Lengths within this of a whole texel count as that many texels. */
 const SNAP = 1e-6;
+/** Two sheets whose texels lie on the group to within this part of a texel in the same way are one. */
+const PHASES = 256;
 /** What is spread by less than this many pixels is in focus. */
 const IN_FOCUS = 0.25;
 /** Nothing is spread farther than this by the camera's focus, in the pixels of the picture it is in. */
@@ -423,7 +425,9 @@ export class Painter {
     }
 
     const calm = (view.calm * scale) / shown;
-    const key = [scale, grid.left, grid.top, grid.width, grid.height, this.taps, calm].join(" ");
+    // Where in a texel the point lies is part of it: a card that has come to rest between two pixels is not to stay on the sheet it moved on, or a frame would depend on the ones before it.
+    const phase = (length: number): number => ((Math.round(length * scale * PHASES) % PHASES) + PHASES) % PHASES;
+    const key = [scale, grid.left, grid.top, grid.width, grid.height, phase(px), phase(py), this.taps, calm].join(" ");
     const there = this.sheets.find((sheet) => sheet.key === key && sheet.lasts && sameDrawing(sheet.picture, picture));
     if (there) {
       there.used = this.frame;
