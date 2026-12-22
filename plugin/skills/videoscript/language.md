@@ -84,7 +84,7 @@ To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. T
 | `poly SIDES R` | a square of twice R, first corner at the top |
 | `star POINTS R INNER` | the same |
 | `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside |
-| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is |
+| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is. SVG path data, every command; what cannot be read is an error at its place |
 | `text "…"` | the longest line by 1.2 times the size a line |
 | `image NAME` | the picture's own size |
 | `group` | none: it carries its children |

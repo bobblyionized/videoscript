@@ -84,7 +84,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E209", "value out of range",
-        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups nested too deep, and a number or a time too large to use. The message gives the range that is allowed.',
+        'The value is the right kind of thing and outside what its place allows. Examples are a frame size or a frame rate beyond the limits, an opacity, trim, vignette or grain outside 0% to 100%, a negative size, radius or stroke width, a polygon or a star with fewer than three sides or points, a weight that is not a whole number from 1 to 1000, a temperature outside -1 to 1, a musical position that does not exist (bars, beats and sixteenths count from 1, with four beats to a bar), a word that is not one of the choices of "blend", "blur" or "align", groups nested too deep, path data that cannot be read to its end, and a number or a time too large to use. The message gives the range that is allowed, or says what is wrong at the place it points to.',
       ],
       [
         "E210", "beats used without tempo",

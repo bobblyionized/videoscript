@@ -42,6 +42,7 @@ import { DEFAULT_EASE, EASINGS } from "../timeline/easing.js";
 import type {
   AudioClip, EaseSpec, GradientStop, Key, Layer, Paint, RGBA, SceneInfo, Source, StatementInfo, Timeline, Tracks,
 } from "../timeline/ir.js";
+import { readPath } from "../timeline/path.js";
 import { suggest } from "./names.js";
 import {
   ALIGNMENTS, BLEND_MODES, CAMERA_TRACKS, FINISH_TRACKS, LAYER_TRACKS, PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf,
@@ -781,6 +782,21 @@ class Compiler {
     return undefined;
   }
 
+  /** The data of a path, read here to its end: what cannot be read would not be drawn, and nothing would say so. */
+  private pathData(value: Value): string | undefined {
+    const d = this.string(value, "the data of a path");
+    if (d === undefined) return undefined;
+    const { problem } = readPath(d);
+    if (problem === null) return d;
+    // The string is reported where it is written, which is the let when it came through one.
+    const { span } = this.deref(value)!;
+    // Without an escape in it, a place in the string is a column. With one, or with nothing in the string to point at, the whole string is meant.
+    const exact = d.trim() !== "" && span.endCol - span.col - 2 === d.length;
+    const col = span.col + 1 + problem.at;
+    this.report("E209", exact ? { ...span, col, endCol: col + 1 } : span, `this path data cannot be read from here on: ${problem.why}`);
+    return undefined;
+  }
+
   private color(value: Value, what: string): RGBA | undefined {
     const v = this.deref(value);
     return v === undefined ? undefined : this.colorOf(v, value.span, what);
@@ -1218,7 +1234,7 @@ class Compiler {
         break;
       }
       case "path":
-        layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.string(args[0], "the data of a path")) ?? "" };
+        layer.shape = { kind: "path", d: (args[0] === undefined ? undefined : this.pathData(args[0])) ?? "" };
         break;
       case "text":
         layer.kind = "text";

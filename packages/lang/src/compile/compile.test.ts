@@ -1398,6 +1398,21 @@ describe("diagnostics", () => {
       for (const prop of ["weight 0", "weight 1200", "weight 450.5", "size 0", "size -10%", "align middle"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E209"]);
       for (const prop of ["zoom -10%", "temperature 2", "temperature -1.5", "vignette 150%", "grain -1%", "contrast -10%", "saturation -1"]) expect(codes(scene(prop)), prop).toEqual(["E209"]);
     });
+    test("path data that cannot be read, at the place where it stops", () => {
+      const d = diag(scene('path "M 0 0 L 10 abc"'), "E209");
+      // The string starts in column 8, its text in column 9.
+      expect(d).toMatchObject({ line: 3, col: 20, endLine: 3, endCol: 21 });
+      expect(d.message).toBe('this path data cannot be read from here on: "L" takes 2 numbers at a time, and one is missing here');
+      // Cut short: the place is the closing quote.
+      expect(diag(scene('path "M 0 0 L 10"'), "E209")).toMatchObject({ col: 19, endCol: 20 });
+      // Through a let, at the let.
+      expect(diag(`${P30}\nlet d = "M 0 0 X"\nscene s for 1s:\n  path d\n`, "E209")).toMatchObject({ line: 2, col: 16, endCol: 17 });
+      // With an escape in the string a place in the text is not a column, and the whole string is meant.
+      expect(diag(scene('path "M 0 0\\nX 1"'), "E209")).toMatchObject({ line: 3, col: 8, endCol: 20 });
+      for (const empty of ['path ""', 'path "  "']) expect(diag(scene(empty), "E209"), empty).toMatchObject({ line: 3, col: 8, endCol: 3 + empty.length });
+      expect(codes(scene('path "L 10 10"'))).toEqual(["E209"]);
+      expect(codes(scene('path "M 0 0\\nL 10 10"'))).toEqual([]);
+    });
     test("a word that is not one of the choices gets the nearest as a fix", () => {
       expect(diag(scene("rect 1 1:", "  blend screan"), "E209")).toMatchObject({ suggestion: "screen", fix: { line: 4, col: 11, endLine: 4, endCol: 17, text: "screen" } });
       expect(diag(scene('text "x":', "  align centre"), "E209").suggestion).toBe("center");

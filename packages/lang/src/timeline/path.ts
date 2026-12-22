@@ -12,10 +12,27 @@ export interface Box {
   h: number;
 }
 
-const TOKEN = /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
-const ARGS: Record<string, number> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+/** What a path's data comes to, and where reading it stopped if it could not be read to the end. */
+export interface PathData {
+  /** Everything up to the last complete command. */
+  segs: PathSeg[];
+  /** `at` is an index into the string; the length of the string when it is cut short. */
+  problem: { at: number; why: string } | null;
+}
 
-/** Converts an SVG elliptical arc to cubic curves (the standard endpoint-to-centre conversion). */
+const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+/** What may stand between two numbers, or a number and a command: spaces, with one comma at most. */
+const SEPARATOR = /\s*,?\s*/y;
+/** How many numbers each command takes at a time. */
+const ARGS: ReadonlyMap<string, number> = new Map([["M", 2], ["L", 2], ["H", 1], ["V", 1], ["C", 6], ["S", 4], ["Q", 4], ["T", 2], ["A", 7], ["Z", 0]]);
+/** The same limit as for a number of the language. It keeps every sum and product made from them finite. */
+const MAX_NUMBER = 1e9;
+
+/**
+ * Converts an SVG elliptical arc to cubic curves (the standard
+ * endpoint-to-centre conversion). An ellipse so thin that the arithmetic runs
+ * out of digits is a line, as one with no width at all is.
+ */
 function arcToCubics(
   x0: number, y0: number, rxIn: number, ryIn: number, rotDeg: number, large: boolean, sweep: boolean, x: number, y: number,
 ): PathSeg[] {
@@ -29,10 +46,10 @@ function arcToCubics(
   const dy = (y0 - y) / 2;
   const x1p = cos * dx + sin * dy;
   const y1p = -sin * dx + cos * dy;
-  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  const lambda = Math.hypot(x1p / rx, y1p / ry);
   if (lambda > 1) {
-    rx *= Math.sqrt(lambda);
-    ry *= Math.sqrt(lambda);
+    rx *= lambda;
+    ry *= lambda;
   }
   const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
   const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
@@ -64,20 +81,32 @@ function arcToCubics(
     const b = a + step;
     const [ax, ay, adx, ady] = point(a);
     const [bx, by, bdx, bdy] = point(b);
-    out.push({ kind: "C", x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by });
+    const seg = { x1: ax + k * adx, y1: ay + k * ady, x2: bx - k * bdx, y2: by - k * bdy, x: bx, y: by };
+    if (!Object.values(seg).every(Number.isFinite)) return [{ kind: "L", x, y }];
+    out.push({ kind: "C", ...seg });
   }
   return out;
 }
 
 /**
- * Parses SVG path data into absolute segments. Unknown or incomplete input stops
- * the parse at the last complete command; it never throws.
+ * Reads SVG path data into absolute segments. It never throws: at the first
+ * thing that cannot be read it stops, and says where that is and why.
  */
-export function parsePath(d: string): PathSeg[] {
-  const tokens = d.match(TOKEN) ?? [];
+export function readPath(d: string): PathData {
   const out: PathSeg[] = [];
-  let i = 0;
+  let pos = 0;
+  const stop = (at: number, why: string): PathData => ({ segs: out, problem: { at, why } });
+  /** Moves past what the pattern matches here, and gives the text of it. */
+  const take = (pattern: RegExp): string => {
+    pattern.lastIndex = pos;
+    const text = pattern.exec(d)?.[0] ?? "";
+    pos += text.length;
+    return text;
+  };
+
+  /** The command that numbers belong to: `written` is its letter in the string, which after a move is not what is done. */
   let cmd = "";
+  let written = "";
   let cx = 0;
   let cy = 0;
   let startX = 0;
@@ -86,18 +115,20 @@ export function parsePath(d: string): PathSeg[] {
   let lastCtrlY = 0;
   let lastKind = "";
 
-  const isCommand = (t: string) => /^[A-Za-z]$/.test(t);
-  while (i < tokens.length) {
-    const t = tokens[i]!;
-    if (isCommand(t)) {
-      cmd = t;
-      i++;
-    } else if (!cmd) {
-      break;
-    }
+  if (d.trim() === "") return stop(0, "there is no path data");
+  take(/\s*/y);
+  if (d[pos] !== "M" && d[pos] !== "m") return stop(pos, 'path data starts with "M"');
+  for (;;) {
+    take(SEPARATOR);
+    if (pos === d.length) return { segs: out, problem: null };
+    const next = String.fromCodePoint(d.codePointAt(pos)!);
+    if (ARGS.has(next.toUpperCase())) {
+      cmd = written = next;
+      pos++;
+    } else if (!/[-+.\d]/.test(next)) return stop(pos, `"${next}" is not a command`);
+    else if (cmd === "") return stop(pos, "a command is missing before this number");
     const upper = cmd.toUpperCase();
-    const count = ARGS[upper];
-    if (count === undefined) break;
+    const count = ARGS.get(upper)!;
     const rel = cmd !== upper;
     if (count === 0) {
       out.push({ kind: "Z" });
@@ -108,8 +139,20 @@ export function parsePath(d: string): PathSeg[] {
       continue;
     }
     const a: number[] = [];
-    while (a.length < count && i < tokens.length && !isCommand(tokens[i]!)) a.push(Number(tokens[i++]));
-    if (a.length < count || a.some((n) => !Number.isFinite(n))) break;
+    while (a.length < count) {
+      take(SEPARATOR);
+      const at = pos;
+      // A flag is one digit, and the number after it may follow at once: `0 01100 0` is 0, 0, 1, 100 and 0.
+      const flag = upper === "A" && (a.length === 3 || a.length === 4);
+      const text = take(flag ? /[01]/y : NUMBER);
+      if (text === "") {
+        if (flag && at < d.length) return stop(at, 'an arc\'s fourth and fifth values are flags, "0" or "1"');
+        return stop(at, count === 1 ? `"${written}" takes a number, and it is missing here` : `"${written}" takes ${count} numbers at a time, and one is missing here`);
+      }
+      const n = Number(text);
+      if (Math.abs(n) > MAX_NUMBER) return stop(at, "this number is too large");
+      a.push(n);
+    }
 
     const ox = rel ? cx : 0;
     const oy = rel ? cy : 0;
@@ -194,8 +237,10 @@ export function parsePath(d: string): PathSeg[] {
     }
     lastKind = upper === "S" ? "C" : upper === "T" ? "Q" : upper;
   }
-  return out;
 }
+
+/** The segments of SVG path data, up to the last complete command when something in it cannot be read. */
+export const parsePath = (d: string): PathSeg[] => readPath(d).segs;
 
 /** Extreme values of one coordinate of a cubic curve on 0..1, including its end points. */
 function cubicExtent(p0: number, p1: number, p2: number, p3: number): [number, number] {
@@ -265,7 +310,7 @@ export function pathBounds(d: string): Box {
       cy = sy;
     }
   }
-  if (!Number.isFinite(minX)) return { x: 0, y: 0, w: 0, h: 0 };
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) return { x: 0, y: 0, w: 0, h: 0 };
   const r = (n: number) => Math.round(n * 1e6) / 1e6;
   return { x: r(minX), y: r(minY), w: r(maxX - minX), h: r(maxY - minY) };
 }
