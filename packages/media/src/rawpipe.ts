@@ -41,6 +41,7 @@ import type { Timeline } from "@videoscript/lang";
 import { WebSocket } from "ws";
 import { discard } from "./disk.js";
 import { STDERR_KEPT, complaint, run, type AwaitedSegment, type ExportStore } from "./export.js";
+import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 /** The encoders of FFmpeg that are used: the Intel GPU's, and FFmpeg's own. */
@@ -102,7 +103,7 @@ export async function chooseRawEncoder(tc: Toolchain, piece: Piece, bitrate: num
     if ((await run("ffmpeg", tc.ffmpeg, args, { signal, timeout: TRIAL_MS })).code === 0) return "h264_qsv";
   }
   if (tc.encoders.libx264 === false) {
-    throw new VsError("X001", `toolchain missing: run setup again (node plugin/scripts/setup.mjs --data "${tc.dataDir}"): this ffmpeg has no libx264, which encodes the video when the browser does not`);
+    throw new VsError("X001", `toolchain missing: run setup again (${setupCommand(tc.dataDir)}): this ffmpeg has no libx264, which encodes the video when the browser does not`);
   }
   return "libx264";
 }

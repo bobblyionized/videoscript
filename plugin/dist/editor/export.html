@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Videoscript render</title>
+    <link rel="icon" href="data:," />
+    <style>html{color:#2a2a2a;background:#f3efe6;font:15px/1.5 JetBrains Mono,Consolas,monospace}body{margin:0}#status{max-width:72ch;margin:32px}#view{visibility:hidden;width:1px;height:1px;position:absolute}</style>
+    <script>
+      // Whoever opened this page may be waiting for its title. What goes wrong before the page's own script runs, or
+      // outside of it (a file that does not load, an error nobody caught), is said there too.
+      addEventListener("error", function (event) {
+        if (!/auto=1/.test(location.search) || /^vs:(done|error)/.test(document.title)) return;
+        document.title = "vs:error " + (event.message || "a part of the page could not be loaded");
+      }, true);
+    </script>
+    <script type="module" crossorigin src="./assets/export-u1e5cwo1.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/shared-BmSwZlKw.js">
+    <link rel="modulepreload" crossorigin href="./assets/shared-Ei6z6Nw6.js">
+  </head>
+  <body>
+    <p id="status">This page draws the video for the command "vs render", which opens it by itself. In the editor, use the button Export.</p>
+    <canvas id="view" width="16" height="16"></canvas>
+  </body>
+</html>

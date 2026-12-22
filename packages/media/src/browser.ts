@@ -14,6 +14,7 @@
  */
 import { createRequire } from "node:module";
 import type { Browser, BrowserType, Page } from "playwright-core";
+import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
 
 /** The browsers that can be asked for, by the name Playwright knows them under. */
@@ -79,7 +80,7 @@ export function loadDriver(places: readonly string[], dataDir: string): BrowserT
       // Not there, or not whole: the next place may do.
     }
   }
-  throw new VsError("X001", `toolchain missing: run setup (node plugin/scripts/setup.mjs --data "${dataDir}"): playwright-core, which drives the browser, is not installed`);
+  throw new VsError("X001", `toolchain missing: run setup (${setupCommand(dataDir)}): playwright-core, which drives the browser, is not installed`);
 }
 
 /**

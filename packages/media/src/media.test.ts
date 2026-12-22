@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { setupCommand } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
 import * as api from "./index.js";
 import { probe } from "./probe.js";
@@ -96,6 +97,24 @@ describe("toolchain", () => {
       expect((err as VsError).message).toMatch(/^X001 toolchain missing: run setup/);
       expect((err as VsError).message).toContain(emptyDir); // says which directory to set up
     }
+  });
+
+  test("the message is a command that can be run as it is: it names the setup script by a path that is there, and only what is needed", () => {
+    const said = (() => {
+      try {
+        findToolchain(t("no-such-data"));
+        return "";
+      } catch (err) {
+        return (err as Error).message;
+      }
+    })();
+    const command = /run setup \((node "([^"]+)" --data "([^"]+)" --only ffmpeg,playwright)\)/.exec(said);
+    expect(command, said).not.toBeNull();
+    expect(existsSync(command![2]!), command![2]).toBe(true);
+    expect(basename(command![2]!)).toBe("setup.mjs");
+    expect(command![3]).toBe(t("no-such-data"));
+    // The same words wherever a tool is found missing.
+    expect(setupCommand("D:\\data")).toBe(`node "${command![2]}" --data "D:\\data" --only ffmpeg,playwright`);
   });
 
   test("findToolchain reads what setup wrote", () => {

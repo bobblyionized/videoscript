@@ -1,23 +1,173 @@
 ---
 name: videoscript
-description: Use when the user asks to make motion graphics or a video with Videoscript (a .vs script), asks for a storyboard of a piece, or asks what Videoscript can do. Covers the current build status and where the language, engine and research live.
+description: Use when the user wants motion graphics or an animated video made or changed (a product, logo or title animation, kinetic type, an explainer, a social clip), or mentions Videoscript, a .vs file, or a storyboard for a piece.
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" *)
 ---
 
 # Videoscript
 
-Videoscript is a language for motion graphics that you write and a GPU engine renders. The workflow is storyboard first: you lay out the scenes, render a sketched storyboard, fix it, and only then animate. The user watches in a localhost editor and steers with notes.
+You make motion graphics by writing a `.vs` script. A GPU engine turns the script into a sketched storyboard, a live preview and an MP4. You see your own work by opening the pictures it makes: a script that compiles is not yet a piece that looks good.
 
-## Status
+## Running it
 
-Pre-release. The repository, the design, and the research are in place. The compiler, engine, tools and editor are being built, so **no `.vs` file can be rendered with this version**. Say so plainly if the user asks for a piece, and do not pretend to render.
+There is no `vs` on the PATH. Where this skill says `vs COMMAND FILE`, run this with the Bash tool:
 
-## What you can do today
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs" COMMAND FILE --data "${CLAUDE_PLUGIN_DATA}"
+```
 
-- Explain the design: read `docs/superpowers/specs/2026-12-20-videoscript-design.md` in the Videoscript repository. `docs/STATUS.md` says what is built.
-- Break a reference video down into scenes, palette, type, layout, motion and transitions, the way `docs/research/references/README.md` does for the five baseline references.
-- Answer craft questions from the research indexed in `docs/research/README.md`.
-- Draft a `.vs` script as a plan for a piece, using the syntax in the design spec, and label it as not yet runnable.
+Before the first piece on a machine, see whether the tools are there:
 
-## When the tools exist
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs" --data "${CLAUDE_PLUGIN_DATA}" --only ffmpeg,playwright --check
+```
 
-Later versions replace this skill with `videoscript-language` (grammar card and diagnostics), `edit-loop` (brief, storyboard, draft, notes, final), style skills, and `sound-design`.
+If a line says FAIL, tell the user what setup does: it downloads FFmpeg and a browser driver, about 420 MB on disk, into the plugin's own folder, and it uses the Edge or Chrome that is already installed. With their yes, run the same line without `--check`.
+
+| Command | What it does |
+|---|---|
+| `vs check FILE` | Lists the problems, one to a line, in a moment. Prints nothing when there are none. `--fix` applies the fixes it offers. |
+| `vs fmt FILE --write` | Rewrites the file in its one canonical form. |
+| `vs board FILE` | Draws the storyboard and prints the path of each sheet. |
+| `vs render FILE` | Makes the MP4. The last line it prints is the path. `-o OUT.mp4` puts it elsewhere. Only the two-second parts that changed are drawn again. |
+| `vs serve FILE` | Opens the project for the editor and prints an address for the user's browser. It runs until it is stopped, so start it in the background. |
+| `vs explain CODE` | What a problem code means. |
+| `vs explain FILE 2.5s` | What is on screen at that time, with every value and the line that wrote it. |
+| `vs compile FILE` | The timeline as JSON. You will rarely need it. |
+
+Exit codes: 0 done, 1 the file needs work, 2 the command could not run, 3 no usable browser or GPU.
+
+Give each piece a folder of its own. Everything made from it goes into `.videoscript/` beside the file.
+
+## How a piece is made
+
+Work in this order. A mistake costs a minute in the step it belongs to and an hour in the next one.
+
+1. **Concept.** Tell the user in a few sentences: the one idea, what carries the eye from the first scene to the last, the palette (five colours or fewer), the typefaces (two or fewer), the length and the tempo. If they gave a reference, break it down first into scenes, palette, type, layout, motion and transitions. Take its techniques and its level of finish, never its footage, words or artwork. Ask only what you cannot decide well yourself.
+2. **Still frames.** Write every scene with its layout, an `intent`, and a `note` for each thing that will move. Animate nothing. Run `vs check`, `vs fmt --write` and `vs board`, then open the sheet with the Read tool and judge it by the list below. Fix it and board it again until the stills work without any motion.
+3. **Show the board.** Give the user the sheet and say in a line or two what will move. Wait for their go before you animate, unless they told you not to.
+4. **Animate.** First what carries through each cut, then entrances and exits, then secondary motion and accents, the camera last. Check, and board again: the panels now show start, pose and end, with arrows.
+5. **Watch it.** Render, make contact sheets, and look (see below). Write down what is wrong with frame numbers, fix it, render again. Stills hide timing, so go round at least twice, and more for a piece that matters.
+6. **Hand over.** Give the path of the MP4, what you are least sure of, and the editor's address if they want to scrub through it. When they give notes, change the lines the notes are about and leave the rest alone.
+
+**What to look for on a board**
+
+- One thing in each panel is seen first. Squint: is it the right one?
+- Sizes differ enough to mean something. A headline is at least twice its second line.
+- The margins are the same in every panel, and there is empty space on purpose.
+- It reads at phone size. In a frame 1080 wide, no text is under 48px and the line that matters is over 110px.
+- Text is clear of the edges where apps draw their buttons: on 1080x1920, keep it between y 270 and y 1500.
+- The panels look like one piece, and something at the end of each scene is there again at the start of the next.
+
+**What to look for in motion**
+
+- Dead time: more than a second in which nothing moves and nothing is being read.
+- Everything arriving at once, or everything lasting equally long.
+- Text that still moves while it has to be read, or leaves too soon. It holds still for at least 0.6 seconds a word.
+- A jump at a cut: a shape that changes place, size or colour between two frames.
+- Something that peeks in too early or is left behind.
+- Even spacing between frames, which looks mechanical, and long stretches where only the easing's tail is left.
+- The last frame: it stands for a second, or it hands over to the first.
+
+**Contact sheets.** One command each, with the Bash tool; `tile` is columns by rows and has to hold all the frames that are selected.
+
+```bash
+# The whole piece, every 10th frame (600 frames give 60 pictures)
+"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=not(mod(n\,10)),scale=200:-2,tile=12x5" -fps_mode passthrough -frames:v 1 sheet.png
+# Every frame around a cut at frame 120
+"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=between(n\,108\,131),scale=200:-2,tile=12x2" -fps_mode passthrough -frames:v 1 cut.png
+# One frame at full size
+"${CLAUDE_PLUGIN_DATA}/node_modules/ffmpeg-static/ffmpeg.exe" -hide_banner -loglevel error -y -i PIECE.mp4 -vf "select=eq(n\,245)" -frames:v 1 frame.png
+```
+
+## The language on one page
+
+```vs
+project "first-light" 1080x1920 @60
+palette ink #16181d, paper #eceae4, sun #ffb52e
+tempo 120
+bg paper
+
+# The disc outlives the cut, so it is written outside the scenes and timed from them.
+rect 560 560 radius 280 at open.start+6f:  #disc
+  fill sun
+  pos 540px 800px
+  scale 0% -> 100% ease spring.stiff over 40f
+  pos 540px 800px -> 540px 960px ease pro over 40f at offer.start-20f
+  size 560px 560px -> 860px 1180px ease pro over 40f at offer.start-20f
+  radius 280px -> 72px ease pro over 40f at offer.start-20f
+
+scene open for 1bar intent "one warm shape, then a name":
+  note "the disc springs in; the name rises under it while the disc settles"
+  text "first light" at 22f:
+    font "Instrument Serif"
+    size 190px
+    color ink
+    pos 540px 1330px -> 540px 1290px ease arriveSoft over 26f
+    opacity 0% -> 100% ease soft over 12f
+    opacity 100% -> 0% ease soft over 8f at open.end-24f
+  zoom 100% -> 104% ease soft
+
+scene offer for 1bar intent "the disc opens into a card that carries the promise":
+  note "it stretches right through the cut; the two lines follow each other in, then hold"
+  group at 16f:  #copy
+    pos 540px 960px
+    text "Wake up":
+      size 132px
+      color ink
+      tracking -3px
+      align left
+      anchor 0% 50%
+      pos -350px 350px -> -350px 310px ease arriveSoft over 24f
+      opacity 0% -> 100% ease soft over 10f
+    text "to the sun." at 5f:
+      size 132px
+      color ink
+      tracking -3px
+      align left
+      anchor 0% 50%
+      pos -350px 490px -> -350px 450px ease arriveSoft over 24f
+      opacity 0% -> 100% ease soft over 10f
+  ellipse 300 300 at 10f:
+    fill paper
+    pos 540px 860px -> 540px 760px ease arriveSoft over 40f
+    scale 0% -> 100% ease spring.stiff over 36f
+  zoom 104% -> 100% ease arriveSoft over 40f -> 102% ease soft
+```
+
+- **A file** is a `project` line, then settings, then elements and scenes. Blocks are indented by two spaces. Scenes play one after another, and the piece ends with the last.
+- **Elements** are `rect W H [radius R]`, `ellipse W H`, `poly SIDES R`, `star POINTS R INNER`, `line X1 Y1 X2 Y2`, `path "svg path data"`, `text "…"`, `image NAME` and `group`. Each can have `at TIME` and `for DURATION`, and a colon when properties follow.
+- **An animation** is one line: `PROP A -> B ease NAME over DURATION at TIME`. More steps go on the same line: `-> C ease NAME over DURATION`. A property can have several such lines at different times; between them its value holds. Leaving out `ease` gives `pro`. Leaving out `over` on the last step stretches it to the end of the element.
+- **Times** are `12f`, `1.5s`, `2b` (beats) or `1bar`. A bare time counts from the start of the block it stands in: the element, else the scene, else the piece. `SCENE.start`, `SCENE.end` and marks count from the start of the piece, and take `+DUR` or `-DUR`.
+- **Places** are pixels or percent of the frame, from its top left; X runs right, Y down, and Z away from the viewer. Inside a group they are offsets from the group.
+- **The camera** is written in a scene or at the top level: `look X Y`, `zoom`, `orbit YAW PITCH`, `roll`. So is the finish: `vignette`, `grain`, `exposure`, `saturation` and others.
+
+## What trips people up
+
+- **A bare time inside an element counts from that element's own start,** not the scene's. In `text "x" at 20f:`, a property `at 10f` happens at frame 30 of the scene. Write `SCENE.start+30f` when you mean the scene's clock.
+- **`scale` scales everything,** stroke and shadow too. `size` changes the shape and leaves radius and stroke as they are. To grow a card, use `size`.
+- **What lies in one plane is drawn in the order it is written.** Elements above the scenes in the file lie under them; elements below the scenes lie over them. A negative Z brings a layer nearer.
+- **Two animations of one property must not overlap** (`E305`). Put the steps in one chain, or let the second begin where the first has ended.
+- **Only a plain colour can animate in `fill`.** Gradients, strokes, shadows and text styles are fixed. To change one, lay a second copy over the first and animate its `opacity`.
+- **A group's `opacity` goes to each child.** While it fades, children that overlap show through each other.
+- **An ID is letters, digits and `_`,** after two spaces at the end of a line: `#my_card`. With a space after the `#`, it is a comment.
+- **Text sits by the middle of its box.** For lines that share a left edge, use `align left` and `anchor 0% 50%`.
+- **`E302`** means an element or a scene-level move runs past the end of its scene. What has to live through a cut is written outside the scenes.
+
+## What it cannot do yet
+
+This is version 0.0.2, the first milestone. Say so plainly when the user asks for one of these, and offer the nearest thing that works.
+
+- **Text moves as one block.** For words that arrive one by one, write one `text` for each word.
+- **No masks or clipping.** A line can rise from behind a plate in the colour of a flat background: see [craft.md](craft.md).
+- **No blur or glow effects.** A `radial(…)` fill that fades to a transparent colour passes for a glow.
+- **No layout helpers.** Rings, grids and staggers are placed and timed by hand.
+- **No designed sound.** `music` plays one audio file of the user's. Do not promise sound effects.
+- **No video clips, cutouts or 3D models.**
+- **The editor is for watching.** Notes come through the conversation.
+
+## More
+
+- [language.md](language.md): every statement, property, default, unit and easing.
+- [craft.md](craft.md): numbers for timing, type and layout, and techniques as scripts you can start from. Read it before your first piece.
+- `${CLAUDE_PLUGIN_ROOT}/dist/examples/halo-one.vs`: a whole ten-second product piece. Read it to see how one move runs through every cut.

@@ -1,0 +1,201 @@
+#!/usr/bin/env node
+// Builds plugin/dist: the `vs` command as one file, the editor's pages, the
+// fonts and the example the skill points at. It is committed, so that
+// installing the plugin needs no build.
+//
+//   node scripts/bundle-plugin.mjs [--check] [--no-build] [--out <dir>]
+//
+//   --check     build nothing: exit 1 when plugin/dist was made from other sources than the ones here
+//   --no-build  take the packages as they were last built
+//   --out       another folder than plugin/dist; it is emptied first, so it has to be new, empty, or made by this script
+
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { extname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const at = (...parts) => join(ROOT, ...parts);
+
+/** What says from which sources a bundle was made. It also marks a folder as this script's own, to be emptied. */
+const MANIFEST = "bundle.json";
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function parseArgs(argv) {
+  const args = { check: false, build: true, out: at("plugin", "dist") };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--check") args.check = true;
+    else if (argv[i] === "--no-build") args.build = false;
+    else if (argv[i] === "--out") args.out = resolve(argv[++i] ?? fail('"--out" needs a folder'));
+    else fail(`unknown argument: ${argv[i]}`);
+  }
+  return args;
+}
+
+/** Every file below a folder, with forward slashes, sorted. */
+function filesIn(folder) {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join("/"))
+    .sort();
+}
+
+const TEXT = new Set([".vs", ".ts", ".js", ".mjs", ".json", ".html", ".css", ".md", ".txt"]);
+
+/**
+ * One hash of everything the bundle is made from: the packages' sources
+ * without their tests, the pages, the fonts, the versions of what is packed
+ * with them, and this script. Line ends do not count, since Git changes them
+ * from one machine to the next.
+ */
+function sourcesHash() {
+  const hash = createHash("sha256");
+  const add = (path) => {
+    const bytes = readFileSync(at(path));
+    hash.update(`${path}\0`).update(TEXT.has(extname(path)) ? bytes.toString("utf8").replaceAll("\r\n", "\n") : bytes).update("\0");
+  };
+  for (const name of ["lang", "engine", "media", "editor"]) {
+    for (const file of filesIn(at("packages", name, "src"))) if (!file.endsWith(".test.ts")) add(`packages/${name}/src/${file}`);
+  }
+  for (const page of readdirSync(at("packages", "editor")).filter((name) => /\.(html|config\.ts)$/.test(name)).sort()) add(`packages/editor/${page}`);
+  for (const folder of ["packages/engine/assets/fonts", "packages/editor/assets/fonts"]) for (const file of filesIn(at(folder))) add(`${folder}/${file}`);
+  for (const name of PACKED) hash.update(`${name}@${packageOf(name).version}\0`);
+  add(EXAMPLE);
+  add("scripts/bundle-plugin.mjs");
+  return hash.digest("hex");
+}
+
+/** The piece the skill points at as something to learn from. */
+const EXAMPLE = "examples/m1-cards/cards.vs";
+
+/** The packages from npm whose code ends up in the bundle. */
+const PACKED = ["ws", "mediabunny"];
+
+const packageOf = (name) => JSON.parse(readFileSync(at("node_modules", name, "package.json"), "utf8"));
+
+function run(command) {
+  // npm is a .cmd shim on Windows, so it has to go through the shell. The command is one of this script's own.
+  const { status, error } = spawnSync(command, { cwd: ROOT, stdio: "inherit", shell: true, windowsHide: true });
+  if (error || status !== 0) fail(`"${command}" failed`);
+}
+
+/** Empties the folder the bundle goes into, if it may be. */
+function clear(out) {
+  if (existsSync(out)) {
+    const there = readdirSync(out);
+    if (there.length > 0 && !there.includes(MANIFEST)) fail(`${out} has something in it that this script did not make: nothing was changed`);
+    rmSync(out, { recursive: true });
+  }
+  mkdirSync(out, { recursive: true });
+}
+
+async function bundleCommand(out) {
+  await build({
+    entryPoints: [at("packages", "media", "dist", "cli.js")],
+    // The command only runs itself when its file is called `vs` or `cli`.
+    outfile: join(out, "vs.mjs"),
+    absWorkingDir: ROOT,
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "esm",
+    // `ws` is a CommonJS package that asks for Node's own modules by `require`, which an ES module does not have.
+    banner: { js: 'import { createRequire as createRequireOfBundle } from "node:module";\nconst require = createRequireOfBundle(import.meta.url);' },
+    // The driver of the browser is loaded from the data directory, by path, when it is needed.
+    external: ["playwright-core"],
+    // `ws` looks for two add-ons that are not here. Without this it would look in every folder above the bundle.
+    define: { "process.env.WS_NO_BUFFER_UTIL": '"1"', "process.env.WS_NO_UTF_8_VALIDATE": '"1"' },
+    legalComments: "none",
+    logLevel: "warning",
+  });
+}
+
+/** The words the licences ask to go along with what is packed. */
+function notices() {
+  const { version: ws } = packageOf("ws");
+  const { version: mediabunny } = packageOf("mediabunny");
+  const licence = (name) => readFileSync(at("node_modules", name, "LICENSE"), "utf8").replaceAll("\r\n", "\n").trim();
+  return `# What is packed with Videoscript
+
+Videoscript itself is under the MIT licence. These parts of the bundle are the work of others.
+
+## Mediabunny ${mediabunny}
+
+In \`editor/assets/\`. Under the Mozilla Public License 2.0, unmodified. Its source code is at
+<https://github.com/Vanilagy/mediabunny> and in the npm package \`mediabunny@${mediabunny}\`; the licence is at
+<https://mozilla.org/MPL/2.0/>.
+
+## ws ${ws}
+
+In \`vs.mjs\`. Under the MIT licence:
+
+${licence("ws").split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}
+
+## Fonts
+
+Inter, Anton, Instrument Serif and JetBrains Mono in \`fonts/\`, and Instrument Sans and JetBrains Mono in
+\`editor/assets/\`, are under the SIL Open Font License 1.1. The licence of each is beside it, in a file named after the
+family.
+
+## Not packed, installed by the setup script
+
+FFmpeg and ffprobe (through the npm packages \`ffmpeg-static\` and \`ffprobe-static\`) and \`playwright-core\` are downloaded
+into the plugin's data directory, under their own licences, when the setup script is run. The FFmpeg build is under the
+GPL.
+`;
+}
+
+/** Fails when a file of the bundle names a folder of the machine it was made on. */
+function lookForPaths(out) {
+  const spelt = (path) => {
+    const plain = path.replace(/[\\/]+$/, "");
+    return [plain, plain.replaceAll("\\", "/"), plain.replaceAll("\\", "\\\\")];
+  };
+  const names = [...new Set([...spelt(ROOT), ...spelt(homedir())])].map((name) => name.toLowerCase());
+  for (const file of filesIn(out)) {
+    if (!TEXT.has(extname(file))) continue;
+    const text = readFileSync(join(out, file), "utf8").toLowerCase();
+    const found = names.find((name) => text.includes(name));
+    if (found !== undefined) fail(`${file} names a folder of this machine, and the bundle is public`);
+  }
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const sources = sourcesHash();
+  if (args.check) {
+    const manifest = join(args.out, MANIFEST);
+    const made = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).sources : null;
+    if (made === sources) return console.log("the bundle is of these sources");
+    fail(made === null ? 'there is no bundle: run "npm run bundle"' : 'the bundle is of other sources: run "npm run bundle"');
+  }
+  if (args.build) run("npm run build");
+  for (const needed of ["packages/media/dist/cli.js", "packages/editor/dist/index.html"]) if (!existsSync(at(needed))) fail(`${needed} is missing: build the packages first`);
+
+  clear(args.out);
+  await bundleCommand(args.out);
+  cpSync(at("packages", "editor", "dist"), join(args.out, "editor"), { recursive: true });
+  cpSync(at("packages", "engine", "assets", "fonts"), join(args.out, "fonts"), { recursive: true });
+  // Vite packs the fonts of the interface with the pages, and leaves their licences behind.
+  for (const file of filesIn(at("packages", "editor", "assets", "fonts"))) {
+    if (file.endsWith("-OFL.txt")) cpSync(at("packages", "editor", "assets", "fonts", file), join(args.out, "editor", "assets", file));
+  }
+  cpSync(at(...EXAMPLE.split("/")), join(args.out, "examples", "halo-one.vs"));
+  writeFileSync(join(args.out, "THIRD-PARTY.md"), notices());
+  const { version } = JSON.parse(readFileSync(at("plugin", ".claude-plugin", "plugin.json"), "utf8"));
+  writeFileSync(join(args.out, MANIFEST), `${JSON.stringify({ version, sources }, null, 2)}\n`);
+  lookForPaths(args.out);
+
+  const files = filesIn(args.out);
+  const bytes = files.reduce((sum, file) => sum + readFileSync(join(args.out, file)).length, 0);
+  console.log(`${files.length} files, ${(bytes / 1e6).toFixed(1)} MB in ${relative(process.cwd(), args.out) || "."}`);
+}
+
+await main();

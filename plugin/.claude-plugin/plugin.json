@@ -1,6 +1,6 @@
 {
   "name": "videoscript",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Lets Claude make motion graphics by writing Videoscript, a language made for it: storyboard first, then animation, designed sound, and a localhost editor where you watch and steer.",
   "author": {
     "name": "bobblyionized"

@@ -1,0 +1,153 @@
+// The skill teaches the language to a Claude that has nothing else to go by. So whatever it says is held against the
+// language itself: every example compiles, and nothing it names is missing or made up.
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ALL_CODES, BUNDLED_FONTS, EASINGS, PROPERTIES, compile, format, formatDiagnostic, type SourceMeta } from "@videoscript/lang";
+import { main } from "@videoscript/media";
+import { describe, expect, test } from "vitest";
+
+const plugin = fileURLToPath(new URL("../plugin/", import.meta.url));
+const folder = join(plugin, "skills", "videoscript");
+const read = (name: string): string => readFileSync(join(folder, name), "utf8").replaceAll("\r\n", "\n");
+const pages = readdirSync(folder).filter((name) => name.endsWith(".md")).sort();
+const skill = read("SKILL.md");
+
+/** The fenced blocks of a page that begin with this word: `vs` is a whole file, `vs-scene` goes into a scene, `vs-top` stands at the top level. */
+function blocks(page: string, kind: string): { at: string; code: string }[] {
+  const found: { at: string; code: string }[] = [];
+  const lines = read(page).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== `\`\`\`${kind}`) continue;
+    const end = lines.indexOf("```", i + 1);
+    expect(end, `${page}:${i + 1} is never closed`).toBeGreaterThan(i);
+    found.push({ at: `${page}:${i + 1}`, code: `${lines.slice(i + 1, end).join("\n")}\n` });
+    i = end;
+  }
+  return found;
+}
+
+/** Every file an example names is there, as what its ending says it is. */
+function sources(code: string): Record<string, SourceMeta> {
+  const known: Record<string, SourceMeta> = {};
+  for (const [i, [, path]] of [...code.matchAll(/^(?:image \w+ = |music )"([^"]+)"/gm)].entries()) {
+    const image = /\.(png|jpe?g|webp)$/i.test(path!);
+    known[path!] = { id: String(i).padStart(16, "0"), path: path!, kind: image ? "image" : "audio", duration: image ? 0 : 30, width: image ? 1200 : 0, height: image ? 1200 : 0 };
+  }
+  return known;
+}
+
+/** The problems of a whole file, as they are printed. */
+const problems = (code: string): string[] => compile({ file: "example.vs", text: code, sources: sources(code), fonts: [...BUNDLED_FONTS] }).diagnostics.map(formatDiagnostic);
+
+/** A file around something that is only part of one. The names the examples use are there; that they may go unused is not a fault of theirs. */
+const HEAD = `project "example" 1080x1920 @60
+palette ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73
+tempo 120
+image pic = "pic.png"
+mark hit at 1s
+`;
+const inScene = (code: string): string => `${HEAD}\nscene s for 4s:\n${code.split("\n").map((line) => (line === "" ? line : `  ${line}`)).join("\n")}`;
+const atTop = (code: string): string => `${HEAD}\n${code}\nscene s for 4s\nscene t for 4s\n`;
+const unused = (problem: string): boolean => problem.startsWith("W401 ");
+
+describe("the examples", () => {
+  test("there are some of every kind", () => {
+    expect(blocks("SKILL.md", "vs").length).toBeGreaterThanOrEqual(1);
+    expect(pages.flatMap((page) => blocks(page, "vs-scene")).length).toBeGreaterThanOrEqual(8);
+  });
+
+  for (const page of pages) {
+    for (const { at, code } of blocks(page, "vs")) {
+      test(`${at} is a whole file, without a warning and in canonical form`, () => {
+        expect(problems(code)).toEqual([]);
+        expect(format(code, "example.vs")).toBe(code);
+      });
+    }
+    for (const [kind, wrap] of [["vs-scene", inScene], ["vs-top", atTop]] as const) {
+      for (const { at, code } of blocks(page, kind)) {
+        test(`${at} (${kind}) compiles where it says it goes, in canonical form`, () => {
+          expect(problems(wrap(code)).filter((p) => !unused(p))).toEqual([]);
+          expect(format(wrap(code), "example.vs")).toBe(wrap(code));
+        });
+      }
+    }
+  }
+
+  test("the sample in the README is a whole file too", () => {
+    const readme = readFileSync(join(plugin, "..", "README.md"), "utf8").replaceAll("\r\n", "\n");
+    const code = /```\n(project [\s\S]*?)```/.exec(readme)?.[1] ?? "";
+    expect(problems(code)).toEqual([]);
+    expect(format(code, "example.vs")).toBe(code);
+  });
+
+  test("no block of the language goes unchecked: whatever looks like one says which kind it is", () => {
+    for (const page of pages) {
+      const kinds = [...read(page).matchAll(/^```(.*)$/gm)].map(([, kind]) => kind!).filter((_, i) => i % 2 === 0);
+      for (const kind of kinds) expect(["vs", "vs-scene", "vs-top", "text", "bash"], page).toContain(kind);
+    }
+  });
+});
+
+describe("what it says", () => {
+  const language = read("language.md");
+
+  test("the reference has every property, with what it takes", () => {
+    for (const { name } of PROPERTIES) expect(language, name).toMatch(new RegExp(`^\\| \`${name}\` \\|`, "m"));
+  });
+
+  test("the reference has every easing, and no others", () => {
+    const table = language.slice(language.indexOf("## Easings"));
+    const named = [...table.slice(0, table.indexOf("\n## ", 5)).matchAll(/^\| `([\w.]+)` \|/gm)].map(([, name]) => name!);
+    expect(named.sort()).toEqual(Object.keys(EASINGS).sort());
+  });
+
+  test("the reference has every bundled font", () => {
+    for (const font of BUNDLED_FONTS) expect(language).toContain(font);
+  });
+
+  test("every diagnostic code it mentions is a real one", () => {
+    const real = new Set([...ALL_CODES]);
+    for (const page of pages) for (const [code] of read(page).matchAll(/\b[EW]\d{3}\b/g)) expect(real, `${code} in ${page}`).toContain(code);
+  });
+
+  test("it names every command there is, and none that is not", async () => {
+    const usage: string[] = [];
+    await main(["--help"], (line) => usage.push(line));
+    const real = new Set(usage.flatMap((line) => [...line.matchAll(/^\s+vs (\w+) /g)].map(([, name]) => name!)));
+    const named = new Set([...skill.matchAll(/`vs ([a-z]+)/g)].map(([, name]) => name!));
+    expect([...named].sort()).toEqual([...real].sort());
+  });
+});
+
+describe("how it is put together", () => {
+  const [, front = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(skill) ?? [];
+
+  test("the front matter has a name and says when to use it, in the room there is", () => {
+    expect(front).toMatch(/^name: videoscript$/m);
+    const description = /^description: (.+)$/m.exec(front)?.[1] ?? "";
+    expect(description).toMatch(/^Use when /);
+    expect(description.length).toBeLessThanOrEqual(1024);
+  });
+
+  test("it is short enough to be read every time", () => {
+    expect(skill.split("\n").length).toBeLessThan(400);
+  });
+
+  test("the plugin's paths are only in SKILL.md: nowhere else are they filled in", () => {
+    expect(body).toContain('node "${CLAUDE_PLUGIN_ROOT}/dist/vs.mjs"');
+    expect(body).toContain('--data "${CLAUDE_PLUGIN_DATA}"');
+    for (const page of pages) if (page !== "SKILL.md") expect(read(page), page).not.toContain("CLAUDE_");
+  });
+
+  test("every file it points at is there", () => {
+    for (const page of pages) {
+      for (const [, target] of read(page).matchAll(/\]\((?!https?:|#)([^)#\s]+)/g)) expect(existsSync(join(folder, dirname(page), target!)), `${target} in ${page}`).toBe(true);
+    }
+    for (const [, target] of skill.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([\w./-]+)/g)) expect(existsSync(join(plugin, target!)), target).toBe(true);
+  });
+
+  test("no symbols in place of words or icons", () => {
+    for (const page of pages) expect(read(page), page).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+});

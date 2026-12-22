@@ -6,6 +6,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { setupCommand } from "./folders.js";
 
 /**
  * A failure the user can act on, with a stable code (`X001` here, `X1xx` for
@@ -61,7 +62,7 @@ export function findToolchain(dataDir: string): Toolchain {
   const dir = resolve(dataDir);
   const manifestPath = join(dir, "toolchain.json");
   const missing = (why: string) =>
-    new VsError("X001", `toolchain missing: run setup (node plugin/scripts/setup.mjs --data "${dir}"): ${why}`);
+    new VsError("X001", `toolchain missing: run setup (${setupCommand(dir)}): ${why}`);
 
   let text: string;
   try {

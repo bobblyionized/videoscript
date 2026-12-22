@@ -1,0 +1,180 @@
+# The Videoscript language
+
+Every statement, property, default, unit and easing. How to run the commands is in [SKILL.md](SKILL.md).
+
+## The file
+
+- One statement to a line. Blocks are indented by two spaces; a tab is an error. A line ends in a colon exactly when something is indented under it.
+- `# text` is a comment, on its own line or after a statement. `#name` at the end of a line, with no space, names that statement.
+- `vs fmt --write` puts any accepted spelling into the canonical one, so write freely and format after.
+
+```vs
+project "coffee" 1080x1920 @60
+palette ink #16181d, paper #eceae4, sun #ffb52e
+tempo 120
+music "assets/bed.mp3" gain -6db
+image cup = "assets/cup.png"
+let margin = 90px
+mark hit at 2.5s
+bg linear(paper, #d9d5ca, 90deg)
+
+scene pour for 3s intent "the cup arrives":
+  note "it slides in from the right and settles on the beat"
+  image cup:  #cup
+    size 700px 700px
+    pos 540px 900px
+  text "Slow down":
+    size 7%
+    color ink
+    align left
+    anchor 0% 50%
+    pos margin 1400px
+  flash sun 4f at hit
+```
+
+## Top level
+
+| Statement | Meaning |
+|---|---|
+| `project "NAME" WxH @FPS` | Required, once. Common sizes: 1080x1920, 1920x1080, 1080x1080, 1080x1350. Use even numbers, or it cannot be exported. |
+| `palette NAME COLOR, …` | Names for colours. |
+| `tempo BPM [offset T]` | Makes beats and bars usable. A bar is four beats. |
+| `music "PATH" [from T] [gain DB]` | One audio file, from the start of the piece. |
+| `image NAME = "PATH"` | A picture, by its path from the script. One that is missing is drawn as a crossed box, so you can board before assets exist. |
+| `let NAME = VALUE` | A value to use by name. |
+| `mark NAME at TIME` | A moment to use by name. |
+| `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
+| `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera. |
+| `scene NAME for D [origin X Y Z] [intent "…"]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them. |
+| `note "…"` | In a scene: what moves, in words. It is printed on the storyboard. |
+
+Camera and finish properties, `flash` and elements can stand at the top level too, for the whole piece.
+
+## Values
+
+| Kind | Written |
+|---|---|
+| Length | `40px`, or a percent of the frame: X of its width, Y of its height |
+| Percent | `80%`, or the ratio `0.8` |
+| Angle | `15deg`, clockwise |
+| Time | `12f`, `1.5s`, `250ms`, `2b`, `0.5b`, `1bar`; a place in the music, `@5:3` or `@5:3.2` (bar, beat, sixteenth) |
+| Colour | `#rgb`, `#rrggbb`, `#rrggbbaa`, a palette name, or `white black red green blue yellow cyan magenta` |
+| Paint | a colour, `none`, `linear(C1, C2, …, ANGLE)` or `radial(C1, C2, …)`; the stops are evenly spaced, `0deg` runs left to right and `90deg` top to bottom |
+| Text | `"…"`, with `\n` for a new line, `\"` and `\\` |
+
+To hold a gradient's stop longer, repeat it: `linear(ink, ink, paper, 90deg)`. To fade to nothing, end on the same colour with `00` for its alpha: `radial(#ffb52ecc, #ffb52e00)`.
+
+## Times
+
+`at` takes a time, a mark, `SCENE.start`, `SCENE.end`, `scene.start`, `scene.end` or, inside an element, `end`; each with `+DUR` or `-DUR` if you like.
+
+- A bare time counts from the start of the block it is written in. For an element's `at`, that is its scene or its group; for a property, it is the element itself.
+- Marks, scene edges and `@bar:beat` count from the start of the piece, wherever they are written.
+- An element without `for` lasts to the end of its scene, or of the piece when it stands outside the scenes.
+
+## Elements
+
+| Header | Its box |
+|---|---|
+| `rect W H [radius R]` | W by H |
+| `ellipse W H` | W by H |
+| `poly SIDES R` | a square of twice R, first corner at the top |
+| `star POINTS R INNER` | the same |
+| `line X1 Y1 X2 Y2` | from point to point; stroke it, since it has no inside |
+| `path "M …"` | the bounds of the path. Only its shape counts: `pos` says where it is |
+| `text "…"` | the longest line by 1.2 times the size a line |
+| `image NAME` | the picture's own size |
+| `group` | none: it carries its children |
+
+Sizes in a header are plain numbers, in pixels. A group's children move, scale, turn and fade with it, and can be groups themselves.
+
+## Element properties
+
+| Property | Value | Without it | Moves |
+|---|---|---|---|
+| `pos` | `X Y [Z]` | the middle of the frame; in a group, `0px 0px` | yes |
+| `scale` | `S` or `SX SY`; negative mirrors | `100%` | yes |
+| `rotate` | degrees, clockwise | `0deg` | yes |
+| `tilt` | `X Y` degrees. Positive X sends the top edge away, positive Y the right edge | `0deg 0deg` | yes |
+| `opacity` | percent | `100%` | yes |
+| `anchor` | `X Y` percent of the box: the point that `pos` places and the rest turns about | `50% 50%` | no |
+| `blend` | `normal`, `add`, `screen`, `multiply` | `normal` | no |
+| `blur` | `on` or `off`: motion blur | `on` | no |
+| `fill` | paint; shapes | `white` | plain colours |
+| `stroke` | `COLOR WIDTH`, centred on the outline; shapes and text | none | no |
+| `dash` | `ON OFF` in px; shapes | none | no |
+| `trim` | `START END` percent of the outline; shapes | `0% 100%` | yes |
+| `size` | `W H` on a rect, an ellipse or an image; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
+| `radius` | px; rect | from the header, else `0px` | yes |
+| `shadow` | `COLOR BLUR X Y`; everything but a group | none | no |
+| `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"` | `"Inter"` | no |
+| `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
+| `color` | colour; text | `white` | no |
+| `align` | `left`, `center`, `right`: the lines within the text's box | `center` | no |
+| `tracking` | px between letters | `0px` | no |
+
+A group takes `pos`, `scale`, `rotate`, `tilt` and `opacity`.
+
+An outline is `fill none` with a `stroke`; a ring is an ellipse drawn that way.
+
+## Camera
+
+In a scene or at the top level. A value a scene sets goes back at the scene's end.
+
+| Property | Value | Without it |
+|---|---|---|
+| `look` | `X Y [Z]`: the point in the middle of the picture | the middle of the frame |
+| `zoom` | percent: moves the camera nearer | `100%` |
+| `orbit` | `YAW PITCH` degrees about that point | `0deg 0deg` |
+| `roll` | degrees | `0deg` |
+
+With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. So to put a layer 900 px back and keep its size, give it `scale 160%`.
+
+## Finish
+
+In a scene or at the top level. All of them move.
+
+| Property | Value | Without it |
+|---|---|---|
+| `exposure` | stops | `0` |
+| `contrast` | percent | `100%` |
+| `saturation` | percent | `100%` |
+| `temperature` | -1 (cold) to 1 (warm) | `0` |
+| `vignette` | percent; 6 to 12 is plenty | `0%` |
+| `grain` | percent; 3 to 7 looks like paper or film | `0%` |
+| `rgbsplit` | px | `0px` |
+
+`flash COLOR DURATION [at T]` covers the frame at once and clears.
+
+## Easings
+
+| Easing | Shape | For |
+|---|---|---|
+| `pro` | slow, fast, slow, with long ends | the default: anything that goes from one place on screen to another |
+| `smooth` | the same, gentler | the same, over longer times |
+| `soft` | the gentlest | fades, camera drifts, colour |
+| `snap` | the same, sharper | a hard switch |
+| `slam` | sharper still in the middle | a wipe, a hit |
+| `velRamp` | nearly a step in the middle | speed ramps |
+| `arrive` | starts at full speed, long landing | entrances that should feel quick |
+| `arriveSoft` | a little less so | most entrances |
+| `m3Emph` | gets there at once, then settles | interface moves |
+| `depart` | gathers speed and leaves | exits |
+| `departSoft` | a little less so | exits |
+| `m3Exit` | gathers speed evenly | folding away, scaling to a dot |
+| `pop` | 10% past and back | small things: dots, icons, badges |
+| `swing` | back first, then past, then home | playful moves |
+| `anticipate` | back first, then off | an exit with a wind-up |
+| `spring.default` | firm, no overshoot, long settle | cards, panels, big objects. Give it 45 to 65 frames at 60 fps |
+| `spring.stiff` | 5% past | buttons, tiles, landings. 24 to 40 frames |
+| `spring.remotion` | 16% past, swings | light things |
+| `spring.wobbly` | 21% past, swings more | jokes |
+| `bounce` | falls and bounces | something that drops on a floor |
+| `shakeDecay` | shakes and calms down | an impact |
+| `linear` | even | only what is mechanical: a turning wheel, a ticker |
+
+A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
+
+## Limits
+
+Groups nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
