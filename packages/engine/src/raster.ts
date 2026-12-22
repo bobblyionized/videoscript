@@ -384,7 +384,7 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   const [dx, dy] = gridShift(layer, scale);
   ctx.setTransform(scale, 0, 0, scale, pad + dx, pad + dy);
   const lines = linesOf(layer, shape, FLATNESS / scale);
-  if (shape.kind === "cells") lines.push(...tucked(shape, 1 / scale));
+  if (shape.kind === "cells") return drawCells(ctx, layer, [lines, ...tucked(shape, 1 / scale)], 1 / scale);
   ctx.beginPath();
   tracePolylines(ctx, lines);
 
@@ -403,6 +403,23 @@ function drawShape(ctx: Context, layer: DrawLayer, shape: ShapeSpec, scale: numb
   takeStroke(ctx, layer.stroke, width);
   ctx.strokeStyle = color;
   ctx.stroke();
+}
+
+/** Draws the cells of one colour: what `areas` cover together, one after the other, and the paint through that. A paint that lets light through is as light where two of them meet as elsewhere. */
+function drawCells(ctx: Context, { fill, width, height }: DrawLayer, areas: readonly Polyline[][], texel: number): void {
+  if (!inks(fill)) return;
+  ctx.fillStyle = "#000";
+  for (const lines of areas) {
+    if (lines.length === 0) continue;
+    ctx.beginPath();
+    tracePolylines(ctx, lines);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-in";
+  ctx.beginPath();
+  ctx.rect(-2 * texel, -2 * texel, width + 4 * texel, height + 4 * texel);
+  fillPath(ctx, fill, { x: 0, y: 0, w: width, h: height });
+  ctx.globalCompositeOperation = "source-over";
 }
 
 /**

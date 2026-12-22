@@ -35,38 +35,55 @@ export function linesOf({ trim, wobble }: DrawLayer, shape: ShapeSpec, tolerance
 
 /**
  * What the cells of a colour are to cover besides their own place: a rim of the cells of other colours that are drawn over
- * them, half a texel wider than one. Where two edges fall into one texel each colour covers a part of it, and what is
- * behind both would shine through as a line. The rim keeps a texel away from the sides where a cell has nothing beside it.
+ * them. Where two edges fall into one texel each colour covers a part of it, and what is behind both would shine through as
+ * a line. The rim keeps a texel away from the sides where a cell has nothing beside it. It is two and a half wide, so that
+ * where three colours meet, and one of them ends a texel before the corner, the rim of another lies below that end.
+ *
+ * It lies on both sides of an edge, so that the edge itself is inside, and comes as the rims of the upright edges and those
+ * of the flat ones, to be filled one after the other. Areas of one path that lie over each other are not what a canvas
+ * is good at: in Edge up to a tenth of a texel was missing where two of them had an edge, in the middle of what both cover.
  */
-export function tucked({ size, runs, under = [] }: Cells, texel: number): Polyline[] {
-  if (under.length === 0) return [];
+export function tucked({ size, runs, under = [] }: Cells, texel: number): [upright: Polyline[], flat: Polyline[]] {
+  if (under.length === 0) return [[], []];
   const cells = (of: readonly CellRun[]): Set<string> => new Set(of.flatMap(([x, y, w]) => Array.from({ length: w }, (_, i) => `${x + i} ${y}`)));
   const [own, over] = [cells(runs), cells(under)];
-  const isOwn = (x: number, y: number): boolean => own.has(`${x} ${y}`);
-  const isEmpty = (x: number, y: number): boolean => !isOwn(x, y) && !over.has(`${x} ${y}`);
-  const d = Math.min(1.5 * texel, size / 2);
-  const rims: Polyline[] = [];
-  const rim = (x0: number, y0: number, x1: number, y1: number): void => {
-    if (x1 > x0 && y1 > y0) rims.push({ points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], closed: true });
-  };
-  for (const [from, y, w] of under) {
-    for (let x = from; x < from + w; x++) {
-      const [left, top, right, bottom] = [x * size, y * size, (x + 1) * size, (y + 1) * size];
-      const [x0, y0] = [left + (isEmpty(x - 1, y) ? texel : 0), top + (isEmpty(x, y - 1) ? texel : 0)];
-      const [x1, y1] = [right - (isEmpty(x + 1, y) ? texel : 0), bottom - (isEmpty(x, y + 1) ? texel : 0)];
-      // On both sides of an edge, so that the edge itself is inside.
-      if (isOwn(x - 1, y)) rim(left - d, y0, left + d, y1);
-      if (isOwn(x + 1, y)) rim(right - d, y0, right + d, y1);
-      if (isOwn(x, y - 1)) rim(x0, top - d, x1, top + d);
-      if (isOwn(x, y + 1)) rim(x0, bottom - d, x1, bottom + d);
-      for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
-        if (!isOwn(x + i, y + j) || isEmpty(x + i, y) || isEmpty(x, y + j)) continue;
-        const [cx, cy] = [i < 0 ? left : right, j < 0 ? top : bottom];
-        rim(cx - d, cy - d, cx + d, cy + d);
+  const d = Math.min(2.5 * texel, size / 2);
+  /** Upright edges, or flat ones as if the picture were turned over its diagonal: there `x` counts the rows. */
+  const rims = (turned: boolean): Polyline[] => {
+    const has = (set: Set<string>, x: number, y: number): boolean => set.has(turned ? `${y} ${x}` : `${x} ${y}`);
+    /** By the line that the edges are on: at which cells along it there is one, and on which side of it the other colour lies. */
+    const edges = new Map<number, Map<number, number>>();
+    const add = (line: number, along: number, side: number): void => {
+      const on = edges.get(line) ?? new Map<number, number>();
+      edges.set(line, on.set(along, side));
+    };
+    for (const [from, row, w] of under) {
+      for (let column = from; column < from + w; column++) {
+        const [x, y] = turned ? [row, column] : [column, row];
+        if (has(own, x - 1, y)) add(x, y, x);
+        if (has(own, x + 1, y)) add(x + 1, y, x);
       }
     }
-  }
-  return rims;
+    /** How far a rim runs on along its line into the cells at `y`, between which there is no edge. `side` is where the other colour lay. */
+    const past = (line: number, side: number, y: number): number => {
+      const isEmpty = (x: number): boolean => !has(own, x, y) && !has(over, x, y);
+      if (isEmpty(side)) return -texel;
+      return isEmpty(side === line ? line - 1 : line) ? 0 : d;
+    };
+    const out: Polyline[] = [];
+    for (const [line, on] of edges) {
+      for (const [first, side] of on) {
+        if (on.has(first - 1)) continue;
+        let last = first;
+        while (on.has(last + 1)) last++;
+        const [a, b] = [first * size - past(line, side, first - 1), (last + 1) * size + past(line, on.get(last)!, last + 1)];
+        const [l, r] = [line * size - d, line * size + d];
+        if (b > a) out.push({ points: turned ? [[a, l], [b, l], [b, r], [a, r]] : [[l, a], [r, a], [r, b], [l, b]], closed: true });
+      }
+    }
+    return out;
+  };
+  return [rims(false), rims(true)];
 }
 
 /**

@@ -142,13 +142,16 @@ test("a wobble that is drawn again leaves the dashes and the ends of a line wher
   };
   const drawings = [await round(0), await round(4), await round(8), await round(12)];
   const starts = (ring: boolean[]): number[] => ring.flatMap((on, i) => (on && !ring[(i + 719) % 720] ? [i] : []));
+  /** In degrees, the short way round. */
+  const apart = (a: number, b: number): number => Math.min(Math.abs(a - b), 720 - Math.abs(a - b)) / 2;
   const first = starts(drawings[0]!);
   expect(first.length).toBeGreaterThan(10);
   for (const ring of drawings.slice(1)) {
     const now = starts(ring);
     expect(now).toHaveLength(first.length);
-    // Eight pixels are some four degrees here, and a bend moves two ends by that much at the most, one each way.
-    now.forEach((a, i) => expect(Math.abs(a - first[i]!) / 2).toBeLessThan(9));
+    // Eight pixels are some four degrees here, and a bend moves two ends by that much at the most, one each way. From one
+    // dash to the next it is thirty.
+    for (const a of now) expect(Math.min(...first.map((b) => apart(a, b)))).toBeLessThan(9);
     expect(ring).not.toEqual(drawings[0]);
   }
   // Between two drawings nothing stirs.
@@ -166,7 +169,7 @@ test("the letters of a text take a taper and a wobble, and in pieces they look a
   const marked = await draw(page, words("Wave *on*", "wobble 6px 60px", "em:", "  color white"));
   expect(differing(bent.bytes, marked.bytes, 40)).toBeLessThan(12);
 
-  const outlined = (...props: string[]): string[] => ['text "Oo":', "  size 200px", "  color none", "  stroke white 12px", ...props.map((p) => `  ${p}`)];
+  const outlined = (...props: string[]): string[] => ['text "Oo":', "  size 200px", "  color alpha(white, 0%)", "  stroke white 12px", ...props.map((p) => `  ${p}`)];
   const [full, thin] = [await draw(page, outlined()), await draw(page, outlined("taper 40% 40%"))];
   const share = coverage(thin.bytes) / coverage(full.bytes);
   // The mean of the sine over the two tapers, and all of it in between: 0.8 x 2 / pi + 0.2.
