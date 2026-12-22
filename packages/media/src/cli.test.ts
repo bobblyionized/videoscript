@@ -1322,6 +1322,7 @@ test("the package says where its command is, and the language package can be imp
   expect(lang.exports).toEqual({
     ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
     "./node": { types: "./dist/node/index.d.ts", default: "./dist/node/index.js" },
+    "./fonts": { types: "./dist/fonts/index.d.ts", default: "./dist/fonts/index.js" },
   });
 });
 
