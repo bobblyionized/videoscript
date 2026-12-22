@@ -425,6 +425,8 @@ describe("openPage", () => {
         expect(profile!.toLowerCase()).not.toContain("user data");
         expect(isAbsolute(relative(tmpdir(), profile!)) || relative(tmpdir(), profile!).startsWith("..")).toBe(false);
         expect(stdout).toContain("--headless");
+        // It shows files of a project that may be anybody's: what a browser does to contain a page that has gone bad stays on.
+        expect(stdout).not.toContain("--no-sandbox");
 
         await first.close();
         await first.close(); // a second time is harmless
