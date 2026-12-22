@@ -934,7 +934,7 @@ test.describe("board.html", () => {
     await expect(page).toHaveTitle("vs:done", { timeout: 20_000 });
     const sheet = page.locator("#sheets img");
     await expect(sheet).toHaveCount(1);
-    // Two scenes of three portrait panels: each has a row to itself, and the sheet is as wide as three.
+    // Six portrait panels of three scenes: two and one beside each other, and three in a row under them.
     await expect.poll(() => sheet.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1080);
     await expect(page.locator("#status")).toBeHidden();
   });

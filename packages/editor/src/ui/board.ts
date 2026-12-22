@@ -163,12 +163,16 @@ export function createBoard(on: { draw(panels: Panel[]): Promise<ImageBitmap[]>;
 
   /**
    * A scene is as wide as its panels, or as the board when it has more of them than fit beside each other. One that has
-   * a row to itself with room to spare has its words beside its panels. In a row that is shared they are under them, all alike.
+   * a row to itself with room to spare has its words beside its panels. In a row that is shared they are under them, all
+   * alike. A scene of more than one row has them over its panels: under them they would be a long way down.
    */
   function spread(columns: number): void {
     const groups = [...sheet.children] as HTMLElement[];
     const shots = groups.map((group) => Math.min(columns, group.querySelectorAll(".panel").length));
-    groups.forEach((group, g) => group.style.setProperty("--shots", String(shots[g])));
+    groups.forEach((group, g) => {
+      group.style.setProperty("--shots", String(shots[g]));
+      group.classList.toggle("long", group.querySelectorAll(".panel").length > columns);
+    });
     for (let i = 0; i < groups.length; ) {
       let used = 0;
       const from = i;

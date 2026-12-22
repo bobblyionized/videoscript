@@ -172,6 +172,10 @@ main { position: relative; min-width: 0; min-height: 0; display: grid; }
 .scene.alone header { grid-column: 1 / -1; }
 .scene.alone .shots { grid-column: span var(--shots); align-self: start; }
 .scene.alone .about { grid-column: calc(var(--shots) + 1) / -1; margin-top: 32px; }
+/* More than one row of panels: its words over them, as on the sheets. */
+.scene.long { display: flex; flex-direction: column; }
+.scene.long .shots { order: 1; }
+.scene.long .about { margin-top: 4px; }
 .scene header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid var(--ink); }
 .scene h2 { min-width: 0; font-size: 16px; font-weight: 700; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene .time { flex: none; font: 400 11px/1 var(--mono); color: var(--ink-soft); }

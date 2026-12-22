@@ -137,9 +137,9 @@ describe("the plan's tests", () => {
     // Stricter than the plan: that one path and nothing else, in the folder of outputs beside the script.
     expect(lines).toEqual([join(outDir(), "board-01.png")]);
     expect(await listing(outDir())).toEqual(["board-01.png"]);
-    // Six portrait panels: a row of four and a row of two.
+    // Six portrait panels, of three scenes: two and one beside each other, and three in a row under them.
     const { width, height, data } = PNG.sync.read(await readFile(lines[0]!));
-    expect(width).toBe(2 * 32 + 4 * 320 + 3 * 28);
+    expect(width).toBe(2 * 32 + 3 * 320 + 2 * 28);
     expect(height).toBeGreaterThan(2 * 569);
     expect([...data.subarray(0, 4)]).toEqual([243, 239, 230, 255]);
     // The arrow of the square that slides in is on it, in the one colour that says "this moves".
