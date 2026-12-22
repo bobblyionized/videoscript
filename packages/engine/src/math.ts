@@ -79,15 +79,21 @@ const MAX_SIZE_SPAN = 64;
 const det3 = (m: number[]): number =>
   m[0]! * (m[4]! * m[8]! - m[5]! * m[7]!) - m[1]! * (m[3]! * m[8]! - m[5]! * m[6]!) + m[2]! * (m[3]! * m[7]! - m[4]! * m[6]!);
 
+/** `Math.hypot`, which takes several times as long. Only what would be too large or too small when it is squared is left to that. */
+function lengthOf(x: number, y: number, z: number): number {
+  const sum = x * x + y * y + z * z;
+  return sum > 1e-200 && sum < 1e200 ? Math.sqrt(sum) : Math.hypot(x, y, z);
+}
+
 /**
  * The determinant divided by the lengths of the three columns: 1 for an
  * orthogonal matrix, 0 for a singular one, whatever the scale of each column.
  * NaN when a column is zero or a number is not finite.
  */
 function conditioning(m: number[]): number {
-  const c0 = Math.hypot(m[0]!, m[3]!, m[6]!);
-  const c1 = Math.hypot(m[1]!, m[4]!, m[7]!);
-  const c2 = Math.hypot(m[2]!, m[5]!, m[8]!);
+  const c0 = lengthOf(m[0]!, m[3]!, m[6]!);
+  const c1 = lengthOf(m[1]!, m[4]!, m[7]!);
+  const c2 = lengthOf(m[2]!, m[5]!, m[8]!);
   // Each column is normalized before the determinant is taken, so very small
   // and very large scales neither underflow nor overflow on the way.
   return Math.abs(det3([
@@ -372,6 +378,8 @@ export function shownPart(h: number[], w: number, hgt: number, pad: number, fram
   ];
   const near = 0 - pad;
   let part: [number, number][] = [[near, near], [w + pad, near], [w + pad, hgt + pad], [near, hgt + pad]];
+  // Most layers show whole, and a text can have hundreds: nothing is cut off those.
+  if (edges.every(([a, b, c]) => part.every(([x, y]) => a * x + b * y + c >= 0 && Number.isFinite(x) && Number.isFinite(y)))) return part;
   for (const [a, b, c] of edges) {
     const kept: [number, number][] = [];
     part.forEach((p, i) => {

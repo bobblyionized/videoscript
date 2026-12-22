@@ -17,6 +17,7 @@
  *   motion.ts     the steps of a property to keys, and keys to tracks
  *   paints.ts     what something is painted with, still or changing
  *   effect-lines.ts  what is done to its picture, still or changing
+ *   each.ts       what the letters, words or lines of a text do by themselves
  *   texts.ts      texts and their marked words to the layers their letters are in
  *   elements.ts   elements to layers
  *   focus.ts      what the camera is focused on

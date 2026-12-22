@@ -6,11 +6,12 @@
  * so that nothing waits for them; letters that the font joins into one shape
  * are one.
  */
+import type { UnitKind } from "../syntax/ast.js";
 import { pathBounds, type Box } from "../timeline/path.js";
 import type { TextLayout } from "./text.js";
 
-export const UNIT_KINDS = ["letter", "word", "line"] as const;
-export type UnitKind = (typeof UNIT_KINDS)[number];
+export type { UnitKind };
+export const UNIT_KINDS: readonly UnitKind[] = ["letter", "word", "line"];
 
 export interface Unit {
   index: number;

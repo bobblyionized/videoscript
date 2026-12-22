@@ -20,18 +20,21 @@
  *   - an element has other elements in its body only when it is a `group` or a
  *     `panel`; so has a `def`, a `repeat` and an `each`, and they count as
  *     elements here.
- *   - `em` appears only directly in the body of a text, or of a `def` that is
- *     used in one.
+ *   - `em` and `units` appear only directly in the body of a text, or of a
+ *     `def` that is used in one.
  *   - `use`, `prop`, `moveProp`, `blank` and `comment` can appear in any body. In that of a
- *     `use` and of an `em` nothing else can.
+ *     `use`, of an `em` and of a `units` nothing else can.
  * What it writes for a later stage: a value that has to be worked out (a
  * calculation, a function, `$i`) is an `ExprValue`, with nothing checked but its
  * form. The expansion (expand/expand.ts) puts what they come to in their place,
  * and so it does with `def`, `use`, `repeat`, `each` and `include`: the compiler
- * never meets one of them.
+ * never meets one of them. Only what is written for each letter, word or line of
+ * a text is left as it is, with the names it can use (`StmtBase.scope`): how many
+ * of those there are is known when the text has been laid out.
  * What it leaves to the compiler: whether a property exists or applies, whether
  * a value has the right unit or count, and everything about names and time.
  */
+import type { Scope } from "../expand/scope.js";
 
 /**
  * A source range on one line. Lines and columns are 1-based; the end column is
@@ -286,6 +289,8 @@ export interface StmtBase {
   copy?: string;
   /** Set by the expansion on a statement that had something to work out: what is in it now is not what is on its line. */
   worked?: true;
+  /** Set by the expansion on a statement that is for each letter, word or line of a text by itself: the names that its values can use, once it is known which one it is worked out for. */
+  scope?: Scope;
 }
 
 /** `project "NAME" [WxH] [@FPS]`. The size and the rate are optional here so that the compiler can report their absence (E211). */
@@ -481,6 +486,18 @@ export interface EmStmt extends StmtBase {
   body: BlockStmt[];
 }
 
+/** What a text can be taken apart into. */
+export type UnitKind = "letter" | "word" | "line";
+
+/** `each letter [stagger …] [at T]:` under a text, or `each word`, or `each line`: what each of them does by itself. */
+export interface UnitsStmt extends StmtBase {
+  kind: "units";
+  by: UnitKind;
+  stagger?: Stagger;
+  at?: TimeExpr;
+  body: BlockStmt[];
+}
+
 /** `flash COLOR DUR [at T]`. */
 export interface FlashStmt extends StmtBase {
   kind: "flash";
@@ -567,7 +584,7 @@ export type TopStmt =
   | BgStmt | SceneStmt | ElementStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 /** What can stand inside a scene or an element. */
-export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
+export type BlockStmt = NoteStmt | PaletteStmt | PalettesStmt | PaletteLineStmt | BgStmt | ElementStmt | EmStmt | UnitsStmt | UseStmt | RepeatStmt | EachStmt | PropStmt | MovePropStmt | FlashStmt | BlankStmt | CommentStmt;
 
 export type Stmt = TopStmt | BlockStmt;
 

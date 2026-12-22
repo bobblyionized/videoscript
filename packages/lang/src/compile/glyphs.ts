@@ -3,13 +3,15 @@
  * the characters that cannot be drawn. Where the letters stand is worked out in
  * text.ts.
  *
- * A text is one layer, unless some of its words look different or it is larger
- * than a picture should be. Then it is a group with everything that is said of
- * the text as a whole, its place above all, and in it a layer for each piece.
+ * A text is one layer, unless some of its words look different, it is larger
+ * than a picture should be, or its letters, words or lines do something by
+ * themselves. Then it is a group with everything that is said of the text as a
+ * whole, its place above all, and in it a layer for each piece.
  */
 import type { FontBook } from "../fonts/types.js";
 import type { Layer, ShapeSpec } from "../timeline/ir.js";
 import { tracksOfPaint, type Painting } from "./paints.js";
+import type { Unit } from "./pieces.js";
 import { layoutText, type Letter, type TextInput, type TextLayout, type TextStyle } from "./text.js";
 import { tidy } from "./units.js";
 
@@ -27,9 +29,8 @@ export interface Look {
 /** What is another way for the marked words of a text. */
 export interface Emphasis {
   look: Partial<Look>;
-  /** What they are painted with. Only what is in `says` counts: `none` for a stroke is something else than nothing said of it. */
-  paint: Painting;
-  says: Set<"fill" | "stroke">;
+  /** Their stroke; null when nothing is said of it, which is something else than a stroke of `none`. */
+  stroke: Painting | null;
 }
 
 /** A text as the script has it. */
@@ -108,17 +109,24 @@ export function setText(text: Text, fonts: FontBook): SetText {
     style: { ...style(look), size: look.size }, align, leading, wrap, fit,
   }, fonts);
   if (!marked.includes(true) && layout.width <= MOST && layout.height <= MOST) return { layout, words, marked, cuts: null };
+  const cuts = runsIn(layout, marked, 0, layout.letters.length);
+  // A single word that is too large stays one layer, and a text of nothing but that is no group.
+  return { layout, words, marked, cuts: !marked.includes(true) && cuts.length < 2 ? null : cuts };
+}
 
+/** What the letters from `from` to `to` have to be cut into: the stretches that look the same, and those into parts that are not too large, between words. */
+export function runsIn(layout: TextLayout, marked: readonly boolean[], from: number, to: number): LetterRun[] {
   /** The words, each in as many parts as there are looks in it: the least that a layer can have. */
   const parts: { from: number; to: number; run: number; word: number; bounds: Bounds }[] = [];
-  layout.letters.forEach((letter, i) => {
+  for (let i = from; i < to; i++) {
+    const letter = layout.letters[i]!;
     const { run, word } = letter;
-    if (word < 0) return;
+    if (word < 0) continue;
     const before = parts.at(-1);
     const bounds = boundsOf(layout, letter);
     if (before?.run === run && before.word === word) Object.assign(before, { to: i + 1, bounds: around(before.bounds, bounds) });
     else parts.push({ from: i, to: i + 1, run, word, bounds });
-  });
+  }
   const joined: typeof parts = [];
   for (const part of parts) {
     const before = joined.at(-1);
@@ -126,43 +134,56 @@ export function setText(text: Text, fonts: FontBook): SetText {
     if (before?.run === part.run && fits(bounds)) Object.assign(before, { to: part.to, bounds });
     else joined.push(part);
   }
-  // A single word that is too large stays one layer, and a text of nothing but that is no group.
-  if (!marked.includes(true) && joined.length < 2) return { layout, words, marked, cuts: null };
-  return { layout, words, marked, cuts: joined.map(({ from, to, run }) => ({ from, to, marked: marked[run]! })) };
+  return joined.map(({ from, to, run }) => ({ from, to, marked: marked[run]! }));
 }
 
 /** A text as one layer: the letters of the whole of it, in the box of the whole of it. Also one without a letter has a size and a place. */
 export const wholeShape = (layout: TextLayout): Glyphs => glyphsOf(layout.letters, layout.size, { x0: 0, y0: 0, x1: layout.width, y1: layout.height });
 
+/** Where something in a text is, for a layer in the text's own: `at` is what the layer it is in is placed by, in the layout. */
+const slotAt = (x: number, y: number, at: Corner): Layer["slot"] => ({ x: tidy(x - at.x), y: tidy(y - at.y), z: 0, rotate: 0 });
+
+/** A place in the layout of a text, in pixels from its top left. */
+export interface Corner {
+  x: number;
+  y: number;
+}
+
+/** What nothing in a text has for itself: each doing it would throw a shadow on the letter beside it. */
+const OF_THE_WHOLE = { anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null, wipe: null, film: null, echo: null } as const;
+
 /**
- * A text as several layers, one for each of the `cuts`, in their order. `whole` is the text's own layer, a group from
- * here on: its place, its size and its opacity are those of all of them, and so is what is done to the picture they
- * make together, its effects, its blur, an edge that goes over it, its echo and how it is laid over what is behind it.
- * Each of them doing that for itself would throw a shadow on the letters beside it. What it is painted with, and how
- * that changes, is what each of them has, but for what `em` says of the marked ones. Without anything said of a single
+ * Some letters of a text as a layer of their own. `whole` is the text's own layer, a group from here on: its place, its
+ * size and its opacity are those of all of them, and so is what is done to the picture they make together, its effects,
+ * its blur, an edge that goes over it, its echo and how it is laid over what is behind it. What it is painted with, and
+ * how that changes, is what each of them has, unless `fill` or `stroke` is another. Without anything said of a single
  * one they look as the one layer would.
  */
-export function cutText(whole: Layer, layout: TextLayout, cuts: readonly LetterRun[], em: Emphasis | null): Layer[] {
-  return cuts.map((cut, i) => {
-    const letters = layout.letters.slice(cut.from, cut.to);
-    const [first, last] = [letters[0]!, letters.at(-1)!];
-    const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
-    const shape = { ...glyphsOf(letters, layout.sizes[first.run]!, bounds), at: { x: r(bounds.x0), y: r(bounds.y0) } };
-    const from = (part: "fill" | "stroke"): Painting => (cut.marked && em?.says.has(part) ? em.paint : whole);
-    const [fill, stroke] = [from("fill"), from("stroke")];
-    const [inFill, inStroke] = [tracksOfPaint(fill, "fill"), tracksOfPaint(stroke, "stroke")];
-    return {
-      ...whole,
-      // An author's name cannot have a colon in it.
-      id: `${whole.id}:${i + 1}`, kind: "text", parent: whole.id, of: whole.id, words: layout.text.slice(first.at, last.at + last.text.length), shape,
-      fill: fill.fill, stroke: stroke.stroke,
-      paintBox: fill === whole ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
-      tracks: { ...inFill.tracks, ...inStroke.tracks }, colors: { ...inFill.colors, ...inStroke.colors },
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", effects: [], mask: null, wipe: null, film: null, echo: null,
-      slot: { x: tidy(bounds.x0 + shape.w / 2 - whole.anchorX * layout.width), y: tidy(bounds.y0 + shape.h / 2 - whole.anchorY * layout.height), z: 0, rotate: 0 },
-    };
-  });
+export function cutText(
+  whole: Layer, layout: TextLayout, cut: LetterRun,
+  { id, parent, at, fill, stroke }: { id: string; parent: string; at: Corner; fill: Painting; stroke: Painting },
+): Layer {
+  const letters = layout.letters.slice(cut.from, cut.to);
+  const [first, last] = [letters[0]!, letters.at(-1)!];
+  const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
+  const shape = { ...glyphsOf(letters, layout.sizes[first.run]!, bounds), at: { x: r(bounds.x0), y: r(bounds.y0) } };
+  const [inFill, inStroke] = [tracksOfPaint(fill, "fill"), tracksOfPaint(stroke, "stroke")];
+  return {
+    ...whole, ...OF_THE_WHOLE, effects: [],
+    id, kind: "text", parent, of: whole.id, words: layout.text.slice(first.at, last.at + last.text.length), shape,
+    fill: fill.fill, stroke: stroke.stroke,
+    paintBox: fill === whole ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
+    tracks: { ...inFill.tracks, ...inStroke.tracks }, colors: { ...inFill.colors, ...inStroke.colors },
+    slot: slotAt(bounds.x0 + shape.w / 2, bounds.y0 + shape.h / 2, at),
+  };
 }
+
+/** A unit of a text that has to be drawn in several layers: the group they are in, which is placed by the middle of its box. */
+export const unitGroup = (whole: Layer, unit: Unit, id: string, at: Corner): Layer => ({
+  ...whole, ...OF_THE_WHOLE, effects: [],
+  id, kind: "group", parent: whole.id, of: whole.id, words: unit.words, shape: null, fill: null, stroke: null, paintBox: null, tracks: {}, colors: {}, wobble: null,
+  slot: slotAt(unit.box.x + unit.box.w / 2, unit.box.y + unit.box.h / 2, at),
+});
 
 /** What has a direction of its own, and it is from the right to the left: Hebrew, Arabic and the scripts related to them. */
 const FROM_THE_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;

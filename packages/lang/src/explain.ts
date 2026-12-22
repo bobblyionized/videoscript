@@ -58,7 +58,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E111", "unknown statement",
-        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
+        'A line at the top level, or a line that ends with a colon, starts with a word that is neither a statement nor a property. The statements are project, palette, tempo, music, image, let, mark, lens, seed, include, def, use, repeat, each, bg, scene, note, flash, wiggle and sway, and, under a text, em and each letter, each word or each line; the elements are group, panel, rect, ellipse, poly, star, line, path, text and image. It is nearly always a misspelling: the diagnostic then suggests the nearest word, and "vs check --fix" puts it in when it is one slip away and no other word is.',
       ],
       [
         "E201", "unknown name",
@@ -102,7 +102,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "E212", "property does not apply to this element",
-        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" block to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" to what is about a whole text, such as "align" or "wrap": there is room there only for how the marked words look. Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
+        'The property exists, and the place it is written in cannot take it. Some properties belong to certain elements: "radius" to a rect or a panel; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures" and the "em" and "each letter" blocks to a text; "fill" to shapes and panels, "dash" and "trim" to shapes; and a group takes only "pos", "scale", "rotate", "tilt", "opacity", "blend", "blur", "shadow", "glow", "flat", "mask" and "step". A property of an element cannot be written directly in a scene, and a camera or finish property cannot be written under an element. The code is also given when a property that is fixed for the whole element, such as "blend" or "font", is animated, when something with a colour that changes over time is "none" at one end, when a "smooth", a "wiggle" or a "sway" is asked of a colour, and when a "wiggle" or a "sway" is asked of an effect. And it is given under "em" and "each letter" to what is about a whole text, such as "align" or "wrap". Move the line to where it belongs; the colour of a text is "color", and of a shape "fill".',
       ],
       [
         "E213", "path on the network",
@@ -289,6 +289,9 @@ function quoted(text: string): string {
   return quoteString(text.length > MOST ? `${text.slice(0, MOST - 3)}...` : text);
 }
 
+/** So many ways that the words of a text look are told of one by one: with a colour of its own every letter is another. */
+const MOST_LOOKS = 4;
+
 /** An ID as it would be written in the script: one the author gave has its `#`; a generated one (`logo/2`, `title:1`) could not be written, and is shown bare. */
 const name = (id: string): string => (isGiven(id) ? `#${id}` : id);
 
@@ -469,15 +472,50 @@ function lettering(layer: Layer, draw: DrawLayer, painted: Painted): string[] {
   return out;
 }
 
-/** The box around the pieces of a text, as it was laid out. */
+/** The box around the pieces of a text, as it was laid out. A piece may be in a group of the text that moves by itself. */
 function around(pieces: readonly Layer[]): { width: number; height: number } {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const { shape, slot } of pieces) {
+  const groups = new Map(pieces.filter((p) => p.shape === null).map((p) => [p.id, p.slot] as const));
+  for (const { shape, slot, parent } of pieces) {
     if (shape === null || slot === null || !("x" in slot)) continue;
     const { w, h } = shapeBox(shape);
-    [x0, y0, x1, y1] = [Math.min(x0, slot.x - w / 2), Math.min(y0, slot.y - h / 2), Math.max(x1, slot.x + w / 2), Math.max(y1, slot.y + h / 2)];
+    const home = groups.get(parent ?? "");
+    const [x, y] = home && "x" in home ? [home.x + slot.x, home.y + slot.y] : [slot.x, slot.y];
+    [x0, y0, x1, y1] = [Math.min(x0, x - w / 2), Math.min(y0, y - h / 2), Math.max(x1, x + w / 2), Math.max(y1, y + h / 2)];
   }
   return { width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+}
+
+/** What a letter, a word or a line of a text can have for itself, by the names of the tracks. */
+const OF_A_UNIT: readonly (readonly [what: string, tracks: readonly string[]])[] = [
+  ["pos", ["posX", "posY", "posZ", "posXShare", "posYShare"]], ["scale", ["scaleX", "scaleY"]], ["rotate", ["rotate"]], ["tilt", ["tiltX", "tiltY"]], ["opacity", ["opacity"]], ["blur", ["blur"]],
+];
+
+/** How the letters, words or lines of a text follow each other, what the lines written for them came to for the first, and in what the others are different from it. */
+function followed(tl: Timeline, units: readonly Layer[], frame: number): string[] {
+  const [first, ...others] = units;
+  const starts = units.map((u) => u.start);
+  const steps = new Set(starts.slice(1).map((start, i) => start - starts[i]!));
+  const [step] = steps;
+  const there = units.filter((u) => frame >= u.start && frame < u.end).length;
+  const how = others.length === 0 ? `from frame ${show(starts[0]!)}`
+    : steps.size === 1 && step! > 0 ? `each ${step === 1 ? "a frame" : `${show(step!)} frames`} after the one before, from frame ${show(starts[0]!)}`
+    : steps.size === 1 && step === 0 ? `all from frame ${show(starts[0]!)}`
+    : `the first from frame ${show(Math.min(...starts))} and the last from frame ${show(Math.max(...starts))}`;
+  const out = [`${units.length === 1 ? "one part that does" : `${units.length} parts that do`} something by ${units.length === 1 ? "itself" : "themselves"}, ${how}${there < units.length ? `; ${there} of them ${there === 1 ? "is" : "are"} there` : ""}`];
+  const became = Object.hasOwn(tl.statements, first!.id) ? tl.statements[first!.id]!.became : undefined;
+  if (became !== undefined) out.push(`${name(first!.id)} ${quoted(first!.words ?? "")} came to: ${became}`);
+  if (others.length === 0) return out;
+  /** What a unit does, by its own time: the same words for two of them when they do the same. */
+  const does = (unit: Layer, tracks: readonly string[]): string => JSON.stringify(tracks.map((track) => {
+    const { keys = [], moves = [] } = unit.tracks[track] ?? {};
+    return [keys.map((k) => [show(k.f - unit.start), show(k.v), k.ease]), moves.map((m) => [m.kind, m.amount, m.period, m.seed])];
+  }));
+  const paints = (unit: Layer): string => JSON.stringify([unit.fill, (unit.colors.fill?.keys ?? []).map((k) => [show(k.f - unit.start), k.c, k.ease])]);
+  const other = OF_A_UNIT.filter(([, tracks]) => others.some((unit) => does(unit, tracks) !== does(first!, tracks))).map(([what]) => what);
+  if (others.some((unit) => unit.kind === "text" && first!.kind === "text" && paints(unit) !== paints(first!))) other.push("color");
+  out.push(`the others ${other.length === 0 ? "do the same" : `differ in ${list(other)}`}`);
+  return out;
 }
 
 /** Everything else written for a drawn layer: its size, its paint, and what is done to its picture. `now` is as in `placement`. */
@@ -607,23 +645,39 @@ export function explainAt(tl: Timeline, frame: number): string {
    */
   const describeText = (text: Layer, whole: DrawLayer | null, among: readonly DrawLayer[]): void => {
     const pieces = tl.layers.filter((l) => l.of === text.id);
+    const draws = new Map(among.map((l) => [l.id, l] as const));
     const drawn = pieces.flatMap((piece) => {
-      const draw = among.find((l) => l.id === piece.id);
+      const draw = draws.get(piece.id);
       return draw === undefined ? [] : [{ piece, draw }];
     });
+    // What moves by itself has a number behind a dot, and any other piece one behind a colon.
+    const units = pieces.filter((piece) => piece.id.startsWith(`${text.id}.`) && !piece.id.includes(":", text.id.length));
+    const moves = (piece: Layer): string[] => {
+      const { blur } = piece.tracks;
+      const at = clock(piece, frame);
+      return [...placement(tl, piece, frame, at, null, panel(piece, frame)), ...(blur ? [entry(`blur ${px(evalTrack(blur, at, 0))}`, [blur], frame)] : [])];
+    };
     const looks = new Map<string, string[]>();
     for (const { piece, draw } of drawn) {
-      const look = lettering(piece, draw, paints(piece)).join(", ");
+      const look = [...(units.includes(piece) ? [] : moves(piece)), ...lettering(piece, draw, paints(piece))].join(", ");
       looks.set(look, [...(looks.get(look) ?? []), quoted(piece.words ?? "")]);
     }
     const one = drawn[0]!.draw;
-    const opacity = (whole?.opacity ?? 1) * Math.max(...drawn.map(({ draw }) => draw.opacity));
+    /** How far a piece is faded by itself, and by what it is in as a part of the text. */
+    const faded = (piece: Layer | undefined): number => (piece === undefined || piece.of === null ? 1 : Math.min(1, Math.max(0, evalTrack(piece.tracks.opacity, clock(piece, frame), 1))) * faded(byId.get(piece.parent ?? "")));
+    const opacity = (whole?.opacity ?? 1) * Math.max(...drawn.map(({ piece, draw }) => draw.opacity / faded(piece)));
     const now = clock(text, frame);
+    const moving = units.find((unit) => frame >= unit.start && frame < unit.end && Object.values(unit.tracks).some((track) => movingUntil(track, frame) !== null));
     describe(text, what(tl, text, { ...one, ...around(pieces) }), [
       ...placement(tl, text, frame, now, opacity, panel(text, frame)),
       ...(looks.size === 1 ? looks.keys() : []),
       ...appearance(text, { ...(whole ?? one), ax: text.anchorX, ay: text.anchorY }, frame, now, paints(text)),
-    ], looks.size === 1 ? [] : [...looks].map(([look, words]) => `${words.join(", ")}: ${look}`));
+    ], [
+      ...(looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look, words]) => `${words.join(", ")}: ${look}`)),
+      ...(looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : []),
+      ...(units.length === 0 ? [] : followed(tl, units, frame)),
+      ...(moving === undefined ? [] : [`${name(moving.id)} ${quoted(moving.words ?? "")} now: ${moves(moving).join(", ")}`]),
+    ]);
   };
 
   const masks = new Map<string, DrawLayer>();
@@ -665,9 +719,10 @@ export function explainAt(tl: Timeline, frame: number): string {
     }
     return true;
   };
-  const groups = tl.layers.filter((l) => l.kind === "group" && alive(l) && !shown.has(l.id));
+  // The groups in a text are told of with the text.
+  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !shown.has(l.id));
   if (groups.length > 0) lines.push("groups:");
-  for (const group of groups) describe(group, origin(tl, group.id), placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
+  for (const group of groups) describe(group, group.words === null ? origin(tl, group.id) : `text ${quoted(group.words)}, of which nothing is seen`, placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
 
   const named = Object.keys(tl.statements).filter((id) => {
     const s = tl.statements[id]!;

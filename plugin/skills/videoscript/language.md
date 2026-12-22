@@ -208,7 +208,7 @@ text "COFFEE":  #word
 
 **Text on a line.** The capitals of a single line stand in the middle of its box, and the letters stand at 80% of the box's height in Inter and JetBrains Mono, 85.3% in Anton and 78.3% in Instrument Serif. So `anchor 0% 80%` puts the start of the line the letters stand on at `pos`, which lines up words of different sizes.
 
-**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
+**Some words in another look.** A text with an `em:` block has the words between stars drawn the way the block says. It takes `font`, `size`, `weight`, `color`, `stroke`, `tracking` and `figures`, and `pos`, `scale`, `rotate`, `tilt`, `opacity` and `blur`, which add to where the words stand; the rest is about the whole text. Its `color` and its `stroke` can change, and until they do the words look as the text does at its beginning. The words stand on one line and move as one. Without an `em:` a star is a star. A style can bring an `em:` with it.
 
 ```vs-scene
 text "Brewed *slowly*,\nby hand.":
@@ -217,6 +217,23 @@ text "Brewed *slowly*,\nby hand.":
     font "Instrument Serif"
     color sun
 ```
+
+**Letters, words and lines that move by themselves.** `each letter:`, `each word:` or `each line:` under a text says what each of them does. A text has one such block.
+
+```vs-scene
+text "FIELD TOYS":
+  size 200px
+  each letter stagger 2f:
+    pos rand(-90px, 90px) 120px -> 0px 0px ease arrive over 10f
+    opacity 0% -> 100% over 5f
+    color mix(sun, sea, $t)
+```
+
+- It takes `pos`, `scale`, `rotate`, `tilt`, `opacity`, `color` and `blur`, with `wiggle` and `sway` of them. A `pos` is from where the letter stands in the text, and it turns and grows about its own middle. All else is about the whole text and stands under the text.
+- `$i`, `$n`, `$t` and `$d` count the letters here, whatever loops are around; a space is none. To use the number of a loop as well, name the loop: `repeat 3 as row:`. `rand` draws anew for each letter.
+- `stagger` and `spread` are those of a loop. A letter is not there before its turn, and its times count from then. For a wave through a text that stands there, leave `stagger` out and put the delay on the line: `pos 0px 0px -> 0px -30px over 8f at (1s + $i * 2f) -> 0px 0px over 8f`.
+- The place the text takes, its lines and its paint stay those of the whole text. With `#title` on the text, `title.2` is its second letter.
+- Words marked for `em:` do what `each` says too, and where `em:` says something about the same property, that counts instead.
 
 **What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole.
 

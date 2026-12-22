@@ -272,13 +272,15 @@ describe("one word in another face", () => {
 
   it("takes what belongs to the whole text under the text only", () => {
     const code = (line: string): string[] => messagesOf(scene(`text "a *b*":\n    em:\n      ${line}`));
-    for (const line of ["align left", "wrap 40px", "fit 40px", "leading 100%", "pos 1px 1px", "opacity 50%", "anchor 0% 0%", "shadow red 1px 1px 1px"]) {
+    for (const line of ["align left", "wrap 40px", "fit 40px", "leading 100%", "anchor 0% 0%", "blend screen", "motionblur off", "shadow red 1px 1px 1px"]) {
       expect(code(line), line).toEqual([expect.stringMatching(/^E212 t\.vs:5:7 .*whole text/)]);
     }
     expect(code("radius 4px")).toEqual([expect.stringMatching(/^E212 /)]);
     expect(code("colr red")).toEqual([expect.stringMatching(/^E202 .*did you mean "color"/)]);
     expect(code('font "Inter" -> "Anton"')).toEqual([expect.stringMatching(/^E212 .*cannot change over time/)]);
-    for (const line of ["wiggle rotate 3deg every 1s", "sway pos 3px 0px every 1s"]) expect(code(line), line).toEqual([expect.stringMatching(/^E212 t\.vs:5:7 .*whole text/)]);
+    // What a marked word can do by itself is no longer about the whole text; to what cannot move there is nothing to add.
+    for (const line of ["pos 1px 1px", "opacity 50%", "wiggle rotate 3deg every 1s", "sway pos 3px 0px every 1s"]) expect(code(line), line).toEqual([]);
+    for (const line of ["wiggle size 3px every 1s", "sway tracking 3px every 1s"]) expect(code(line), line).toEqual([expect.stringMatching(/^E212 t\.vs:5:\d+ .*whole text/)]);
     expect(messagesOf(scene('text "a *b*":\n    em:\n      color red\n      color white'))).toEqual([expect.stringMatching(/^E305 t\.vs:6:7 .*line 5/)]);
     expect(messagesOf(scene('text "a *b*":\n    em:\n      color red\n    em:\n      color white'))).toEqual([expect.stringMatching(/^E305 t\.vs:6:5 .*line 4/)]);
   });

@@ -73,6 +73,7 @@ function textsDuring(stage: Stage): string[] {
     const { first, last } = stage.life.get(layer.id)!;
     const keys = [first, last, ...cameraKeys];
     for (let cur: Layer | undefined = layer, i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) keys.push(...keyFrames(Object.values(cur.tracks)));
+    if (layer.kind === "group") for (const piece of pieces) keys.push(piece.start, ...keyFrames(Object.values(piece.tracks)));
     const stops = [...new Set(keys.map(Math.round))].filter((f) => f >= first && f <= last).sort((a, b) => a - b);
     const frames = stops.flatMap((f, i) => (i === 0 ? [f] : [Math.round((stops[i - 1]! + f) / 2), f]));
     const every = Math.max(1, frames.length / LOOKS);

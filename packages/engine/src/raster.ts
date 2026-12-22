@@ -84,6 +84,10 @@ const unit = (v: number): number => (v > 0 ? Math.min(1, v) : 0);
  */
 export function contentKey(layer: DrawLayer): string {
   const { shape, fill } = layer;
+  if (layer.kind === "text" && shape?.kind === "glyphs" && fill?.kind === "solid" && layer.stroke === null && layer.trim === null && fill.color.every(Number.isFinite)) {
+    // The same, only quicker: a text can have hundreds of letters that move, and each is asked for on every frame.
+    return `letters ${fill.color.map((c) => Math.round(c * 1e6)).join(" ")} ${lettersKey(shape)}`;
+  }
   return canonicalJson({
     kind: layer.kind, shape: shape?.kind === "glyphs" ? lettersKey(shape) : shape, fill, stroke: layer.stroke, trim: layer.trim,
     source: layer.source, width: layer.width, height: layer.height,
@@ -207,8 +211,11 @@ function texels(length: number): number {
   return length > 0 && Number.isFinite(length) ? Math.max(1, Math.ceil(length - SNAP)) : 1;
 }
 
-/** The parts of a texel that a box can begin at. */
-const GRID = 64;
+/**
+ * The parts of a texel that a box can begin at. The browser rounds an edge to a quarter of a texel, and one that is a
+ * little off may be rounded the other way, all along a stem: so they are much finer than anybody could see.
+ */
+const GRID = 1024;
 
 /**
  * How far into its first texel a layer's box begins, across and down: 0 up to
@@ -569,7 +576,9 @@ export function rasterizeLayer(
   const s = positive(scale) || 1;
   const { width, height, pad } = rasterSize(layer, s, glyphs);
   const canvas = new OffscreenCanvas(width, height);
-  const ctx = context(canvas);
+  // Letters are drawn by the processor whatever their size: a graphics card rounds the edges of a large letter in another way
+  // than those of a whole text, and a letter by itself would be another one than in its word. For a small one it is quicker, too.
+  const ctx = context(canvas, layer.kind === "text");
 
   const { shape, source } = layer;
   if (layer.kind === "backdrop") drawBackdrop(ctx, layer, s, width, height);

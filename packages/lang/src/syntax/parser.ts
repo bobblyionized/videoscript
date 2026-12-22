@@ -131,6 +131,7 @@ class Parser extends Statements {
     if (stmt.kind === "scene") return { body: stmt.body, context: "scene" };
     if (stmt.kind === "element") return { body: stmt.body, context: stmt.element === "group" || stmt.element === "panel" ? "group" : stmt.element === "text" ? "text" : "leaf" };
     if (stmt.kind === "em") return { body: stmt.body, context: "leaf" };
+    if (stmt.kind === "units") return { body: stmt.body, context: "units" };
     if (stmt.kind === "use") return { body: stmt.body, context: "use" };
     if (stmt.kind === "palettes") return { body: stmt.body, context: "palettes" };
     if (isHeader(stmt)) return { body: stmt.body, context: stmt.kind === "def" ? "def" : "group" };

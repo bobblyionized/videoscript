@@ -980,6 +980,60 @@ describe("camera words", () => {
 // Captions
 // ---------------------------------------------------------------------------
 
+describe("a text whose letters move", () => {
+  /** Two seconds at 30 fps with a text of twelve letters, which come in over the first half second. */
+  const board = (...lines: string[]): Panel[] =>
+    boardPanels(compileOk(`project "t" 1080x1920 @30\nscene s for 2s:\n  text "twelve wordy":  #title\n    size 120px\n${lines.map((l) => `    ${l}\n`).join("")}`));
+  const ANYWHERE = "pos rand(-400px, 400px) rand(-600px, 600px) -> 0px 0px over 8f";
+
+  test("is one thing with one arrow when they all come from below", () => {
+    const [start, ...rest] = board("each letter stagger 1f:", "  pos 0px 500px -> 0px 0px over 8f", "  opacity 0% -> 100% over 4f");
+    expect(start!.arrows.map((a) => a.name)).toEqual(["title"]);
+    expect(start!.arrows[0]!.to[1]).toBeLessThan(start!.arrows[0]!.from[1] - 100);
+    expect(start!.also).toEqual({ names: [], more: 0 });
+    expect(rest.flatMap((p) => p.arrows)).toEqual([]);
+  });
+
+  test("has no arrow when they come from all sides, and its name once", () => {
+    for (const [by, from] of [["letter", ANYWHERE], ["word", "pos (($i * 2 - 1) * 400px) 300px -> 0px 0px over 8f"]]) {
+      const [start] = board(`each ${by} stagger 1f:`, `  ${from}`, "  rotate 200deg -> 0deg over 8f");
+      expect([start!.arrows, start!.turns, start!.also], by).toEqual([[], [], { names: ["title"], more: 0 }]);
+    }
+  });
+
+  test("goes by its words when it has no name", () => {
+    const [start] = boardPanels(compileOk(`project "t" 1080x1920 @30\nscene s for 2s:\n  text "a few words":\n    each word:\n      ${ANYWHERE}`));
+    expect(start!.also).toEqual({ names: ['"a few words"'], more: 0 });
+  });
+
+  test("has an arrow when it goes somewhere as a whole, whatever its letters do in small", () => {
+    const [start] = board("pos 540px 400px -> 540px 1400px over 1s", "each letter:", "  pos rand(-9px, 9px) 0px -> 0px 0px over 8f");
+    expect(start!.arrows.map((a) => a.name)).toEqual(["title"]);
+  });
+
+  test("has none for letters that turn, each about its own middle", () => {
+    const [start] = board("each letter stagger 1f:", "  rotate 360deg -> 0deg over 10f");
+    expect([start!.arrows, start!.turns, start!.also.names]).toEqual([[], [], ["title"]]);
+  });
+
+  test("names a marked word that moves by itself", () => {
+    const [start] = boardPanels(compileOk('project "t" 1080x1920 @30\nscene s for 2s:\n  text "one *word*":\n    em:\n      pos 0px 600px -> 0px 0px over 8f'));
+    expect(start!.arrows.map((a) => a.name)).toEqual(['"word"']);
+  });
+
+  test("is read, also when its letters are only there for a moment", () => {
+    for (const lines of [["each letter stagger 1f at 1s:", "  pos 0px 0px -> 9000px 0px over 5f at 8f"], ["each letter stagger 1f:", "  opacity 0% -> 100% over 2f at 1s -> 0% over 2f".replace(" at 1s -> 0% over 2f", " -> 0% over 2f at 1s")]]) {
+      expect(board(...lines)[0]!.caption.texts, lines.join()).toEqual(["twelve wordy"]);
+    }
+  });
+
+  test("counts as one thing on its way, so that a pose is not put off by the number of its letters", () => {
+    // From 0.9 s on a card slides, and until then letters come in: one thing at a time, and the pose stays in the middle.
+    const at = (text: string): number => boardPanels(compileOk(`project "t" 1080x1920 @30\nscene s for 2s:\n  text "${text}":\n    each letter:\n      pos 0px 90px -> 0px 0px over 2s\n`))[1]!.frame;
+    expect(at("abcdefghijkl")).toBe(at("a"));
+  });
+});
+
 describe("captions", () => {
   test("every panel of a scene carries the scene's caption", () => {
     const p = boardPanels(tl);

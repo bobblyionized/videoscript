@@ -133,6 +133,18 @@ describe("layerRows", () => {
     expect(row!.moves).toEqual([[0, 5], [10, 30]]);
   });
 
+  test("a text and its letters are one row, also where a word of it is a group", () => {
+    const come = (from: number, to: number): Record<string, Track> => ({ opacity: { keys: [{ f: from, v: 0 }, { f: to, v: 1 }] } });
+    const piece = (id: string, over: Partial<Layer>): Layer => layer(id, { kind: "text", parent: "t", of: "t", ...over });
+    const rows = layerRows(timeline({
+      layers: [
+        layer("t", { kind: "group", words: "a bc" }), piece("t.1", { words: "a", tracks: come(0, 10) }),
+        piece("t.2", { kind: "group", words: "bc", tracks: come(20, 30) }), piece("t.2:1", { parent: "t.2", words: "b" }), piece("t.2:2", { parent: "t.2", words: "c" }), layer("s"),
+      ],
+    }));
+    expect(rows.map((r) => [r.id, r.kind, r.words, r.moves])).toEqual([["t", "text", "a bc", [[0, 10], [20, 30]]], ["s", "shape", "", []]]);
+  });
+
   test("a layer is on screen only while the groups around it are", () => {
     const rows = layerRows(timeline({ layers: [layer("g", { kind: "group", start: 60, end: 120 }), layer("x", { parent: "g", start: 0, end: 180 })] }));
     expect(rows.map((r) => alive(r, 59))).toEqual([false, false]);

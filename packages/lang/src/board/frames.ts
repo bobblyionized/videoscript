@@ -51,8 +51,8 @@ function busyFrames(stage: Stage): number[] {
   const step = (a: AnyKey | undefined, b: AnyKey | undefined): number => (b === undefined || !isMove(a, b) ? 0 : "v" in a! && "v" in b ? b.v - a.v : NaN);
 
   let thing = 0;
-  const count = (tracks: (Track | ColorTrack | undefined)[], from: number, to: number): void => {
-    thing++;
+  const count = (tracks: (Track | ColorTrack | undefined)[], from: number, to: number, partOf = false): void => {
+    if (!partOf) thing++;
     for (const track of tracks) {
       const keys: readonly AnyKey[] = track?.keys ?? [];
       for (let i = 1; i < keys.length; i++) {
@@ -76,7 +76,8 @@ function busyFrames(stage: Stage): number[] {
   };
   for (const layer of tl.layers) {
     const life = stage.life.get(layer.id)!;
-    count([...Object.values(layer.tracks), ...Object.values(layer.colors)], life.first, life.last);
+    // The pieces of a text come right after it, and are one thing with it, however many letters fly in.
+    count([...Object.values(layer.tracks), ...Object.values(layer.colors)], life.first, life.last, layer.of !== null);
   }
   count(Object.values(stage.colorTracks), first, last);
   count(Object.values(stage.cameraTracks), first, last);

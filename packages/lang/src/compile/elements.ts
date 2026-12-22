@@ -309,9 +309,10 @@ export class Elements extends Texts {
         if (more !== undefined) added.push(more);
       }
       // Only a style can bring it to something else than a text.
-      if (s.kind === "em" && text === null) {
+      if ((s.kind === "em" || s.kind === "units") && text === null) {
         this.findings.at(s.span, s.copy);
-        this.report("E212", s.span, `"em" says how the marked words of a text look, and this is a ${stmt.element}`);
+        const what = s.kind === "em" ? '"em" says how the marked words of a text look' : `"each ${s.by}" says what each ${s.by} of a text does`;
+        this.report("E212", s.span, `${what}, and this is a ${stmt.element}`);
       }
       if (s.kind !== "prop") continue;
       this.findings.at(s.span, s.copy);

@@ -12,6 +12,7 @@
  *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
  *     `use NAME(VALUE, NAME=VALUE) at T for D`,
  *     `repeat N as NAME stagger D from WORD at T until T`,
+ *     `each letter stagger D from WORD at T`,
  *     `-> VALUES smooth ease NAME over DUR every D times N at T`,
  *     `wiggle NAME AMOUNT every D seed N at T`,
  *     `palette ease NAME over D every D times N at T`;
@@ -214,6 +215,7 @@ function settleUnits(file: File): void {
           stack.push({ body: s.body, place: null });
           break;
         case "em":
+        case "units":
           // What is written there means what it means under the text.
           stack.push({ body: s.body, place: "text" });
           break;
@@ -372,6 +374,8 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
     }
     case "em":
       return "em";
+    case "units":
+      return `each ${s.by}${staggered(s.stagger)}${timeClause("at", s.at)}`;
     case "prop":
       return `${s.name} ${chain(s.chain)}`;
     case "moveProp":

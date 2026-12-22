@@ -284,7 +284,7 @@ describe("contentBox of images and text", () => {
     // A letter that leans out of a text on the left begins before it.
     expect(gridShift(text({ at: { x: -0.25, y: -1.5 } }), 1)).toEqual([0.75, 0.5]);
     // So near the next texel that it is the next: never a whole one.
-    expect(gridShift(text({ at: { x: 7.999, y: 8.001 } }), 1)).toEqual([0, 0]);
+    expect(gridShift(text({ at: { x: 7.9999, y: 8.0001 } }), 1)).toEqual([0, 0]);
     // 120 px that begin a quarter of a texel in reach into the 121st.
     expect(rasterSize(piece, 1, OUTLINES)).toEqual({ width: 123, height: 122, pad: 1 });
     // It is not part of the content: the cache adds it, at the scale that it draws at.

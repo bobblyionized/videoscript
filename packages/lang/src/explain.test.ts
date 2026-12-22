@@ -552,6 +552,72 @@ scene s for 1s:
     ]);
   });
 
+  test("a text whose letters move is one text, with what the lines came to for the first of them", () => {
+    const tl = timeline(`project "t" 1080x1920 @30
+scene s for 1s:
+  text "Halo":  #title
+    size 100px
+    opacity 50%
+    each letter stagger 2f:
+      pos ($i * 40px - 60px) 90px -> 0px 0px ease linear over 9f
+      opacity 0% -> 100% ease linear over 5f
+  text "a *b*, c":  #two
+    size 100px
+    each word:
+      scale 50%
+    em:
+      color red
+      rotate 9deg
+`);
+    const lines = explainAt(tl, 3).split("\n");
+    expect(lines.slice(lines.indexOf("drawn, back to front:"))).toEqual([
+      "drawn, back to front:",
+      '  #title  text "Halo" 240x120  t.vs:3',
+      '    opacity 50%, font "Inter", size 100px, weight 700, color #ffffff',
+      "    4 parts that do something by themselves, each 2 frames after the one before, from frame 0; 2 of them are there",
+      '    #title.1 "H" came to: pos -60px 90px -> 0px 0px ease linear over 9f; opacity 0% -> 100% ease linear over 5f',
+      "    the others differ in pos",
+      '    #title.1 "H" now: pos -40px 60px (moving until frame 9), opacity 60% (moving until frame 5)',
+      '  #two  text "a b, c" 360x120  t.vs:9',
+      '    "a", ",", "c": font "Inter", size 100px, weight 700, color #ffffff',
+      '    "b": font "Inter", size 100px, weight 700, color #ff0000',
+      "    3 parts that do something by themselves, all from frame 0",
+      '    #two.1 "a" came to: scale 50%',
+      "    the others differ in rotate",
+      "",
+    ]);
+  });
+
+  test("the letters of a text say what differs, and what does not", () => {
+    const parts = (each: string, line: string, frame = 5): string[] =>
+      explainAt(timeline(`project "t" 1080x1920 @30\nscene s for 1s:\n  text "abcdef":  #t\n    each letter${each}:\n      ${line}\n`), frame).split("\n").filter((l) => /parts|others|now/.test(l)).map((l) => l.trim());
+    expect(parts(" stagger 1f", "opacity 0% -> 100% over 3f")).toEqual([
+      "6 parts that do something by themselves, each a frame after the one before, from frame 0", "the others do the same", expect.stringMatching(/^#t\.4 "d" now: opacity \d/),
+    ]);
+    expect(parts(" stagger 2f from center", "color mix(red, blue, $t)")).toEqual([
+      "6 parts that do something by themselves, the first from frame 0 and the last from frame 4", "the others differ in color",
+    ]);
+    expect(parts("", "wiggle pos 3px 3px every 1s")).toEqual(["6 parts that do something by themselves, all from frame 0", "the others differ in pos"]);
+  });
+
+  test("letters that all look different are not told of one by one", () => {
+    const text = explainAt(timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  text "abcdef":\n    each letter:\n      color mix(red, blue, $t)\n'), 0);
+    expect(text.match(/color #/g)).toHaveLength(4);
+    expect(text).toMatch(/^ {4}and 2 more that look different$/m);
+  });
+
+  test("a text of which nothing is there yet is among the groups", () => {
+    const text = explainAt(timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  text "ab":  #t\n    each letter stagger 2f at 10f:\n      rotate 3deg\n'), 3);
+    expect(text).toMatch(/^groups:\n {2}#t {2}text "ab", of which nothing is seen {2}t\.vs:3$/m);
+    expect(text).not.toContain("t.1");
+  });
+
+  test("a marked word that moves by itself says how", () => {
+    const text = explainAt(timeline('project "t" 1080x1920 @30\nscene s for 1s:\n  text "a *b*":\n    size 100px\n    em:\n      pos 0px 40px -> 0px 0px ease linear over 10f\n      blur 4px\n'), 5);
+    expect(text).toMatch(/^ {4}"a": font "Inter"/m);
+    expect(text).toMatch(/^ {4}"b": pos 0px 20px \(moving until frame 10\), blur 4px, font "Inter"/m);
+  });
+
   test("a timeline made by hand, with pieces missing, is still explained", () => {
     const layer = (id: string, over: Partial<Layer>): Layer => layerOf(id, { end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, ...over });
     const odd: Timeline = timelineOf([

@@ -537,13 +537,14 @@ export class Motions extends Times {
    */
   protected moveProp(s: MovePropStmt, home: PropertyPlace, block: Block, place: string): Added | undefined {
     this.findings.at(s.span, s.copy);
-    const spec = this.property(s, home);
-    const added = spec && this.addition(s, spec, block, place);
+    const added = this.addition(s, home, block, place);
     if (s.id !== undefined) this.statement(fullId(s.copy, s.id), s, added?.[0]?.[1].from ?? block.start, block.end, home);
     return added;
   }
 
-  private addition(s: MovePropStmt, spec: PropertySpec, block: Block, place: string): Added | undefined {
+  protected addition(s: MovePropStmt, home: PropertyPlace, block: Block, place: string): Added | undefined {
+    const spec = this.property(s, home);
+    if (spec === undefined) return undefined;
     if (spec.tracks === null) {
       this.report("E212", s.nameSpan, `"${s.move}" adds to numbers that can change over time, and "${s.name}" has ${spec.painted ? "a colour in it" : "none"}`);
       return undefined;

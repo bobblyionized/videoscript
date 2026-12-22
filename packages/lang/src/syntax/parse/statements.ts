@@ -28,10 +28,10 @@ const OF_A_ROW: ReadonlySet<string> = new Set(["ease", "over", "every", "times",
 const WHEN_AND_HOW: ReadonlySet<string> = new Set([...OF_A_ROW, "loop"]);
 
 /**
- * Where a line sits; `def` is a group that may turn out to be a style, and `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
+ * Where a line sits; `def` is a group that may turn out to be a style, `units` is what each letter of a text does, and `palettes` is a row of them. `lost` is a block whose header could not be trusted: anything is accepted
  * there, so one mistake is not reported again on every line under it.
  */
-export type Context = "top" | "scene" | "group" | "def" | "text" | "leaf" | "use" | "palettes" | "lost";
+export type Context = "top" | "scene" | "group" | "def" | "text" | "units" | "leaf" | "use" | "palettes" | "lost";
 
 export class Statements extends Parts {
   protected statement(context: Context): Stmt {
@@ -66,7 +66,14 @@ export class Statements extends Parts {
       case "wiggle":
       case "sway": return this.moveProp(t, t.name);
       case "repeat": this.holdsElements(t, context); return this.repeat(t);
-      case "each": this.holdsElements(t, context); return this.each(t);
+      case "each":
+        if (this.takesApart(context === "text")) {
+          if (context === "units") this.fail(t.span, "a text has units of one kind, and this line is already for one of them: write only one of the two");
+          if (context !== "text" && context !== "def" && !lost) this.fail(t.span, 'without a list, "each" is only allowed directly under a text, and says what each letter, word or line of it does; a loop goes on with "in", as in: each word in "one", "two":');
+          return this.units(t);
+        }
+        this.holdsElements(t, context);
+        return this.each(t);
       case "note": this.only(t, context === "scene" || lost, "directly inside a scene"); return this.note(t);
       case "bg": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.bg(t);
       case "flash": this.only(t, inSceneOrTop, "at the top level or directly inside a scene"); return this.flash(t);
@@ -93,7 +100,7 @@ export class Statements extends Parts {
 
   /** Reports something that is drawn, or draws, in a block that cannot have it. */
   private holdsElements(t: Token, context: Context): void {
-    if (context === "leaf" || context === "text") this.fail(t.span, "only a group or a panel can contain other elements");
+    if (context === "leaf" || context === "text" || context === "units") this.fail(t.span, "only a group or a panel can contain other elements");
     if (context === "use") this.fail(t.span, 'under a "use" stand properties of the part as a whole: what it draws is written in its "def"');
   }
 
