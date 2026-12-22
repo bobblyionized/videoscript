@@ -94,7 +94,11 @@ export function coloursSeen(tl: Timeline, { written, mixed }: Colours, only: Sce
     }
     addEffects(effects.slice(Math.max(0, last)), scenes);
   }
-  for (const scene of only !== null ? [only] : tl.scenes) addEffects(scene.effects.slice(Math.max(0, recolouredBy(scene.effects, scene.start))), [scene]);
+  for (const scene of only !== null ? [only] : tl.scenes) {
+    addEffects(scene.effects.slice(Math.max(0, recolouredBy(scene.effects, scene.start))), [scene]);
+    // What comes over the picture on the way into it.
+    for (const color of scene.transition?.colors ?? []) add(color, [scene]);
+  }
 
   const all = [...found].map(([key, color]) => {
     const [r, g, b] = color;

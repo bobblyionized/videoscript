@@ -5,11 +5,16 @@
  * can be seen and its middle is in the frame. The ready-made moves say themselves
  * when they are over (`StatementInfo.moves`), those of the groups around a text
  * as well; a text that is faded in by hand counts from half of its opacity on.
+ *
+ * While one scene goes over into the next nobody reads what is in either: a text
+ * counts from when that is over, and until it begins. What stands outside the
+ * scenes and lies over both of them goes on being read.
  */
 import { inFrame, outlineIn, seenAt, type Corner } from "../board/stage.js";
 import { cameraAtRest, cameraPose, cameraTracks, sceneAt } from "../timeline/camera.js";
+import { sharedBy } from "../timeline/shared.js";
 import { isMove } from "../timeline/color.js";
-import type { Layer, Timeline, Track } from "../timeline/ir.js";
+import type { Layer, SceneInfo, Timeline, Track } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
 import { pathBounds, type Box } from "../timeline/path.js";
 import { isPanel } from "../timeline/picture.js";
@@ -134,8 +139,14 @@ export class Reading {
     if (from >= to) return { from, frames: 0, needs, rest: null, outside: false };
 
     const faders = [...new Set([layer, ...around, ...parts])].filter((l) => varies(l.tracks.opacity)).map((l) => ({ track: l.tracks.opacity, half: mostOf(l) / 2 }));
-    const isThere = (f: number): boolean => faders.every(({ track, half }) => evalTrack(track, f, 1) >= half - EPS);
-    const camera = cameraTracks(tl, sceneAt(tl, from));
+    /** The transitions while it is there, and those of them that it takes part in. */
+    const shared = tl.scenes.flatMap(({ start, transition }, i) => (transition !== null && start < to && start + transition.length > from ? [{ i, from: start, to: start + transition.length }] : []));
+    const hidden = shared.filter(({ i }) => {
+      const [old, next] = [tl.scenes[i - 1]!, tl.scenes[i]!];
+      return layer.scene === null ? !text.leaves.every((leaf) => sharedBy(tl, old, next, this.index).over.has(leaf)) : layer.scene === old.name || layer.scene === next.name;
+    });
+    const isThere = (f: number): boolean => hidden.every((one) => f < one.from || f >= one.to) && faders.every(({ track, half }) => evalTrack(track, f, 1) >= half - EPS);
+    const camera = cameraTracks(tl, this.sceneOf(text, from));
     const moving = (tracks: readonly (Track | undefined)[]): Track[] => tracks.filter((track) => track !== undefined && varies(track)) as Track[];
     const [own, cameras] = [moving([layer, ...around].flatMap(({ tracks }) => PLACES.map((name) => tracks[name]))), moving(CAMERA.map((name) => camera[name]))];
     const goes = own.length + cameras.length > 0;
@@ -144,7 +155,7 @@ export class Reading {
 
     let best = { from, frames: 0 };
     let outside = goes;
-    if (faders.length === 0 && !goes) best = { from, frames: to - from };
+    if (faders.length + hidden.length === 0 && !goes) best = { from, frames: to - from };
     else {
       for (let f = from, start = from; f < to && best.frames < needs - EPS; f++) {
         const isInside = !goes || this.isInFrame(text, f);
@@ -157,7 +168,7 @@ export class Reading {
     const isSeen = (f: number): boolean => isThere(f) && (!goes || this.isInFrame(text, f));
     own.push(...faders.map(({ track }) => track!));
     // A camera that creeps in has no rest, and a text has come to its own under it all the same.
-    const rest = this.restIn(restsOf([...own, ...cameras], from, to), isSeen) ?? this.restIn(restsOf(own, from, to), isSeen);
+    const rest = this.restIn(restsOf([...own, ...cameras], shared, from, to), isSeen) ?? this.restIn(restsOf(own, shared, from, to), isSeen);
     return { ...best, needs, rest: rest ?? Math.floor(best.from + (best.frames - 1) / 2), outside };
   }
 
@@ -180,9 +191,12 @@ export class Reading {
     return this.last.at;
   }
 
+  /** The scene that a text is in, or for one that is in none the one that is on at a frame. */
+  private readonly sceneOf = ({ layer }: TextOn, frame: number): SceneInfo | null => this.tl.scenes.find(({ name }) => name === layer.scene) ?? sceneAt(this.tl, frame);
+
   /** The camera that sees a text: that of its scene, or for what ignores it the one at rest. */
-  private viewOf({ layer, around }: TextOn, frame: number) {
-    return [layer, ...around].some((l) => l.fixed) ? cameraAtRest(this.tl).viewProj : cameraPose(this.tl, frame).viewProj;
+  private viewOf(text: TextOn, frame: number) {
+    return [text.layer, ...text.around].some((l) => l.fixed) ? cameraAtRest(this.tl).viewProj : cameraPose(this.tl, frame, frame, this.sceneOf(text, frame)).viewProj;
   }
 
   /** Where in the frame the middle of a text is, or of one layer of it; null when that is behind the camera. */
@@ -279,9 +293,12 @@ function mostOf({ tracks: { opacity } }: Layer): number {
   return Math.max(...(opacity.curve?.v ?? opacity.keys.map(({ v }) => v)));
 }
 
-/** The times between `from` and `to` in which none of the tracks is on its way, the longest first. What sways or wiggles never stops, and is where its keys say. */
-function restsOf(tracks: readonly Track[], from: number, to: number): Stretch[] {
-  const ways = tracks.flatMap(({ keys }) => keys.flatMap((key, i): [number, number][] => (isMove(keys[i - 1], key) ? [[keys[i - 1]!.f, key.f]] : []))).sort((a, b) => a[0] - b[0]);
+/** The times between `from` and `to` in which none of the tracks is on its way, and that are not among the ones `without`, the longest first. What sways or wiggles never stops, and is where its keys say. */
+function restsOf(tracks: readonly Track[], without: readonly Stretch[], from: number, to: number): Stretch[] {
+  const ways = [
+    ...tracks.flatMap(({ keys }) => keys.flatMap((key, i): [number, number][] => (isMove(keys[i - 1], key) ? [[keys[i - 1]!.f, key.f]] : []))),
+    ...without.map((one): [number, number] => [one.from, one.to]),
+  ].sort((a, b) => a[0] - b[0]);
   const rests: Stretch[] = [];
   let at = from;
   for (const [start, end] of [...ways, [to, to] as const]) {

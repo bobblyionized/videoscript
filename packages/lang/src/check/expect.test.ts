@@ -12,6 +12,47 @@ const said = (text: string, over: Partial<CompileInput> = {}): string[] => compi
 /** The codes of that. */
 const codes = (text: string): string[] => compile(inputOf(text)).diagnostics.map(({ code, line }) => `${code} ${line}`);
 
+describe("while one scene goes over into the next", () => {
+  /** Two scenes of a second and a half, of which the second begins half a second before the first is over. */
+  const cut = (top: string | string[], inA: string[], inB: string[], how = "wipe 5f"): string =>
+    ['project "t" 1000x1000 @10', ...[top].flat(), "scene a for 1.5s:", ...inA.map((l) => `  ${l}`), `scene b for 1.5s transition ${how}:`, ...inB.map((l) => `  ${l}`), ""].join("\n");
+  const FIVE = '"one two three four five"';
+
+  it("a text counts until that begins, and from when it is over", () => {
+    // Five words take 1.25 s, and each scene has a second to itself.
+    expect(said(cut("expect text readable", [`text ${FIVE}`], [`text ${FIVE}`]))).toEqual([
+      'W501 4:3 "one two three four five" can be read for 1.00 s (from 0.00s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words',
+      'W501 6:3 "one two three four five" can be read for 1.00 s (from 1.50s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words',
+    ]);
+    expect(said(cut("expect text readable", ['text "one two three"'], ['text "one two three"']))).toEqual([]);
+  });
+
+  it("one that lies over both goes on being read, and any other outside the scenes does not", () => {
+    const outside = (...more: string[]): string[] => ["expect text readable", 'text "one two three four five six" for 2s:', "  color black", ...more.map((l) => `  ${l}`)];
+    expect(said(cut(outside(), ["rect 9 9"], ["rect 9 9"]))[0]).toContain("can be read for 1.00 s (from 0.00s) and needs 1.50 s");
+    expect(said(cut(outside("fixed on", "zindex 1"), ["rect 9 9"], ["rect 9 9"]))).toEqual([]);
+  });
+
+  it("the contrast of a text is that at rest in its own scene, whichever camera and ground that has", () => {
+    const [light, dark] = [["bg white", 'text "Hello":', "  color black"], ["look 5000px 500px", "bg black", 'text "Hello":', "  color white", "  pos 5000px 500px"]];
+    expect(said(cut(["expect contrast >= 4.5", "expect margin >= 4%", "expect text readable"], light, dark))).toEqual([]);
+    expect(said(cut("expect contrast >= 4.5", light, [...dark.slice(0, 3), "  color #222222", "  pos 5000px 500px"]))).toHaveLength(1);
+  });
+
+  it("the colours that come over the picture count, in the scene that they lead to", () => {
+    const top = (what: string): string[] => ["palette sun #ffcc00, ink #111111, sea #0077cc", what];
+    const of = (what: string): string[] => said(cut(top(what), ["bg ink"], ["bg ink"], "blocks sun, sea 4f")).filter((line) => line.startsWith("W502"));
+    expect(of("expect palette <= 3")).toEqual([]);
+    expect(of("expect palette <= 2")[0]).toContain("3 colours are seen");
+  });
+
+  it("nothing stands still", () => {
+    // Each scene stands for a second by itself, and what is between them moves.
+    expect(said(cut("expect still <= 1s", ["rect 9 9"], ["rect 9 9"]))).toEqual([]);
+    expect(said(cut("expect still <= 0.8s", ["rect 9 9"], ["rect 9 9"]))[0]).toContain("nothing moves for 1.00 s, from 0.00s to 1.00s");
+  });
+});
+
 describe("expect text readable", () => {
   const TEXT = "expect text readable";
 
