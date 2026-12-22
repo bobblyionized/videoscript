@@ -12,8 +12,10 @@ import { DITHER } from "./pass.glsl.js";
  *
  * The pixel is the average of what the taps find there. A tap that finds
  * nothing counts as clear, so where the layer is at some taps only, it shows
- * in part: that is the smear. A pixel no tap finds anything at is clear, and
- * that is written too: a mask has to say where it is not.
+ * in part: that is the smear. A pixel that comes out clear is left alone: it
+ * would change nothing, and to blend it all the same takes a seventh of the time
+ * of an ordinary frame. Only a mask has to say where it is not, and is drawn
+ * with `uEverywhere`.
  *
  * The third component of a mapped point is 1 / depth, so a point that lies
  * behind the camera has it negative and is dropped: this is what cuts a layer
@@ -55,6 +57,7 @@ uniform int uReads;
 uniform vec4 uTexel;
 uniform vec2 uSize;
 uniform float uOpacity;
+uniform bool uEverywhere;
 out vec4 outColor;
 
 const float PLAIN = ${PLAIN_READ.toFixed(9)};
@@ -125,6 +128,7 @@ ${more}void main() {
   vec3 pixel = vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0);
   int taps = clamp(uTaps, 1, ${MAX_BLUR_TAPS});
   ${main}
+  if (!uEverywhere && outColor == vec4(0.0)) discard;
 }
 `;
 
