@@ -253,17 +253,12 @@ function cubicExtent(p0: number, p1: number, p2: number, p3: number): [number, n
     const m = 1 - t;
     return m * m * m * p0 + 3 * m * m * t * p1 + 3 * m * t * t * p2 + t * t * t * p3;
   };
-  const roots: number[] = [];
-  if (Math.abs(a) < 1e-12) {
-    if (Math.abs(b) > 1e-12) roots.push(-c / b);
-  } else {
-    const disc = b * b - 4 * a * c;
-    if (disc >= 0) {
-      const s = Math.sqrt(disc);
-      roots.push((-b + s) / (2 * a), (-b - s) / (2 * a));
-    }
-  }
-  for (const t of roots) {
+  // The curve turns where at² + bt + c is zero. For a quadratic curve `a` is nothing but the rounding error of its cubic form, and
+  // the textbook formula then loses every digit of the one root that counts. Adding two numbers of the same sign loses none, and
+  // needs no limit for what is small. A root that is not there comes out as no number or an infinite one, and is passed over.
+  const s = Math.sqrt(b * b - 4 * a * c);
+  const q = -(b + (b < 0 ? -s : s)) / 2;
+  for (const t of [q / a, c / q]) {
     if (t > 0 && t < 1) {
       const v = at(t);
       lo = Math.min(lo, v);

@@ -16,6 +16,46 @@ describe("path bounds", () => {
     expect(b.h).toBeCloseTo(75, 3);
   });
 
+  test("a quadratic curve, whose cubic form has a rounding error where its third power should be nothing", () => {
+    // By hand: y = (1-t)² 366.4 + 2t(1-t) 1903.4 + t² 329.9, highest at t = 1537 / 3110.5.
+    const b = pathBounds("M 741.5 366.4 Q 457.6 1903.4 1744.1 329.9");
+    expect(b.y).toBe(329.9);
+    expect(b.h).toBeCloseTo(366.4 + 1537 ** 2 / 3110.5 - 329.9, 6);
+  });
+
+  test("random curves, small and large: the box holds the curve and touches it", () => {
+    let seed = 20;
+    const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const N = 4000;
+    for (const size of [1e-3, 1, 1000, 1e6]) {
+      for (let i = 0; i < 60; i++) {
+        const at = (): number => Number(((random() * 2 - 1) * size).toPrecision(5));
+        const p = Array.from({ length: 4 }, () => [at(), at()] as const);
+        // Every third one is quadratic, every third a line that is a cubic in name only.
+        const kind = i % 3;
+        const d = kind === 0 ? `M ${p[0]} C ${p[1]} ${p[2]} ${p[3]}` : kind === 1 ? `M ${p[0]} Q ${p[1]} ${p[3]}` : `M ${p[0]} C ${p[0]} ${p[3]} ${p[3]}`;
+        const seen = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let n = 0; n <= N; n++) {
+          const t = n / N;
+          const m = 1 - t;
+          const [x, y] = [0, 1].map((k) => {
+            const [a, b, c, e] = p.map((q) => q[k]!) as [number, number, number, number];
+            if (kind === 1) return m * m * a + 2 * m * t * b + t * t * e;
+            return kind === 0 ? m ** 3 * a + 3 * m * m * t * b + 3 * m * t * t * c + t ** 3 * e : (m ** 3 + 3 * m * m * t) * a + (3 * m * t * t + t ** 3) * e;
+          }) as [number, number];
+          seen[0] = Math.min(seen[0]!, x);
+          seen[1] = Math.min(seen[1]!, y);
+          seen[2] = Math.max(seen[2]!, x);
+          seen[3] = Math.max(seen[3]!, y);
+        }
+        const box = pathBounds(d);
+        // The samples miss the very top by a little, and the box is given to a millionth of a pixel.
+        const near = size * 2e-6 + 2e-6;
+        [box.x, box.y, box.x + box.w, box.y + box.h].forEach((v, k) => expect(Math.abs(v - seen[k]!), `${d}, side ${k}`).toBeLessThan(near));
+      }
+    }
+  });
+
   test("a circle drawn with two arcs", () => {
     const b = pathBounds("M 0 50 A 50 50 0 1 1 100 50 A 50 50 0 1 1 0 50 Z");
     expect(b.x).toBeCloseTo(0, 0);
