@@ -194,7 +194,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W410", "parts of a drawing that are left out",
-        'A drawing is drawn as shapes, and something in its file is not one: a mask, a filter, a pattern, a text or a picture inside the drawing. Such parts are left out, and all the others are drawn where they belong. The message names what is missing. Look at a frame of it beside the file, and if something is gone that matters, turn it into paths in the program that the drawing was made with, or use a PNG of the drawing as an image.',
+        'A drawing is drawn as shapes, and something in its file is not one: a mask, a filter, a pattern, a text or a picture inside the drawing. Such parts are left out, and all the others are drawn where they belong. The message names what is missing. Look at a frame of it beside the file, and if something is gone that matters, turn it into paths in the program that the drawing was made with, or use a PNG of the drawing as an image. A group that the file fades as one is another matter: here every part of it fades by itself, and where two lie over each other the lower one shows through. Join them, or give them solid colours.',
       ],
       [
         "W501", "a text that is gone before it can be read",

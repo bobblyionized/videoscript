@@ -87,6 +87,11 @@ describe("svg", () => {
     expect(layer(tl, "l.2").stroke).toMatchObject({ dash: [6, 2], cap: "round", join: "round" });
     const own = withDrawing(svg, "svg logo 40:  #l", "  dash 5px 5px", "  cap butt");
     expect(layer(own, "l.2").stroke).toMatchObject({ dash: [5, 5], cap: "butt", join: "round" });
+    // A stroke says its colour and its width, and no more than that is another one.
+    const recoloured = withDrawing(svg, "svg logo 40:  #l", "  stroke white 8px", "  join miter");
+    expect(layer(recoloured, "l.2").stroke).toMatchObject({ color: WHITE, width: 8, dash: [6, 2], cap: "round", join: "miter" });
+    const changing = withDrawing(svg, "svg logo 40:  #l", "  stroke white 0px -> white 8px over 3f");
+    expect(layer(changing, "l.2").stroke).toMatchObject({ dash: [6, 2], cap: "round", join: "round" });
   });
 
   it("goes round a part of it, and round all that is drawn", () => {
@@ -127,6 +132,10 @@ describe("the file of an svg", () => {
   it("names what is left out, once", () => {
     const svg = '<svg viewBox="0 0 9 9"><rect width="9" height="9"/><text>a</text><text>b</text><image/></svg>';
     expect(saidOf(svg, "svg logo", "svg logo")).toEqual(['W410 2:12 "logo.svg" has text and images in it, which are left out: only outlines are drawn']);
+  });
+  it("says when parts show through each other that the file fades as one", () => {
+    const svg = '<svg viewBox="0 0 9 9"><g opacity=".5"><rect width="6" height="6"/><rect x="3" width="6" height="6"/></g></svg>';
+    expect(saidOf(svg, "svg logo")).toEqual(['W410 2:12 "logo.svg" fades a group as one, and here each part of it fades by itself: where they lie over each other the lower one shows through. Join them in the file, or give them solid colours']);
   });
   it("is not taken from the network, and is named when nothing uses it", () => {
     expect(codesOf(textOf("svg logo").replace("logo.svg", "//a.b/logo.svg"))).toEqual(["E213 2:12"]);

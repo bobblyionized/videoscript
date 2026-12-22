@@ -196,7 +196,7 @@ export class Drawings extends Layouts {
     return parts.map((part, i): Layer => {
       const { box, shape, opacity } = part;
       const own = [...(filled(part) ? [painted.fill] : []), ...(stroked(part) ? [painted.stroke] : [])];
-      const edge = stroked(part) ? stroke : part.stroke;
+      const edge = stroked(part) ? stroke && { ...stroke, ...(part.stroke && { dash: part.stroke.dash, cap: part.stroke.cap, join: part.stroke.join }) } : part.stroke;
       const tracks: Tracks = {
         ...Object.assign({}, ...own.map((p) => p.tracks)),
         ...(trimStart && { trimStart }), ...(trimEnd && { trimEnd }),

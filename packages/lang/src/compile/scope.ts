@@ -364,6 +364,7 @@ export class Declarations {
       this.report("E217", span, `${quoteString(path)} cannot be drawn: ${drawing.problem}`);
       return null;
     }
+    if (drawing.showsThrough) this.report("W410", span, `${quoteString(path)} fades a group as one, and here each part of it fades by itself: where they lie over each other the lower one shows through. Join them in the file, or give them solid colours`);
     if (drawing.left.length > 0) this.report("W410", span, `${quoteString(path)} has ${listed(drawing.left)} in it, which are left out: only outlines are drawn`);
     return drawing;
   }
