@@ -6,6 +6,9 @@ import { formatDiagnostic } from "./diagnostics.js";
 import { EASINGS } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, SceneInfo, TextSpec, Timeline, Tracks } from "./timeline/ir.js";
+import { project } from "./timeline/mat.js";
+import { frameRecipe } from "./timeline/recipe.js";
+import { evalTrack } from "./timeline/tracks.js";
 
 const LINEAR = EASINGS.linear!;
 const HOLD = { kind: "hold" } as const;
@@ -82,10 +85,10 @@ function deepFreeze<T>(v: T): T {
 }
 
 // ---------------------------------------------------------------------------
-// The tests of the plan
+// The timeline of the plan
 // ---------------------------------------------------------------------------
 
-describe("the plan's tests", () => {
+describe("three scenes", () => {
   test("one panel for a still scene, three for a moving one", () => {
     const p = boardPanels(tl);
     expect(p.map((x) => [x.scene, x.label, x.frame])).toEqual([
@@ -95,11 +98,14 @@ describe("the plan's tests", () => {
     expect(p.map((x) => x.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
-  test("arrows sit on the scene's first panel", () => {
+  test("each panel's arrows show what travels until the next one", () => {
     const p = boardPanels(tl);
-    expect(p[1].arrows).toEqual([{ id: "mover", from: [expect.closeTo(200, 3), expect.closeTo(960, 3)], to: [expect.closeTo(790, 3), expect.closeTo(960, 3)] }]);
-    expect(p[2].arrows).toEqual([]);
-    expect(p[0].arrows).toEqual([]);
+    // 600 px in 60 frames.
+    expect(p[1]!.arrows).toEqual([{ name: "mover", from: near(200, 960), to: near(560, 960) }]);
+    expect(p[2]!.arrows).toEqual([{ name: "mover", from: near(560, 960), to: near(790, 960) }]);
+    // Nothing comes after the end.
+    expect(p[3]!.arrows).toEqual([]);
+    expect(p[0]!.arrows).toEqual([]);
   });
 
   test("a small move draws no arrow", () => {
@@ -109,14 +115,12 @@ describe("the plan's tests", () => {
     expect(arrowsOf(p)).toEqual([]);
   });
 
-  test("camera moves are flagged", () => {
-    const p = boardPanels(tl);
-    expect(p.filter((x) => x.scene === "c").every((x) => x.cameraMove)).toBe(true);
-    expect(p[0].cameraMove).toBe(false);
+  test("the camera's move is said in words, on the panels it follows", () => {
+    expect(boardPanels(tl).map((x) => x.camera)).toEqual([[], [], [], [], ["pushes in"], ["pushes in"], []]);
   });
 
   test("captions", () => {
-    expect(boardPanels(tl)[0].caption).toEqual({ title: "a", time: "0.00s – 2.00s", intent: "a still card", notes: ["nothing moves yet"], texts: ["Halo"] });
+    expect(boardPanels(tl)[0]!.caption).toEqual({ title: "a", time: "0.00s – 2.00s", intent: "a still card", notes: ["nothing moves yet"], texts: ["Halo"] });
   });
 
   test("an empty timeline has no panels and no motion", () => {
@@ -134,17 +138,24 @@ describe("panels", () => {
   test("a panel is plain data with exactly the fields of the interface", () => {
     const p = boardPanels(tl);
     expect(p[1]).toEqual({
-      scene: "b", index: 1, frame: 60, label: "start",
+      scene: "b", index: 1, frame: 60, label: "start", time: "2.00s",
       caption: { title: "b", time: "2.00s – 4.00s", intent: null, notes: [], texts: [] },
-      arrows: [{ id: "mover", from: near(200, 960), to: near(790, 960) }],
-      cameraMove: false,
+      camera: [], arrows: [{ name: "mover", from: near(200, 960), to: near(560, 960) }], turns: [], also: { names: [], more: 0 },
     });
     // It goes to the Worker and into JSON as it is: no undefined, no NaN, no negative zero.
     expect(JSON.parse(JSON.stringify(p))).toEqual(p);
     expect(structuredClone(p)).toEqual(p);
   });
 
-  test("the pose frame is 60% of the way through the scene", () => {
+  test("a panel says when it is in seconds, as the language writes them", () => {
+    const at = (fps: number, start: number, length: number): string[] =>
+      boardPanels(timeline([], { fps, scenes: [scene("s", start, start + length)] })).map((x) => x.time);
+    expect(at(60, 0, 175)).toEqual(["1.75s"]); // frame 105
+    expect(at(29.97, 90, 30)).toEqual(["3.60s"]); // frame 108
+    expect(at(24, 36_000, 1)).toEqual(["1500.00s"]);
+  });
+
+  test("the pose frame is 60% of the way through a scene in which nothing is on its way", () => {
     const pose = (start: number, length: number): number =>
       boardPanels(timeline([], { scenes: [scene("s", start, start + length)] })).find((x) => x.label === "pose")!.frame;
     expect([2, 3, 4, 5, 10, 45, 100].map((n) => pose(0, n))).toEqual([1, 2, 2, 3, 6, 27, 60]);
@@ -164,14 +175,13 @@ describe("panels", () => {
   test("a move that has settled by the pose frame leaves no end panel", () => {
     const p = boardPanels(solo([rect("m", { tracks: { posX: ramp(200, 800, 0, 20) } })]));
     expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
-    expect(p[0]!.arrows).toEqual([{ id: "m", from: near(200, 960), to: near(800, 960) }]);
+    expect(p.map((x) => x.arrows)).toEqual([[{ name: "m", from: near(200, 960), to: near(800, 960) }], []]);
   });
 
   test("a move that starts after the pose frame leaves no start panel, and its arrow sits on the pose panel", () => {
     const p = boardPanels(solo([rect("m", { tracks: { posX: ramp(200, 800, 40, 59) } })]));
     expect(frames(p)).toEqual([["s", "pose", 36], ["s", "end", 59]]);
-    expect(p[0]!.arrows).toEqual([{ id: "m", from: near(200, 960), to: near(800, 960) }]);
-    expect(p[1]!.arrows).toEqual([]);
+    expect(p.map((x) => x.arrows)).toEqual([[{ name: "m", from: near(200, 960), to: near(800, 960) }], []]);
   });
 
   test("a move that ends exactly on the pose frame leaves no end panel: motion blur is not drawn on a board", () => {
@@ -182,17 +192,17 @@ describe("panels", () => {
     expect(frames(boardPanels(solo([rect("m", { tracks: { posX: ramp(200, 800, 36, 59) } })])))).toEqual([["s", "pose", 36], ["s", "end", 59]]);
   });
 
-  test("a layer that moves and comes back: three panels, no arrow", () => {
-    const p = boardPanels(solo([rect("m", { tracks: { posX: thereAndBack(200, 800, 0, 30, 59) } })]));
-    expect(labels(p)).toEqual(["start", "pose", "end"]);
-    expect(arrowsOf(p)).toEqual([]);
+  test("a layer that moves and comes back has two arrows, on two panels", () => {
+    const p = boardPanels(solo([rect("m", { tracks: { posX: thereAndBack(200, 800, 0, 36, 59) } })]));
+    expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36], ["s", "end", 59]]);
+    expect(p.map((x) => x.arrows)).toEqual([[{ name: "m", from: near(200, 960), to: near(800, 960) }], [{ name: "m", from: near(800, 960), to: near(200, 960) }], []]);
   });
 
   test("a change of the finish alone is a new panel", () => {
     const p = boardPanels(solo([rect("still")], { finish: { saturation: ramp(1, 0, 0, 59) } }));
     expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36], ["s", "end", 59]]);
     expect(arrowsOf(p)).toEqual([]);
-    expect(p.some((x) => x.cameraMove)).toBe(false);
+    expect(p.flatMap((x) => x.camera)).toEqual([]);
   });
 
   test("what the pencil drawing leaves out of the finish is no reason for a panel: it would be drawn twice", () => {
@@ -211,6 +221,15 @@ describe("panels", () => {
     expect(frames(p)).toEqual([["s", "pose", 36]]);
   });
 
+  test("a difference nobody can see is no reason for a panel either", () => {
+    // The last pixel of a move, a hundredth of an opacity, a camera that creeps: on a panel 320 px wide none of them shows.
+    const all: Partial<Timeline> = camera({ zoom: ramp(1, 1.004, 0, 59) });
+    expect(labels(boardPanels(solo([rect("r", { tracks: { posX: ramp(500, 502, 0, 59), opacity: ramp(0.99, 1, 0, 59) } })], all)))).toEqual(["pose"]);
+    // What cannot be seen at all may move as it likes: it is clear, or there is only a backdrop for the camera to pass.
+    expect(labels(boardPanels(solo([rect("base"), rect("clear", { tracks: { posX: ramp(0, 900, 0, 59), opacity: key(0) } })])))).toEqual(["pose"]);
+    expect(labels(boardPanels(solo([backdrop("bg")], camera({ zoom: ramp(1, 2, 0, 59) }))))).toEqual(["pose"]);
+  });
+
   test("a fade, a colour change, a resize or a trim is a new panel without an arrow", () => {
     const changes: Tracks[] = [
       { opacity: ramp(0, 1, 0, 59) },
@@ -220,34 +239,78 @@ describe("panels", () => {
       { rotate: ramp(0, 180, 0, 59) },
       { scaleX: ramp(0, 1, 0, 59), scaleY: ramp(0, 1, 0, 59) },
     ];
-    for (const tracks of changes) {
-      const p = boardPanels(solo([rect("r", { anchorX: 0, anchorY: 0, tracks })]));
+    // Whichever point of its box a thing grows or turns about, it does it in its place.
+    for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [0, 0.5]] as const) for (const tracks of changes) {
+      const p = boardPanels(solo([rect("r", { anchorX, anchorY, tracks })]));
       expect(labels(p), Object.keys(tracks).join()).toEqual(["start", "pose", "end"]);
       expect(arrowsOf(p), Object.keys(tracks).join()).toEqual([]);
     }
   });
 
-  test("a layer that appears partway through a scene: the panels differ, and it has no arrow", () => {
-    // `late` is not in the first frame's recipe, so the rule has nowhere to start an arrow from.
-    const still = boardPanels(solo([rect("base"), rect("late", { start: 30, tracks: { posX: key(900) } })]));
-    expect(frames(still)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
-    expect(arrowsOf(still)).toEqual([]);
-    const moving = boardPanels(solo([rect("base"), rect("late", { start: 30, tracks: { posX: ramp(100, 900, 30, 59) } })]));
-    expect(labels(moving)).toEqual(["start", "pose", "end"]);
-    expect(arrowsOf(moving)).toEqual([]);
-  });
-
-  test("a layer that leaves before the scene ends has no arrow either", () => {
-    const p = boardPanels(solo([rect("base"), rect("early", { end: 30, tracks: { posX: ramp(100, 900, 0, 29) } })]));
-    expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
-    expect(arrowsOf(p)).toEqual([]);
-  });
-
   test("a layer that lasts the whole piece is boarded in every scene it is seen in", () => {
-    const logo = rect("logo", { scene: null, start: 0, end: 120, tracks: { posX: ramp(100, 900, 60, 119) } });
+    const logo = rect("logo", { scene: null, start: 0, end: 120, tracks: { posX: ramp(100, 900, 60, 90) } });
     const p = boardPanels(timeline([logo], { duration: 120, scenes: [scene("a", 0, 60), scene("b", 60, 120)] }));
-    expect(frames(p)).toEqual([["a", "pose", 36], ["b", "start", 60], ["b", "pose", 96], ["b", "end", 119]]);
-    expect(p[1]!.arrows).toEqual([{ id: "logo", from: near(100, 960), to: near(900, 960) }]);
+    expect(frames(p)).toEqual([["a", "pose", 36], ["b", "start", 60], ["b", "pose", 96]]);
+    expect(p[1]!.arrows).toEqual([{ name: "logo", from: near(100, 960), to: near(900, 960) }]);
+  });
+});
+
+describe("the poses of a scene", () => {
+  /** One scene of so many seconds at 30 fps, with a rect that crosses the frame during all of it. */
+  const lasting = (seconds: number, over: Partial<Timeline> = {}): Timeline => {
+    const end = Math.round(seconds * 30);
+    return timeline([rect("m", { end, tracks: { posX: ramp(0, 1080, 0, end) } })], { duration: end, scenes: [scene("s", 0, end)], ...over });
+  };
+  const poses = (t: Timeline): number[] => boardPanels(t).filter((x) => x.label === "pose").map((x) => x.frame);
+
+  test("one for each 2.5 seconds, five at most, each in its own stretch of the scene", () => {
+    expect([0.1, 1, 2.5, 3.5, 5, 7.5, 10, 12.5, 60].map((s) => poses(lasting(s)).length)).toEqual([1, 1, 1, 1, 2, 3, 4, 5, 5]);
+    // While everything goes on moving alike, each is at 60% of its stretch.
+    expect(poses(lasting(5))).toEqual([45, 120]);
+    expect(poses(lasting(10))).toEqual([45, 120, 195, 270]);
+    expect(labels(boardPanels(lasting(12.5)))).toEqual(["start", "pose", "pose", "pose", "pose", "pose", "end"]);
+    // The length counts in seconds, not in frames.
+    expect(poses(lasting(5, { fps: 60 }))).toHaveLength(1);
+  });
+
+  test("a pose is the calmest frame near where it would fall", () => {
+    // On its way over 60% of the scene, from frame 30 to 38: the nearest frame at which it rests is the one where it has arrived.
+    expect(poses(solo([rect("m", { tracks: { posX: ramp(200, 800, 30, 38) } })]))).toEqual([38]);
+    // Or the one before it leaves, when that is nearer.
+    expect(poses(solo([rect("m", { tracks: { posX: ramp(200, 800, 34, 58) } })]))).toEqual([34]);
+    // Two are moving until 40 and one goes on: one on its way is calmer than two.
+    expect(poses(solo([rect("a", { tracks: { posX: ramp(200, 800, 0, 40) } }), rect("b", { tracks: { posX: ramp(200, 800, 0, 59) } })]))).toEqual([40]);
+    // Only in the middle part of the scene: what is calm near its ends is on the start and the end panel.
+    expect(poses(solo([rect("m", { tracks: { posX: ramp(200, 800, 5, 56) } })]))).toEqual([36]);
+    // In each stretch of a long scene by itself.
+    const steps = { keys: [{ f: 0, v: 0 }, { f: 42, v: 0 }, { f: 48, v: 500, ease: LINEAR }, { f: 110, v: 500 }, { f: 125, v: 900, ease: LINEAR }] };
+    expect(poses(timeline([rect("m", { end: 150, tracks: { posX: steps } })], { duration: 150, scenes: [scene("s", 0, 150)] }))).toEqual([48, 125]);
+  });
+
+  test("the camera, a group and the grade are things on their way too; what is over, or not there yet, is not", () => {
+    const busy = ramp(1, 1.5, 30, 38);
+    expect(poses(solo([rect("r")], camera({ zoom: busy })))).toEqual([38]);
+    expect(poses(solo([group("g", { tracks: { posX: ramp(0, 500, 30, 38) } }), rect("kid", { parent: "g" })]))).toEqual([38]);
+    expect(poses(solo([rect("r")], { finish: { exposure: ramp(0, -4, 30, 38) } }))).toEqual([38]);
+    expect(poses(solo([rect("r"), rect("gone", { end: 30, tracks: { posX: ramp(0, 500, 20, 50) } }), rect("late", { start: 44, tracks: { posX: ramp(0, 500, 30, 50) } })]))).toEqual([36]);
+    // A cut is not a way: nothing is between its two places.
+    expect(poses(solo([rect("r", { tracks: { posX: { keys: [{ f: 0, v: 100 }, { f: 36, v: 800, ease: HOLD }] } } })]))).toEqual([36]);
+  });
+
+  test("a spring has arrived when it no longer swings, not when it first passes its end", () => {
+    const [at] = poses(solo([rect("m", { tracks: { posX: { keys: [{ f: 0, v: 200 }, { f: 48, v: 800, ease: EASINGS["spring.default"]! }] } } })]));
+    const value = (f: number): number => evalTrack({ keys: [{ f: 0, v: 200 }, { f: 48, v: 800, ease: EASINGS["spring.default"]! }] }, f, 0);
+    for (let f = at!; f < 60; f++) expect(Math.abs(value(f) - 800), `frame ${f}`).toBeLessThan(0.03 * 600);
+  });
+
+  test("a pose that looks the same as the panel before it is left out", () => {
+    // Ten seconds, four poses, and all that happens is over after two seconds.
+    const early = timeline([rect("m", { end: 300, tracks: { posX: ramp(200, 800, 0, 40) } })], { duration: 300, scenes: [scene("s", 0, 300)] });
+    expect(frames(boardPanels(early))).toEqual([["s", "start", 0], ["s", "pose", 45]]);
+    // What happens later is still on the board, and its arrow runs from the panel before it.
+    const late = timeline([rect("m", { end: 300, tracks: { posX: ramp(200, 800, 200, 220) } })], { duration: 300, scenes: [scene("s", 0, 300)] });
+    expect(frames(boardPanels(late))).toEqual([["s", "pose", 45], ["s", "pose", 270]]);
+    expect(boardPanels(late).map((x) => x.arrows)).toEqual([[{ name: "m", from: near(200, 960), to: near(800, 960) }], []]);
   });
 });
 
@@ -263,11 +326,11 @@ describe("short scenes", () => {
     for (const t of [moving(10, 1), still(10, 1)]) {
       const p = boardPanels(t);
       expect(frames(p)).toEqual([["s", "pose", 10]]);
-      expect(p[0]).toMatchObject({ index: 0, arrows: [], cameraMove: false });
+      expect(p[0]).toMatchObject({ index: 0, arrows: [], camera: [] });
     }
     // Even a camera on the move has nowhere to go in one frame.
     const zooming = timeline([rect("r", { start: 10, end: 11 })], { scenes: [scene("s", 10, 11)], ...camera({ zoom: ramp(1, 2, 0, 30) }) });
-    expect(boardPanels(zooming)).toMatchObject([{ frame: 10, label: "pose", cameraMove: false }]);
+    expect(boardPanels(zooming)).toMatchObject([{ frame: 10, label: "pose", camera: [] }]);
   });
 
   test("two and three frames: the pose frame is the last one, so there is no end panel", () => {
@@ -283,12 +346,12 @@ describe("short scenes", () => {
 
   test("whatever the length, the frames are inside the scene, in order, and never repeat", () => {
     for (const start of [0, 7, 1000]) {
-      for (let length = 1; length <= 40; length++) {
+      for (const length of [...Array.from({ length: 40 }, (_, i) => i + 1), 76, 151, 299, 1000]) {
         const p = boardPanels(moving(start, length));
         const at = p.map((x) => x.frame);
         expect(at.every((f) => Number.isInteger(f) && f >= start && f < start + length), `${start}+${length}`).toBe(true);
         expect(at, `${start}+${length}`).toEqual([...new Set(at)].sort((a, b) => a - b));
-        expect(["pose", "start,pose", "start,pose,end"], `${start}+${length}`).toContain(labels(p).join());
+        expect(labels(p).join(), `${start}+${length}`).toMatch(/^(start,)?pose(,pose){0,4}(,end)?$/);
       }
     }
   });
@@ -315,7 +378,7 @@ describe("scenes that cannot be boarded", () => {
   test("a scene past the end of the piece, or one with nothing in it, is one empty panel", () => {
     const p = boardPanels(timeline([rect("r", { start: 0, end: 60 })], { duration: 60, scenes: [scene("s", 0, 60), scene("beyond", 500, 560)] }));
     expect(frames(p)).toEqual([["s", "pose", 36], ["beyond", "pose", 536]]);
-    expect(boardPanels(timeline([], { scenes: [scene("bare", 0, 60)] }))).toMatchObject([{ frame: 36, arrows: [], cameraMove: false }]);
+    expect(boardPanels(timeline([], { scenes: [scene("bare", 0, 60)] }))).toMatchObject([{ frame: 36, arrows: [], camera: [] }]);
   });
 });
 
@@ -324,141 +387,268 @@ describe("scenes that cannot be boarded", () => {
 // ---------------------------------------------------------------------------
 
 describe("arrows", () => {
+  /** Every arrow of a board. Moves that are over by frame 30 are over by the pose frame, 36, and have one arrow. */
   const arrows = (t: Timeline): Panel["arrows"] => arrowsOf(boardPanels(t));
 
   test("an arrow needs a move of more than 4% of the frame's diagonal", () => {
     // 4% of the 2202.9 px diagonal is 88.1 px.
-    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 288, 0, 59) } })]))).toEqual([]);
-    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 289, 0, 59) } })]))).toEqual([{ id: "m", from: near(200, 960), to: near(289, 960) }]);
+    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 288, 0, 30) } })]))).toEqual([]);
+    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 289, 0, 30) } })]))).toEqual([{ name: "m", from: near(200, 960), to: near(289, 960) }]);
     // The distance is the straight line: 70 px across and 70 px down is 99 px.
-    expect(arrows(solo([rect("m", { tracks: { posY: ramp(960, 1030, 0, 59) } })]))).toEqual([]);
-    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 270, 0, 59), posY: ramp(960, 1030, 0, 59) } })])))
-      .toEqual([{ id: "m", from: near(200, 960), to: near(270, 1030) }]);
+    expect(arrows(solo([rect("m", { tracks: { posY: ramp(960, 1030, 0, 30) } })]))).toEqual([]);
+    expect(arrows(solo([rect("m", { tracks: { posX: ramp(200, 270, 0, 30), posY: ramp(960, 1030, 0, 30) } })])))
+      .toEqual([{ name: "m", from: near(200, 960), to: near(270, 1030) }]);
     // On a small frame the same 89 px is far.
-    expect(arrows(solo([rect("m", { tracks: { posX: ramp(20, 45, 0, 59) } })], { width: 320, height: 180 }))).toEqual([{ id: "m", from: near(20, 90), to: near(45, 90) }]);
+    expect(arrows(solo([rect("m", { tracks: { posX: ramp(20, 45, 0, 30) } })], { width: 320, height: 180 }))).toEqual([{ name: "m", from: near(20, 90), to: near(45, 90) }]);
   });
 
   test("arrows are in source order, one for each layer that moves", () => {
     const t = solo([
-      rect("near", { tracks: { posX: ramp(100, 900, 0, 59), posZ: key(-300) } }),
+      rect("near", { tracks: { posX: ramp(100, 900, 0, 30), posZ: key(-300) } }),
       rect("stays"),
-      rect("far", { tracks: { posY: ramp(300, 1500, 0, 59), posZ: key(900) } }),
-      rect("mid", { tracks: { posX: ramp(900, 100, 0, 59) } }),
+      rect("far", { tracks: { posY: ramp(300, 1500, 0, 30), posZ: key(900) } }),
+      rect("mid", { tracks: { posX: ramp(900, 100, 0, 30) } }),
     ]);
     // Drawn far to near, but listed as written.
-    expect(arrows(t).map((a) => a.id)).toEqual(["near", "far", "mid"]);
+    expect(arrows(t).map((a) => a.name)).toEqual(["near", "far", "mid"]);
   });
 
-  test("the arrow runs between the layer's `pos` point, wherever its anchor puts its box", () => {
+  test("the arrow runs between the middles of the layer's box, wherever its anchor puts it", () => {
     for (const [anchorX, anchorY] of [[0, 0], [0.5, 0.5], [1, 1], [0.25, 2]] as const) {
-      const t = solo([rect("r", { anchorX, anchorY, tracks: { posX: ramp(200, 800, 0, 59), posY: key(500), rotate: key(30), scaleX: key(2) } })]);
-      expect(arrows(t), `${anchorX} ${anchorY}`).toEqual([{ id: "r", from: near(200, 500), to: near(800, 500) }]);
+      const t = solo([rect("r", { anchorX, anchorY, tracks: { posX: ramp(200, 800, 0, 30), posY: key(500), scaleX: key(2) } })]);
+      const [x, y] = [(0.5 - anchorX) * 400, 500 + (0.5 - anchorY) * 100];
+      expect(arrows(t), `${anchorX} ${anchorY}`).toEqual([{ name: "r", from: near(200 + x, y), to: near(800 + x, y) }]);
     }
   });
 
-  test("a text and an image get arrows like a shape", () => {
-    expect(arrows(solo([text("t", "Go", { tracks: { posY: ramp(400, 1400, 0, 59) } })]))).toEqual([{ id: "t", from: near(540, 400), to: near(540, 1400) }]);
-    const sources = { pic: { id: "pic", kind: "image" as const, path: "p.png", duration: 0, width: 640, height: 480 } };
-    const image = rect("i", { kind: "image", shape: null, fill: null, source: "pic", anchorX: 0, anchorY: 1, tracks: { posX: ramp(100, 700, 0, 59) } });
-    expect(arrows(solo([image], { sources }))).toEqual([{ id: "i", from: near(100, 960), to: near(700, 960) }]);
-    // A missing source has no box at all: the point is still the position.
-    expect(arrows(solo([{ ...image, source: "gone" }], { sources }))).toEqual([{ id: "i", from: near(100, 960), to: near(700, 960) }]);
+  test("a layer that swings about a point far outside its box travels, though its position stays", () => {
+    // Anchored three widths to its left: a quarter turn takes it from the right of the centre to below it.
+    const p = boardPanels(solo([rect("arm", { anchorX: -3, tracks: { rotate: ramp(0, 90, 0, 30) } })]));
+    expect(arrowsOf(p)).toEqual([{ name: "arm", from: near(540 + 700, 960), to: near(540, 960 + 700) }]);
   });
 
-  test("a layer inside a moving group: the arrow follows the layer, and the group itself has none", () => {
-    const slide = solo([
-      group("g", { tracks: { posX: ramp(200, 800, 0, 59) } }),
-      rect("kid", { parent: "g", tracks: { posX: key(100), posY: key(-200) } }),
-    ]);
-    expect(arrows(slide)).toEqual([{ id: "kid", from: near(300, 760), to: near(900, 760) }]);
-    // A quarter turn clockwise carries a child 300 px to the right of the group to 300 px below it.
-    const turn = solo([group("g", { tracks: { rotate: ramp(0, 90, 0, 59) } }), rect("kid", { parent: "g", tracks: { posX: key(300) } })]);
-    expect(arrows(turn)).toEqual([{ id: "kid", from: near(840, 960), to: near(540, 1260) }]);
-    // A group that grows pushes its children outward.
-    const grow = solo([group("g", { tracks: { scaleX: ramp(1, 2, 0, 59), scaleY: ramp(1, 2, 0, 59) } }), rect("kid", { parent: "g", tracks: { posX: key(200) } })]);
-    expect(arrows(grow)).toEqual([{ id: "kid", from: near(740, 960), to: near(940, 960) }]);
-    // A group inside a group.
-    const nested = solo([
-      group("outer", { tracks: { posX: ramp(100, 500, 0, 59) } }),
-      group("inner", { parent: "outer", tracks: { posY: ramp(0, 300, 0, 59) } }),
-      rect("leaf", { parent: "inner", tracks: { posX: key(50) } }),
-    ]);
-    expect(arrows(nested)).toEqual([{ id: "leaf", from: near(150, 960), to: near(550, 1260) }]);
+  test("a text and an image get arrows like a shape", () => {
+    expect(arrows(solo([text("t", "Go", { tracks: { posY: ramp(400, 1400, 0, 30) } })]))).toEqual([{ name: "t", from: near(540, 400), to: near(540, 1400) }]);
+    const sources = { pic: { id: "pic", kind: "image" as const, path: "p.png", duration: 0, width: 640, height: 480 } };
+    const image = rect("i", { kind: "image", shape: null, fill: null, source: "pic", anchorX: 0, anchorY: 1, tracks: { posX: ramp(100, 700, 0, 30) } });
+    expect(arrows(solo([image], { sources }))).toEqual([{ name: "i", from: near(420, 720), to: near(1020, 720) }]);
+    // A missing source has no box at all: its middle is its position.
+    expect(arrows(solo([{ ...image, source: "gone" }], { sources }))).toEqual([{ name: "i", from: near(100, 960), to: near(700, 960) }]);
   });
 
   test("the arrow is where the layer is seen: a far layer moves less on screen", () => {
     // At depth 1500 the camera is twice as far away, so everything is half as far from the centre.
-    const t = solo([rect("deep", { tracks: { posX: ramp(0, 1080, 0, 59), posY: key(0), posZ: key(1500) } })]);
-    expect(arrows(t)).toEqual([{ id: "deep", from: near(270, 480), to: near(810, 480) }]);
+    const t = solo([rect("deep", { tracks: { posX: ramp(0, 1080, 0, 30), posY: key(0), posZ: key(1500) } })]);
+    expect(arrows(t)).toEqual([{ name: "deep", from: near(270, 480), to: near(810, 480) }]);
     // A move straight away from the camera, off the centre line, is seen as a move toward the centre.
-    const away = solo([rect("sink", { tracks: { posX: key(140), posZ: ramp(0, 1500, 0, 59) } })]);
-    expect(arrows(away)).toEqual([{ id: "sink", from: near(140, 960), to: near(340, 960) }]);
+    const away = solo([rect("sink", { tracks: { posX: key(140), posZ: ramp(0, 1500, 0, 30) } })]);
+    expect(arrows(away)).toEqual([{ name: "sink", from: near(140, 960), to: near(340, 960) }]);
   });
 
   test("a scene's origin is part of where its layers are", () => {
-    const t = timeline([rect("r", { tracks: { posX: ramp(200, 800, 0, 59) } })], {
+    const t = timeline([rect("r", { tracks: { posX: ramp(200, 800, 0, 30) } })], {
       scenes: [scene("s", 0, 60, { origin: [2000, 300, 0] })], ...camera({ lookX: key(2540), lookY: key(1260) }),
     });
-    expect(arrows(t)).toEqual([{ id: "r", from: near(200, 960), to: near(800, 960) }]);
+    expect(arrows(t)).toEqual([{ name: "r", from: near(200, 960), to: near(800, 960) }]);
   });
 
   test("an arrow may start or end outside the frame", () => {
-    const t = solo([rect("in", { tracks: { posX: ramp(-400, 540, 0, 59) } }), rect("out", { tracks: { posY: ramp(960, 2400, 0, 59) } })]);
-    expect(arrows(t)).toEqual([{ id: "in", from: near(-400, 960), to: near(540, 960) }, { id: "out", from: near(540, 960), to: near(540, 2400) }]);
+    const t = solo([rect("in", { tracks: { posX: ramp(-400, 540, 0, 30) } }), rect("out", { tracks: { posY: ramp(960, 2400, 0, 30) } })]);
+    expect(arrows(t)).toEqual([{ name: "in", from: near(-400, 960), to: near(540, 960) }, { name: "out", from: near(540, 960), to: near(540, 2400) }]);
   });
 
   test("ends are rounded to a hundredth of a pixel", () => {
-    const t = solo([rect("m", { tracks: { posX: ramp(100, 100 + 1000 / 3, 0, 59), posY: key(1000 / 7) } })]);
-    expect(arrows(t)).toEqual([{ id: "m", from: [100, 142.86], to: [433.33, 142.86] }]);
+    const t = solo([rect("m", { tracks: { posX: ramp(100, 100 + 1000 / 3, 0, 30), posY: key(1000 / 7) } })]);
+    expect(arrows(t)).toEqual([{ name: "m", from: [100, 142.86], to: [433.33, 142.86] }]);
+  });
+
+  describe("what comes and goes", () => {
+    test("a layer that comes in before the next panel has an arrow from where it first is", () => {
+      const p = boardPanels(solo([rect("base"), rect("late", { start: 12, tracks: { posX: ramp(100, 900, 12, 30) } })]));
+      expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
+      expect(p[0]!.arrows).toEqual([{ name: "late", from: near(100, 960), to: near(900, 960) }]);
+    });
+
+    test("one that pops up in its place has none", () => {
+      for (const tracks of [{ posX: key(900) }, { posX: key(900), opacity: ramp(0, 1, 12, 20) }, { posX: key(900), scaleX: ramp(0, 1, 12, 20), scaleY: ramp(0, 1, 12, 20) }] as Tracks[]) {
+        const p = boardPanels(solo([rect("base"), rect("late", { start: 12, tracks })]));
+        expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
+        expect(arrowsOf(p)).toEqual([]);
+      }
+    });
+
+    test("one that leaves has one to where it last is", () => {
+      const p = boardPanels(solo([rect("base"), rect("early", { end: 31, tracks: { posX: ramp(100, 900, 0, 30) } })]));
+      expect(frames(p)).toEqual([["s", "start", 0], ["s", "pose", 36]]);
+      expect(p[0]!.arrows).toEqual([{ name: "early", from: near(100, 960), to: near(900, 960) }]);
+    });
+
+    test("one that cannot be seen is not there: its way counts from where it shows to where it no longer does", () => {
+      // It starts at 100, and has a tenth of its opacity when it is a tenth of the way along.
+      const p = boardPanels(solo([rect("base"), rect("fades", { tracks: { posX: ramp(0, 1000, 0, 30), opacity: ramp(0, 1, 0, 30) } })]));
+      expect(p[0]!.arrows).toEqual([{ name: "fades", from: near(100, 960), to: near(1000, 960) }]);
+      expect(arrows(solo([rect("base"), rect("clear", { tracks: { posX: ramp(0, 1000, 0, 30), opacity: key(0.05) } })]))).toEqual([]);
+      // The life and the opacity of the groups around it count like its own.
+      const inside = (over: Partial<Layer>): Panel["arrows"] => arrows(solo([rect("base"), group("g", over), rect("kid", { parent: "g", tracks: { posX: ramp(0, 600, 0, 30) } })]));
+      expect(inside({ tracks: { opacity: key(0) } })).toEqual([]);
+      expect(inside({ end: 16 })).toEqual([{ name: "g", from: near(540, 960), to: near(840, 960) }]);
+    });
+
+    test("one that comes and goes between two panels has its whole way", () => {
+      const p = boardPanels(solo([rect("base"), rect("moves", { tracks: { posX: ramp(300, 700, 0, 30) } }), rect("dash", { start: 5, end: 26, tracks: { posY: ramp(100, 1700, 5, 25) } })]));
+      expect(p[0]!.arrows).toContainEqual({ name: "dash", from: near(540, 100), to: near(540, 1700) });
+    });
+  });
+
+  describe("what moves together has one arrow", () => {
+    const slide = { posX: ramp(200, 800, 0, 30) };
+
+    test("a group whose parts all go the same way: from their middle to their middle, by the group's name", () => {
+      const t = solo([
+        group("g", { tracks: slide }),
+        rect("a", { parent: "g", tracks: { posX: key(-100), posY: key(-200) } }),
+        rect("b", { parent: "g", tracks: { posX: key(300), posY: key(100) } }),
+      ]);
+      // The two boxes reach from -200 to 400 across and from -250 to 150 down.
+      expect(arrows(t)).toEqual([{ name: "g", from: near(300, 910), to: near(900, 910) }]);
+      // One part is enough.
+      expect(arrows(solo([group("g", { tracks: slide }), rect("kid", { parent: "g", tracks: { posX: key(100), posY: key(-200) } })])))
+        .toEqual([{ name: "g", from: near(300, 760), to: near(900, 760) }]);
+      // It is the way that counts, not who has it written: here each part has its own.
+      expect(arrows(solo([group("g"), ...["a", "b", "c"].map((id, i) => rect(id, { parent: "g", tracks: { ...slide, posY: key(i * 200) } }))])))
+        .toEqual([{ name: "g", from: near(740, 1160), to: near(1340, 1160) }]);
+    });
+
+    test("a group in a group: the outermost that moves as one", () => {
+      const nested = solo([
+        group("outer", { tracks: { posX: ramp(100, 500, 0, 30) } }),
+        group("inner", { parent: "outer", tracks: { posY: ramp(0, 300, 0, 30) } }),
+        rect("leaf", { parent: "inner", tracks: { posX: key(50) } }),
+      ]);
+      expect(arrows(nested)).toEqual([{ name: "outer", from: near(150, 960), to: near(550, 1260) }]);
+      const inner = solo([group("page"), rect("still", { parent: "page", tracks: { posY: key(-600) } }), group("row", { parent: "page", tracks: slide }), rect("x", { parent: "row" }), rect("y", { parent: "row", tracks: { posX: key(200) } })]);
+      expect(arrows(inner)).toEqual([{ name: "row", from: near(840, 960), to: near(1440, 960) }]);
+    });
+
+    test("parts that go different ways have an arrow each", () => {
+      const t = solo([
+        group("burst"),
+        rect("up", { parent: "burst", tracks: { posY: ramp(0, -400, 0, 30) } }),
+        rect("down", { parent: "burst", tracks: { posY: ramp(0, 400, 0, 30) } }),
+        rect("rests", { parent: "burst" }),
+      ]);
+      expect(arrows(t)).toEqual([{ name: "up", from: near(540, 960), to: near(540, 560) }, { name: "down", from: near(540, 960), to: near(540, 1360) }]);
+    });
+
+    test("a group that moves, with a part that moves in it: one arrow for the group and one for the part", () => {
+      const t = solo([
+        group("card", { tracks: slide }),
+        ...["a", "b", "c"].map((id, i) => rect(id, { parent: "card", tracks: { posY: key(i * 100) } })),
+        rect("lid", { parent: "card", tracks: { posY: ramp(-200, -700, 0, 30) } }),
+      ]);
+      expect(arrows(t)).toEqual([{ name: "card", from: near(200, 1060), to: near(800, 1060) }, { name: "lid", from: near(200, 760), to: near(800, 260) }]);
+    });
+
+    test("a group that grows or tilts in its place carries its parts along: they have no arrows", () => {
+      const parts = [rect("a", { parent: "g", tracks: { posX: key(-300) } }), rect("b", { parent: "g", tracks: { posX: key(300) } }), text("c", "words", { parent: "g", tracks: { posY: key(400), posZ: key(-200) } })];
+      for (const tracks of [{ scaleX: ramp(0, 1, 0, 30), scaleY: ramp(0, 1, 0, 30) }, { rotate: ramp(0, 40, 0, 30) }, { tiltX: ramp(0, 60, 0, 30) }] as Tracks[]) {
+        expect(arrows(solo([group("g", { tracks }), ...parts])), Object.keys(tracks).join()).toEqual([]);
+      }
+    });
+
+    test("two things on the same way share an arrow with both names; parts without a name share one without", () => {
+      const both = solo([rect("card", { tracks: slide }), rect("shade", { tracks: { ...slide, posY: key(970) } }), rect("s/3", { tracks: slide })]);
+      expect(arrows(both)).toEqual([{ name: "card, shade", from: near(200, 960), to: near(800, 960) }]);
+      const letters = solo([group("word"), rect("plate", { parent: "word", tracks: { posY: key(300) } }),
+        ...[0, 1, 2].map((i) => rect(`s/${i}`, { parent: "word", tracks: { posX: key(i * 200 - 200), posY: ramp(200, 0, i, 26 + i) } }))]);
+      expect(arrows(letters)).toEqual([{ name: null, from: near(540, 1160), to: near(540, 960) }]);
+    });
+
+    test("a loop of parents ends", () => {
+      const cycle = solo([rect("a", { parent: "b", tracks: slide }), text("b", "loop", { parent: "a" }), rect("ok", { tracks: slide })]);
+      expect(arrows(cycle)).toEqual([{ name: "ok", from: near(200, 960), to: near(800, 960) }]);
+    });
+  });
+
+  describe("what an arrow is called", () => {
+    const named = (layer: Layer, over: Partial<Timeline> = {}): (string | null)[] => arrows(solo([{ ...layer, tracks: { posX: ramp(200, 800, 0, 30) } }], over)).map((a) => a.name);
+    const sources = { pic: { id: "pic", kind: "image" as const, path: "assets/deep/portrait.png", duration: 0, width: 640, height: 480 } };
+    const image = (id: string): Layer => rect(id, { kind: "image", shape: null, fill: null, source: "pic" });
+
+    test("the author's name; without one a text's words, an image's file, and nothing else", () => {
+      expect(named(rect("hero"))).toEqual(["hero"]);
+      expect(named(text("title", "Halo"))).toEqual(["title"]);
+      expect(named(rect("top/56"))).toEqual([null]);
+      expect(named(text("s/2", "Halo"))).toEqual(['"Halo"']);
+      expect(named(text("s/2", " two\n lines "))).toEqual(['"two lines"']);
+      expect(named(image("s/4"), { sources })).toEqual(["portrait.png"]);
+      expect(named(image("s/4"))).toEqual([null]);
+    });
+
+    test("long words are cut", () => {
+      const [name] = named(text("s/2", "the quick brown fox jumps over the lazy dog"));
+      expect(name).toMatch(/^"the quick .*…"$/);
+      expect(name!.length).toBeLessThanOrEqual(24);
+    });
+  });
+
+  describe("six at most", () => {
+    /** Ten rects on rows of their own, each going a little further than the one before. */
+    const many = (id: (i: number) => string): Timeline => solo(Array.from({ length: 10 }, (_, i) => rect(id(i), { tracks: { posX: ramp(100, 300 + i * 50, 0, 30), posY: key(100 + i * 180) } })));
+
+    test("the longest, in source order; the others are named", () => {
+      const [first] = boardPanels(many((i) => `m${i}`));
+      expect(first!.arrows.map((a) => a.name)).toEqual(["m4", "m5", "m6", "m7", "m8", "m9"]);
+      expect(first!.also).toEqual({ names: ["m3", "m2", "m1", "m0"], more: 0 });
+    });
+
+    test("what the author named comes before what has no name, however short its way", () => {
+      const [first] = boardPanels(many((i) => (i < 4 ? `m${i}` : `s/${i}`)));
+      expect(first!.arrows.map((a) => a.name)).toEqual(["m0", "m1", "m2", "m3", null, null]);
+      // Those without a name are counted.
+      expect(first!.also).toEqual({ names: [], more: 4 });
+    });
+
+    test("an arrow that never comes into the picture takes no place: it is named when the thing is seen at all", () => {
+      const t = solo([
+        rect("in", { tracks: { posX: ramp(200, 800, 0, 30) } }),
+        // Beside the frame of the first panel, and in it by the second, when the camera has gone there.
+        rect("found", { tracks: { posX: key(1800), posY: ramp(300, 900, 0, 30) } }),
+        rect("never", { tracks: { posX: key(-3000), posY: ramp(300, 900, 0, 30) } }),
+      ], camera({ lookX: ramp(540, 1700, 0, 30) }));
+      const [first] = boardPanels(t);
+      expect(first!.arrows.map((a) => a.name)).toEqual(["in"]);
+      expect(first!.also).toEqual({ names: ["found"], more: 0 });
+    });
   });
 
   describe("when the camera moves", () => {
-    test("a pan moves every still layer on screen, so each gets an arrow; a backdrop never does", () => {
-      // The camera pans 300 px to the right: what stood in the centre is seen 300 px to the left.
-      const t = solo([backdrop("bg"), rect("still"), rect("low", { tracks: { posY: key(1500) } })], camera({ lookX: ramp(540, 840, 0, 59) }));
+    test("a still layer has no arrow, whatever the camera does", () => {
+      const still = [backdrop("bg"), rect("still"), rect("low", { tracks: { posY: key(1500), posZ: key(-300) } })];
+      for (const tracks of [{ lookX: ramp(540, 840, 0, 59) }, { zoom: ramp(1, 2, 0, 59) }, { yaw: ramp(0, 40, 0, 59) }, { roll: ramp(0, 90, 0, 59) }, { pitch: ramp(0, 50, 0, 59), lookZ: ramp(0, 900, 0, 59) }] as Tracks[]) {
+        const p = boardPanels(solo(still, camera(tracks)));
+        expect(labels(p), Object.keys(tracks).join()).toEqual(["start", "pose", "end"]);
+        expect(arrowsOf(p), Object.keys(tracks).join()).toEqual([]);
+        expect(p.flatMap((x) => x.also.names), Object.keys(tracks).join()).toEqual([]);
+        expect(p.map((x) => x.camera.length > 0), Object.keys(tracks).join()).toEqual([true, true, false]);
+      }
+    });
+
+    test("a layer the camera follows moves all the same, and has its arrow", () => {
+      const t = solo([rect("base"), rect("hero", { tracks: { posX: ramp(540, 840, 0, 30) } })], camera({ lookX: ramp(540, 840, 0, 30) }));
       const p = boardPanels(t);
-      expect(labels(p)).toEqual(["start", "pose", "end"]);
-      expect(p[0]!.arrows).toEqual([{ id: "still", from: near(540, 960), to: near(240, 960) }, { id: "low", from: near(540, 1500), to: near(240, 1500) }]);
-      expect(p.every((x) => x.cameraMove)).toBe(true);
+      expect(p[0]!.arrows).toEqual([{ name: "hero", from: near(540, 960), to: near(840, 960) }]);
+      expect(p[0]!.camera).toEqual(["pans right"]);
     });
 
-    test("a layer the camera follows stays put on screen and gets no arrow", () => {
-      const t = solo([rect("hero", { tracks: { posX: ramp(540, 840, 0, 59) } })], camera({ lookX: ramp(540, 840, 0, 59) }));
+    test("both ends are seen by the camera of the panel the arrow is on", () => {
+      // The camera pushes in to twice the size meanwhile: on the first panel nothing of that shows.
+      const t = solo([rect("m", { tracks: { posX: thereAndBack(440, 740, 0, 30, 59) } })], camera({ zoom: ramp(1, 2, 0, 30) }));
       const p = boardPanels(t);
-      expect(arrowsOf(p)).toEqual([]);
-      expect(p.every((x) => x.cameraMove)).toBe(true);
-    });
-
-    test("a zoom leaves the centre where it is and pushes the rest outward", () => {
-      expect(boardPanels(tl).filter((x) => x.scene === "c").flatMap((x) => x.arrows)).toEqual([]);
-      const t = solo([rect("centre"), rect("side", { tracks: { posX: key(140) } })], camera({ zoom: ramp(1, 1.5, 0, 59) }));
-      expect(arrows(t)).toEqual([{ id: "side", from: near(140, 960), to: near(-60, 960) }]);
-    });
-
-    test("an orbit and a roll move what is off the centre", () => {
-      const roll = solo([rect("side", { tracks: { posX: key(840) } })], camera({ roll: ramp(0, 90, 0, 59) }));
-      // The picture turns a quarter clockwise: what was 300 px right of the centre is 300 px below it.
-      expect(arrows(roll)).toEqual([{ id: "side", from: near(840, 960), to: near(540, 1260) }]);
-      const orbit = boardPanels(solo([rect("side", { tracks: { posX: key(140) } })], camera({ yaw: ramp(0, 40, 0, 59) })));
-      expect(orbit[0]!.arrows.map((a) => a.id)).toEqual(["side"]);
-      expect(orbit[0]!.cameraMove).toBe(true);
-    });
-
-    test("only the first and the last frame are compared: a camera that leaves and returns is not flagged", () => {
-      const p = boardPanels(solo([rect("side", { tracks: { posX: key(140) } })], camera({ zoom: thereAndBack(1, 1.5, 0, 30, 59) })));
-      expect(labels(p)).toEqual(["start", "pose", "end"]);
-      expect(p.some((x) => x.cameraMove)).toBe(false);
-      expect(arrowsOf(p)).toEqual([]);
-    });
-
-    test("the flag is the scene's: it is the same on every panel, and off in the scenes where the camera rests", () => {
-      expect(boardPanels(tl).map((x) => x.cameraMove)).toEqual([false, false, false, false, true, true, true]);
-    });
-
-    test("a camera value that is written but never changes is not a move", () => {
-      const p = boardPanels(solo([rect("r")], camera({ zoom: ramp(1.2, 1.2, 0, 59), lookX: key(700) })));
-      expect(frames(p)).toEqual([["s", "pose", 36]]);
-      expect(p[0]!.cameraMove).toBe(false);
+      expect(p[0]!.arrows).toEqual([{ name: "m", from: near(440, 960), to: near(740, 960) }]);
+      // On the second, 200 px from the middle of the picture are 400.
+      const [back] = p.at(-2)!.arrows;
+      expect(back!.to).toEqual(near(340, 960));
     });
   });
 
@@ -468,29 +658,29 @@ describe("arrows", () => {
 
     test("behind the camera at the end, at the start, or throughout: no arrow", () => {
       const cases: Tracks[] = [
-        { posX: ramp(100, 900, 0, 59), posZ: ramp(0, -3000, 0, 59) },
-        { posX: ramp(100, 900, 0, 59), posZ: ramp(-3000, 0, 0, 59) },
-        { posX: ramp(100, 900, 0, 59), posZ: key(-3000) },
+        { posX: ramp(100, 900, 0, 30), posZ: ramp(0, -3000, 0, 30) },
+        { posX: ramp(100, 900, 0, 30), posZ: ramp(-3000, 0, 0, 30) },
+        { posX: ramp(100, 900, 0, 30), posZ: key(-3000) },
         // Exactly in the camera's plane.
-        { posX: ramp(100, 900, 0, 59), posZ: key(-1500) },
+        { posX: ramp(100, 900, 0, 30), posZ: key(-1500) },
       ];
       for (const tracks of cases) {
-        const p = boardPanels(solo([rect("ghost", { tracks }), rect("ok", { tracks: { posX: ramp(100, 900, 0, 59) } })]));
-        expect(p[0]!.arrows.map((a) => a.id)).toEqual(["ok"]);
-        expect(labels(p)).toEqual(["start", "pose", "end"]);
+        const p = boardPanels(solo([rect("ghost", { tracks }), rect("ok", { tracks: { posX: ramp(100, 900, 0, 30) } })]));
+        expect(p[0]!.arrows.map((a) => a.name)).toEqual(["ok"]);
+        expect(labels(p)).toEqual(["start", "pose"]);
         expect(finite(p)).toBe(true);
       }
     });
 
     test("a position too large to project, or not a number at all: no arrow, no throw, no NaN", () => {
       for (const bad of [1e308, -1e308, Infinity, -Infinity, Number.NaN]) {
-        for (const tracks of [{ posX: ramp(100, bad, 0, 59) }, { posX: ramp(bad, 100, 0, 59) }, { posX: ramp(100, 900, 0, 59), posZ: key(bad) }, { posX: ramp(100, 900, 0, 59), scaleX: key(bad) }]) {
-          const t = solo([rect("wild", { tracks }), rect("ok", { tracks: { posX: ramp(100, 900, 0, 59) } }), text("words", "hi")]);
+        for (const tracks of [{ posX: ramp(100, bad, 0, 59) }, { posX: ramp(bad, 100, 0, 59) }, { posX: ramp(100, 900, 0, 59), posZ: key(bad) }, { posX: ramp(100, 900, 0, 59), scaleX: key(bad) }, { rotate: ramp(0, bad, 0, 59) }]) {
+          const t = solo([rect("wild", { tracks }), group("g", { tracks }), rect("in", { parent: "g" }), rect("ok", { tracks: { posX: ramp(100, 900, 0, 30) } }), text("words", "hi")]);
           let p: Panel[] = [];
           expect(() => { p = boardPanels(t); }, String(bad)).not.toThrow();
-          expect(p[0]!.arrows.map((a) => a.id).filter((id) => id !== "wild"), String(bad)).toEqual(["ok"]);
+          expect(p.flatMap((x) => x.arrows).map((a) => a.name).filter((name) => name === "ok"), String(bad)).toEqual(["ok"]);
           expect(finite(p), String(bad)).toBe(true);
-          // A number JSON cannot hold is written as null. The only null a panel may have is its scene's missing intent.
+          // A number JSON cannot hold is written as null. The only null these panels may have is their scene's missing intent.
           expect(JSON.stringify(p).replaceAll('"intent":null', "")).not.toContain("null");
           expect(hasMotion(t)).toBe(true);
         }
@@ -506,8 +696,8 @@ describe("arrows", () => {
 
     test("a camera pushed to its limits", () => {
       for (const zoom of [ramp(0, 1e9, 0, 59), ramp(1e9, 0, 0, 59), ramp(-5, Number.NaN, 0, 59), key(0), key(1e9)]) {
-        for (const tracks of [{ zoom }, { zoom, pitch: ramp(-500, 500, 0, 59), yaw: ramp(0, 720, 0, 59) }, { zoom, lookZ: ramp(-1e7, 1e7, 0, 59) }]) {
-          const t = solo([backdrop("bg"), rect("side", { tracks: { posX: key(140), scaleX: key(0), scaleY: key(0) } }), text("words", "hi", { tracks: { posY: ramp(0, 1900, 0, 59) } })], camera(tracks));
+        for (const tracks of [{ zoom }, { zoom, pitch: ramp(-500, 500, 0, 59), yaw: ramp(0, 720, 0, 59) }, { zoom, lookZ: ramp(-1e7, 1e7, 0, 59) }, { zoom, lookX: ramp(0, Infinity, 0, 59) }]) {
+          const t = solo([backdrop("bg"), rect("side", { tracks: { posX: key(140), scaleX: key(0), scaleY: key(0) } }), text("words", "hi", { tracks: { posY: ramp(0, 1900, 0, 59) } })], camera(tracks as Tracks));
           let p: Panel[] = [];
           expect(() => { p = boardPanels(t); }).not.toThrow();
           expect(finite(p)).toBe(true);
@@ -528,6 +718,154 @@ describe("arrows", () => {
       expect(() => boardPanels(cycle)).not.toThrow();
       expect(finite(boardPanels(cycle))).toBe(true);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Turns
+// ---------------------------------------------------------------------------
+
+describe("turns", () => {
+  const turns = (t: Timeline): Panel["turns"][] => boardPanels(t).map((x) => x.turns);
+
+  test("a thing that turns in its place has a turn about its middle, clockwise as a positive number", () => {
+    const p = boardPanels(solo([rect("knob", { tracks: { posX: key(300), posY: key(500), rotate: ramp(0, 240, 0, 30) } })]));
+    expect(p.map((x) => x.turns)).toEqual([[{ name: "knob", at: near(300, 500), degrees: 240 }], []]);
+    expect(arrowsOf(p)).toEqual([]);
+    expect(turns(solo([rect("knob", { tracks: { rotate: ramp(90, 0, 0, 30) } })]))).toEqual([[{ name: "knob", at: near(540, 960), degrees: -90 }], []]);
+    // More than once round is what it says, not what is left over: though it looks as it did, its panel is the start, where that can be said.
+    const reel = boardPanels(solo([rect("reel", { tracks: { rotate: ramp(0, 1080, 0, 30) } })]));
+    expect(frames(reel)).toEqual([["s", "start", 0]]);
+    expect(reel[0]!.turns).toEqual([{ name: "reel", at: near(540, 960), degrees: 1080 }]);
+  });
+
+  test("the angle is the one until the next panel", () => {
+    // Four degrees a frame, all through the scene.
+    expect(turns(solo([rect("knob", { tracks: { rotate: ramp(0, 240, 0, 60) } })])).map((all) => all.map((x) => x.degrees))).toEqual([[144], [92], []]);
+  });
+
+  test("less than 45 degrees is no turn, and neither is a swing that comes back", () => {
+    expect(turns(solo([rect("a", { tracks: { rotate: ramp(0, 44, 0, 30) } })])).flat()).toEqual([]);
+    expect(turns(solo([rect("a", { tracks: { rotate: ramp(0, 45, 0, 30) } })])).flat()).toHaveLength(1);
+    expect(turns(solo([rect("a", { tracks: { rotate: thereAndBack(0, 90, 0, 15, 30) } })])).flat()).toEqual([]);
+  });
+
+  test("a group that turns has one turn, by its name, and its parts have no arrows", () => {
+    const dial = [
+      group("dial", { tracks: { rotate: ramp(0, 180, 0, 30) } }),
+      rect("s/1", { parent: "dial", tracks: { posY: key(-400) } }), rect("s/2", { parent: "dial", tracks: { posY: key(400) } }),
+      text("s/3", "10", { parent: "dial", tracks: { posX: key(300) } }), text("s/4", "20", { parent: "dial", tracks: { posX: key(-300) } }),
+    ];
+    const p = boardPanels(solo(dial));
+    expect(p[0]!.turns).toEqual([{ name: "dial", at: near(540, 960), degrees: 180 }]);
+    expect(arrowsOf(p)).toEqual([]);
+    // A part that turns in it has its own, by the angle that is seen: both together.
+    const more = boardPanels(solo([...dial, group("hand", { parent: "dial", tracks: { rotate: ramp(0, 90, 0, 30) } }), rect("s/5", { parent: "hand" })]));
+    expect(more[0]!.turns.map((x) => [x.name, x.degrees])).toEqual([["dial", 180], ["hand", 270]]);
+    // In a group that stands still, only what turns.
+    const still = boardPanels(solo([group("clock"), rect("face", { parent: "clock" }), group("hand", { parent: "clock", tracks: { rotate: ramp(0, 90, 0, 30) } }), rect("s/5", { parent: "hand" }), rect("s/6", { parent: "hand" })]));
+    expect(still[0]!.turns.map((x) => [x.name, x.degrees])).toEqual([["hand", 90]]);
+  });
+
+  test("a disc that looks the same however it is turned has none, alone or in a group; one with something on it has", () => {
+    const spin = { rotate: ramp(0, 200, 0, 30) };
+    const disc: Partial<Layer> = { shape: { kind: "ellipse", w: 300, h: 300 } };
+    expect(turns(solo([rect("disc", { ...disc, tracks: spin })])).flat()).toEqual([]);
+    expect(turns(solo([rect("egg", { shape: { kind: "ellipse", w: 300, h: 200 }, tracks: spin })])).flat()).toHaveLength(1);
+    const ring = { color: [0, 0, 0, 1] as [number, number, number, number], width: 8, dash: [4, 20] };
+    expect(turns(solo([rect("ticks", { ...disc, stroke: ring, tracks: spin })])).flat()).toHaveLength(1);
+    // The disc under a dial does not turn, and does not keep the rest from being a group that does.
+    const wheel = solo([group("wheel"), rect("tyre", { ...disc, parent: "wheel" }), rect("a", { parent: "wheel", tracks: spin }), rect("b", { parent: "wheel", tracks: spin })]);
+    expect(turns(wheel).flat().map((x) => x.name)).toEqual(["wheel"]);
+    // Discs round a middle do show it.
+    const dots = solo([group("orbit", { tracks: spin }), ...[0, 1, 2].map((i) => rect(`s/${i}`, { ...disc, parent: "orbit", tracks: { posX: key(300 * Math.cos(i * 2.1)), posY: key(300 * Math.sin(i * 2.1)) } }))]);
+    expect(turns(dots).flat().map((x) => x.name)).toEqual(["orbit"]);
+  });
+
+  test("a thing that travels as well has both, and says its name once", () => {
+    const p = boardPanels(solo([rect("ball", { tracks: { posX: ramp(200, 800, 0, 30), rotate: ramp(0, 360, 0, 30) } })]));
+    expect(p[0]!.arrows).toEqual([{ name: "ball", from: near(200, 960), to: near(800, 960) }]);
+    expect(p[0]!.turns).toEqual([{ name: null, at: near(200, 960), degrees: 360 }]);
+  });
+
+  test("arrows and turns share the six places, and one that is out of the picture takes none", () => {
+    const movers = Array.from({ length: 6 }, (_, i) => rect(`m${i}`, { tracks: { posX: ramp(100, 900, 0, 30), posY: key(100 + i * 250) } }));
+    const [first] = boardPanels(solo([...movers, rect("slow", { tracks: { rotate: ramp(0, 60, 0, 30) } }), rect("far", { tracks: { posX: key(5000), rotate: ramp(0, 300, 0, 30) } })]));
+    expect([first!.arrows.length, first!.turns.length]).toEqual([6, 0]);
+    expect(first!.also).toEqual({ names: ["slow"], more: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The camera in words
+// ---------------------------------------------------------------------------
+
+describe("camera words", () => {
+  /** What the first panel says of a camera that goes from one place to another, and where a point is seen before and after. */
+  const says = (tracks: Tracks): string[] => boardPanels(solo([rect("r"), rect("low", { tracks: { posY: key(1500), posZ: key(-400) } })], camera(tracks)))[0]!.camera;
+  const seen = (tracks: Tracks, frame: number, p: [number, number, number] = [540, 960, 0]): [number, number] => {
+    const at = project(frameRecipe(solo([], camera(tracks)), frame).camera.viewProj, p);
+    return [((at.x + 1) / 2) * 1080, ((1 - at.y) / 2) * 1920];
+  };
+  const go = (name: string, from: number, to: number): Tracks => ({ [name]: ramp(from, to, 0, 30) });
+
+  test("each move by its name, the way it is seen", () => {
+    // The camera pans left, and the picture goes right.
+    expect(says(go("lookX", 540, 240))).toEqual(["pans left"]);
+    expect(seen(go("lookX", 540, 240), 30)[0]).toBeGreaterThan(540);
+    expect(says(go("lookX", 540, 840))).toEqual(["pans right"]);
+    // It tilts up, and the picture goes down.
+    expect(says(go("lookY", 960, 500))).toEqual(["tilts up"]);
+    expect(seen(go("lookY", 960, 500), 30)[1]).toBeGreaterThan(960);
+    expect(says(go("lookY", 960, 1400))).toEqual(["tilts down"]);
+    // It pushes in, and what is off the middle goes outward. A zoom does the same, and so does going there.
+    expect(says(go("zoom", 1, 1.5))).toEqual(["pushes in"]);
+    expect(seen(go("zoom", 1, 1.5), 30, [800, 960, 0])[0]).toBeGreaterThan(800);
+    expect(says(go("zoom", 1.5, 1))).toEqual(["pulls back"]);
+    expect(says(go("lookZ", 0, 500))).toEqual(["pushes in"]);
+    expect(says(go("lookZ", 0, -500))).toEqual(["pulls back"]);
+    // Its eye goes round to the right: what is nearer than the point it looks at goes left.
+    expect(says(go("yaw", 0, 30))).toEqual(["orbits right"]);
+    expect(seen(go("yaw", 0, 30), 30, [540, 960, -300])[0]).toBeLessThan(540);
+    expect(says(go("yaw", 30, 0))).toEqual(["orbits left"]);
+    // Its eye rises: what is nearer goes down.
+    expect(says(go("pitch", 0, 30))).toEqual(["rises"]);
+    expect(seen(go("pitch", 0, 30), 30, [540, 960, -300])[1]).toBeGreaterThan(960);
+    expect(says(go("pitch", 30, 0))).toEqual(["sinks"]);
+    expect(says(go("roll", 0, 20))).toEqual(["rolls"]);
+    expect(says(go("roll", 0, -20))).toEqual(["rolls"]);
+  });
+
+  test("two at most, the largest first", () => {
+    expect(says({ ...go("zoom", 1, 1.2), ...go("lookX", 540, 1500) })).toEqual(["pans right", "pushes in"]);
+    expect(says({ ...go("zoom", 1, 3), ...go("lookX", 540, 640) })).toEqual(["pushes in", "pans right"]);
+    expect(says({ ...go("zoom", 1, 3), ...go("yaw", 0, 40), ...go("roll", 0, 6), ...go("lookY", 960, 1060) })).toEqual(["pushes in", "orbits right"]);
+  });
+
+  test("nothing for a move too small to notice, or for one that comes back before the next panel", () => {
+    for (const tracks of [go("zoom", 1, 1.02), go("lookX", 540, 555), go("lookY", 960, 945), go("yaw", 0, 2), go("pitch", 0, 2), go("roll", 0, 2)]) {
+      expect(says(tracks), Object.keys(tracks).join()).toEqual([]);
+    }
+    expect(says({ zoom: thereAndBack(1, 1.5, 0, 15, 30) })).toEqual([]);
+    expect(says({ zoom: ramp(1.2, 1.2, 0, 59), lookX: key(700) })).toEqual([]);
+  });
+
+  test("one that goes and comes back over the panels says both", () => {
+    const p = boardPanels(solo([rect("side", { tracks: { posX: key(140) } })], camera({ zoom: thereAndBack(1, 1.5, 0, 36, 59) })));
+    expect(p.map((x) => [x.label, x.camera])).toEqual([["start", ["pushes in"]], ["pose", ["pulls back"]], ["end", []]]);
+  });
+
+  test("a camera that turns on its spot pans: it does not orbit", () => {
+    // What it looks at goes to the right and its eye stays: 30 degrees on a circle of 1500 px round the eye.
+    const [x, z] = [540 + 1500 * Math.sin(Math.PI / 6), 1500 * Math.cos(Math.PI / 6) - 1500];
+    expect(says({ ...go("lookX", 540, x), ...go("lookZ", 0, z), ...go("yaw", 0, -30) })).toEqual(["pans right"]);
+  });
+
+  test("sideways is sideways on the screen, wherever the camera stands", () => {
+    // From the right side, looking left along the X axis: a step away from the viewer is a step to the right.
+    expect(says({ yaw: key(90), ...go("lookZ", 0, 400) })).toEqual(["pans right"]);
+    // Straight down on a floor: a step away from the viewer is a step up the picture.
+    expect(says({ pitch: key(89), ...go("lookZ", 0, 700) })).toEqual(["tilts up"]);
   });
 });
 
@@ -566,18 +904,52 @@ describe("captions", () => {
       return t.scenes.map((s) => p.find((x) => x.scene === s.name)!.caption.texts);
     };
 
-    test("the texts on screen during the scene, in source order, whether or not the pose frame shows them", () => {
+    test("the texts that can be seen during the scene, in source order, whether or not a panel shows them", () => {
       const t = timeline([
         text("first", "comes late", { ...B, start: 110 }), // after the pose frame, 96
         rect("box", B),
         text("second", "gone early", { ...B, end: 70 }), // before it
         text("third", "never seen", { ...B, tracks: { opacity: key(0) } }),
+        text("ghost", "all but clear", { ...B, tracks: { opacity: key(0.09) } }),
+        text("faint", "a tenth", { ...B, tracks: { opacity: key(0.1) } }),
         group("g", B),
         text("fourth", "in a group", { ...B, parent: "g" }),
         text("fifth", "two\nlines", B),
         text("other", "scene a's own", A),
       ], AB);
-      expect(texts(t)).toEqual([["scene a's own"], ["comes late", "gone early", "never seen", "in a group", "two\nlines"]]);
+      expect(texts(t)).toEqual([["scene a's own"], ["comes late", "gone early", "a tenth", "in a group", "two\nlines"]]);
+    });
+
+    test("a text that shows for a moment only, in a long scene, is on the list", () => {
+      const t = timeline([
+        text("blink", "blink", { end: 900, tracks: { opacity: { keys: [{ f: 0, v: 0 }, { f: 500, v: 0, ease: LINEAR }, { f: 505, v: 1, ease: LINEAR }, { f: 510, v: 0, ease: LINEAR }] } } }),
+        text("dash", "dash", { end: 900, tracks: { posX: { keys: [{ f: 0, v: -900 }, { f: 700, v: -900 }, { f: 704, v: 540, ease: LINEAR }, { f: 708, v: 3000, ease: LINEAR }] } } }),
+        text("late", "late", { start: 871, end: 877 }),
+        text("not_yet", "not yet", { end: 900, tracks: { opacity: { keys: [{ f: 0, v: 0 }, { f: 950, v: 0 }, { f: 960, v: 1, ease: LINEAR }] } } }),
+      ], { duration: 900, scenes: [scene("s", 0, 900)] });
+      expect(texts(t)).toEqual([["blink", "dash", "late"]]);
+    });
+
+    test("a text outside the frame, behind the camera or edge-on to it is not seen", () => {
+      const t = solo([
+        text("beside", "beside", { tracks: { posX: key(1500) } }), // 540 + 132 px of its own half
+        text("over", "over", { tracks: { posY: key(-60) } }),
+        text("behind", "behind", { tracks: { posZ: key(-2000) } }),
+        text("flat", "flat", { tracks: { tiltX: key(90) } }),
+        text("speck", "speck", { tracks: { scaleX: key(0.01), scaleY: key(0.01) } }),
+        text("half", "half in", { tracks: { posX: key(1080) } }),
+        text("edge", "only its last letter", { tracks: { posX: key(-400) } }),
+        // So large that all its corners are outside, and the picture is full of it.
+        text("huge", "HUGE", { text: { ...words("HUGE"), size: 6000 } }),
+        text("floor", "a floor of words", { tracks: { tiltX: key(80), posY: key(1300) }, text: { ...words("a floor of words"), size: 400 } }),
+      ]);
+      expect(texts(t)).toEqual([["half in", "HUGE", "a floor of words"]]);
+    });
+
+    test("where the camera goes, words come into view", () => {
+      const placed = (x: number): Tracks => ({ posX: key(x) });
+      const t = solo([text("here", "here", { tracks: placed(540) }), text("there", "there", { tracks: placed(3000) }), text("beyond", "beyond", { tracks: placed(6000) })], camera({ lookX: ramp(540, 3000, 10, 50) }));
+      expect(texts(t)).toEqual([["here", "there"]]);
     });
 
     test("a text that lasts the whole piece is in every scene's caption; one that spans a cut is in both", () => {
@@ -597,20 +969,59 @@ describe("captions", () => {
         group("outer", { scene: null, start: 60, end: 120 }),
         group("inner", { scene: null, parent: "outer", start: 0, end: 120 }),
         text("deep", "two levels down", { scene: null, parent: "inner", start: 0, end: 120 }),
+        group("clear", { scene: null, start: 0, end: 120, tracks: { opacity: key(0.05) } }),
+        text("dim", "in a clear group", { scene: null, parent: "clear", start: 0, end: 120 }),
       ], AB);
       expect(texts(t)).toEqual([["inside"], ["two levels down"]]);
     });
 
-    test("the same words on two layers are listed twice; a text layer without a text is left out", () => {
-      const t = solo([text("one", "Go"), text("two", "Go"), text("none", "x", { text: null }), text("blank", "")]);
-      expect(boardPanels(t)[0]!.caption.texts).toEqual(["Go", "Go", ""]);
+    test("the same words on two layers, a title and its shadow, are listed once; a text layer without a text, or without a letter in it, is left out", () => {
+      const t = solo([text("one", "Gone"), text("two", "Gone"), text("none", "x", { text: null }), text("blank", ""), text("spaces", "  \n ")]);
+      expect(boardPanels(t)[0]!.caption.texts).toEqual(["Gone"]);
+    });
+
+    test("texts of one or two characters that come in numbers are one entry", () => {
+      const figures = ["0", "10", "20", "30", "40", "50"].map((says, i) => text(`f${i}`, says, { tracks: { posX: key(100 + i * 150) } }));
+      expect(boardPanels(solo([text("t", "Butter"), ...figures, text("u", "Berry")]))[0]!.caption.texts).toEqual(["Butter", "0, 10, 20, 30, 40, 50", "Berry"]);
+      // A short word among longer ones is not one of them.
+      expect(boardPanels(solo([...figures, ...["Good", "things", "go", "ding."].map((says) => text(says, says))]))[0]!.caption.texts).toEqual(["0, 10, 20, 30, 40, 50", "Good", "things", "go", "ding."]);
+      // Two are not many.
+      expect(boardPanels(solo([text("a", "Go"), text("b", "!"), text("t", "Butter")]))[0]!.caption.texts).toEqual(["Go", "!", "Butter"]);
+      // Only those that are seen.
+      expect(boardPanels(solo([...figures.slice(0, 4), text("off", "60", { tracks: { posX: key(4000) } })]))[0]!.caption.texts).toEqual(["0, 10, 20, 30"]);
     });
 
     test("a text whose life is not a span of frames is left out", () => {
-      const t = solo([text("nan", "a", { start: Number.NaN }), text("backward", "b", { start: 40, end: 20 }), text("between", "c", { start: 10.2, end: 10.8 }), text("ok", "d", { start: 59, end: 60 })]);
+      const t = solo([text("nan", "a1", { start: Number.NaN }), text("backward", "b", { start: 40, end: 20 }), text("between", "c", { start: 10.2, end: 10.8 }), text("ok", "d", { start: 59, end: 60 })]);
       expect(boardPanels(t)[0]!.caption.texts).toEqual(["d"]);
     });
   });
+});
+
+// ---------------------------------------------------------------------------
+// Speed
+// ---------------------------------------------------------------------------
+
+test("a long piece is boarded in well under a second: 40 scenes of 100 layers, a third of them moving", () => {
+  const layers: Layer[] = [];
+  const scenes: SceneInfo[] = [];
+  for (let s = 0; s < 40; s++) {
+    const [start, end] = [s * 240, (s + 1) * 240];
+    scenes.push(scene(`s${s}`, start, end));
+    for (let g = 0; g < 10; g++) {
+      const inGroup = { scene: `s${s}`, start, end };
+      layers.push(group(`g${s}_${g}`, { ...inGroup, tracks: { posX: ramp(100, 900, start + g * 5, start + g * 5 + 60) } }));
+      for (let i = 0; i < 9; i++) {
+        const tracks: Tracks = i % 3 === 0 ? { posX: ramp(0, 300, start, start + 90), posY: ramp(0, 500, start + 60, start + 200), opacity: ramp(0, 1, start, start + 30), rotate: ramp(0, 90, start, start + 100) } : { posX: key(i * 40) };
+        layers.push(i === 5 ? text(`t${s}_${g}_${i}`, `word ${i}`, { ...inGroup, parent: `g${s}_${g}`, tracks }) : rect(`r${s}_${g}_${i}`, { ...inGroup, parent: `g${s}_${g}`, tracks }));
+      }
+    }
+  }
+  const long = timeline(layers, { duration: 9600, fps: 60, scenes });
+  boardPanels(tl); // so that the first of all calls is not the one that is timed
+  const began = performance.now();
+  expect(boardPanels(long).length).toBeGreaterThanOrEqual(120);
+  expect(performance.now() - began).toBeLessThan(1000);
 });
 
 // ---------------------------------------------------------------------------
@@ -726,8 +1137,8 @@ describe("from a compiled script", () => {
       ["two", "pose", 96],
       ["three", "start", 120], ["three", "pose", 156], ["three", "end", 179]]);
     expect(p.map((x) => x.index)).toEqual([0, 1, 2, 3, 4, 5]);
-    expect(p.map((x) => x.arrows)).toEqual([[{ id: "sq", from: near(216, 960), to: near(540, 960) }], [], [], [], [], []]);
-    expect(p.map((x) => x.cameraMove)).toEqual([false, false, false, true, true, true]);
+    expect(p.map((x) => x.arrows)).toEqual([[{ name: "sq", from: near(216, 960), to: near(540, 960) }], [], [], [], [], []]);
+    expect(p.map((x) => x.camera)).toEqual([[], [], [], ["pushes in"], ["pushes in"], []]);
     expect(p[0]!.caption).toEqual({ title: "one", time: "0.00s – 2.00s", intent: "a square slides in", notes: [], texts: [] });
     expect(p[2]!.caption).toEqual({ title: "two", time: "2.00s – 4.00s", intent: "the picture and a title", notes: [], texts: ["MINI"] });
     expect(p[5]!.caption).toEqual({ title: "three", time: "4.00s – 6.00s", intent: "a slow push", notes: [], texts: [] });
@@ -780,15 +1191,15 @@ scene card for 3s intent "the card tilts in and settles":
   flash white 2f at hit
 `);
     const p = boardPanels(t);
-    // The card has settled, and the flash at 2.5 s has gone, by the pose frame of the second scene.
-    expect(frames(p)).toEqual([["logo", "start", 0], ["logo", "pose", 72], ["logo", "end", 119], ["card", "start", 120], ["card", "pose", 228]]);
+    // The last of the slow push moves the one dot by two pixels: no end panel. The card has settled, and the flash at 2.5 s has gone, by the pose frame of the second scene.
+    expect(frames(p)).toEqual([["logo", "start", 0], ["logo", "pose", 72], ["card", "start", 120], ["card", "pose", 228]]);
     expect(p[0]!.caption).toEqual({
       title: "logo", time: "0.00s – 2.00s", intent: "a ring of dots resolves into the mark",
       notes: ["dots orbit in, snap to centre, mark pops"], texts: [],
     });
     // "Halo One" comes in 12 frames after the start panel, and is in the caption all the same.
-    expect(p[3]!.caption).toEqual({ title: "card", time: "2.00s – 5.00s", intent: "the card tilts in and settles", notes: [], texts: ["Halo One"] });
-    expect(p.map((x) => x.cameraMove)).toEqual([true, true, true, false, false]);
+    expect(p[2]!.caption).toEqual({ title: "card", time: "2.00s – 5.00s", intent: "the card tilts in and settles", notes: [], texts: ["Halo One"] });
+    expect(p.map((x) => x.camera)).toEqual([["pushes in"], [], [], []]);
     // The dot grows where it stands and the card turns about its own centre: nothing travels.
     expect(arrowsOf(p)).toEqual([]);
     expect(hasMotion(t)).toBe(true);
@@ -812,7 +1223,7 @@ scene two for 2s origin 2000 0 0:
     expect(hasMotion(t)).toBe(false);
     const p = boardPanels(t);
     expect(frames(p)).toEqual([["one", "pose", 36], ["two", "pose", 96]]);
-    expect(p.map((x) => x.cameraMove)).toEqual([false, false]);
+    expect(p.flatMap((x) => x.camera)).toEqual([]);
     expect(arrowsOf(p)).toEqual([]);
     expect(p[0]!.caption).toEqual({ title: "one", time: "0.00s – 2.00s", intent: "layout only", notes: ["the card will tilt in"], texts: ["Hello"] });
   });
@@ -828,9 +1239,9 @@ scene two for 2s origin 2000 500 0:
 `);
     const p = boardPanels(t);
     expect(frames(p)).toEqual([["one", "pose", 36], ["two", "start", 60], ["two", "pose", 96], ["two", "end", 119]]);
-    // 20% and 80% of 1080 px; on the scene's last frame the move is 59/60 done.
-    expect(p[1]!.arrows).toEqual([{ id: "far", from: near(216, 960), to: near(853.2, 960) }]);
-    expect(p.map((x) => x.cameraMove)).toEqual([false, false, false, false]);
+    // 20% and 80% of 1080 px; the pose is 36/60 of the way, and the scene's last frame 59/60.
+    expect(p.map((x) => x.arrows)).toEqual([[], [{ name: "far", from: near(216, 960), to: near(604.8, 960) }], [{ name: "far", from: near(604.8, 960), to: near(853.2, 960) }], []]);
+    expect(p.flatMap((x) => x.camera)).toEqual([]);
   });
 
   test("a cut inside a scene is two panels and, for a layer that jumps far enough, an arrow", () => {
@@ -844,7 +1255,7 @@ scene one for 2s:
     expect(hasMotion(t)).toBe(false);
     const p = boardPanels(t);
     expect(frames(p)).toEqual([["one", "start", 0], ["one", "pose", 36]]);
-    expect(p[0]!.arrows).toEqual([{ id: "hop", from: near(216, 960), to: near(864, 960) }]);
+    expect(p[0]!.arrows).toEqual([{ name: "hop", from: near(216, 960), to: near(864, 960) }]);
   });
 
   test("no scenes: nothing to board", () => {

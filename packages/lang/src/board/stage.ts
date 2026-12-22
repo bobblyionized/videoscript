@@ -1,0 +1,139 @@
+/**
+ * One scene as the storyboard asks about it: the layers that are there during
+ * it, where they are on any of its frames, and what of them lies in the picture.
+ */
+import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
+import type { Vec3 } from "../timeline/mat.js";
+import { cameraPose, layerIndex, layersAt, textExtent, type CameraPose, type LayersAt } from "../timeline/recipe.js";
+
+/** The first and the last whole frame of something. */
+export interface Span {
+  first: number;
+  last: number;
+}
+
+export interface Stage extends Span {
+  /** The piece with the layers that are there during the scene, and no others: a long piece has thousands. */
+  tl: Timeline;
+  /** When each of those layers is there: within the scene, and only while all the groups around it are. */
+  life: Map<string, Span>;
+  parentOf(layer: Layer): Layer | undefined;
+  at(frame: number): LayersAt;
+  camera(frame: number): CameraPose;
+}
+
+/** As deep as the frame recipe follows parents. */
+const MAX_PARENT_DEPTH = 64;
+
+/** The whole frames of a span; null when it holds none, or its ends are not numbers. */
+export function wholeFrames(start: number, end: number): Span | null {
+  const first = Math.ceil(start);
+  const last = Math.ceil(end) - 1;
+  return first <= last ? { first, last } : null;
+}
+
+/** What `make` gives for a key, made once. */
+function once<K, V>(make: (key: K) => V): (key: K) => V {
+  const made = new Map<K, V>();
+  return (key) => {
+    let value = made.get(key);
+    if (value === undefined) made.set(key, (value = make(key)));
+    return value;
+  };
+}
+
+export function stageOf(tl: Timeline, byId: Map<string, Layer>, { first, last }: Span): Stage {
+  const life = new Map<string, Span>();
+  const layers = tl.layers.filter((layer) => {
+    const span = { first, last };
+    let cur: Layer | undefined = layer;
+    for (let i = 0; cur !== undefined && i < MAX_PARENT_DEPTH; i++) {
+      span.first = Math.max(span.first, Math.ceil(cur.start));
+      span.last = Math.min(span.last, Math.ceil(cur.end) - 1);
+      cur = cur.parent === null ? undefined : byId.get(cur.parent);
+    }
+    if (!(span.first <= span.last)) return false;
+    life.set(layer.id, span);
+    return true;
+  });
+  const own = { ...tl, layers };
+  const index = layerIndex(own);
+  return {
+    tl: own, first, last, life,
+    parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
+    at: once((frame: number) => layersAt(own, frame, index)),
+    camera: once((frame: number) => cameraPose(own, frame)),
+  };
+}
+
+/** A layer's box in its own coordinates, where its anchor is at (0, 0). A text's is about as large as the text. */
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+export function boxOf(stage: Stage, layer: Layer, frame: number): Box {
+  const { width, height } = layer.kind === "text" && layer.text !== null ? textExtent(layer.text) : stage.at(frame).box(layer);
+  return { x0: -layer.anchorX * width, y0: -layer.anchorY * height, x1: (1 - layer.anchorX) * width, y1: (1 - layer.anchorY) * height };
+}
+
+/** A corner of what is left of a box in the picture: where it is on the box, and where in the picture, in output pixels. */
+export interface Corner {
+  u: number;
+  v: number;
+  x: number;
+  y: number;
+}
+/** A corner before the divide by its depth, `w`: up to there everything is linear, and a cut edge has its new corner by simple proportion. */
+type Raw = [cx: number, cy: number, w: number, u: number, v: number];
+/** How far inside each side a corner is; negative is outside. Things are cut off a little before the camera, where they would be infinitely large. */
+const AHEAD = (p: Raw): number => p[2] - 1;
+const SIDES: ((p: Raw) => number)[] = [AHEAD, (p) => p[2] + p[0], (p) => p[2] - p[0], (p) => p[2] + p[1], (p) => p[2] - p[1]];
+
+/**
+ * What a camera sees of a box, as the corners of a flat outline: the part that lies in the picture, or with `whole`
+ * all that is ahead of the camera. No corners when that is nothing, or the box is nowhere at all.
+ */
+export function outlineIn(tl: Timeline, viewProj: Mat4, model: Mat4, box: Box, whole = false): Corner[] {
+  const corners: [number, number][] = [[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]];
+  let rest = corners.map(([u, v]): Raw => {
+    const x = model[0]! * u + model[4]! * v + model[12]!;
+    const y = model[1]! * u + model[5]! * v + model[13]!;
+    const z = model[2]! * u + model[6]! * v + model[14]!;
+    const row = (i: number): number => viewProj[i]! * x + viewProj[4 + i]! * y + viewProj[8 + i]! * z + viewProj[12 + i]!;
+    return [row(0), row(1), row(3), u, v];
+  });
+  if (!rest.flat().every(Number.isFinite)) return [];
+  for (const inside of whole ? [AHEAD] : SIDES) {
+    rest = rest.flatMap((b, i) => {
+      const a = rest[(i + rest.length - 1) % rest.length]!;
+      const [da, db] = [inside(a), inside(b)];
+      const cut = da >= 0 !== db >= 0 ? [a.map((n, k) => n + ((b[k]! - n) * da) / (da - db)) as Raw] : [];
+      return db >= 0 ? [...cut, b] : cut;
+    });
+  }
+  return rest.map(([cx, cy, w, u, v]) => ({ u, v, x: ((cx / w + 1) / 2) * tl.width, y: ((1 - cy / w) / 2) * tl.height }));
+}
+
+/** The area of a flat outline, in square pixels. */
+export const areaOf = (outline: Corner[]): number =>
+  Math.abs(outline.reduce((sum, b, i) => {
+    const a = outline[(i + outline.length - 1) % outline.length]!;
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0)) / 2;
+
+/** Farther from the frame than this, in pixels, is nowhere: the numbers are too large to draw with. */
+const NOWHERE = 1e6;
+
+/** Where a point of the world is seen, in output pixels; null when it is behind the camera or nowhere at all. */
+export function seenAt(tl: Timeline, viewProj: Mat4, [x, y, z]: Vec3): [number, number] | null {
+  const row = (i: number): number => viewProj[i]! * x + viewProj[4 + i]! * y + viewProj[8 + i]! * z + viewProj[12 + i]!;
+  const w = row(3);
+  if (!(w > 1e-6)) return null;
+  const p: [number, number] = [((row(0) / w + 1) / 2) * tl.width, ((1 - row(1) / w) / 2) * tl.height];
+  return p.every((n) => Math.abs(n) < NOWHERE) ? p : null;
+}
+
+/** Whether a point lies in the picture. */
+export const inFrame = (tl: Timeline, [x, y]: [number, number]): boolean => x >= 0 && x <= tl.width && y >= 0 && y <= tl.height;

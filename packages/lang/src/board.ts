@@ -2,157 +2,136 @@
  * The storyboard: which frames of a piece become panels, and what each panel
  * says. A panel is plain data. Drawing it is the engine's business.
  *
- * Each scene gives one to three panels: the pose, a little past the middle,
- * where things have usually arrived; and the first and the last frame, when
- * they look different from the pose. Arrows on the scene's first panel show
- * what travels across the screen between those two frames.
+ * Each scene gives one to seven panels: a pose for each two and a half seconds
+ * of it, taken where few things are on their way, and its first and its last
+ * frame. A panel that looks the same as the one before it is left out. What a
+ * panel says of motion is what happens from it until the next one: the arrows
+ * show what travels and turns, and words say what the camera does.
  */
-import { canonicalJson } from "./timeline/canonical.js";
-import type { Layer, SceneInfo, Timeline, Tracks } from "./timeline/ir.js";
-import { project, transformPoint } from "./timeline/mat.js";
-import { frameRecipe, type DrawLayer, type FrameRecipe } from "./timeline/recipe.js";
+import { cameraWords } from "./board/camera.js";
+import { looksTheSame, poseFrames, recipeAt } from "./board/frames.js";
+import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
+import { areaOf, boxOf, outlineIn, stageOf, wholeFrames, type Stage } from "./board/stage.js";
+import type { Layer, SceneInfo, Timeline, Track, Tracks } from "./timeline/ir.js";
 
-export interface Panel {
+export interface Panel extends Moves {
   /** Name of the scene. */
   scene: string;
   /** Place of the panel in the whole board, from 0. */
   index: number;
-  /** The timeline frame the panel shows. */
+  /** The timeline frame the panel shows, and when that is: `1.75s`. */
   frame: number;
+  time: string;
   label: "pose" | "start" | "end";
-  /** The scene's caption, the same on each of its panels. */
+  /** The scene's caption, the same on each of its panels. `texts` are the words that can be seen during the scene. */
   caption: { title: string; time: string; intent: string | null; notes: string[]; texts: string[] };
-  /** What travels during the scene, in output pixels. Only on the scene's first panel. An end may lie outside the frame. */
-  arrows: { id: string; from: [number, number]; to: [number, number] }[];
-  /** The camera is somewhere else on the scene's last frame than on its first. The same on each of the scene's panels. */
-  cameraMove: boolean;
+  /** What the camera does until the next panel: `pushes in`, `pans left`. Two at most, and none when it stands still. */
+  camera: string[];
 }
 
-/** How far through a scene its pose frame is. */
-const POSE = 0.6;
-/** A layer that travels less than this part of the frame's diagonal gets no arrow. */
-const MIN_TRAVEL = 0.04;
-/** As deep as the frame recipe follows parents. */
-const MAX_PARENT_DEPTH = 64;
+/** A text is looked for on no more frames of a scene than this. */
+const LOOKS = 24;
+/** Of a text so much must lie in the picture, or it must take up so much of the picture. */
+const PART_OF_TEXT = 0.25;
+const PART_OF_FRAME = 0.1;
+/** Smaller than this part of the picture nobody can read it, or it is seen from its edge. */
+const SPECK = 2e-5;
+/** So many texts of one or two characters are a dial's figures or a word's letters, and one entry. */
+const MANY = 3;
 
-/** The whole frames of a span, first and last; null when it holds none, or its ends are not numbers. */
-function wholeFrames(start: number, end: number): { first: number; last: number } | null {
-  const first = Math.ceil(start);
-  const last = Math.ceil(end) - 1;
-  return first <= last ? { first, last } : null;
-}
-
-/** A value with every number that JSON cannot hold written as a word, so that two of them can still be compared. */
-function writable(value: unknown): unknown {
-  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
-  if (Array.isArray(value)) return value.map(writable);
-  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, writable(v)]));
-  return value;
+/** Whether the words of a layer can be seen on a frame. */
+function isSeen(stage: Stage, layer: Layer, frame: number): boolean {
+  if (!(stage.at(frame).opacity(layer) >= VISIBLE)) return false;
+  const { tl } = stage;
+  const { viewProj } = stage.camera(frame);
+  const model = stage.at(frame).world(layer, frame);
+  const box = boxOf(stage, layer, frame);
+  const [inside, all] = [false, true].map((whole) => areaOf(outlineIn(tl, viewProj, model, box, whole))) as [number, number];
+  const picture = tl.width * tl.height;
+  return inside > SPECK * picture && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture);
 }
 
 /**
- * What a panel of this recipe looks like, as text to compare. It holds what the
- * pencil drawing shows and nothing else, or a scene would get a second panel
- * that is the same picture:
- *   - The frame number differs on every frame and is not drawn.
- *   - Of the finish the drawing has the grade only: the flash, the vignette,
- *     the grain and the split hide a layout and are left out of it (see the
- *     engine's finish pass, which decides this).
- *   - There is no motion blur, so the two ends of the shutter do not count.
+ * The words that can be seen during the scene, in source order, each once, whether or not a panel shows them. A text is looked
+ * for on the frames where something about it is decided: its first and last, where it, its groups or the camera
+ * arrive somewhere, and halfway between those.
  */
-function look(recipe: FrameRecipe): string {
-  const { frame: _frame, camera, layers, finish: { exposure, contrast, saturation, temperature }, ...rest } = recipe;
-  return canonicalJson(writable({
-    ...rest, finish: { exposure, contrast, saturation, temperature }, camera: camera.viewProj,
-    layers: layers.map(({ open: _open, close: _close, ...layer }) => layer),
-  }));
-}
+function textsDuring(stage: Stage): string[] {
+  const { tl } = stage;
+  const cameraKeys = keyFrames(Object.values(tl.camera.tracks));
+  const seen = tl.layers.filter((layer) => {
+    if (layer.kind !== "text" || layer.text === null || layer.text.text.trim() === "") return false;
+    const { first, last } = stage.life.get(layer.id)!;
+    const keys = [first, last, ...cameraKeys];
+    for (let cur: Layer | undefined = layer, i = 0; cur !== undefined && i < 64; i++, cur = stage.parentOf(cur)) keys.push(...keyFrames(Object.values(cur.tracks)));
+    const stops = [...new Set(keys.map(Math.round))].filter((f) => f >= first && f <= last).sort((a, b) => a - b);
+    const frames = stops.flatMap((f, i) => (i === 0 ? [f] : [Math.round((stops[i - 1]! + f) / 2), f]));
+    const every = Math.max(1, frames.length / LOOKS);
+    return Array.from({ length: Math.ceil(frames.length / every) }, (_, i) => frames[Math.floor(i * every)]!).some((f) => isSeen(stage, layer, f));
+  }).map((layer) => layer.text!.text);
 
-/** Where a layer's `pos` point is seen, in output pixels; null when it is behind the camera or nowhere at all. */
-function onScreen(recipe: FrameRecipe, layer: DrawLayer): [number, number] | null {
-  // The model maps the layer's box, and `pos` is where its anchor is. A text's model has no box in it.
-  const anchor: [number, number, number] = layer.kind === "text" ? [0, 0, 0] : [layer.ax * layer.width, layer.ay * layer.height, 0];
-  const p = project(recipe.camera.viewProj, transformPoint(layer.model, anchor));
-  if (!(p.w > 0)) return null;
-  const x = ((p.x + 1) / 2) * recipe.width;
-  const y = ((1 - p.y) / 2) * recipe.height;
-  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
-}
-
-/** To a hundredth of a pixel, and never "-0". */
-const hundredth = (v: number): number => Math.round(v * 100) / 100 + 0;
-
-function arrowsBetween(tl: Timeline, first: FrameRecipe, last: FrameRecipe): Panel["arrows"] {
-  const starts = new Map(first.layers.map((l) => [l.id, l] as const));
-  const ends = new Map(last.layers.map((l) => [l.id, l] as const));
-  const least = MIN_TRAVEL * Math.hypot(tl.width, tl.height);
-  const arrows: Panel["arrows"] = [];
-  // In the order of the source, not of drawing.
-  for (const { id } of tl.layers) {
-    const a = starts.get(id);
-    const b = ends.get(id);
-    if (a === undefined || b === undefined || a.kind === "backdrop") continue;
-    const from = onScreen(first, a);
-    const to = onScreen(last, b);
-    if (from === null || to === null || !(Math.hypot(to[0] - from[0], to[1] - from[1]) > least)) continue;
-    const arrow = { id, from: from.map(hundredth) as [number, number], to: to.map(hundredth) as [number, number] };
-    if ([...arrow.from, ...arrow.to].every(Number.isFinite)) arrows.push(arrow);
-  }
-  return arrows;
-}
-
-/** The words of the text layers that are alive at some frame of the scene, in source order. */
-function textsDuring(tl: Timeline, byId: Map<string, Layer>, first: number, last: number): string[] {
   const texts: string[] = [];
-  for (const layer of tl.layers) {
-    if (layer.kind !== "text" || layer.text === null) continue;
-    // A layer is seen only while all the groups around it are.
-    let from = first;
-    let to = last;
-    let cur: Layer | undefined = layer;
-    for (let i = 0; cur !== undefined && i < MAX_PARENT_DEPTH; i++) {
-      from = Math.max(from, Math.ceil(cur.start));
-      to = Math.min(to, Math.ceil(cur.end) - 1);
-      cur = cur.parent === null ? undefined : byId.get(cur.parent);
-    }
-    if (from <= to) texts.push(layer.text.text);
+  for (let i = 0; i < seen.length;) {
+    let end = i;
+    while (end < seen.length && [...seen[end]!.trim()].length <= 2) end++;
+    // A dial's figures stand one after another. A short word among longer ones is a word.
+    if (end - i >= MANY) texts.push(seen.slice(i, end).map((words) => words.trim()).join(", "));
+    else texts.push(...seen.slice(i, (end = Math.max(end, i + 1))));
+    i = end;
   }
-  return texts;
+  return [...new Set(texts)];
 }
+const keyFrames = (tracks: Track[]): number[] => tracks.flatMap((track) => (track.keys.length > 1 ? track.keys.map((k) => k.f) : []));
 
-function captionOf(tl: Timeline, scene: SceneInfo, texts: string[]): Panel["caption"] {
-  const seconds = (frame: number): string => `${(frame / tl.fps).toFixed(2)}s`;
-  return { title: scene.name, time: `${seconds(scene.start)} – ${seconds(scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] };
+/** A time as the language writes it: `1.75s`. */
+const seconds = (tl: Timeline, frame: number): string => `${(frame / tl.fps).toFixed(2)}s`;
+
+const captionOf = (tl: Timeline, scene: SceneInfo, texts: string[]): Panel["caption"] =>
+  ({ title: scene.name, time: `${seconds(tl, scene.start)} – ${seconds(tl, scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] });
+
+/** The panels of one scene, by frame. */
+function shotsOf(stage: Stage): { label: Panel["label"]; frame: number }[] {
+  const { first, last } = stage;
+  const poses = poseFrames(stage).map((frame) => ({ label: "pose" as const, frame }));
+  const start = { label: "start" as const, frame: first, recipe: recipeAt(stage, first) };
+  const shots: { label: Panel["label"]; frame: number; recipe: ReturnType<typeof recipeAt> }[] = poses[0]!.frame > first ? [start] : [];
+  for (const shot of [...poses, ...(poses[poses.length - 1]!.frame < last ? [{ label: "end" as const, frame: last }] : [])]) {
+    const recipe = recipeAt(stage, shot.frame);
+    const before = shots[shots.length - 1];
+    if (before !== undefined && looksTheSame(stage, before.recipe, recipe)) {
+      // A scene in which nothing moves is one pose, and not one start. But what has gone round once has its turn on the start.
+      const { arrows, turns } = movesBetween(stage, before.frame, shot.frame);
+      if (before.label !== "start" || arrows.length + turns.length > 0) continue;
+      shots.pop();
+    }
+    shots.push({ ...shot, recipe });
+  }
+  return shots.map(({ label, frame }) => ({ label, frame }));
 }
 
 /**
- * The panels of a piece, scene by scene, each scene's in the order start, pose,
- * end. A scene without a single whole frame has none, and neither has a piece
- * without scenes, a frame size or a frame rate.
+ * The panels of a piece, scene by scene, each scene's in the order of time. A
+ * scene without a single whole frame has none, and neither has a piece without
+ * scenes, a frame size or a frame rate.
  */
 export function boardPanels(tl: Timeline): Panel[] {
   if (![tl.width, tl.height, tl.fps].every((n) => Number.isFinite(n) && n > 0)) return [];
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
+  const focal = (tl.camera.lens * tl.width) / 36;
   const panels: Panel[] = [];
   for (const scene of tl.scenes) {
-    if (!Number.isFinite(scene.start) || !Number.isFinite(scene.end)) continue;
-    const span = wholeFrames(scene.start, scene.end);
+    const span = Number.isFinite(scene.start) && Number.isFinite(scene.end) ? wholeFrames(scene.start, scene.end) : null;
     if (span === null) continue;
-    const { first, last } = span;
-    const pose = Math.min(last, first + Math.round(POSE * (last + 1 - first)));
-
-    const atFirst = frameRecipe(tl, first);
-    const atLast = last === first ? atFirst : frameRecipe(tl, last);
-    const poseLook = look(pose === last ? atLast : frameRecipe(tl, pose));
-    const shots: { label: Panel["label"]; frame: number }[] = [{ label: "pose", frame: pose }];
-    if (first !== pose && look(atFirst) !== poseLook) shots.unshift({ label: "start", frame: first });
-    if (last !== pose && look(atLast) !== poseLook) shots.push({ label: "end", frame: last });
-
-    const arrows = arrowsBetween(tl, atFirst, atLast);
-    const cameraMove = canonicalJson(writable(atFirst.camera.viewProj)) !== canonicalJson(writable(atLast.camera.viewProj));
-    const texts = textsDuring(tl, byId, first, last);
+    const stage = stageOf(tl, byId, span);
+    const texts = textsDuring(stage);
+    const shots = shotsOf(stage);
     shots.forEach(({ label, frame }, i) => {
-      panels.push({ scene: scene.name, index: panels.length, frame, label, caption: captionOf(tl, scene, texts), arrows: i === 0 ? arrows : [], cameraMove });
+      const next = shots[i + 1]?.frame ?? span.last;
+      panels.push({
+        scene: scene.name, index: panels.length, frame, time: seconds(tl, frame), label, caption: captionOf(tl, scene, texts),
+        camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
+        ...movesBetween(stage, frame, next),
+      });
     });
   }
   return panels;
