@@ -16,8 +16,8 @@ type Point = [number, number];
 export interface Moves {
   /** What travels, in output pixels. An end may lie outside the frame. */
   arrows: { name: string | null; from: Point; to: Point }[];
-  /** What turns, about its middle, in degrees: positive is clockwise. A thing that travels as well has its name on its arrow. */
-  turns: { name: string | null; at: Point; degrees: number }[];
+  /** What turns, about its middle, in degrees: positive is clockwise. It reaches so many pixels from there to its corners. A thing that travels as well has its name on its arrow. */
+  turns: { name: string | null; at: Point; degrees: number; reach: number }[];
   /** What moves as well and has no arrow: the names the author gave, and how many more there are. */
   also: { names: string[]; more: number };
 }
@@ -322,19 +322,20 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     return at !== null && inFrame(tl, at);
   }));
 
-  interface Mark { names: string[]; label: string | null; part: Part; weight: number; order: number; shown: boolean; from: Point; to: Point | null; degrees: number }
+  interface Mark { names: string[]; label: string | null; part: Part; weight: number; order: number; shown: boolean; from: Point; to: Point | null; degrees: number; reach: number }
   const marks: Mark[] = [];
   /** Takes a move to the marks, or to one that is already there in the same place. */
-  const mark = (move: Move, at: Point, to: Point | null, degrees: number, weight: number, inPicture: boolean): void => {
+  const mark = (move: Move, { at, reach }: { at: Point; reach: number }, to: Point | null, degrees: number, weight: number, inPicture: boolean): void => {
     const close = (a: Point, b: Point): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= SAME_PLACE * diagonal;
     const same = marks.find((m) => close(m.from, at) && (to === null ? m.to === null && Math.abs(m.degrees - degrees) <= NEARLY_TURNED * Math.abs(degrees) : m.to !== null && close(m.to, to)));
     const names = move.given ? [move.name!] : [];
     if (same === undefined) {
-      if (inPicture || isSeen(move)) marks.push({ names, label: move.name, part: move.part, weight, order: marks.length, shown: inPicture, from: at, to, degrees });
+      if (inPicture || isSeen(move)) marks.push({ names, label: move.name, part: move.part, weight, order: marks.length, shown: inPicture, from: at, to, degrees, reach });
       return;
     }
     // A name that the author gave says more than the words of a text or no name at all.
     if (same.names.length === 0 && (names.length > 0 || same.label === null)) Object.assign(same, { label: move.name, part: move.part, from: at, to });
+    same.reach = Math.max(same.reach, reach);
     same.names = [...new Set([...same.names, ...names])];
     same.weight = Math.max(same.weight, weight);
   };
@@ -345,7 +346,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     const place = placeOf(move);
     const end: Point | null = place && [place.at[0] + move.way[0]!, place.at[1] + move.way[1]!];
     if (place === null || end === null || ![...place.at, ...end].every(Number.isFinite)) continue;
-    mark(move, place.at, end, 0, size(move.way), crosses(tl, place.at, end));
+    mark(move, place, end, 0, size(move.way), crosses(tl, place.at, end));
   }
   for (const move of parts.flatMap((part) => movesIn(tl, turn, part))) {
     const place = placeOf(move);
@@ -356,7 +357,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
     const [p, x, y] = [[0, 0], [1, 0], [0, 1]].map(([dx, dy]) => see(transformPoint(ground, [centre[0] + dx!, centre[1] + dy!, centre[2]])));
     const mirrored = p && x && y ? (x[0] - p[0]) * (y[1] - p[1]) - (x[1] - p[1]) * (y[0] - p[0]) < 0 : false;
     const degrees = move.way[0]! * (mirrored ? -1 : 1);
-    mark(move, place.at, null, degrees, (Math.abs(degrees) * Math.PI * place.reach) / 180, inFrame(tl, place.at));
+    mark(move, place, null, degrees, (Math.abs(degrees) * Math.PI * place.reach) / 180, inFrame(tl, place.at));
   }
 
   // What the author named first, then what goes farthest.
@@ -370,7 +371,7 @@ export function movesBetween(stage: Stage, from: number, to: number): Moves {
   const drawn = new Set(kept.map((m) => m.part));
   return {
     arrows: kept.flatMap((m) => (m.to === null ? [] : [{ name: labelOf(m), from: rounded(m.from), to: rounded(m.to) }])),
-    turns: kept.flatMap((m) => (m.to !== null ? [] : [{ name: kept.some((k) => k.to !== null && k.part === m.part) ? null : labelOf(m), at: rounded(m.from), degrees: Math.round(m.degrees) + 0 }])),
+    turns: kept.flatMap((m) => (m.to !== null ? [] : [{ name: kept.some((k) => k.to !== null && k.part === m.part) ? null : labelOf(m), at: rounded(m.from), degrees: Math.round(m.degrees) + 0, reach: hundredth(m.reach) }])),
     also: {
       names: [...new Set([...kept.flatMap((m) => m.names.slice(2)), ...others.flatMap((m) => m.names)])].filter((name) => !said.has(name)),
       more: new Set(others.filter((m) => m.names.length === 0 && !drawn.has(m.part)).map((m) => m.part)).size,

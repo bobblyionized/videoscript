@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
-import type { Player, Quality } from "@videoscript/engine";
+import type { PieceFacts, Player, Quality } from "@videoscript/engine";
 import { boardPanels, frameRecipe, type FrameRecipe, type Layer, type Panel, type RGBA, type SceneInfo, type Timeline, type Track } from "@videoscript/lang";
 // By file, not by package: the package's index also loads the command line, which nothing here needs.
 import { startServer, type ServerHandle } from "../../packages/media/src/server.js";
@@ -222,7 +222,7 @@ declare global {
     vsSnapshot(): PackedPicture;
     vsReference(recipe: FrameRecipe, quality?: Partial<Quality>): Promise<PackedPicture>;
     vsBoard(panels: Panel[]): Promise<PackedPicture[]>;
-    vsSheets(panels: Panel[], frame: { width: number; height: number }, fill?: string): Promise<(PackedPicture & { rects: Rect[] })[]>;
+    vsSheets(panels: Panel[], piece: PieceFacts, fill?: string): Promise<(PackedPicture & { rects: Rect[] })[]>;
   }
 }
 
@@ -251,7 +251,8 @@ const three = (): Timeline => tlOf(1080, 1920, [
 
 /** A panel of a frame, for what only looks at the frame. */
 const panelAt = (frame: number, index = 0): Panel => ({
-  scene: "s", index, frame, label: "pose", caption: { title: "s", time: "0.00s – 1.00s", intent: null, notes: [], texts: [] }, arrows: [], cameraMove: false,
+  scene: "s", index, frame, time: `${(frame / 30).toFixed(2)}s`, label: "pose", caption: { title: "s", time: "0.00s – 1.00s", intent: null, notes: [], texts: [] },
+  camera: [], arrows: [], turns: [], also: { names: [], more: 0 },
 });
 
 test.describe("renderBoard", () => {
@@ -584,19 +585,23 @@ test.describe("sheets", () => {
     rects: Rect[];
   }
 
-  const PORTRAIT = { width: 1080, height: 1920 };
-  const LANDSCAPE = { width: 1920, height: 1080 };
-  const SQUARE = { width: 1080, height: 1080 };
+  const pieceOf = (width: number, height: number): PieceFacts => ({ name: "piece", width, height, fps: 30, duration: 300 });
+  const PORTRAIT = pieceOf(1080, 1920);
+  const LANDSCAPE = pieceOf(1920, 1080);
+  const SQUARE = pieceOf(1080, 1080);
 
   /** Sheets of panels whose pictures are flat grey: for what is around the pictures. */
-  const flatSheets = async (page: Page, panels: Panel[], frame: { width: number; height: number }): Promise<SheetPicture[]> =>
-    (await page.evaluate(([p, f]) => window.vsSheets(p, f, "#c4c1ba"), [panels, frame] as const)).map((sheet) => ({ ...unpack(sheet), rects: sheet.rects }));
+  const flatSheets = async (page: Page, panels: Panel[], piece: PieceFacts): Promise<SheetPicture[]> =>
+    (await page.evaluate(([p, f]) => window.vsSheets(p, f, "#c4c1ba"), [panels, piece] as const)).map((sheet) => ({ ...unpack(sheet), rects: sheet.rects }));
 
   const panel = (index: number, over: Partial<Panel> = {}, caption: Partial<Panel["caption"]> = {}): Panel => {
     const base = panelAt(index * 10, index);
     return { ...base, ...over, caption: { ...base.caption, title: `scene ${index}`, ...caption } };
   };
+  /** Panels of one long scene. */
   const panels = (n: number): Panel[] => Array.from({ length: n }, (_, i) => panel(i));
+  /** Panels of scenes with so many panels each. */
+  const scenes = (...counts: number[]): Panel[] => counts.flatMap((n, s) => Array.from({ length: n }, () => s)).map((s, i) => panel(i, { scene: `scene ${s}` }, { title: `scene ${s}`, intent: "what it is for" }));
 
   /** The rects row by row: how many are in each. */
   function rows(sheet: SheetPicture): number[] {
@@ -604,8 +609,18 @@ test.describe("sheets", () => {
     return tops.map((y) => sheet.rects.filter((r) => r.y === y).length);
   }
 
+  /** The rule over the scene of a panel: its row, and how far it goes to the right from the panel's left edge. */
+  function ruleOver({ bytes, width }: SheetPicture, r: Rect): { y: number; length: number } {
+    for (let y = r.y - 30; y >= 0; y--) {
+      let x = r.x;
+      while (x < width && px(bytes, width, x, y)[0]! < 60) x++;
+      if (x > r.x + 200) return { y: y - 1, length: x - r.x };
+    }
+    throw new Error(`no rule over panel ${r.index}`);
+  }
+
   test("sheets: four columns for portrait, three for landscape, twelve panels at most", async ({ page }) => {
-    const cases: [string, { width: number; height: number }, number, number[][]][] = [
+    const cases: [string, PieceFacts, number, number[][]][] = [
       ["no panels", PORTRAIT, 0, []],
       ["one", PORTRAIT, 1, [[1]]],
       ["seven portrait", PORTRAIT, 7, [[4, 3]]],
@@ -635,34 +650,38 @@ test.describe("sheets", () => {
     }
   });
 
-  test("each panel carries its number, caption and arrows", async ({ page }) => {
+  test("each panel carries its number, what moves until the next one, and what the camera does", async ({ page }) => {
     const tl = three();
     const list = boardPanels(tl);
     expect(list).toHaveLength(7);
-    expect(list[1]!.arrows).toHaveLength(1);
-    expect(list.filter((p) => p.cameraMove)).toHaveLength(3);
+    // Scene b: its rect goes on from the start and from the pose, and is there at the end. Scene c: only the camera moves.
+    expect(list.map((p) => p.arrows.length)).toEqual([0, 1, 1, 0, 0, 0, 0]);
+    expect(list.map((p) => p.camera)).toEqual([[], [], [], [], ["pushes in"], ["pushes in"], []]);
     const sheets = await page.evaluate(async ([t, p]) => {
       window.vsMount();
       window.vsPlayer.setTimeline(t);
-      return window.vsSheets(p, { width: t.width, height: t.height });
+      return window.vsSheets(p, t);
     }, [tl, list] as const);
     expect(sheets).toHaveLength(1);
     const sheet = { ...unpack(sheets[0]!), rects: sheets[0]!.rects };
     expectGolden("board-sheet.png", sheet.bytes, sheet.width, sheet.height);
 
-    // What the golden shows, said in pixels. The arrow is on the first panel of scene b and on no other.
-    const motionIn = (r: Rect): number => {
+    // What the golden shows, said in pixels: each arrow on its panel, from where the rect is there to where it is next.
+    const motionIn = (r: Rect): { from: number; to: number } | null => {
       const box = boundsIn(sheet.bytes, sheet.width, { x0: r.x, y0: r.y, x1: r.x + r.w - 1, y1: r.y + r.h - 1 }, isMotion);
-      return box === null ? 0 : box.x1 - box.x0 + 1;
+      return box === null ? null : { from: box.x0 - r.x, to: box.x1 - r.x };
     };
-    const lengths = sheet.rects.map(motionIn);
-    expect(lengths.map((n) => n > 0)).toEqual([false, true, false, false, false, false, false]);
-    // From x 200 to 790 of 1080, on 320 px, and a ring around where it starts.
-    expect(lengths[1]!).toBeGreaterThan(170);
-    expect(lengths[1]!).toBeLessThan(190);
-    // The camera mark is over the three panels of scene c, where the camera moves.
-    const marked = sheet.rects.map((r) => boundsIn(sheet.bytes, sheet.width, { x0: r.x + 100, y0: r.y - 25, x1: r.x + r.w - 1, y1: r.y - 2 }, isMotion) !== null);
-    expect(marked).toEqual([false, false, false, false, true, true, true]);
+    const drawn = sheet.rects.map(motionIn);
+    expect(drawn.map((x) => x !== null)).toEqual([false, true, true, false, false, false, false]);
+    // From x 200 to 560 of 1080, and from there to 790, on 320 px. A ring is around where it starts.
+    expect(drawn[1]!.from).toBeGreaterThan(50);
+    expect(drawn[1]!.from).toBeLessThan(60);
+    expect(Math.abs(drawn[1]!.to - drawn[2]!.from)).toBeLessThan(12);
+    expect(drawn[2]!.to).toBeGreaterThan(228);
+    expect(drawn[2]!.to).toBeLessThan(238);
+    // The camera's mark and words are under the two panels of scene c from which it moves, and under no other.
+    const under = sheet.rects.map((r) => boundsIn(sheet.bytes, sheet.width, { x0: r.x, y0: r.y + r.h + 4, x1: r.x + r.w - 1, y1: r.y + r.h + 32 }, isMotion));
+    expect(under.map((box) => box !== null)).toEqual([false, false, false, false, true, true, false]);
     // Every panel has its tab, dark, with a light number in it.
     for (const r of sheet.rects) {
       expect(px(sheet.bytes, sheet.width, r.x + 1, r.y - 20).slice(0, 3)).toEqual([42, 42, 42]);
@@ -670,13 +689,33 @@ test.describe("sheets", () => {
     }
   });
 
+  test("the words of a scene stand once, over all of its panels", async ({ page }) => {
+    // In a row of four: two scenes beside each other. In the next: a long one, that goes on in the third.
+    const [sheet] = await flatSheets(page, scenes(3, 1, 6), PORTRAIT);
+    const { bytes, width, rects } = sheet!;
+    expect(rows(sheet!)).toEqual([4, 4, 2]);
+    const across = (n: number): number => n * 320 + (n - 1) * 28;
+    expect([0, 3, 4, 8].map((i) => ruleOver(sheet!, rects[i]!).length)).toEqual([across(3), across(1), across(4), across(2)]);
+    /** How many lines of words there are between a rule and the strip of a panel under it. */
+    const linesOver = (r: Rect): number => {
+      const inked = (y: number): boolean => boundsIn(bytes, width, { x0: r.x, y0: y, x1: r.x + 200, y1: y }, (cr) => cr < 120) !== null;
+      let lines = 0;
+      for (let y = ruleOver(sheet!, r).y + 4; y < r.y - 26; y++) if (inked(y) && !inked(y - 1)) lines++;
+      return lines;
+    };
+    // Its name and what it is for; where it goes on, its name alone.
+    expect(linesOver(rects[4]!)).toBe(2);
+    expect(linesOver(rects[8]!)).toBe(1);
+  });
+
   const LOREM = "the card turns from twenty-eight degrees to flat while the badge pops at the top right and the caption letters come in one by one, left to right, ";
 
   test("long words wrap and are cut: nothing reaches the next panel, below or beside", async ({ page }) => {
     const long = panels(7).map((p, i): Panel => ({
       ...p,
+      scene: `scene ${i}`,
       label: "start",
-      cameraMove: i % 2 === 0,
+      camera: i % 2 === 0 ? ["pulls back", "orbits right"] : [],
       caption: {
         title: ["a scene with a name that goes on and on ".repeat(6), "one_very_long_scene_name_without_a_single_space_".repeat(5), "short"][i % 3]!,
         time: "118.00s – 122.50s",
@@ -684,7 +723,8 @@ test.describe("sheets", () => {
         notes: Array.from({ length: i }, (_, n) => LOREM.repeat(n + 1)),
         texts: [LOREM, "Halo\nOne", "0123456789".repeat(30)].slice(0, 1 + (i % 3)),
       },
-      arrows: Array.from({ length: i * 6 }, (_, n) => ({ id: `layer_with_a_long_id_${n}`, from: [100 + n * 20, 200 + n * 40] as [number, number], to: [900 - n * 10, 1700 - n * 30] as [number, number] })),
+      arrows: Array.from({ length: i }, (_, n) => ({ name: `layer_with_a_long_name_${n}`, from: [100 + n * 20, 200 + n * 40] as [number, number], to: [900 - n * 10, 1700 - n * 30] as [number, number] })),
+      also: { names: Array.from({ length: i }, (_, n) => `another_layer_with_a_long_name_${n}`), more: i },
     }));
     for (const frame of [PORTRAIT, LANDSCAPE]) {
       const [sheet] = await flatSheets(page, long, frame);
@@ -696,11 +736,18 @@ test.describe("sheets", () => {
       // Between the columns, from the first row to the bottom of the sheet, but for the one pixel of an outline.
       for (const x of new Set(rects.map((r) => r.x))) clear(x + 321, top, Math.min(width, x + 320 + 27), height, `right of the column at ${x}`);
       clear(0, top, Math.min(...rects.map((r) => r.x)) - 1, height, "left of the first column");
-      // Over every row, and under the last.
-      for (const y of new Set(rects.map((r) => r.y))) clear(0, y - 26 - 20, width, y - 26, `over the row at ${y}`);
+      // Between the words of a scene and its panels, between a row and the rule of the next, and under the last.
+      for (const r of rects) {
+        clear(0, r.y - 26 - 8, width, r.y - 26, `over the strip of panel ${r.index}`);
+        clear(0, ruleOver(sheet!, r).y - 26, width, ruleOver(sheet!, r).y, `over the rule of panel ${r.index}`);
+      }
       clear(0, height - 24, width, height, "under the last row");
-      // And yet every panel has its caption.
-      for (const r of rects) expect(boundsIn(bytes, width, { x0: r.x, y0: r.y + r.h + 4, x1: r.x + r.w - 1, y1: r.y + r.h + 40 }, (cr) => cr < 100), `caption of panel ${r.index}`).not.toBeNull();
+      // And yet every scene has its words over its panel, and every panel its own under it: the camera's, and what else moves.
+      for (const r of rects) {
+        const top = ruleOver(sheet!, r).y + 4;
+        expect(boundsIn(bytes, width, { x0: r.x, y0: top, x1: r.x + r.w - 1, y1: top + 40 }, (cr) => cr < 120), `words over panel ${r.index}`).not.toBeNull();
+        expect(boundsIn(bytes, width, { x0: r.x, y0: r.y + r.h + 4, x1: r.x + r.w - 1, y1: r.y + r.h + 40 }, isMotion), `words under panel ${r.index}`).not.toBeNull();
+      }
     }
   });
 
@@ -708,7 +755,7 @@ test.describe("sheets", () => {
     const [out, into, across, far, nowhere] = [
       [[540, 960], [5000, 960]], [[-3000, 960], [540, 960]], [[-500, -500], [1580, 2420]], [[1070, 960], [90_000, 960]], [[-500, 100], [-100, 1800]],
     ] as [[number, number], [number, number]][];
-    const list = [out!, into!, across!, far!, nowhere!].map(([from, to], i) => panel(i, { arrows: [{ id: "mover", from, to }] }));
+    const list = [out!, into!, across!, far!, nowhere!].map(([from, to], i) => panel(i, { scene: `scene ${i}`, arrows: [{ name: "mover", from, to }] }));
     const [sheet] = await flatSheets(page, list, PORTRAIT);
     const { bytes, width, height, rects } = sheet!;
     // Nothing of an arrow is outside a picture: not over it, beside it or under it. The one arrow that never comes into
@@ -719,7 +766,9 @@ test.describe("sheets", () => {
       for (let x = 0; x < width; x++) {
         if (!isMotion(...(px(bytes, width, x, y).slice(0, 3) as [number, number, number]))) continue;
         if (rects.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)) continue;
-        const above = rects.filter((r) => x >= r.x && x < r.x + r.w && y >= r.y + r.h + 20).at(-1);
+        // The line at the top that says what the red is.
+        if (y < 100) continue;
+        const above = rects.filter((r) => x >= r.x && x < r.x + r.w && y >= r.y + r.h + 8).at(-1);
         if (above === undefined) strays++;
         else if (!named.includes(above.index)) named.push(above.index);
       }
@@ -751,13 +800,13 @@ test.describe("sheets", () => {
 
   test("captions in other scripts are drawn", async ({ page }) => {
     const said = ["Übergang — größer", "карточка наклоняется", "カードが傾いて止まる", "البطاقة تميل", "카드가 기울어진다"];
-    const blank = panel(0, {}, { title: "", intent: null });
-    const [sheet] = await flatSheets(page, [blank, ...said.map((intent, i) => panel(i + 1, {}, { title: "", intent }))], LANDSCAPE);
+    const blank = panel(0, { scene: "blank" }, { title: "", intent: null });
+    const [sheet] = await flatSheets(page, [blank, ...said.map((intent, i) => panel(i + 1, { scene: intent }, { title: "", intent }))], LANDSCAPE);
     const { bytes, width, rects } = sheet!;
     const inkOf = (r: Rect): number => {
       let n = 0;
-      // Below the line with the time.
-      for (let y = r.y + r.h + 34; y < r.y + r.h + 56; y++) for (let x = r.x; x < r.x + r.w; x++) if (px(bytes, width, x, y)[0] < 120) n++;
+      // The last line over the strip.
+      for (let y = r.y - 26 - 34; y < r.y - 26 - 12; y++) for (let x = r.x; x < r.x + r.w; x++) if (px(bytes, width, x, y)[0] < 120) n++;
       return n;
     };
     expect(inkOf(rects[0]!)).toBe(0);
@@ -765,7 +814,7 @@ test.describe("sheets", () => {
   });
 
   test("a frame without a size is refused", async ({ page }) => {
-    const said = await page.evaluate((list) => window.vsSheets(list, { width: 0, height: 100 }, "red").then(() => "", (e: Error) => e.message), panels(1));
+    const said = await page.evaluate((list) => window.vsSheets(list, { name: "t", width: 0, height: 100, fps: 30, duration: 1 }, "red").then(() => "", (e: Error) => e.message), panels(1));
     expect(said).toMatch(/0x100/);
   });
 });
@@ -806,8 +855,8 @@ test.describe("board.html", () => {
     await expect(page).toHaveTitle("vs:done", { timeout: 20_000 });
     const sheet = page.locator("#sheets img");
     await expect(sheet).toHaveCount(1);
-    // Six portrait panels: a row of four and one of two.
-    await expect.poll(() => sheet.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1428);
+    // Two scenes of three portrait panels: each has a row to itself, and the sheet is as wide as three.
+    await expect.poll(() => sheet.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1080);
     await expect(page.locator("#status")).toBeHidden();
   });
 

@@ -1,27 +1,32 @@
 import type { Panel } from "@videoscript/lang";
 
 /**
- * The storyboard sheet: panels laid out on paper with their numbers, captions
- * and arrows, twelve to a sheet at most.
+ * The storyboard sheet: panels laid out on paper by scene, with what each scene
+ * is for and what moves in it, twelve to a sheet at most.
  *
  * A sheet is read by a person and by a vision model, both of which want the
  * same things: a number to name a panel by, words large enough to read, and
  * motion that cannot be taken for part of the picture. So everything said
- * about motion (arrows, the camera mark) is in one colour that nothing else on
- * the paper has, and nothing lies on the picture but the arrows.
+ * about motion (arrows, turns, the camera's words) is in one colour, with paper
+ * around it, and nothing lies on the picture but that.
  *
- *   +---+
- *   | 3 | start                [frame mark] camera     the strip: which panel, which moment of its scene
- *   +---+-----------------------------------------+
- *   |  the picture, 320 px wide, with its arrows  |
- *   +---------------------------------------------+
- *   title                                              the caption: what is said of the scene
- *   0.00s – 2.00s                         frame 36
- *   intent, notes, the words on screen
+ *   ===============================================    a scene: a rule as wide as its panels in this row
+ *   title                             0.00s – 2.00s
+ *   intent, notes, the words on screen                 said once, whatever the number of its panels
  *
- * Words are wrapped to the width of the panel and cut with an ellipsis after a
- * few lines, and a row of panels is as high as its longest caption: no caption
- * ever reaches the panel below or beside it.
+ *   +---+                      +---+
+ *   | 3 | start  0.00s  0f     | 4 | pose  1.20s  72f  the strip: which panel, and when it is
+ *   +---+------------------+   +---+------------------+
+ *   |  the picture, 320 px |   |                      |
+ *   +----------------------+   +----------------------+
+ *   [mark] pushes in           also moving: pick       what is said of this panel alone
+ *
+ * A scene that goes on in the next row, or on the next sheet, has its name
+ * there again and says that it continues.
+ *
+ * Words are wrapped to the width they have and cut with an ellipsis after a
+ * few lines, and a row is as high as the longest of them: no caption ever
+ * reaches the panel below or beside it.
  *
  * Everything is lettered in JetBrains Mono, which the host has to have loaded
  * (`loadFonts`); without it the browser's own monospace font is used. Every
@@ -36,8 +41,20 @@ export interface Sheet {
   rects: { index: number; x: number; y: number; w: number; h: number }[];
 }
 
+/** What a sheet says of the piece it is of. A timeline has all of it. */
+export interface PieceFacts {
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  /** Frames. */
+  duration: number;
+}
+
 /** The most panels on one sheet. */
 export const PANELS_PER_SHEET = 12;
+/** A sheet taller than about this is made smaller by what reads it, and its words with it. */
+const SHEET_HEIGHT = 2560;
 
 const PAPER = "#f3efe6";
 const INK = "#2a2a2a";
@@ -53,10 +70,15 @@ const MAX_PICTURE_HEIGHT = 1280;
 const MARGIN = 32;
 const COLUMN_GAP = 28;
 const ROW_GAP = 34;
-const HEADER = 40;
 const STRIP = 26;
-/** From the bottom of the picture to the top of the caption. */
+/** The line over a scene, and from there to its name. */
+const RULE = 2;
+const RULE_GAP = 8;
+/** From the words of a scene to the strips of its panels, and from a picture to the words under it. */
+const HEAD_GAP = 12;
 const CAPTION_GAP = 10;
+/** About what a row takes up besides its pictures: for how many rows a sheet has room. */
+const ROW_WORDS = 150;
 
 const face = (weight: number, size: number): string => `${weight} ${size}px "JetBrains Mono", Consolas, monospace`;
 
@@ -67,28 +89,44 @@ interface Style {
   lineHeight: number;
   maxLines: number;
 }
+const NAME: Style = { font: face(800, 22), color: INK, lineHeight: 30, maxLines: 1 };
+const FACTS: Style = { font: face(500, 14), color: FAINT, lineHeight: 20, maxLines: 2 };
+const LEGEND: Style = { font: face(500, 14), color: MOTION, lineHeight: 20, maxLines: 2 };
 const TITLE: Style = { font: face(800, 18), color: INK, lineHeight: 24, maxLines: 2 };
 const TIME: Style = { font: face(500, 14), color: FAINT, lineHeight: 21, maxLines: 1 };
 const INTENT: Style = { font: face(600, 14), color: INK, lineHeight: 20, maxLines: 4 };
 const NOTE: Style = { font: face(400, 14), color: INK, lineHeight: 20, maxLines: 3 };
-const WORDS: Style = { font: face(400, 14), color: FAINT, lineHeight: 20, maxLines: 2 };
-const MOVING: Style = { font: face(500, 13), color: MOTION, lineHeight: 19, maxLines: 2 };
+const WORDS: Style = { font: face(400, 14), color: FAINT, lineHeight: 20, maxLines: 3 };
+const CAMERA: Style = { font: face(600, 14), color: MOTION, lineHeight: 20, maxLines: 2 };
+const MOVING: Style = { font: face(500, 14), color: MOTION, lineHeight: 20, maxLines: 3 };
 /** The most lines all the notes of a scene take together. */
 const NOTE_LINES = 7;
 /** How far a note's text is set in, to the right of its dash. */
 const NOTE_INDENT = 16;
 
-const ID_FONT = face(700, 13);
-const ID_HEIGHT = 18;
-const ID_PADDING = 4;
-/** An ID longer than this part of the picture's width is cut. */
-const ID_SHARE = 0.55;
+const NAME_FONT = face(700, 14);
+const NAME_HEIGHT = 19;
+const NAME_PADDING = 4;
+/** A name longer than this part of the picture's width is cut. */
+const NAME_SHARE = 0.55;
 const HEAD_LENGTH = 13;
 const HEAD_WIDTH = 11;
 /** An arrow is drawn at least this long, however little of it is inside the frame. */
 const MIN_ARROW = 26;
 /** How far from the picture's edge an arrow that leaves it ends. */
 const ARROW_INSET = 4;
+/** A turn is drawn on what turns, at this part of the way from its middle to its corners, but not smaller or larger than can be read. The next one about the same middle is so much larger. */
+const TURN_SHARE = 0.6;
+const TURN_RADIUS = [18, 72] as const;
+const TURN_STEP = 14;
+/** Two turns as near to each other as this have one middle. */
+const SAME_MIDDLE = 20;
+/** The line of a turn is at least this long before its head. */
+const TURN_LINE = 9;
+/** However far a thing turns, its arrow does not close to a ring: that would have no direction. */
+const FULLEST_TURN = 310;
+/** The most names that are said of what else moves. */
+const ALSO_NAMES = 4;
 
 // ---------------------------------------------------------------------------
 // Words
@@ -165,7 +203,7 @@ type Point = readonly [number, number];
 
 /** An arrow as it is drawn, in pixels of the picture. */
 export interface DrawnArrow {
-  id: string;
+  name: string | null;
   from: Point;
   to: Point;
   /** Whether the layer starts inside the frame: then a ring marks where. */
@@ -179,7 +217,7 @@ export interface DrawnArrow {
  * direction. When only a scrap of it is inside, it is drawn longer than it is,
  * so that its direction can still be seen.
  */
-export function clipArrow(id: string, from: Point, to: Point, width: number, height: number): DrawnArrow | null {
+export function clipArrow(name: string | null, from: Point, to: Point, width: number, height: number): DrawnArrow | null {
   const dx = to[0] - from[0];
   const dy = to[1] - from[1];
   const length = Math.hypot(dx, dy);
@@ -210,7 +248,7 @@ export function clipArrow(id: string, from: Point, to: Point, width: number, hei
     else t1 = t0 + reach;
   }
   const at = (t: number): Point => [from[0] + dx * t, from[1] + dy * t];
-  return { id, from: at(t0), to: at(t1), starts };
+  return { name, from: at(t0), to: at(t1), starts };
 }
 
 interface Box {
@@ -246,21 +284,24 @@ function headBox({ from, to }: DrawnArrow): Box {
   return { x: to[0] - (ux * HEAD_LENGTH + w) / 2, y: to[1] - (uy * HEAD_LENGTH + h) / 2, w, h };
 }
 
-/** Where along an arrow its ID is tried, best first: the middle, then toward either end. */
+/** Where along an arrow its name is tried, best first: the middle, then toward either end. */
 const ALONG: readonly number[] = [0.5, 0.35, 0.65, 0.2, 0.8, 0.05];
 
 /**
- * A place for the ID of each arrow: beside its own line, inside the picture,
- * on no other ID and on no arrow's head, and on as little as possible of the
- * other lines. Null for an ID that has no such place left. `widths` are the
- * widths of the plates the IDs are written on.
+ * A place for the name of each arrow: beside its own line, inside the picture,
+ * on no other name and on no arrow's head, and on as little as possible of the
+ * other lines. Null for a name that has no such place left, and for an arrow
+ * without one. `widths` are the widths of the plates the names are written on,
+ * 0 where there is no name. `cost` says what else a plate should not lie on:
+ * the more the worse, and never where it is infinite.
  */
-export function placeIds(arrows: readonly DrawnArrow[], widths: readonly number[], width: number, height: number): (Box | null)[] {
+export function placeNames(arrows: readonly DrawnArrow[], widths: readonly number[], width: number, height: number, cost: (box: Box) => number = () => 0): (Box | null)[] {
   const heads = arrows.map(headBox);
   const placed: Box[] = [];
   return arrows.map((arrow, i) => {
     const w = widths[i]!;
-    const h = ID_HEIGHT;
+    const h = NAME_HEIGHT;
+    if (w === 0) return null;
     const dx = arrow.to[0] - arrow.from[0];
     const dy = arrow.to[1] - arrow.from[1];
     const length = Math.hypot(dx, dy) || 1;
@@ -279,18 +320,132 @@ export function placeIds(arrows: readonly DrawnArrow[], widths: readonly number[
         const y = arrow.from[1] + dy * t + ny * out * side - h / 2;
         const box: Box = { x: Math.min(Math.max(x, 2), width - w - 2), y: Math.min(Math.max(y, 2), height - h - 2), w, h };
         if (placed.some((other) => overlap(box, other) > 0) || heads.some((head) => overlap(box, head) > 0)) continue;
-        const cost = arrows.reduce((sum, other) => sum + lineUnder(other, box), 0);
-        if (cost < least) {
-          least = cost;
+        const under = arrows.reduce((sum, other) => sum + lineUnder(other, box), cost(box));
+        if (under < least) {
+          least = under;
           best = box;
         }
-        if (cost === 0) break;
+        if (under === 0) break;
       }
       if (least === 0) break;
     }
     if (best) placed.push(best);
     return best;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Turns, and all the motion of a panel
+// ---------------------------------------------------------------------------
+
+/** A turn as it is drawn, in pixels of the picture: part of a circle about the middle of what turns, from the top round to an arrow's tip. */
+export interface DrawnTurn {
+  at: Point;
+  radius: number;
+  clockwise: boolean;
+  /** Where its line starts, and where it ends at the arrow's head; the angles of both, in radians, as a canvas has them. */
+  from: Point;
+  neck: Point;
+  start: number;
+  end: number;
+  /** The arrow's head: its tip, and the two corners behind it. */
+  tip: Point;
+  base: [Point, Point];
+}
+
+function drawnTurn(at: Point, degrees: number, radius: number): DrawnTurn {
+  const way = degrees < 0 ? -1 : 1;
+  const sweep = (Math.min(Math.abs(degrees), FULLEST_TURN) * Math.PI) / 180;
+  const on = (angle: number, r = radius): Point => [at[0] + r * Math.cos(angle), at[1] + r * Math.sin(angle)];
+  const start = -Math.PI / 2;
+  const tip = start + way * sweep;
+  const end = tip - (way * HEAD_LENGTH) / radius;
+  return { at, radius, clockwise: way > 0, from: on(start), neck: on(end), start, end, tip: on(tip), base: [on(end, radius - HEAD_WIDTH / 2), on(end, radius + HEAD_WIDTH / 2)] };
+}
+
+const around = ({ at, radius }: DrawnTurn, by = HEAD_WIDTH / 2): Box => ({ x: at[0] - radius - by, y: at[1] - radius - by, w: 2 * (radius + by), h: 2 * (radius + by) });
+
+/** What is drawn of a panel's motion on a picture of one size, with where each name goes, and what the caption says of the rest. */
+export interface Motion {
+  /** An empty label is no label. A plate is where the label is written; null when there is no place for it. */
+  arrows: { arrow: DrawnArrow; label: string; plate: Box | null }[];
+  turns: { turn: DrawnTurn; label: string; plate: Box | null }[];
+  also: string | null;
+}
+
+/** What moves besides what is drawn, in words; null when nothing does. */
+export function alsoWords({ names, more }: Panel["also"]): string | null {
+  const said = names.slice(0, ALSO_NAMES);
+  const left = more + names.length - said.length;
+  if (said.length === 0) return left === 0 ? null : `${left} more ${left === 1 ? "thing moves" : "things move"}`;
+  const last = left > 0 ? `${left} more` : said.length > 1 ? said.pop()! : null;
+  return `also moving: ${said.join(", ")}${last === null ? "" : ` and ${last}`}`;
+}
+
+/** Lays out a panel's motion on a picture of that size. `frame` is the size of the piece, and `measure` measures the names in the font they are written in. */
+export function motionOf(panel: Panel, frame: { width: number; height: number }, width: number, height: number, measure: Measure): Motion {
+  const sx = width / frame.width;
+  const sy = height / frame.height;
+  const plateWidth = (label: string): number => (label === "" ? 0 : Math.ceil(measure(label)) + 2 * NAME_PADDING);
+  const shorten = (name: string | null, room: number): string => (name === null ? "" : (wrapText(name, room, 1, measure)[0] ?? ""));
+
+  const turns: DrawnTurn[] = [];
+  const oneMiddle = (a: Point, b: Point): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) < SAME_MIDDLE;
+  for (const { at, degrees, reach } of panel.turns) {
+    const middle: Point = [at[0] * sx, at[1] * sy];
+    let radius = Math.min(TURN_RADIUS[1], Math.max(TURN_RADIUS[0], TURN_SHARE * reach * sx));
+    // A small angle on a small circle would be all head.
+    radius = Math.max(radius, ((HEAD_LENGTH + TURN_LINE) / Math.min(Math.abs(degrees), FULLEST_TURN)) * (180 / Math.PI));
+    // A dial that rolls and the hand that turns on it have one middle: one goes around the other.
+    for (const other of turns.filter((t) => oneMiddle(t.at, middle)).sort((a, b) => a.radius - b.radius)) {
+      if (Math.abs(other.radius - radius) < TURN_STEP) radius = other.radius + TURN_STEP;
+    }
+    turns.push(drawnTurn(middle, degrees, radius));
+  }
+  const clipped = panel.arrows.map(({ name, from, to }) => clipArrow(name, [from[0] * sx, from[1] * sy], [to[0] * sx, to[1] * sy], width, height));
+  const arrows = clipped.filter((arrow) => arrow !== null);
+  const heads = arrows.map(headBox);
+
+  // The names of the turns first: they have few places to go, and an arrow has many.
+  const taken: Box[] = [];
+  const turnLabels = panel.turns.map(({ name, degrees }) => {
+    const angle = `${Math.abs(degrees)}°`;
+    const called = shorten(name, width * NAME_SHARE - measure(` ${angle}`));
+    return called === "" ? angle : `${called} ${angle}`;
+  });
+  const turnPlates = turns.map((turn, i) => {
+    const [w, h] = [plateWidth(turnLabels[i]!), NAME_HEIGHT];
+    // Clear of every turn about the same middle.
+    const r = Math.max(...turns.filter((other) => oneMiddle(other.at, turn.at)).map((other) => other.radius)) + HEAD_WIDTH / 2 + 2;
+    const [x, y] = turn.at;
+    const places: Point[] = [[x - w / 2, y + r], [x - w / 2, y - r - h], [x + r, y - h / 2], [x - r - w, y - h / 2], [x - w / 2, y + r + h + 1], [x - w / 2, y - r - 2 * h - 1]];
+    let best: Box | null = null;
+    let least = Number.POSITIVE_INFINITY;
+    for (const [px, py] of places) {
+      const box: Box = { x: px, y: py, w, h };
+      if (px < 2 || py < 2 || px + w > width - 2 || py + h > height - 2) continue;
+      if ([...taken, ...heads].some((other) => overlap(box, other) > 0)) continue;
+      const under = arrows.reduce((sum, arrow) => sum + lineUnder(arrow, box), 0) + turns.reduce((sum, other) => sum + overlap(box, around(other)), 0);
+      if (under < least) [best, least] = [box, under];
+      if (under === 0) break;
+    }
+    if (best) taken.push(best);
+    return best;
+  });
+
+  const labels = arrows.map((arrow) => shorten(arrow.name, width * NAME_SHARE));
+  const plates = placeNames(arrows, labels.map(plateWidth), width, height, (box) => (taken.some((other) => overlap(box, other) > 0) ? Number.POSITIVE_INFINITY : turns.reduce((sum, turn) => sum + overlap(box, around(turn)), 0)));
+  // What could not be said on the picture is said under it.
+  const unsaid = [
+    ...arrows.flatMap(({ name }, i) => (plates[i] === null && name !== null ? [name] : [])),
+    ...panel.arrows.flatMap(({ name }, i) => (clipped[i] === null && name !== null ? [name] : [])),
+    ...turnLabels.filter((_, i) => turnPlates[i] === null),
+  ];
+  return {
+    arrows: arrows.map((arrow, i) => ({ arrow, label: labels[i]!, plate: plates[i]! })),
+    turns: turns.map((turn, i) => ({ turn, label: turnLabels[i]!, plate: turnPlates[i]! })),
+    also: alsoWords({ names: [...unsaid, ...panel.also.names], more: panel.also.more }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -307,87 +462,77 @@ function measureIn(ctx: Context, font: string): Measure {
   };
 }
 
-/** A panel's arrows, worked out for a picture of one size. */
-interface Motion {
-  arrows: { arrow: DrawnArrow; id: string; plate: Box | null }[];
-  /** The IDs that are not on the picture: there was no place left for them, or their arrow is all outside the frame. The caption has them. */
-  unnamed: string[];
-}
-
-function motionOf(ctx: Context, panel: Panel, frame: { width: number; height: number }, width: number, height: number): Motion {
-  const sx = width / frame.width;
-  const sy = height / frame.height;
-  const measure = measureIn(ctx, ID_FONT);
-  const clipped = panel.arrows.map(({ id, from, to }) => clipArrow(id, [from[0] * sx, from[1] * sy], [to[0] * sx, to[1] * sy], width, height));
-  const arrows = clipped.filter((arrow) => arrow !== null);
-  const ids = arrows.map((arrow) => wrapText(arrow.id, width * ID_SHARE, 1, measure)[0] ?? "");
-  const plates = placeIds(arrows, ids.map((id) => Math.ceil(measure(id)) + 2 * ID_PADDING), width, height);
-  return {
-    arrows: arrows.map((arrow, i) => ({ arrow, id: ids[i]!, plate: plates[i]! })),
-    unnamed: [...arrows.filter((_, i) => plates[i] === null).map((arrow) => arrow.id), ...panel.arrows.filter((_, i) => clipped[i] === null).map((arrow) => arrow.id)],
-  };
-}
-
-/** Draws the arrows of a panel over its picture, whose top left corner is at (x, y). Nothing is drawn outside the picture. */
+/** Draws the arrows and turns of a panel over its picture, whose top left corner is at (x, y). Nothing is drawn outside the picture. */
 function drawMotion(ctx: Context, motion: Motion, x: number, y: number, width: number, height: number): void {
-  if (motion.arrows.length === 0) return;
+  if (motion.arrows.length + motion.turns.length === 0) return;
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, width, height);
   ctx.clip();
   ctx.translate(x, y);
   ctx.lineCap = "butt";
-  // Where many layers move the lines are thinner, so that the picture can be seen between them.
-  const weight = motion.arrows.length > 12 ? 1.5 : 2.25;
+  const weight = 2.25;
 
-  const shafts = motion.arrows.map(({ arrow }) => {
-    const dx = arrow.to[0] - arrow.from[0];
-    const dy = arrow.to[1] - arrow.from[1];
-    const length = Math.hypot(dx, dy);
-    return { arrow, ux: dx / length, uy: dy / length, neck: [arrow.to[0] - (dx / length) * (HEAD_LENGTH - 1), arrow.to[1] - (dy / length) * (HEAD_LENGTH - 1)] as Point };
-  });
-  /** One path for every arrow: its line up to the neck, or its head. */
-  const line = ({ arrow, neck }: (typeof shafts)[number]): void => {
+  /** Every arrow, straight or round, as two paths: its line up to the neck, and its head. */
+  const shafts: { line: () => void; head: () => void; ring: Point | null }[] = [
+    ...motion.arrows.map(({ arrow: { from, to, starts } }) => {
+      const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+      const [ux, uy] = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+      const [bx, by] = [to[0] - ux * HEAD_LENGTH, to[1] - uy * HEAD_LENGTH];
+      return {
+        line: () => {
+          ctx.beginPath();
+          ctx.moveTo(from[0], from[1]);
+          ctx.lineTo(bx + ux, by + uy);
+        },
+        head: () => triangle(to, [bx - uy * (HEAD_WIDTH / 2), by + ux * (HEAD_WIDTH / 2)], [bx + uy * (HEAD_WIDTH / 2), by - ux * (HEAD_WIDTH / 2)]),
+        ring: starts ? from : null,
+      };
+    }),
+    ...motion.turns.map(({ turn: { at, radius, clockwise, start, end, tip, base } }) => ({
+      line: () => {
+        ctx.beginPath();
+        ctx.arc(at[0], at[1], radius, start, end, !clockwise);
+      },
+      head: () => triangle(tip, ...base),
+      ring: null,
+    })),
+  ];
+  const triangle = (a: Point, b: Point, c: Point): void => {
     ctx.beginPath();
-    ctx.moveTo(arrow.from[0], arrow.from[1]);
-    ctx.lineTo(neck[0], neck[1]);
-  };
-  const head = ({ arrow, ux, uy }: (typeof shafts)[number]): void => {
-    const bx = arrow.to[0] - ux * HEAD_LENGTH;
-    const by = arrow.to[1] - uy * HEAD_LENGTH;
-    ctx.beginPath();
-    ctx.moveTo(arrow.to[0], arrow.to[1]);
-    ctx.lineTo(bx - uy * (HEAD_WIDTH / 2), by + ux * (HEAD_WIDTH / 2));
-    ctx.lineTo(bx + uy * (HEAD_WIDTH / 2), by - ux * (HEAD_WIDTH / 2));
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.lineTo(c[0], c[1]);
     ctx.closePath();
   };
 
-  // All the paper under the arrows first, so that no arrow is cut by the paper of another.
+  // All the paper under the arrows first, so that no arrow is cut by the paper of another. It also says that they
+  // are not part of the picture, whose own red has none around it.
   ctx.strokeStyle = PAPER;
   ctx.lineJoin = "round";
-  for (const shaft of shafts) {
-    ctx.globalAlpha = 0.75;
-    ctx.lineWidth = weight + 3;
-    line(shaft);
+  for (const { line, head } of shafts) {
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = weight + 3.5;
+    line();
     ctx.stroke();
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 3;
-    head(shaft);
+    ctx.lineWidth = 3.5;
+    head();
     ctx.stroke();
   }
   ctx.strokeStyle = MOTION;
   ctx.fillStyle = MOTION;
-  for (const shaft of shafts) {
+  for (const { line, head, ring } of shafts) {
     ctx.lineWidth = weight;
     ctx.setLineDash([7, 4]);
-    line(shaft);
+    line();
     ctx.stroke();
     ctx.setLineDash([]);
-    head(shaft);
+    head();
     ctx.fill();
-    if (shaft.arrow.starts) {
+    if (ring) {
       ctx.beginPath();
-      ctx.arc(shaft.arrow.from[0], shaft.arrow.from[1], 3.5, 0, Math.PI * 2);
+      ctx.arc(ring[0], ring[1], 3.5, 0, Math.PI * 2);
       ctx.fillStyle = PAPER;
       ctx.fill();
       ctx.fillStyle = MOTION;
@@ -396,15 +541,15 @@ function drawMotion(ctx: Context, motion: Motion, x: number, y: number, width: n
     }
   }
   // And the names over everything.
-  ctx.font = ID_FONT;
+  ctx.font = NAME_FONT;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  for (const { id, plate } of motion.arrows) {
+  for (const { label, plate } of [...motion.arrows, ...motion.turns]) {
     if (!plate) continue;
     ctx.fillStyle = PAPER;
     ctx.fillRect(plate.x, plate.y, plate.w, plate.h);
     ctx.fillStyle = MOTION;
-    ctx.fillText(id, plate.x + ID_PADDING, plate.y + plate.h / 2 + 0.5);
+    ctx.fillText(label, plate.x + NAME_PADDING, plate.y + plate.h / 2 + 0.5);
   }
   ctx.restore();
 }
@@ -434,32 +579,40 @@ function drawCameraMark(ctx: Context, x: number, y: number): void {
   ctx.restore();
 }
 
-/** A line of a caption. */
+/** A line of words. */
 interface Line {
   style: Style;
   text: string;
   /** Written at the right end of the same line. */
   right?: string;
-  /** Set in under the dash of a note; "first" has the dash. */
-  note?: "first" | "rest";
+  /** Set in under the dash of a note, or behind the camera's mark; "dash" and "camera" have the mark itself. */
+  mark?: "dash" | "camera" | "none";
+  indent?: number;
   /** Space above the line, in pixels: the first line of a part has some. */
   above?: number;
 }
 
 /** Between two parts of a caption. */
 const PART_GAP = 5;
+/** Between two things on one line. */
+const WORD_GAP = 16;
+const CAMERA_INDENT = 30;
 
-function captionLines(ctx: Context, panel: Panel, unnamed: readonly string[]): Line[] {
-  const { title, time, intent, notes, texts } = panel.caption;
+/** What is said of a scene, over its panels: all of it, or when it has begun in a row before, its name and that it goes on. */
+function sceneLines(ctx: Context, run: Run, width: number): Line[] {
+  const { title, time, intent, notes, texts } = run.panels[0]!.caption;
   const lines: Line[] = [];
   const add = (text: string, style: Style): void => {
-    wrapText(text, PANEL_WIDTH, style.maxLines, measureIn(ctx, style.font)).forEach((line, i) => lines.push({ style, text: line, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
+    wrapText(text, width, style.maxLines, measureIn(ctx, style.font)).forEach((line, i) => lines.push({ style, text: line, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
   };
-  add(title, TITLE);
-  lines.push({ style: TIME, text: time, right: `frame ${panel.frame}` });
+  const right = run.continued ? "continued" : time;
+  const beside = measureIn(ctx, TIME.font)(right) + WORD_GAP;
+  const titles = wrapText(title, width - beside, TITLE.maxLines, measureIn(ctx, TITLE.font));
+  (titles.length > 0 ? titles : [""]).forEach((text, i) => lines.push({ style: TITLE, text, ...(i === 0 ? { right } : {}) }));
+  if (run.continued) return lines;
   if (intent !== null) add(intent, INTENT);
 
-  const blocks = notes.map((note) => wrapText(note, PANEL_WIDTH - NOTE_INDENT, NOTE.maxLines, measureIn(ctx, NOTE.font))).filter((block) => block.length > 0);
+  const blocks = notes.map((note) => wrapText(note, width - NOTE_INDENT, NOTE.maxLines, measureIn(ctx, NOTE.font))).filter((block) => block.length > 0);
   const total = blocks.reduce((sum, block) => sum + block.length, 0);
   // When they do not all fit, the last line is for saying how many are left out.
   let room = total > NOTE_LINES ? NOTE_LINES - 1 : NOTE_LINES;
@@ -468,39 +621,51 @@ function captionLines(ctx: Context, panel: Panel, unnamed: readonly string[]): L
     if (block.length > room) break;
     room -= block.length;
     shown++;
-    block.forEach((text, i) => lines.push({ style: NOTE, text, note: i === 0 ? "first" : "rest", above: i === 0 && shown === 1 ? PART_GAP : 0 }));
+    block.forEach((text, i) => lines.push({ style: NOTE, text, mark: i === 0 ? "dash" : "none", indent: NOTE_INDENT, above: i === 0 && shown === 1 ? PART_GAP : 0 }));
   }
   const left = blocks.length - shown;
-  if (left > 0) lines.push({ style: WORDS, text: `and ${left} more ${left === 1 ? "note" : "notes"}`, note: "rest" });
+  if (left > 0) lines.push({ style: WORDS, text: `and ${left} more ${left === 1 ? "note" : "notes"}`, indent: NOTE_INDENT });
 
   const words = texts.map(oneLine).filter((text) => text !== "");
   if (words.length > 0) add(`on screen: ${words.map((text) => `"${text}"`).join(", ")}`, WORDS);
-  if (unnamed.length > 0) add(`also moving: ${unnamed.join(", ")}`, MOVING);
+  return lines;
+}
+
+/** What is said under a panel, of what happens until the next one. */
+function panelLines(ctx: Context, panel: Panel, motion: Motion): Line[] {
+  const lines: Line[] = wrapText(panel.camera.join(", "), PANEL_WIDTH - CAMERA_INDENT, CAMERA.maxLines, measureIn(ctx, CAMERA.font))
+    .map((text, i) => ({ style: CAMERA, text, mark: i === 0 ? "camera" : "none", indent: CAMERA_INDENT }));
+  if (motion.also !== null) {
+    wrapText(motion.also, PANEL_WIDTH, MOVING.maxLines, measureIn(ctx, MOVING.font)).forEach((text, i) => lines.push({ style: MOVING, text, above: i === 0 && lines.length > 0 ? PART_GAP : 0 }));
+  }
   return lines;
 }
 
 const heightOf = (lines: readonly Line[]): number => lines.reduce((sum, line) => sum + (line.above ?? 0) + line.style.lineHeight, 0);
 
-function drawCaption(ctx: Context, lines: readonly Line[], x: number, top: number): void {
+function drawLines(ctx: Context, lines: readonly Line[], x: number, top: number, width: number): void {
   ctx.textBaseline = "alphabetic";
   let y = top;
-  for (const { style, text, right, note, above } of lines) {
+  for (const { style, text, right, mark, indent, above } of lines) {
     y += above ?? 0;
     const baseline = Math.round(y + style.lineHeight * 0.72);
-    ctx.font = style.font;
     ctx.fillStyle = style.color;
+    if (mark === "dash") ctx.fillRect(x, baseline - 5, 8, 2);
+    if (mark === "camera") drawCameraMark(ctx, x, baseline - 13);
+    ctx.font = style.font;
     ctx.textAlign = "left";
-    if (note === "first") ctx.fillRect(x, baseline - 5, 8, 2);
-    ctx.fillText(text, x + (note === undefined ? 0 : NOTE_INDENT), baseline);
+    ctx.fillText(text, x + (indent ?? 0), baseline);
     if (right !== undefined) {
+      ctx.font = TIME.font;
+      ctx.fillStyle = TIME.color;
       ctx.textAlign = "right";
-      ctx.fillText(right, x + PANEL_WIDTH, baseline);
+      ctx.fillText(right, x + width, baseline);
     }
     y += style.lineHeight;
   }
 }
 
-/** The strip over a picture: the panel's number in a tab, which moment of the scene it is, and the camera mark. */
+/** The strip over a picture: the panel's number in a tab, which moment of the scene it is, and when, in the two ways the language writes a time. */
 function drawStrip(ctx: Context, panel: Panel, x: number, y: number): void {
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "center";
@@ -518,13 +683,10 @@ function drawStrip(ctx: Context, panel: Panel, x: number, y: number): void {
   ctx.font = face(600, 14);
   ctx.fillStyle = INK;
   ctx.fillText(panel.label, x + tab + 8, y + 18);
-  if (panel.cameraMove) {
-    const word = "camera moves";
-    ctx.fillStyle = MOTION;
-    ctx.textAlign = "right";
-    ctx.fillText(word, x + PANEL_WIDTH, y + 18);
-    drawCameraMark(ctx, x + PANEL_WIDTH - Math.ceil(ctx.measureText(word).width) - 30, y + 5);
-  }
+  ctx.textAlign = "right";
+  ctx.font = TIME.font;
+  ctx.fillStyle = FAINT;
+  ctx.fillText(`${panel.time}  ${panel.frame}f`, x + PANEL_WIDTH, y + 18);
 }
 
 // ---------------------------------------------------------------------------
@@ -543,82 +705,154 @@ function pictureSize(frame: { width: number; height: number }): { width: number;
   return { width: Math.max(1, Math.round(frame.width * scale)), height: Math.max(1, Math.round(frame.height * scale)) };
 }
 
-function composeSheet(panels: readonly Panel[], bitmaps: readonly ImageBitmap[], frame: { width: number; height: number }): Sheet {
-  const picture = pictureSize(frame);
-  // A sheet with fewer panels than a row holds is only as wide as they are.
-  const columns = Math.min(panels.length, frame.height > frame.width ? 4 : 3);
-  const measuring = context(new OffscreenCanvas(1, 1));
-  const parts = panels.map((panel) => {
-    const motion = motionOf(measuring, panel, frame, picture.width, picture.height);
-    return { motion, caption: captionLines(measuring, panel, motion.unnamed) };
-  });
+/** The panels of one scene that stand beside each other in one row. */
+export interface Run {
+  panels: Panel[];
+  /** The scene has begun in a row before. */
+  continued: boolean;
+}
 
-  // The top of each row: as far down as the longest caption of the row before needs.
-  const tops: number[] = [];
-  let y = MARGIN + HEADER;
-  for (let i = 0; i < panels.length; i += columns) {
-    tops.push(y);
-    const longest = Math.max(...parts.slice(i, i + columns).map(({ caption }) => heightOf(caption)));
-    y += STRIP + picture.height + 1 + CAPTION_GAP + longest + ROW_GAP;
-  }
-  const canvas = new OffscreenCanvas(2 * MARGIN + columns * PANEL_WIDTH + (columns - 1) * COLUMN_GAP, y - ROW_GAP + MARGIN);
-  const ctx = context(canvas);
-  ctx.fillStyle = PAPER;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.textBaseline = "alphabetic";
-  ctx.textAlign = "left";
-  ctx.font = face(800, 16);
-  ctx.fillStyle = INK;
-  ctx.fillText("storyboard", MARGIN, MARGIN + 12);
-  ctx.textAlign = "right";
-  ctx.font = face(500, 14);
-  ctx.fillStyle = FAINT;
-  const first = panels[0]!.index + 1;
-  const last = panels[panels.length - 1]!.index + 1;
-  ctx.fillText(first === last ? `panel ${first}` : `panels ${first} to ${last}`, canvas.width - MARGIN, MARGIN + 12);
-
-  const rects: Sheet["rects"] = [];
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  panels.forEach((panel, i) => {
-    const x = MARGIN + (i % columns) * (PANEL_WIDTH + COLUMN_GAP);
-    const top = tops[Math.floor(i / columns)]!;
-    const below = top + STRIP;
-    drawStrip(ctx, panel, x, top);
-    ctx.drawImage(bitmaps[i]!, x, below, picture.width, picture.height);
-    drawMotion(ctx, parts[i]!.motion, x, below, picture.width, picture.height);
-    // Around the picture, not on it.
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x - 0.5, below - 0.5, picture.width + 1, picture.height + 1);
-    drawCaption(ctx, parts[i]!.caption, x, below + picture.height + 1 + CAPTION_GAP);
-    rects.push({ index: panel.index, x, y: below, w: picture.width, h: picture.height });
-  });
-  return { canvas, rects };
+/** What goes on one sheet, and which sheet of how many it is. */
+export interface SheetPlan {
+  number: number;
+  of: number;
+  rows: Run[][];
 }
 
 /**
- * Lays panels out on sheets, in their order: twelve to a sheet at most, four
- * to a row when the frame is taller than wide and three otherwise. No panels
- * give no sheets.
+ * Which panels go in which row of which sheet, in their order: four to a row at
+ * most when the frame is taller than wide, and three otherwise.
  *
- * `bitmaps` are the panels' pictures, one for each and in the same order, as
- * `Player.renderBoard` gives them; they are left open. `frame` is the size of
- * the piece, which the arrows are measured in.
+ * A scene that fits in a row is never broken. It goes in the row that has been
+ * begun when there is room for all of it, and in a new one when there is not.
+ */
+export function planSheets(panels: readonly Panel[], frame: { width: number; height: number }): SheetPlan[] {
+  const columns = frame.height > frame.width ? 4 : 3;
+  const most = Math.max(1, Math.floor(SHEET_HEIGHT / (pictureSize(frame).height + STRIP + ROW_WORDS)));
+  const rows: Run[][] = [];
+  let used = columns;
+  for (let i = 0; i < panels.length;) {
+    let end = i;
+    while (end < panels.length && panels[end]!.scene === panels[i]!.scene) end++;
+    if (used + end - i > columns) used = columns;
+    for (let from = i; from < end; from += columns) {
+      const run = { panels: panels.slice(from, Math.min(end, from + columns)), continued: from > i };
+      if (used === columns) {
+        rows.push([run]);
+        used = run.panels.length;
+      } else {
+        rows[rows.length - 1]!.push(run);
+        used += run.panels.length;
+      }
+    }
+    i = end;
+  }
+  const sheets: Run[][][] = [];
+  let count = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    const more = row.reduce((sum, run) => sum + run.panels.length, 0);
+    if (count + more > PANELS_PER_SHEET || sheets[sheets.length - 1]!.length === most) {
+      sheets.push([]);
+      count = 0;
+    }
+    sheets[sheets.length - 1]!.push(row);
+    count += more;
+  }
+  return sheets.map((own, i) => ({ number: i + 1, of: sheets.length, rows: own }));
+}
+
+/** The panels of a sheet, in their order. */
+export const panelsOf = (sheet: SheetPlan): Panel[] => sheet.rows.flatMap((row) => row.flatMap((run) => run.panels));
+
+const span = (panels: number): number => panels * PANEL_WIDTH + (panels - 1) * COLUMN_GAP;
+
+/**
+ * Draws one sheet. `bitmaps` are its panels' pictures, one for each and in the
+ * order of `panelsOf`, as `Player.renderBoard` gives them; they are left open.
  *
  * Load the bundled fonts first (`loadFonts`). It works in a page and in a
  * Worker.
  */
-export function composeSheets(panels: Panel[], bitmaps: ImageBitmap[], frame: { width: number; height: number }): Sheet[] {
+export function composeSheet(plan: SheetPlan, bitmaps: readonly ImageBitmap[], piece: PieceFacts): Sheet {
+  const picture = pictureSize(piece);
+  const measuring = context(new OffscreenCanvas(1, 1));
+  const inRow = (row: readonly Run[]): number => row.reduce((sum, run) => sum + run.panels.length, 0);
+  // Only as wide as its longest row.
+  const width = span(Math.max(...plan.rows.map(inRow)));
+
+  // The head of the sheet: what the piece is, which sheet this is, and what the red on it says.
+  const which = `sheet ${plan.number} of ${plan.of}`;
+  const fits = (text: string, style: Style, room: number): string[] => wrapText(text, room, style.maxLines, measureIn(measuring, style.font));
+  const name = fits(piece.name, NAME, width - measureIn(measuring, TIME.font)(which) - WORD_GAP)[0] ?? "";
+  const head: Line[] = [
+    { style: NAME, text: name, right: which },
+    ...fits(`${piece.width}x${piece.height}, ${Number(piece.fps.toFixed(3))} fps, ${(piece.duration / piece.fps).toFixed(2)}s long`, FACTS, width).map((text) => ({ style: FACTS, text })),
+    ...fits("red: what moves from a panel until the next one", LEGEND, width).map((text) => ({ style: LEGEND, text })),
+  ];
+
+  // Each row is as high as its longest words over and under the panels.
+  let y = MARGIN + heightOf(head) + ROW_GAP - 10;
+  const rows = plan.rows.map((row) => {
+    const runs = row.map((run) => ({
+      run,
+      lines: sceneLines(measuring, run, span(run.panels.length)),
+      panels: run.panels.map((panel) => {
+        measuring.font = NAME_FONT;
+        const motion = motionOf(panel, piece, picture.width, picture.height, (text) => measuring.measureText(text).width);
+        return { panel, motion, lines: panelLines(measuring, panel, motion) };
+      }),
+    }));
+    const top = y;
+    const strips = top + RULE + RULE_GAP + Math.max(...runs.map(({ lines }) => heightOf(lines))) + HEAD_GAP;
+    const under = Math.max(...runs.flatMap(({ panels }) => panels.map(({ lines }) => heightOf(lines))));
+    y = strips + STRIP + picture.height + 1 + (under > 0 ? CAPTION_GAP + under : 0) + ROW_GAP;
+    return { runs, top, strips };
+  });
+
+  const canvas = new OffscreenCanvas(2 * MARGIN + width, y - ROW_GAP + MARGIN);
+  const ctx = context(canvas);
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawLines(ctx, head, MARGIN, MARGIN - 6, width);
+
+  const rects: Sheet["rects"] = [];
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  for (const { runs, top, strips } of rows) {
+    let x = MARGIN;
+    for (const { run, lines, panels } of runs) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(x, top, span(run.panels.length), RULE);
+      drawLines(ctx, lines, x, top + RULE + RULE_GAP, span(run.panels.length));
+      for (const { panel, motion, lines: said } of panels) {
+        const below = strips + STRIP;
+        drawStrip(ctx, panel, x, strips);
+        ctx.drawImage(bitmaps[rects.length]!, x, below, picture.width, picture.height);
+        drawMotion(ctx, motion, x, below, picture.width, picture.height);
+        // Around the picture, not on it.
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 0.5, below - 0.5, picture.width + 1, picture.height + 1);
+        drawLines(ctx, said, x, below + picture.height + 1 + CAPTION_GAP, PANEL_WIDTH);
+        rects.push({ index: panel.index, x, y: below, w: picture.width, h: picture.height });
+        x += PANEL_WIDTH + COLUMN_GAP;
+      }
+    }
+  }
+  return { canvas, rects };
+}
+
+/** All the sheets of a board, for one that is small enough to have all its pictures at once. No panels give no sheets. */
+export function composeSheets(panels: readonly Panel[], bitmaps: readonly ImageBitmap[], piece: PieceFacts): Sheet[] {
   if (panels.length !== bitmaps.length) throw new Error(`a storyboard of ${panels.length} panels needs as many pictures, not ${bitmaps.length}`);
   if (panels.length === 0) return [];
-  if (!(frame.width > 0) || !(frame.height > 0) || !Number.isFinite(frame.width) || !Number.isFinite(frame.height)) {
-    throw new Error(`a storyboard cannot be laid out for a frame of ${frame.width}x${frame.height}`);
+  if (!(piece.width > 0) || !(piece.height > 0) || !Number.isFinite(piece.width) || !Number.isFinite(piece.height)) {
+    throw new Error(`a storyboard cannot be laid out for a frame of ${piece.width}x${piece.height}`);
   }
-  const sheets: Sheet[] = [];
-  for (let i = 0; i < panels.length; i += PANELS_PER_SHEET) {
-    sheets.push(composeSheet(panels.slice(i, i + PANELS_PER_SHEET), bitmaps.slice(i, i + PANELS_PER_SHEET), frame));
-  }
-  return sheets;
+  let taken = 0;
+  return planSheets(panels, piece).map((plan) => {
+    const count = panelsOf(plan).length;
+    taken += count;
+    return composeSheet(plan, bitmaps.slice(taken - count, taken), piece);
+  });
 }

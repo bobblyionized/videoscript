@@ -727,16 +727,19 @@ describe("arrows", () => {
 
 describe("turns", () => {
   const turns = (t: Timeline): Panel["turns"][] => boardPanels(t).map((x) => x.turns);
+  const turned = (name: string | null, at: [number, number], degrees: number): unknown => ({ name, at, degrees, reach: expect.any(Number) });
 
   test("a thing that turns in its place has a turn about its middle, clockwise as a positive number", () => {
     const p = boardPanels(solo([rect("knob", { tracks: { posX: key(300), posY: key(500), rotate: ramp(0, 240, 0, 30) } })]));
-    expect(p.map((x) => x.turns)).toEqual([[{ name: "knob", at: near(300, 500), degrees: 240 }], []]);
+    expect(p.map((x) => x.turns)).toEqual([[turned("knob", near(300, 500), 240)], []]);
+    // From its middle to its corner: how large what turns is.
+    expect(p[0]!.turns[0]!.reach).toBeCloseTo(Math.hypot(100, 50), 1);
     expect(arrowsOf(p)).toEqual([]);
-    expect(turns(solo([rect("knob", { tracks: { rotate: ramp(90, 0, 0, 30) } })]))).toEqual([[{ name: "knob", at: near(540, 960), degrees: -90 }], []]);
+    expect(turns(solo([rect("knob", { tracks: { rotate: ramp(90, 0, 0, 30) } })]))).toEqual([[turned("knob", near(540, 960), -90)], []]);
     // More than once round is what it says, not what is left over: though it looks as it did, its panel is the start, where that can be said.
     const reel = boardPanels(solo([rect("reel", { tracks: { rotate: ramp(0, 1080, 0, 30) } })]));
     expect(frames(reel)).toEqual([["s", "start", 0]]);
-    expect(reel[0]!.turns).toEqual([{ name: "reel", at: near(540, 960), degrees: 1080 }]);
+    expect(reel[0]!.turns).toEqual([turned("reel", near(540, 960), 1080)]);
   });
 
   test("the angle is the one until the next panel", () => {
@@ -757,7 +760,7 @@ describe("turns", () => {
       text("s/3", "10", { parent: "dial", tracks: { posX: key(300) } }), text("s/4", "20", { parent: "dial", tracks: { posX: key(-300) } }),
     ];
     const p = boardPanels(solo(dial));
-    expect(p[0]!.turns).toEqual([{ name: "dial", at: near(540, 960), degrees: 180 }]);
+    expect(p[0]!.turns).toEqual([turned("dial", near(540, 960), 180)]);
     expect(arrowsOf(p)).toEqual([]);
     // A part that turns in it has its own, by the angle that is seen: both together.
     const more = boardPanels(solo([...dial, group("hand", { parent: "dial", tracks: { rotate: ramp(0, 90, 0, 30) } }), rect("s/5", { parent: "hand" })]));
@@ -785,7 +788,7 @@ describe("turns", () => {
   test("a thing that travels as well has both, and says its name once", () => {
     const p = boardPanels(solo([rect("ball", { tracks: { posX: ramp(200, 800, 0, 30), rotate: ramp(0, 360, 0, 30) } })]));
     expect(p[0]!.arrows).toEqual([{ name: "ball", from: near(200, 960), to: near(800, 960) }]);
-    expect(p[0]!.turns).toEqual([{ name: null, at: near(200, 960), degrees: 360 }]);
+    expect(p[0]!.turns).toEqual([turned(null, near(200, 960), 360)]);
   });
 
   test("arrows and turns share the six places, and one that is out of the picture takes none", () => {

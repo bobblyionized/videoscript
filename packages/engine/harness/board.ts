@@ -2,13 +2,13 @@
 // (player.ts, with all that it puts on `window`) and two functions more:
 //
 //   vsBoard(panels)                  the Player's `renderBoard`, its bitmaps packed and closed
-//   vsSheets(panels, frame, fill?)   `composeSheets` with bitmaps for those panels: the Player's own, or with `fill`
+//   vsSheets(panels, piece, fill?)   `composeSheets` with bitmaps for those panels: the Player's own, or with `fill`
 //                                    (a CSS colour) flat ones of the size a panel is drawn at. Each sheet comes packed,
 //                                    with where its panels are.
 //
 // The sheets are lettered in JetBrains Mono, which player.ts has loaded into the page with the other bundled fonts.
 import "./player.js";
-import { QUALITY_BOARD, composeSheets, outputSize, type Sheet } from "@videoscript/engine";
+import { QUALITY_BOARD, composeSheets, outputSize, type PieceFacts, type Sheet } from "@videoscript/engine";
 import type { Panel } from "@videoscript/lang";
 
 /** A picture packed for the trip to a test: its size, and its RGBA bytes (top row first) in base64. */
@@ -21,7 +21,7 @@ interface PackedPicture {
 declare global {
   interface Window {
     vsBoard(panels: Panel[]): Promise<PackedPicture[]>;
-    vsSheets(panels: Panel[], frame: { width: number; height: number }, fill?: string): Promise<(PackedPicture & { rects: Sheet["rects"] })[]>;
+    vsSheets(panels: Panel[], piece: PieceFacts, fill?: string): Promise<(PackedPicture & { rects: Sheet["rects"] })[]>;
   }
 }
 
@@ -58,9 +58,9 @@ window.vsBoard = async (panels) => {
   return packed;
 };
 
-window.vsSheets = async (panels, frame, fill) => {
-  const bitmaps = fill === undefined ? await window.vsPlayer.renderBoard(panels) : panels.map(() => flat(frame, fill));
-  const sheets = composeSheets(panels, bitmaps, frame).map((sheet) => ({ ...pack(sheet.canvas), rects: sheet.rects }));
+window.vsSheets = async (panels, piece, fill) => {
+  const bitmaps = fill === undefined ? await window.vsPlayer.renderBoard(panels) : panels.map(() => flat(piece, fill));
+  const sheets = composeSheets(panels, bitmaps, piece).map((sheet) => ({ ...pack(sheet.canvas), rects: sheet.rects }));
   for (const bitmap of bitmaps) bitmap.close();
   return sheets;
 };
