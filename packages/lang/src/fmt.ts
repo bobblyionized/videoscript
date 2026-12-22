@@ -8,7 +8,7 @@
  *     of a line;
  *   - a header ends with a colon exactly when something is indented under it;
  *   - clauses in the order of the language reference: `project "NAME" WxH @FPS`,
- *     `scene NAME for D origin X Y Z intent "…"`, `rect W H radius R at T for D`,
+ *     `scene NAME for D origin X Y Z intent "…" transition NAME WHAT D rows N bars C, C ease NAME`, `rect W H radius R at T for D`,
  *     `row gap G align WORD stagger D from WORD at T for D`, `grid N gap X Y cell W H`,
  *     `ring R start A arc A face WORD`, `panel hug X Y radius R`, `rect around NAME X Y radius R`,
  *     `music "PATH" from T gain DB`, `-> VALUES ease NAME over DUR`,
@@ -47,10 +47,11 @@
  * its own output back and hands over the original text if the two trees differ.
  */
 import { PAINT_NUMBERS, PROPERTIES, findProperty, isOldSwitch, type PropertyPlace, type SlotKind } from "./compile/properties.js";
+import { transitionOf } from "./compile/transitions.js";
 import { convert, type NumberKind } from "./compile/units.js";
 import {
   isHeader, type Chain, type ExprNode, type File, type Header, type MposValue, type Moving, type NumValue, type PaintValue, type PaletteEntry, type Scalar, type Stagger, type Stmt,
-  type TimeExpr, type Timed, type Unit, type Value,
+  type TimeExpr, type Timed, type TransitionClause, type Unit, type Value,
 } from "./syntax/ast.js";
 import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { TAKES } from "./syntax/parse/moves.js";
@@ -148,6 +149,12 @@ function settlePaint(n: ExprNode | undefined): void {
   }
 }
 
+/** The same for the number of a transition. What stands in its place may be how long that takes, which is a time and has a unit. */
+function settleTransition({ name, args }: TransitionClause): void {
+  const takes = transitionOf(name.name)?.takes;
+  if (takes === "angle" || takes === "length") settle(args[0]?.[0], takes);
+}
+
 /** Every value of a chain, one tuple after the other. */
 const tuplesOf = (c: Chain): Value[][] => [c.start, ...c.steps.flatMap((step) => ("hold" in step ? [] : [step.values]))];
 
@@ -217,6 +224,7 @@ function settleUnits(file: File): void {
         case "scene":
           // The compiler reads an origin as it reads a position.
           if (s.origin !== undefined) (["lengthX", "lengthY", "length"] as const).forEach((kind, i) => settle(s.origin![i], kind));
+          if (s.transition !== undefined) settleTransition(s.transition);
           stack.push({ body: s.body, place: "scene" });
           break;
         case "element":
@@ -359,6 +367,10 @@ function chain({ start, steps, smooth, every, loop, times, at }: Chain, own = ""
   return out + own + clause("every", every) + (loop ? " loop" : "") + clause("times", times) + timeClause("at", at);
 }
 
+const listed = (values: readonly Value[]): string => values.map(value).join(", ");
+const transition = (t: TransitionClause): string =>
+  `transition ${[value(t.name), ...t.args.map(listed)].join(" ")}${clause("rows", t.rows)}${t.bars === undefined ? "" : ` bars ${listed(t.bars)}`}${eased(t)}`;
+
 /** A statement without its colon, its ID and its comment. */
 function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
   switch (s.kind) {
@@ -399,6 +411,7 @@ function head(s: Exclude<Stmt, { kind: "blank" | "comment" }>): string {
       if (s.duration !== undefined) out += ` for ${value(s.duration)}`;
       if (s.origin !== undefined) out += ` origin ${s.origin.map(value).join(" ")}`;
       if (s.intent !== undefined) out += ` intent ${quoteString(s.intent.value)}`;
+      if (s.transition !== undefined) out += ` ${transition(s.transition)}`;
       return out;
     }
     case "note":
@@ -457,6 +470,11 @@ export function written(s: Stmt, place: PropertyPlace): string {
     const args = s.args.map((v) => ({ ...v }));
     settle(args[0], "angle");
     return head({ ...s, args });
+  }
+  if (s.kind === "scene" && s.transition !== undefined) {
+    const own = { ...s.transition, args: s.transition.args.map((values) => values.map((v) => ({ ...v }))) };
+    settleTransition(own);
+    return head({ ...s, transition: own });
   }
   if (s.kind !== "prop" && s.kind !== "moveProp" && s.kind !== "bg") return head(s);
   const slots = s.kind === "bg" ? [] : slotsOf(s.name, place);

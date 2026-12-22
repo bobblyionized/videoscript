@@ -202,6 +202,38 @@ describe("the camera", () => {
   });
 });
 
+describe("while one scene takes over from another", () => {
+  const FIRST = ["scene a for 1s:", "  orbit 20deg 0deg", "  rect 4 4:  #x", "    pos 10px 20px -> 50px 20px ease linear over 10f", "  rect 2 2:  #dot", "    pos x", "  look x"];
+  const NEXT = (transition: string): string[] => [`scene b for 1s${transition} origin 500px 0px 0px:`, "  orbit -30deg 10deg -> 30deg 10deg ease linear over 10f", "  rect 4 4:  #y", "    pos 0px 0px 30px -> 0px 80px 0px ease linear over 8f", "  rect 2 2:  #ball", "    pos y -> 5px 5px ease linear over 5f at 2f", "  look y"];
+
+  it("each has its own places and its own look, from the first frame on which it is seen", () => {
+    const [cut, joined] = ["", " transition fade 4f"].map((t) => compileOk(lines(HEAD, ...FIRST, ...NEXT(t), ""))) as [Timeline, Timeline];
+    const lookIn = (tl: Timeline, scene: number, frame: number): number[] => rounded(cameraPose(tl, frame, frame, tl.scenes[scene]!).look);
+    expect(joined.scenes.map(({ start, end }) => [start, end])).toEqual([[0, 10], [6, 16]]);
+    for (let f = 0; f < 10; f++) {
+      expect(positionOf(joined, "ball", 6 + f), `ball ${f}`).toEqual(positionOf(cut, "ball", 10 + f));
+      expect(lookIn(joined, 1, 6 + f), `look ${f}`).toEqual(lookIn(cut, 1, 10 + f));
+      expect([positionOf(joined, "dot", f), lookIn(joined, 0, f)]).toEqual([positionOf(cut, "dot", f), lookIn(cut, 0, f)]);
+    }
+    expect([6, 7, 9].map((f) => lookIn(joined, 1, f))).toEqual([[500, 0, 30], [500, 10, 26.25], [500, 30, 18.75]]);
+    expect([6, 7, 9].map((f) => lookIn(joined, 0, f)[0])).toEqual([34, 38, 46]);
+  });
+
+  it("what is outside of both, and faces the camera, is gone along with in the scene that a frame belongs to", () => {
+    const body = ["ring 30 face camera:  #r", "  pos 50px 50px", "  repeat 3:  #card", "    group:", "      rect 4 4", "      rect 4 4:  #spot", "        pos 20px 0px", "rect 2 2:  #dot", "  pos card.2.spot", "scene a for 1s:", "  orbit 40deg 0deg", "  bg red"];
+    for (const [transition, second] of [["", 10], [" transition fade 5f", 7], [" transition fade 4f", 8], [" transition fade 1f", 9]] as const) {
+      // The last scene is turned as the first is: what goes there ends where it began, and was somewhere else in between.
+      const tl = compileOk(lines(HEAD, ...body, `scene b for 1s${transition}:`, "  orbit -50deg 0deg", "  bg blue", "scene c for 1s:", "  orbit 40deg 0deg", "  bg green", ""));
+      const frames = Array.from({ length: tl.duration }, (_, f) => f);
+      for (const f of frames) expect(positionOf(tl, "dot", f), `${transition} ${f}`).toEqual(positionOf(tl, "card.2.spot", f));
+      const at = frames.map((f) => positionOf(tl, "dot", f)[2]);
+      // It is turned the other way from the frame on which the next scene takes over.
+      expect(at.findIndex((z) => z !== at[0]), transition).toBe(second);
+      expect([new Set(at).size, at.at(-1)], transition).toEqual([2, at[0]]);
+    }
+  });
+});
+
 describe("a place that cannot be gone to", () => {
   const TWO = `${HEAD}\nscene one for 1s:\n  rect 4 4  #x\nscene two for 1s:\n`;
   it.each([

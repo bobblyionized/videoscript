@@ -533,6 +533,68 @@ test("the storyboard shows at least one panel per scene with its caption", async
   for (const [i, panel] of panels.entries()) await expect(panel.locator("[data-camera] svg")).toHaveCount(i === 3 || i === 4 ? 1 : 0);
 });
 
+/** Two scenes of two seconds, the second of which wipes in over the last second of the first. */
+const WIPE = `project "wipe" 1080x1080 @30\nbg #f4f1ea\nscene one for 2s:\n  rect 300 300:  #sq\n    pos 20% 50% -> 80% 50% ease soft over 2s\nscene two for 2s transition wipe 1s:\n  ellipse 300 300:  #dot\n    fill #ff5b2e\n`;
+
+test("the storyboard says how one scene goes over into the next, before its first panel and under it", async ({ page }) => {
+  await writeFile(project.entry, WIPE);
+  await open(page);
+  await vs(page, "tab-board").click();
+  const panels = await vs(page, "panel").all();
+  const said = await Promise.all(panels.map(async (panel) => ((await panel.locator("[data-comes]").isVisible()) ? await panel.locator("[data-comes]").textContent() : null)));
+  const at = said.findIndex((words) => words !== null);
+  expect(said.filter((words) => words !== null)).toEqual(["transition wipe 1.00s"]);
+  // Nothing moves in the second scene: it has one panel, of a time when it is the only one.
+  await expect(panels[at]!).toContainText("2.60s78f");
+  await expect(panels[at]!).toHaveAttribute("aria-label", /scene two.*transition wipe 1\.00s/i);
+  await expect(page.locator("[data-coming]:visible")).toHaveCount(1);
+  // The arrow is between the two pictures, half way up.
+  const [arrow, picture, before] = await Promise.all([page.locator("[data-coming]:visible"), panels[at]!.locator("canvas"), panels[at - 1]!.locator("canvas")].map(async (part) => (await part.boundingBox())!));
+  expect(arrow!.x + arrow!.width).toBeLessThan(picture!.x);
+  expect(Math.abs(arrow!.y + arrow!.height / 2 - (picture!.y + picture!.height / 2))).toBeLessThan(1.5);
+  if (before!.y === picture!.y) expect(arrow!.x).toBeGreaterThan(before!.x + before!.width);
+});
+
+test("the bar of the scenes shows where two of them are on, and which is the one of the playhead", async ({ page }) => {
+  await writeFile(project.entry, WIPE);
+  await open(page);
+  // One is on from frame 0 to 60 and two from 30 to 90. The one is seen for more than half until frame 45.
+  const name = page.locator(".scene-name");
+  const seek = async (frame: number): Promise<void> => {
+    const box = (await vs(page, "timeline").boundingBox())!;
+    await page.mouse.click(await xOf(page, frame + 0.5, 90), box.y + 10);
+    await expect.poll(() => frameOf(page)).toBe(frame);
+  };
+  /** The colours of the bar at a frame, from top to bottom, each once for as long as it goes on. */
+  const bar = (frame: number): Promise<string[]> => page.locator('[data-vs="timeline"] canvas').evaluate((canvas: HTMLCanvasElement, at) => {
+    const ratio = canvas.width / canvas.clientWidth;
+    const px = (rule: string): number => parseFloat(getComputedStyle(canvas).getPropertyValue(rule)) * ratio;
+    const tone = (rule: string): string => {
+      const c = document.createElement("canvas").getContext("2d")!;
+      c.fillStyle = getComputedStyle(canvas).getPropertyValue(rule);
+      return c.fillStyle as string;
+    };
+    const names: Record<string, string> = { [tone("--band")]: "band", [tone("--band-here")]: "here" };
+    const { data, height } = canvas.getContext("2d")!.getImageData(Math.round(((at + 0.5) / 90) * canvas.width), Math.round(px("--ruler") + 4 * ratio), 1, Math.round(px("--scenes") - 8 * ratio));
+    const seen: string[] = [];
+    for (let y = 0; y < height; y++) {
+      const what = names[`#${[0, 1, 2].map((i) => data[y * 4 + i]!.toString(16).padStart(2, "0")).join("")}`];
+      if (what !== undefined && seen.at(-1) !== what) seen.push(what);
+    }
+    return seen;
+  }, frame);
+  await seek(44);
+  await expect(name).toHaveText("one");
+  // Where both are on, the one that goes is over a slanted line and the one that comes under it.
+  await expect.poll(() => bar(45)).toEqual(["here", "band"]);
+  expect([await bar(28), await bar(62)]).toEqual([["here"], ["band"]]);
+  await seek(45);
+  await expect(name).toHaveText("two");
+  await expect.poll(() => bar(45)).toEqual(["band", "here"]);
+  await seek(75);
+  await expect(name).toHaveText("two");
+});
+
 test("the storyboard says what turns, what stays unnamed, and what else moves", async ({ page }) => {
   // Eight squares that each go their own way, one of them without a name, and a hand that turns.
   const ways = Array.from({ length: 8 }, (_, i) => `  rect 90 90:${i === 7 ? "" : `  #go${i}`}\n    fill #0d0d0e\n    pos ${10 + i * 11}% 12% -> ${90 - i * 11}% ${20 + i * 9}% ease soft over 2s\n`).join("");

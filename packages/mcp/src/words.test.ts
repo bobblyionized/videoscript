@@ -54,13 +54,15 @@ test("limited keeps an answer to the length of a short one, and says what would 
 });
 
 const piece = (over: Partial<Timeline> = {}): Timeline => ({
-  duration: 60, fps: 10, width: 1080, height: 1920, layers: [], scenes: [{ name: "one", start: 0, end: 20 }, { name: "two", start: 20, end: 45 }, { name: "three", start: 45, end: 60 }], ...over,
+  duration: 60, fps: 10, width: 1080, height: 1920, layers: [], scenes: [["one", 0, 20], ["two", 20, 45], ["three", 45, 60]].map(([name, start, end]) => ({ name, start, end, transition: null })), ...over,
 }) as unknown as Timeline;
 
 test("lengthInWords says how long a piece is, how large, and which scenes it has", () => {
   expect(lengthInWords(piece())).toBe("6s (60 frames), 1080x1920 at 10 fps; scenes one 0s to 2s, two 2s to 4.5s, three 4.5s to 6s");
+  const wipe = { name: "two", start: 18, end: 45, transition: { kind: "wipe" } } as Timeline["scenes"][number];
+  expect(lengthInWords(piece({ scenes: [piece().scenes[0]!, wipe] }))).toMatch(/scenes one 0s to 2s, two 1\.8s to 4\.5s \(wipe\)$/);
   expect(lengthInWords(piece({ scenes: [], duration: 0 } as Partial<Timeline>))).toBe("1080x1920 at 10 fps; no scenes yet");
-  const many = Array.from({ length: 20 }, (_, i) => ({ name: `s${i}`, start: i * 3, end: i * 3 + 3 })) as Timeline["scenes"];
+  const many = Array.from({ length: 20 }, (_, i) => ({ name: `s${i}`, start: i * 3, end: i * 3 + 3, transition: null })) as Timeline["scenes"];
   expect(lengthInWords(piece({ scenes: many }))).toMatch(/s0 0s to 0\.3s, .* and 12 more$/);
 });
 
@@ -97,20 +99,20 @@ test("linesMoved says which line numbers are not what they were", () => {
 
 test("boardInWords tells what is on the panels, scene by scene", () => {
   const panel = (index: number, scene: string, over: Partial<Panel> = {}): Panel => ({
-    scene, index, frame: index * 10, time: `${index}.00s`, label: "pose", camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 },
+    scene, index, frame: index * 10, time: `${index}.00s`, label: "pose", transition: null, camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 },
     caption: { title: scene, time: "0.00s – 2.00s", intent: null, notes: [], texts: [] }, ...over,
   });
   const caption = { title: "one", time: "0.00s – 2.00s", intent: "a sun rises", notes: ["it swells"], texts: ["Halo", "One"] };
   const panels = [
     panel(0, "one", { label: "start", caption, camera: ["pushes in"], arrows: [{ name: "#sun", from: [0, 0], to: [9, 9] }, { name: null, from: [0, 0], to: [9, 9] }], turns: [{ name: "#dial", at: [0, 0], degrees: 90, reach: 9 }], also: { names: ["#glow"], more: 2 } }),
-    panel(1, "one", { caption }), panel(2, "two"), panel(3, "two", { changes: ["title: in rise by letter, type", "Halo: out fade"] }),
+    panel(1, "one", { caption }), panel(2, "two", { transition: { name: "wipe", time: "0.20s" } }), panel(3, "two", { changes: ["title: in rise by letter, type", "Halo: out fade"] }),
   ];
   expect(boardInWords(panels, false)).toEqual([
     "one, 0.00s to 2.00s: a sun rises",
     '  on screen: "Halo", "One"',
     "  1 start 0f: pushes in; #sun, #dial, #glow and 3 more move",
     "  2 pose 10f: nothing moves",
-    "two, 0.00s to 2.00s",
+    "two, 0.00s to 2.00s, by transition wipe 0.20s",
     "  3 pose 20f: nothing moves",
     "  4 pose 30f: title: in rise by letter, type; Halo: out fade",
   ]);

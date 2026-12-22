@@ -8,9 +8,9 @@
 import "./styles.css";
 import { Player } from "@videoscript/engine";
 import workerUrl from "@videoscript/engine/worker?worker&url";
-import { hasMotion } from "@videoscript/lang";
+import { hasMotion, sceneAt } from "@videoscript/lang";
 import { FONTS, MEDIA, connect, type Link, type StatePayload } from "./api.js";
-import { counts, hasPicture, sceneAt, takeState, type Project } from "./state.js";
+import { counts, hasPicture, takeState, type Project } from "./state.js";
 import { createBoard } from "./ui/board.js";
 import { createProblems } from "./ui/diagnostics.js";
 import { el } from "./ui/dom.js";

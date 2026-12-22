@@ -32,6 +32,13 @@ export interface Lent extends Stage {
   target: Target;
 }
 
+/** What a pass can write to: a stage, or the canvas, which is `null`. */
+export interface Onto {
+  width: number;
+  height: number;
+  target: { framebuffer: WebGLFramebuffer | null };
+}
+
 /** What is told to a program besides what it reads: numbers, or several of them for a vector or an array. */
 export type Numbers = Record<string, number | readonly number[]>;
 
@@ -56,6 +63,11 @@ export class Passes {
     const { x, y, width, height, step = 1 } = place;
     const target = this.pool.borrow(width, height, fine && this.fine);
     return { target, tex: target.texture, x, y, width, height, step, drawn: { width: target.width, height: target.height } };
+  }
+  /** One for a whole frame. It ends where the frame does, so that who reads past its edge finds the edge. */
+  frame({ width, height }: { width: number; height: number }): Lent {
+    const target = this.pool.borrow(width, height, false, true);
+    return { target, tex: target.texture, x: 0, y: 0, width, height, step: 1, drawn: { width, height } };
   }
   /** One with nothing on it. */
   clear(place: { x: number; y: number; width: number; height: number; step?: number }): Lent {
@@ -89,7 +101,7 @@ export class Passes {
   }
 
   /** Draws over all of a target with a program, which is made the first time it is needed. `read` names what it reads, as in `from(NAME)` of the shader. */
-  draw(name: string, frag: string, onto: Lent, read: Record<string, Stage>, numbers: Numbers = {}): void {
+  draw(name: string, frag: string, onto: Onto, read: Record<string, Stage>, numbers: Numbers = {}): void {
     const { gl } = this;
     let entry = this.programs.get(name);
     if (entry === undefined) {

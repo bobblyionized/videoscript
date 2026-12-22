@@ -2,7 +2,7 @@
  * Videoscript language. Everything exported here is pure and runs in Node and in
  * a browser; Node-only helpers are in "@videoscript/lang/node".
  */
-export const LANG_VERSION = "0.0.5";
+export const LANG_VERSION = "0.0.6";
 
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";
@@ -17,11 +17,13 @@ export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type Path
 export { shapeOutline, trimPolylines } from "./timeline/outline.js";
 export { bend, type Bends } from "./timeline/bend.js";
 export { brushOutline, type Brush } from "./timeline/brush.js";
-export { cameraAt, sceneAt } from "./timeline/camera.js";
+export { SHUTTER, cameraAt, sceneAt, scenesAt } from "./timeline/camera.js";
 export { layerIndex, shapeBox, type LayerIndex } from "./timeline/placement.js";
 export type { EffectDraw, MovingBox, Picture, RoundBox } from "./timeline/picture.js";
 export { BLUR_REACH, MAX_BLUR, type Defocus } from "./timeline/soft.js";
-export { SHUTTER, frameRecipe, type DrawLayer, type FinishDraw, type FrameRecipe, type TransitionDraw } from "./timeline/recipe.js";
+export type { Apart, FinishDraw } from "./timeline/finish.js";
+export { frameRecipe, type DrawLayer, type FrameRecipe } from "./timeline/recipe.js";
+export type { TransitionDraw } from "./timeline/transition.js";
 export { canonicalJson } from "./timeline/canonical.js";
 export { changedFrames, movedScenes } from "./timeline/changes.js";
 export { mayDiffer, type Run } from "./timeline/differ.js";

@@ -35,7 +35,7 @@ function layerOf(id: string, source: string | null, kind: DrawLayer["kind"] = "i
 function recipeOf(...layers: DrawLayer[]): FrameRecipe {
   const m = identity();
   return {
-    frame: 0, width: 200, height: 200, glyphs: {}, next: null, transition: null,
+    frame: 0, width: 200, height: 200, glyphs: {}, next: null, transition: null, over: null, apart: null,
     picture: { width: 200, height: 200, layers, camera: { viewProj: m, open: m, close: m, rest: m }, clip: null, edge: null, effects: [], blur: 0, holdsMotion: false },
     finish: { exposure: 0, contrast: 1, saturation: 1, temperature: 0, vignette: 0, grain: 0, rgbsplit: 0, flash: 0, flashColor: [1, 1, 1], seed: 0 },
   };
@@ -110,7 +110,7 @@ describe("AssetPool", () => {
     const holding = (...layers: DrawLayer[]): DrawLayer => ({ ...layerOf("p", null, "picture"), picture: recipeOf(...layers).picture });
     const masked: DrawLayer = { ...layerOf("4", "c"), mask: { layer: holding(layerOf("5", "d")), invert: false } };
     const recipe = recipeOf(holding(layerOf("1", "a"), holding(layerOf("2", "b"), layerOf("3", "a"))), masked);
-    expect([...imagesIn(recipe.picture)]).toEqual(["a", "b", "c", "d"]);
+    expect([...imagesIn(recipe)]).toEqual(["a", "b", "c", "d"]);
     await pool().prepare(recipe);
     expect(server.requests.sort()).toEqual(["/media/a", "/media/b", "/media/c", "/media/d"]);
   });

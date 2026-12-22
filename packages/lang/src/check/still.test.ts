@@ -8,12 +8,12 @@ import { Stills, type Still } from "./still.js";
 
 /** All that a recipe says of what is seen, and nothing of its grain. The camera counts when there is something that it sees. */
 function shown(tl: Timeline, frame: number): string {
-  const { picture, next, transition, finish } = frameRecipe(tl, frame);
+  const { picture, next, transition, over, apart, finish } = frameRecipe(tl, frame);
   const seen = (p: Picture): unknown => {
     const layers = p.layers.filter((l) => l.opacity > 0);
     return { ...p, camera: layers.some((l) => l.kind !== "backdrop" && !l.fixed) && p.camera, layers: layers.map(({ id: _, ...l }) => (l.picture === null ? l : { ...l, picture: seen(l.picture) })) };
   };
-  return JSON.stringify([seen(picture), next && seen(next), transition, { ...finish, seed: 0, grain: 0 }]);
+  return JSON.stringify([seen(picture), next && seen(next.picture), transition, over && seen(over), apart, { ...finish, seed: 0, grain: 0 }]);
 }
 
 function slowly(tl: Timeline, most: number): Still[] {
@@ -27,7 +27,9 @@ function slowly(tl: Timeline, most: number): Still[] {
   return runs;
 }
 
-const piece = (...lines: string[]): Timeline => compileOk(['project "t" 200x200 @10', "palette ink #ff0000", "scene a for 4s:", ...lines.map((l) => `  ${l}`), "scene b for 2s:", "  rect 30 30", ""].join("\n"));
+const pieceWith = (header: string, lines: readonly string[]): Timeline =>
+  compileOk(['project "t" 200x200 @10', "palette ink #ff0000", "scene a for 4s:", ...lines.map((l) => `  ${l}`), `scene b for 2s${header}:`, "  rect 30 30", ""].join("\n"));
+const piece = (...lines: string[]): Timeline => pieceWith("", lines);
 
 const PIECES: Record<string, string[]> = {
   "nothing": ["rect 10 10"],
@@ -63,8 +65,8 @@ const PIECES: Record<string, string[]> = {
 };
 
 describe("the runs in which nothing moves", () => {
-  it.each(Object.entries(PIECES))("are those that every frame's recipe says: %s", (_, lines) => {
-    const tl = piece(...lines);
+  it.each(["", " transition wipe 0.6s"].flatMap((header) => Object.entries(PIECES).map(([name, lines]) => [`${name}${header && `, and a${header}`}`, header, lines] as const)))("are those that every frame's recipe says: %s", (_, header, lines) => {
+    const tl = pieceWith(header, lines);
     for (const most of [1, 3, 10]) {
       const found = new Stills(tl).longer(most, { from: 0, to: tl.duration });
       expect([...found].sort((a, b) => a.from - b.from), `more than ${most}`).toEqual(slowly(tl, most));

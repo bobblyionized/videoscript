@@ -7,12 +7,17 @@
  * frame. A panel that looks the same as the one before it is left out. What a
  * panel says of motion is what happens from it until the next one: the arrows
  * show what travels and turns, and words say what the camera does.
+ *
+ * What two scenes look like while one goes over into the other says nothing of
+ * either, and a drawing of it is a smear. So no panel is taken from there: a
+ * scene begins where the transition into it is over, and its first panel has the
+ * name of that.
  */
 import { cameraWords } from "./board/camera.js";
 import { changesBetween } from "./board/changes.js";
 import { looksTheSame, poseFrames, recipeAt } from "./board/frames.js";
 import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
-import { areaOf, outlineOf, stageOf, wholeFrames, type Stage } from "./board/stage.js";
+import { areaOf, outlineOf, stageOf, wholeFrames, type Span, type Stage } from "./board/stage.js";
 import { isMove } from "./timeline/color.js";
 import type { ColorTrack, Layer, SceneInfo, Timeline, Track } from "./timeline/ir.js";
 import { isOver } from "./timeline/placement.js";
@@ -27,6 +32,8 @@ export interface Panel extends Moves {
   frame: number;
   time: string;
   label: "pose" | "start" | "end";
+  /** On the first panel of a scene: how the one before goes over into it, and how long that takes. */
+  transition: { name: string; time: string } | null;
   /** The scene's caption, the same on each of its panels. `texts` are the words that can be seen during the scene. */
   caption: { title: string; time: string; intent: string | null; notes: string[]; texts: string[] };
   /** What the camera does until the next panel: `pushes in`, `pans left`. Two at most, and none when it stands still. */
@@ -95,10 +102,17 @@ const seconds = (tl: Timeline, frame: number): string => `${(frame / tl.fps).toF
 const captionOf = (tl: Timeline, scene: SceneInfo, texts: string[]): Panel["caption"] =>
   ({ title: scene.name, time: `${seconds(tl, scene.start)} – ${seconds(tl, scene.end)}`, intent: scene.intent, notes: [...scene.notes], texts: [...texts] });
 
+/** The frame on which most of a scene is seen that is never seen alone: the last one of the transition into it, or the first one of that into the next, whichever takes longer. */
+function clearest({ first, last }: Span, { transition }: SceneInfo): number {
+  const comes = transition?.length ?? 0;
+  return 2 * comes >= last + 1 - first ? Math.min(last, first + comes - 1) : first + comes;
+}
+
 /** The panels of one scene, by frame. */
-function shotsOf(stage: Stage): { label: Panel["label"]; frame: number }[] {
-  const { first, last } = stage;
-  const poses = poseFrames(stage).map((frame) => ({ label: "pose" as const, frame }));
+function shotsOf(stage: Stage, scene: SceneInfo): { label: Panel["label"]; frame: number }[] {
+  if (stage.alone === null) return [{ label: "pose", frame: clearest(stage, scene) }];
+  const { first, last } = stage.alone;
+  const poses = poseFrames(stage, stage.alone).map((frame) => ({ label: "pose" as const, frame }));
   const start = { label: "start" as const, frame: first, recipe: recipeAt(stage, first) };
   const shots: { label: Panel["label"]; frame: number; recipe: ReturnType<typeof recipeAt> }[] = poses[0]!.frame > first ? [start] : [];
   for (const shot of [...poses, ...(poses[poses.length - 1]!.frame < last ? [{ label: "end" as const, frame: last }] : [])]) {
@@ -130,14 +144,16 @@ export function boardPanels(tl: Timeline): Panel[] {
     if (span === null) continue;
     const stage = stageOf(tl, byId, scene, span);
     const texts = textsDuring(stage);
-    const shots = shotsOf(stage);
+    const shots = shotsOf(stage, scene);
+    const { transition } = scene;
     shots.forEach(({ label, frame }, i) => {
       const next = shots[i + 1]?.frame ?? span.last;
       // What has begun before the first panel is said under that one, and nothing is said twice.
       const changes = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
-      const { arrows, turns, also } = movesBetween(stage, frame, next);
+      const { arrows, turns, also } = movesBetween(stage, i === 0 && transition !== null ? span.first : frame, next, frame);
       panels.push({
         scene: scene.name, index: panels.length, frame, time: seconds(tl, frame), label, caption: captionOf(tl, scene, texts),
+        transition: i === 0 && transition !== null ? { name: transition.kind, time: seconds(tl, transition.length) } : null,
         camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
         changes, arrows, turns, also: { ...also, names: also.names.filter((name) => !changes.some((change) => change.startsWith(`${name}: `))) },
       });
@@ -151,12 +167,12 @@ export function boardPanels(tl: Timeline): Panel[] {
  * another over time, or wiggles or sways, or a text is typed or shows other
  * letters from frame to frame. A step is a cut and not a move, and so is a scene
  * with a `zoom` or a `saturation` of its own: a storyboard laid out that way is
- * still a piece without motion.
+ * still a piece without motion. A transition is motion.
  */
 export function hasMotion(tl: Timeline): boolean {
   const moves = (tracks: readonly (Track | ColorTrack | undefined)[]): boolean =>
     tracks.some((track) => track !== undefined && (("moves" in track && (track.moves ?? []).some((m) => m.amount !== 0)) || track.keys.some((k, i) => isMove(track.keys[i - 1], k))));
   return moves([...Object.values(tl.camera.tracks), ...Object.values(tl.finish)])
-    || tl.scenes.some((s) => moves([...Object.values(s.camera), ...Object.values(s.finish), ...Object.values(s.colors), ...tracksOfEffects(s.effects)]))
+    || tl.scenes.some((s) => s.transition !== null || moves([...Object.values(s.camera), ...Object.values(s.finish), ...Object.values(s.colors), ...tracksOfEffects(s.effects)]))
     || tl.layers.some((l) => moves(tracksOfLayer(l)) || (l.film?.length ?? 0) > 1) || Object.values(tl.statements).some((s) => s.moves !== undefined);
 }

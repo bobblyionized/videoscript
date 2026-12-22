@@ -1,9 +1,13 @@
-import type { FinishDraw, FrameRecipe } from "@videoscript/lang";
+import type { FrameRecipe, Picture } from "@videoscript/lang";
+import { drawFinish } from "./finish.js";
 import { createContext, gpuInfo, type Canvas, type GpuInfo } from "./gl/context.js";
-import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
+import { createProgram, deleteProgram, type Program } from "./gl/program.js";
 import { createTarget, deleteTarget, resizeTarget, type Target } from "./gl/targets.js";
 import type { TextureLookup } from "./layer-texture.js";
-import { Painter, frameView, sketchReach } from "./picture.js";
+import type { Lent } from "./passes.js";
+import { Painter, frameView } from "./picture.js";
+import { drawPicture, drawShared, type Laid } from "./scenes.js";
+import { shows } from "./transitions.js";
 import { FINISH_FRAG } from "./shaders/finish.frag.js";
 import { LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
@@ -14,8 +18,10 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
  * The preview, the storyboard and the exporter all draw through this one class
  * with the same shaders; they differ only in the `Quality` they ask for.
  *
- * This is the canvas, the frame's own target and the finish. How layers are
- * drawn, and groups that are pictures of their own, is in "picture.ts".
+ * This is the canvas and the frame's own target. How layers are drawn, and
+ * groups that are pictures of their own, is in "picture.ts", what is done to the
+ * whole frame at the end in "finish.ts", and how two scenes come to be on one
+ * frame in "scenes.ts".
  *
  * Raw WebGL calls live here, there and in `gl/`. What is drawn (the shader sources,
  * the order of the passes, the blend factors, the finish values) is plain
@@ -25,6 +31,7 @@ import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 /** Part of every export segment's key. It lives in version.ts, which Node code can import without loading the renderer. */
 export { ENGINE_VERSION } from "./version.js";
 export { BLEND_FACTORS, sketchReach } from "./picture.js";
+export { finishUniforms, type FinishUniforms } from "./finish.js";
 
 export interface Quality {
   /** Output pixels per frame pixel: the canvas is the frame size times this. */
@@ -71,20 +78,13 @@ export function stillQuality(piece: { width: number }, width?: number): Quality 
 /**
  * The passes of one frame, in order. Layers are composited into the scene
  * target (RGBA8, premultiplied alpha, cleared to opaque black); the finish
- * pass then draws the scene target to the canvas.
+ * pass then draws the scene target to the canvas. Where two scenes share a frame
+ * each has a target of its own, and a transition draws both into this one.
  */
 export const PASSES = [
   { name: "layers", into: "scene", vert: QUAD_VERT, frag: LAYER_FRAG },
   { name: "finish", into: "canvas", vert: QUAD_VERT, frag: FINISH_FRAG },
 ] as const;
-
-type PassName = (typeof PASSES)[number]["name"];
-
-/** Exposure beyond this many stops either way changes nothing more: the picture is already white or black. */
-const MAX_STOPS = 16;
-
-const finite = (v: number, fallback: number): number => (Number.isFinite(v) ? v : fallback);
-const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
  * The size of the canvas for a frame at a quality scale: at least one pixel
@@ -104,63 +104,12 @@ export function outputSize(width: number, height: number, scale: number, max = N
   return { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) };
 }
 
-/** The finish pass's inputs: a recipe's finish values made safe to hand to a shader. */
-export interface FinishUniforms {
-  /** RGB split in output pixels. */
-  split: number;
-  /** Exposure as a multiplier. */
-  gain: number;
-  temperature: number;
-  contrast: number;
-  saturation: number;
-  vignette: number;
-  /** Flash colour, then its amount. */
-  flash: [number, number, number, number];
-  /** 0 when the quality has no grain. */
-  grain: number;
-  /** An unsigned 32-bit whole number. */
-  seed: number;
-}
-
-/**
- * Turns a recipe's finish values into shader inputs. Every value is clamped to
- * the range the shader is written for, and one that is not a number falls back
- * to its neutral value, so a bad track can spoil a look but never a frame.
- *
- * `pxScale` is output pixels per frame pixel: lengths in the recipe are in
- * frame pixels.
- */
-export function finishUniforms(finish: FinishDraw, quality: Quality, pxScale: number): FinishUniforms {
-  const scale = Number.isFinite(pxScale) && pxScale > 0 ? pxScale : 1;
-  return {
-    split: finite(finish.rgbsplit, 0) * scale,
-    gain: Math.pow(2, clamp(finite(finish.exposure, 0), -MAX_STOPS, MAX_STOPS)),
-    temperature: clamp(finite(finish.temperature, 0), -1, 1),
-    contrast: Math.max(0, finite(finish.contrast, 1)),
-    saturation: Math.max(0, finite(finish.saturation, 1)),
-    vignette: clamp(finite(finish.vignette, 0), 0, 1),
-    flash: [
-      clamp(finite(finish.flashColor[0], 1), 0, 1),
-      clamp(finite(finish.flashColor[1], 1), 0, 1),
-      clamp(finite(finish.flashColor[2], 1), 0, 1),
-      clamp(finite(finish.flash, 0), 0, 1),
-    ],
-    grain: quality.grain ? clamp(finite(finish.grain, 0), 0, 1) : 0,
-    seed: Math.round(finite(finish.seed, 0)) >>> 0,
-  };
-}
-
-interface Size {
-  width: number;
-  height: number;
-}
-
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private readonly canvas: Canvas;
   private readonly gpu: GpuInfo;
   private readonly maxSize: number;
-  private readonly programs: Record<PassName, Program>;
+  private readonly layers: Program;
   private readonly painter: Painter;
   private readonly corners: { vertexArray: WebGLVertexArrayObject; buffer: WebGLBuffer };
   /** Where layers are composited before the finish pass. Stored bottom row first, as WebGL draws. */
@@ -180,10 +129,9 @@ export class Renderer {
       viewport?.[1] ?? 1,
     ));
 
-    const programs = {} as Record<PassName, Program>;
-    for (const pass of PASSES) programs[pass.name] = createProgram(gl, pass.name, pass.vert, pass.frag, QUAD_ATTRIBUTES);
-    this.programs = programs;
-    this.painter = new Painter(gl, programs.layers);
+    const [{ name, vert, frag }] = PASSES;
+    this.layers = createProgram(gl, name, vert, frag, QUAD_ATTRIBUTES);
+    this.painter = new Painter(gl, this.layers);
 
     // The unit square, as a strip. Every draw is this square placed by the vertex shader.
     const vertexArray = gl.createVertexArray();
@@ -242,7 +190,13 @@ export class Renderer {
     // and upload, and is free to leave the context in whatever state it likes:
     // everything the draws depend on is set after it, here.
     const { painter } = this;
-    const placed = painter.place(frameView(recipe.picture, size, quality), recipe.picture.layers, recipe.glyphs, textures, quality.blurTaps);
+    painter.begin(recipe.glyphs, textures, quality.blurTaps);
+    const laid = (picture: Picture): Laid => ({ picture, placed: painter.place(frameView(picture, size, quality), picture.layers) });
+    const { transition } = recipe;
+    // Of two scenes only what is seen of them is drawn.
+    const seen = transition === null ? { old: true, next: false } : shows(transition);
+    const old = seen.old ? laid(recipe.picture) : null, next = seen.next && recipe.next ? laid(recipe.next.picture) : null;
+    const over = recipe.over && laid(recipe.over);
     gl.bindVertexArray(this.corners.vertexArray);
     gl.activeTexture(gl.TEXTURE0);
     gl.disable(gl.DEPTH_TEST);
@@ -253,12 +207,11 @@ export class Renderer {
     gl.colorMask(true, true, true, true);
 
     painter.drawSheets();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.framebuffer);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    painter.draw(placed, this.scene.framebuffer, size, true);
-    painter.treatFrame(this.scene, size, size.width / recipe.width, recipe.picture);
-    this.drawFinish(recipe, quality, size);
+    const pxScale = size.width / recipe.width;
+    const scene: Lent = { target: this.scene, tex: this.scene.texture, x: 0, y: 0, ...size, step: 1, drawn: size };
+    if (transition === null) drawPicture(gl, painter, scene, old!, pxScale);
+    else drawShared(gl, painter, scene, { old, next, over, transition, apart: recipe.apart }, quality, pxScale);
+    drawFinish(painter.passes, scene, { ...size, target: { framebuffer: null } }, recipe.finish, quality, pxScale);
     painter.done();
 
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -307,7 +260,7 @@ export class Renderer {
     if (this.disposed) return;
     this.disposed = true;
     const gl = this.gl;
-    for (const program of Object.values(this.programs)) deleteProgram(gl, program);
+    deleteProgram(gl, this.layers);
     this.painter.dispose();
     gl.deleteVertexArray(this.corners.vertexArray);
     gl.deleteBuffer(this.corners.buffer);
@@ -331,30 +284,5 @@ export class Renderer {
 
   private assertAlive(): void {
     if (this.disposed) throw new Error("this Renderer has been disposed");
-  }
-
-  /** Pass 2: the scene target through the finish shader onto the canvas. */
-  private drawFinish(recipe: FrameRecipe, quality: Quality, size: Size): void {
-    const gl = this.gl;
-    const program = this.programs.finish;
-    const u = finishUniforms(recipe.finish, quality, size.width / recipe.width);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, size.width, size.height);
-    gl.useProgram(program.handle);
-    gl.bindTexture(gl.TEXTURE_2D, this.scene.texture);
-    gl.uniform1i(uniform(program, "uScene"), 0);
-    gl.uniform2f(uniform(program, "uSize"), size.width, size.height);
-    gl.uniform4f(uniform(program, "uRect"), 0, 0, size.width, size.height);
-    gl.uniform1f(uniform(program, "uSplit"), u.split);
-    gl.uniform1f(uniform(program, "uGain"), u.gain);
-    gl.uniform1f(uniform(program, "uTemperature"), u.temperature);
-    gl.uniform1f(uniform(program, "uContrast"), u.contrast);
-    gl.uniform1f(uniform(program, "uSaturation"), u.saturation);
-    gl.uniform1f(uniform(program, "uVignette"), u.vignette);
-    gl.uniform4f(uniform(program, "uFlash"), u.flash[0], u.flash[1], u.flash[2], u.flash[3]);
-    gl.uniform1f(uniform(program, "uGrain"), u.grain);
-    gl.uniform1ui(uniform(program, "uSeed"), u.seed);
-    gl.uniform1i(uniform(program, "uSketch"), quality.look === "sketch" ? sketchReach(size.width) : 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }

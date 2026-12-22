@@ -441,7 +441,25 @@ export interface SceneStmt extends StmtBase {
   duration?: Scalar;
   origin?: [Scalar, Scalar, Scalar];
   intent?: StrValue;
+  transition?: TransitionClause;
   body: BlockStmt[];
+}
+
+/** `transition NAME WHAT D rows N bars C1, C2 ease NAME` in the header of a scene: how the one before goes over into it. */
+export interface TransitionClause extends Omit<Moving, "over"> {
+  /** Which transition. */
+  name: IdentValue;
+  /**
+   * What stands behind the name: what the transition takes, a colour, an angle or a length, and how long it is. Each is a
+   * list, with one value in it but where there are commas between several colours. Which is which only the table of the
+   * transitions can say.
+   */
+  args: Value[][];
+  /** Of a `scramble`: into how many rows it cuts the two pictures, and the colours of the bars among them. */
+  rows?: Scalar;
+  bars?: Value[];
+  /** From the word "transition" to the end of what belongs to it. */
+  span: Span;
 }
 
 /** `note "…"`, directly inside a scene. */

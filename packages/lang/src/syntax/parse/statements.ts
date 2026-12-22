@@ -102,6 +102,7 @@ export class Statements extends Moves {
       case "key":
         if (context !== "pixels" && !lost) this.fail(t.span, '"key" says what the letters in the rows of a "pixels" stand for, and goes under one', "E212");
         return this.key(t);
+      case "transition": return this.fail(t.span, "a transition stands in the header of the scene that it leads to, as in: scene a for 2s transition fade 4f");
       case "expect": this.only(t, inSceneOrTop, "at the top level, for the piece, or directly inside a scene, for that scene"); return this.expect(t);
       case "em": this.only(t, context === "text" || context === "def" || lost, "directly under a text"); return this.em(t);
       case "image":
@@ -376,9 +377,15 @@ export class Statements extends Moves {
     for (;;) {
       const t = this.tok;
       if (isWord(t, "for")) {
+        if (stmt.duration !== undefined && stmt.transition !== undefined) {
+          this.fail(t.span, `"for" is how long the scene is, and that is said already. How long a transition takes stands right behind its name: transition ${stmt.transition.name.name} 4f`);
+        }
         this.once(t, stmt.duration);
         this.pos++;
         stmt.duration = this.scalar('a duration after "for"');
+      } else if (isWord(t, "transition")) {
+        this.once(t, stmt.transition);
+        stmt.transition = this.transition(t);
       } else if (isWord(t, "origin")) {
         this.once(t, stmt.origin);
         this.pos++;

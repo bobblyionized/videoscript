@@ -173,7 +173,7 @@ class FrameDrawer {
     if (!pool) throw new Error("no segment was turned to");
     const recipe = frameRecipe(tl, frame, this.index);
     await pool.prepare(recipe);
-    for (const source of imagesIn(recipe.picture)) {
+    for (const source of imagesIn(recipe)) {
       if (source.startsWith(MISSING_PREFIX)) continue;
       // The preview draws a placeholder for it. Here it would be in the video for good.
       if (pool.image(source) === null) throw new Error(`The image ${nameOf(tl, source)} cannot be decoded by this browser. Save it as a PNG or a JPEG and export again.`);

@@ -12,7 +12,7 @@ import { openPage } from "./browser.js";
 import { main } from "./cli.js";
 import { Session, compiled } from "./session.js";
 import { madeBy } from "./sheets.js";
-import { StillsPage, planSheet, type StillsOptions } from "./stills.js";
+import { StillsPage, captionOf, planSheet, type StillsOptions } from "./stills.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 // Single frames as pictures, and the storyboard, with the installed Edge, the built page and the real engine. That each
@@ -138,6 +138,14 @@ describe("planSheet", () => {
 
 /** A piece of so many scenes in which nothing moves: a panel for each on its storyboard. */
 const still = (scenes: number): string => `project "t" 1080x1920 @30\n${Array.from({ length: scenes }, (_, i) => `scene s${i} for 1s:\n  rect 100 100\n`).join("")}`;
+
+test("a frame on a sheet has its number, its time and its scene, or how that goes over into the next", async () => {
+  const timeline = compiled(await project(FLAGS.replace("scene two for 1s:", "scene two for 1s transition wipe 0.3s:")));
+  // The second scene begins on frame 7, and the first is over on 10. The third begins on 17.
+  expect([6, 7, 9, 10, 17].map((frame) => captionOf(timeline, frame))).toEqual([
+    { left: "6f 0.6s", right: "one" }, { left: "7f 0.7s", right: "wipe to two" }, { left: "9f 0.9s", right: "wipe to two" }, { left: "10f 1s", right: "two" }, { left: "17f 1.7s", right: "three" },
+  ]);
+});
 
 describe("StillsPage", () => {
   test("draws the frames asked for, as large as the piece or as wide as is said", async () => {

@@ -2,7 +2,7 @@
  * What the page knows of the project, and everything it works out from it. All
  * of it is plain functions of plain data: nothing here touches the page.
  */
-import { isMove, type Diagnostic, type Layer, type LayerKind, type SceneInfo, type Timeline } from "@videoscript/lang";
+import { isMove, type Diagnostic, type Layer, type LayerKind, type Timeline } from "@videoscript/lang";
 import type { StatePayload } from "./api.js";
 
 /** The project as it is shown. */
@@ -91,10 +91,6 @@ export function seconds(frames: number, fps: number): string {
   if (all < 60) return `${Number(all.toFixed(2))} s`;
   const whole = Math.round(all);
   return `${Math.floor(whole / 60)} min${whole % 60 === 0 ? "" : ` ${whole % 60} s`}`;
-}
-
-export function sceneAt(tl: Timeline, frame: number): SceneInfo | null {
-  return tl.scenes.find((scene) => frame >= scene.start && frame < scene.end) ?? null;
 }
 
 // ---------------------------------------------------------------------------

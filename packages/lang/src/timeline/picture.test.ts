@@ -4,7 +4,8 @@ import { EASINGS } from "./easing.js";
 import type { EffectKind, Layer, Timeline, Tracks } from "./ir.js";
 import { project, transformPoint } from "./mat.js";
 import type { Picture } from "./picture.js";
-import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
+import { SHUTTER } from "./camera.js";
+import { frameRecipe, type DrawLayer } from "./recipe.js";
 import { frameKeys } from "./segments.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });

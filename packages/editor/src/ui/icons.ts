@@ -29,6 +29,8 @@ const DRAWINGS = {
   timeline: { solid: "M1 3h6.4v2.4H1zM4.4 6.9H9v2.4H4.4zM11.6 6.9H15v2.4h-3.4zM6.6 10.8H9v2.4H6.6zM11.6 10.8h2v2.4h-2z", line: "M10.3 1v14" },
   // The corners of a viewfinder, and where it goes.
   camera: { line: "M1.7 5.4V2.7h3M11.3 2.7h3v2.7M14.3 10.6v2.7h-3M4.7 13.3h-3v-2.7M3.8 8h5", solid: "M8.4 5.2L12.6 8l-4.2 2.8z" },
+  // A picture that comes over another.
+  transition: { line: "M10.6 5.2V2.7H1.7v7.6h2.6", solid: "M5.8 6.7h8.5v6.6H5.8z" },
 
   // What a row is.
   shape: { line: "M8 2.4a5.6 5.6 0 1 0 0 11.2a5.6 5.6 0 1 0 0-11.2z" },

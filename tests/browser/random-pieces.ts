@@ -191,6 +191,26 @@ export function randomPiece(seed: number, width: number, height: number): string
   return [`project "random" ${width}x${height} @30`, 'svg drawing = "drawing.svg"', `bg ${some(0.2) ? randomPattern(chances) : pick(COLORS)}`, "scene a for 30f:", ...indented([...camera, ...things(0, [])]), ""].join("\n");
 }
 
+/** Two of those as the scenes of one piece, each with a finish of its own now and then, a transition from the one to the other that takes `length` frames, and something that stands outside of both. The second scene begins at frame 30 - `length`. */
+export function randomCut(seed: number, width: number, height: number): { text: string; length: number } {
+  const { pick, int, some } = dice(seed + 30_000);
+  const colors = (): string => Array.from({ length: int(1, 5) }, () => pick(COLORS)).join(", ");
+  const length = int(1, 14);
+  const finish = (): string[] => [
+    ...(some(0.3) ? [`exposure ${int(-15, 10) / 10}`] : []), ...(some(0.2) ? [`saturation ${int(0, 150)}%`] : []), ...(some(0.2) ? [`vignette ${int(10, 80)}%`] : []), ...(some(0.2) ? [`rgbsplit ${int(1, 6)}px`] : []), ...(some(0.2) ? [`grain ${int(2, 20)}%`] : []),
+  ];
+  const [one, two] = [randomPiece(seed, width, height), randomPiece(seed + 400, width, height).replace(/\bn(\d+)\b/g, "m$1")].map((text) => text.trimEnd().split("\n")) as [string[], string[]];
+  const [project, drawing, ground, scene, ...first] = one as [string, string, string, string, ...string[]];
+  const way = pick(["fade", `blur ${int(2, 60)}px`, `wipe ${int(-180, 180)}deg`, "zoom", `glow ${pick(COLORS)}`, `scramble rows ${int(1, 20)}`, `scramble bars ${colors()}`, `blocks ${colors()}`]);
+  const around = some(0.6) ? [`rect ${int(20, 120)} ${int(10, 60)}:`, ...indented([`pos ${int(10, width - 10)}px ${int(10, height - 10)}px`, `fill ${pick(COLORS)}`, `opacity ${int(30, 100)}%`, "zindex 3", ...(some(0.7) ? ["fixed on"] : []), ...(some(0.3) ? ["echo 2 every 3f"] : [])])] : [];
+  const kind = way.split(" ")[0]!;
+  const text = [
+    project, drawing, ground, ...around, scene, ...indented(finish()), ...first,
+    `scene b for 30f transition ${kind === "scramble" ? `scramble ${length}f${way.slice(8)}` : `${way} ${length}f`}:`, ...indented([two[2]!, ...finish()]), ...two.slice(4), "",
+  ].join("\n");
+  return { text, length };
+}
+
 /** A few shapes and texts that lie in one plane, in a group that is turned, tilted and near or far: once as a plain group, and once pressed flat. The frame to look at is the third: some of them are still on their way in, or on their way out already. */
 export function randomPlane(seed: number): { plain: string; flat: string } {
   const { pick, int, some } = dice(seed);

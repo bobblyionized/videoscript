@@ -58,6 +58,9 @@ export function mixColor(a: RGBA, b: RGBA, t: number): RGBA {
   return [red, green, blue, alpha];
 }
 
+/** The names of colours in something written as JSON. One of anything else among them does no harm: the palette does not have it. */
+export const namesIn = (json: string): string[] => [...json.matchAll(/"name":("(?:[^"\\]|\\.)*")/g)].map((match) => JSON.parse(match[1]!) as string);
+
 /** Tells what a colour is. */
 export type Meaning = (color: Color) => RGBA;
 

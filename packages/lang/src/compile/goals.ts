@@ -9,7 +9,7 @@
  * large as nothing yet.
  */
 import type { Layer, Mat4, SceneInfo, Timeline, Track, Tracks } from "../timeline/ir.js";
-import { sceneAt } from "../timeline/camera.js";
+import { sceneAt, takesOver } from "../timeline/camera.js";
 import { inverse, transformPoint, type Vec3 } from "../timeline/mat.js";
 import { layerIndex, layersAt, type LayersAt } from "../timeline/placement.js";
 import { PLACE_TRACKS } from "./properties.js";
@@ -201,8 +201,9 @@ export function goalOf({ layer, middle }: Aim, led: Layer | null, setting: Setti
     add(turns(null));
     for (const s of scenes) {
       if (scene !== null && s.name !== scene) continue;
-      add(turns(s), s.start, s.end);
-      all.push([s.start, s.start]);
+      const first = scene === null ? Math.ceil(takesOver(s)) : s.start;
+      add(turns(s), first, s.end);
+      all.push([first, first]);
     }
   }
   return { at, sides, moves: joined(all) };

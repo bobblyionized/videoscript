@@ -305,7 +305,7 @@ export interface Transition {
   kind: TransitionKind;
   /** Frames: the scene starts so long before the other one ends. */
   length: number;
-  ease: EaseSpec | null;
+  ease: EaseSpec;
   /** Its numbers, in an order that belongs to its kind. */
   values: number[];
   colors: Color[];

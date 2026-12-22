@@ -1,7 +1,7 @@
 /**
  * What goes to where something is: from the names in a `pos` or a `look` to numbers.
  *
- * Built on palettes.ts, as one of the classes that make up the compiler
+ * Built on crossings.ts, as one of the classes that make up the compiler
  * (compile.ts lists them). It is done when everything else is known of every
  * element, because what is named may be written after the line that names it, may
  * move, and may go to something by its name itself. Each is settled after those
@@ -17,10 +17,10 @@ import { evalEase } from "../timeline/easing.js";
 import type { EaseSpec, Layer, Stop, Trip } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
 import { evalTrack } from "../timeline/tracks.js";
+import { Crossings } from "./crossings.js";
 import type { Led } from "./elements.js";
 import { from as farFrom, goalOf, numbersOf, outwards, within, type Aim, type Goal, type Setting } from "./goals.js";
 import { copyTrack, hold, lineThrough, type Motion, type Spot } from "./motion.js";
-import { Palettes } from "./palettes.js";
 import { PLACE_TRACKS } from "./properties.js";
 import { EPS, round, type Block } from "./times.js";
 import { tidy } from "./units.js";
@@ -221,7 +221,7 @@ interface Goer {
   depth: number;
 }
 
-export class Followers extends Palettes {
+export class Followers extends Crossings {
   private setting: Setting | undefined;
 
   /** Gives everything that goes to something by its name its place. `turns` says how the camera is turned, in a scene or by the piece. */

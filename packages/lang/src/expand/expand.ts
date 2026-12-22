@@ -34,7 +34,7 @@ import { asFree, countOf, delaysOf, namesFree, turnsOf, turnsThrough, type Turn 
 import { evaluate, evaluateGiven, evaluateTime } from "./evaluate.js";
 import { flatten } from "./include.js";
 import { fileScope, lost, namesIn } from "./lets.js";
-import { easeArgs, mapped, workedChain, workedLine, type Working } from "./lines.js";
+import { easeArgs, mapped, workedChain, workedLine, workedTransition, type Working } from "./lines.js";
 import { Defs, bind } from "./parts.js";
 import { Random } from "./random.js";
 import { Scope } from "./scope.js";
@@ -606,9 +606,10 @@ class Expansion {
       case "scene": {
         const duration = this.optional(s.duration, at);
         const origin = s.origin && (mapped(s.origin, (v) => this.value(v, at) as Scalar) as typeof s.origin);
+        const transition = s.transition && workedTransition(s.transition, this.working(at));
         const body = this.block(s.body, { ...place, scene: s.name }) as BlockStmt[];
-        if (duration === s.duration && origin === s.origin && body === s.body) return s;
-        return { ...s, ...(duration && { duration }), ...(origin && { origin }), body };
+        if (duration === s.duration && origin === s.origin && transition === s.transition && body === s.body) return s;
+        return { ...s, ...(duration && { duration }), ...(origin && { origin }), ...(transition && { transition }), body };
       }
       case "em": {
         const body = this.block(s.body, { ...place, holds: false, each: UNIT_PROPERTIES }) as BlockStmt[];

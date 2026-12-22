@@ -231,7 +231,8 @@ interface Treated {
 
 export class Painter {
   private readonly pool: TargetPool;
-  private readonly passes: Passes;
+  /** What is done to a texture or to a finished frame. Who draws a frame of several pictures needs them too. */
+  readonly passes: Passes;
   private readonly boxes: Program;
   /** The mask of what a pattern covers all of. Made when the first of those is drawn. */
   private filled: WebGLTexture | null = null;
@@ -265,13 +266,10 @@ export class Painter {
   // -------------------------------------------------------------------------
 
   /**
-   * Works out what a frame takes: for each layer that shows, its texture, a
-   * rectangle of output pixels that covers it, and the way back from an output
-   * pixel to a layer pixel for every tap of its motion blur. Layers that draw
-   * nothing are left out, and a layer whose geometry already rules it out is
-   * never looked up. `glyphs` is the recipe's table of outlines.
+   * A new frame. All that is on it is placed after this and before `drawSheets`, one picture after the other where it has
+   * several, and `done` says that it is drawn. `glyphs` is the recipe's table of outlines.
    */
-  place(view: View, layers: readonly DrawLayer[], glyphs: Outlines, textures: TextureLookup, blurTaps: number): Placed[] {
+  begin(glyphs: Outlines, textures: TextureLookup, blurTaps: number): void {
     this.frame++;
     // A frame that failed half way has left pictures behind that were placed and never drawn.
     if (this.due.length > 0) this.forget();
@@ -279,6 +277,16 @@ export class Painter {
     this.glyphs = glyphs;
     this.textures = textures;
     this.taps = blurTaps;
+  }
+
+  /**
+   * Works out what a picture of the frame takes: for each layer that shows, its texture, a
+   * rectangle of output pixels that covers it, and the way back from an output
+   * pixel to a layer pixel for every tap of its motion blur. Layers that draw
+   * nothing are left out, and a layer whose geometry already rules it out is
+   * never looked up.
+   */
+  place(view: View, layers: readonly DrawLayer[]): Placed[] {
     this.passes.calm = view.calm;
     return this.placeOn(view, layers);
   }

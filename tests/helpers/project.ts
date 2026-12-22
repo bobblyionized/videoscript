@@ -25,7 +25,7 @@ function dataDir(): string {
 }
 
 /** Generates the test media when any of it is missing. Throws with the generator's output when it cannot. */
-function ensureMedia(): void {
+export function ensureMedia(): void {
   if (MEDIA.every((name) => existsSync(join(mediaDir, name)))) return;
   const gen = spawnSync(process.execPath, [join(root, "scripts", "gen-test-media.mjs"), "--out", mediaDir, "--data", dataDir()], {
     cwd: root,

@@ -1,5 +1,5 @@
 /**
- * The piece as a whole: its scenes, laid end to end, what applies to the whole
+ * The piece as a whole: its scenes, one after the other, what applies to the whole
  * frame (the camera, the finish and the flashes), and its music.
  *
  * Built on followers.ts, as one of the classes that make up the compiler
@@ -121,7 +121,7 @@ export class Piece extends Followers {
     this.audio.push({ source: meta.id, start: 0, sourceIn, gainDb });
   }
 
-  /** Lays the scenes end to end, on an exact running total, so that rounding never adds up. */
+  /** Lays the scenes end to end, or one over the end of the other for as long as a transition takes, on an exact running total, so that rounding never adds up. */
   protected readScenes(body: readonly TopStmt[]): void {
     let cursor = 0;
     for (const s of body) {
@@ -137,8 +137,12 @@ export class Piece extends Followers {
         if (d !== undefined && d <= 0) this.report("E303", s.duration.span, "a scene lasts longer than zero");
         else frames = d;
       }
+      const before = this.scenes.at(-1);
+      const crossing = this.crossing(s, before, frames);
+      cursor -= crossing?.length ?? 0;
       const t0 = cursor;
       const start = round(t0);
+      if (crossing !== undefined) crossing.frames = before!.info.end - start;
       if (frames !== undefined && cursor + frames > MAX_PIECE) {
         const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
         this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count(Math.ceil(cursor + frames))}`);
@@ -151,8 +155,7 @@ export class Piece extends Followers {
         frames = undefined;
       }
       const info: SceneInfo = { name: s.name, start, end, intent: s.intent?.value ?? null, notes: [], origin: this.origin(s), camera: {}, finish: {}, colors: {}, effects: [], transition: null };
-      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], effects: new Map(), changing: new Set() };
-      const before = this.scenes.at(-1);
+      const rec: SceneRec = { stmt: s, info, t0, t1: cursor, sound: frames !== undefined, counter: { backdrops: 0 }, motions: [], added: [], effects: new Map(), changing: new Set(), ...(crossing && { crossing }) };
       if (before !== undefined) before.next = rec;
       this.scenes.push(rec);
       this.sceneOf.set(s, rec);
@@ -214,6 +217,7 @@ export class Piece extends Followers {
     const outside = this.changing;
     this.changing = rec.changing;
     if (stmt.id !== undefined) this.statement(stmt.id, stmt, info.start, info.end);
+    info.transition = this.crossed(rec);
     for (const s of stmt.body) {
       switch (s.kind) {
         case "note":
@@ -346,7 +350,8 @@ export class Piece extends Followers {
   /** What a colour written in a block is on a frame. */
   private colorAt(color: Color, block: Block, frame: number): RGBA {
     if (Array.isArray(color)) return color;
-    const scene = block.scene ?? this.scenes.find(({ info }) => frame < info.end);
+    // Of two that are seen at once, the one that a frame belongs to (see `sceneAt`).
+    const scene = block.scene ?? this.scenes.filter(({ info, crossing }) => frame < info.end && frame + 0.5 >= info.start + (crossing?.frames ?? 0) / 2).at(-1);
     return resolveColor({ palette: this.colors() }, scene?.info ?? null, color, frame);
   }
 

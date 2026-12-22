@@ -267,7 +267,7 @@ function run(scope: Scope): void {
     const quality = seek.quality === "play" ? QUALITY_PLAY : QUALITY_FINAL;
     renderer.render(recipe, cache.lookupFor(recipe, quality, (id) => from.image(id)), quality);
     settle(renderer.gl);
-    noteFailures(from, imagesIn(recipe.picture));
+    noteFailures(from, imagesIn(recipe));
     const problem = gpuProblem(renderer.gl);
     if (problem) {
       // A texture there was no room for is kept as an empty one. All of them go, so that the next frame starts over with room.
@@ -351,7 +351,7 @@ function run(scope: Scope): void {
           dropPictureStage();
           throw new Error(`the GPU ${problem} while ${CALLED[kind]} being drawn: close what else uses it (games, other videos), then ask again`);
         }
-        noteFailures(from, imagesIn(recipe.picture));
+        noteFailures(from, imagesIn(recipe));
         // The picture leaves the canvas whole; nothing is copied.
         const bitmap = canvas.transferToImageBitmap();
         post({ t: "picture", job, index, bitmap }, [bitmap]);

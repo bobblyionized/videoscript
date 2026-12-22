@@ -246,7 +246,7 @@ scene one for 1.5s intent "first":
     pos 40px 150px 60px
     shadow alpha(ink, 40%) 4px 0px 2px -> alpha(ink, 80%) 8px 0px 4px over 5f
   flash sun 3f at 1s
-scene two for 1.5s origin 300 0 0:
+scene two for 1.5s origin 300 0 0 transition wipe 30deg 4f ease soft:
   orbit 0deg 0deg -> 20deg 10deg over 1s
   exposure 0 -> 0.5 over 5f
   group:  #all
@@ -444,7 +444,7 @@ scene one for 1.5s:
     rgbsplit 0px -> 3px over 6f
     posterize 4
     pixelate 0px -> 5px over 7f at 6f
-scene two for 1.5s:
+scene two for 1.5s transition glow sun 5f:
   blur 0px -> 8px over 6f at 8f
   tint sun 0% -> sun 60% over 6f
   scramble 6 0px -> 6 14px over 5f at 5f

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { layerOf, sceneOf, textOf, timelineOf } from "../testing.js";
-import { cameraAt } from "./camera.js";
+import { SHUTTER, cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
 import type { Key, Layer, RGBA, Timeline, Track, Tracks } from "./ir.js";
 import { identity, project, transformPoint, type Vec3 } from "./mat.js";
 import { shapeBox } from "./placement.js";
-import { SHUTTER, frameRecipe, type DrawLayer } from "./recipe.js";
+import { frameRecipe, type DrawLayer } from "./recipe.js";
 
 const key = (v: number): Tracks[string] => ({ keys: [{ f: 0, v }] });
 const ramp = (a: number, b: number, f0: number, f1: number): Tracks[string] => ({ keys: [{ f: f0, v: a }, { f: f1, v: b, ease: EASINGS.linear! }] });

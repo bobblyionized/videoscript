@@ -28,6 +28,7 @@ import { correction } from "../diagnostics.js";
 import { partsOf } from "../expand/sums.js";
 import type { BesideValue, ElementKind, MposValue, NumValue, Scalar, SceneStmt, Span, TimeExpr, Unit } from "../syntax/ast.js";
 import type { SceneInfo } from "../timeline/ir.js";
+import type { Crossing } from "./crossings.js";
 import type { EffectLines } from "./effect-lines.js";
 import { lineOf } from "./findings.js";
 import type { Added, Motion } from "./motion.js";
@@ -143,6 +144,8 @@ export interface SceneRec {
   effects: EffectLines;
   /** The palette names that have another colour in the scene, at least for a while. */
   changing: ReadonlySet<string>;
+  /** How it takes over from the one before it. */
+  crossing?: Crossing;
   /** The scene after it. */
   next?: SceneRec;
 }

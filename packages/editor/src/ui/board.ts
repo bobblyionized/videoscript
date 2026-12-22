@@ -3,7 +3,8 @@
  * of `vs board`, on the same paper. A scene is a group: its name and its time
  * over its panels, and what it is meant to be under them, once, because all of
  * its panels share it. What moves from a panel to the next is on that panel and
- * under it. Pressing a panel opens the timeline at its frame.
+ * under it, and how a scene goes over into the next is before the first panel
+ * of that one and under it. Pressing a panel opens the timeline at its frame.
  */
 import { PANELS_PER_SHEET } from "@videoscript/engine";
 import { motionOf, type DrawnArrow, type DrawnTurn } from "@videoscript/engine/board-sheet";
@@ -40,7 +41,10 @@ interface Card {
   picture: HTMLCanvasElement;
   arrows: SVGSVGElement;
   strip: HTMLElement;
-  /** What is said under the picture: what the camera does, and what moves besides what has an arrow. */
+  /** The arrow that comes from the scene before, in the space between the pictures. */
+  coming: SVGSVGElement;
+  /** What is said under the picture: how its scene comes in, what the camera does, and what moves besides what has an arrow. */
+  comes: HTMLElement;
   camera: HTMLElement;
   moving: HTMLElement;
   panel: Panel;
@@ -88,10 +92,12 @@ export function createBoard(on: { draw(panels: Panel[]): Promise<ImageBitmap[]>;
       const picture = el("canvas", { width: 1, height: 1 });
       const arrows = svg("svg", { class: "arrows", "aria-hidden": "true" });
       const strip = el("span", { class: "strip" });
+      const coming = svg("svg", { class: "coming", viewBox: "0 0 14 10", "aria-hidden": "true", "data-coming": true }, svg("path", { d: "M0 3.7h4V0l10 5-10 5V6.3H0z" }));
+      const comes = el("span", { class: "camera", "data-comes": true });
       const camera = el("span", { class: "camera", "data-camera": true });
       const moving = el("span", { class: "moving", "data-moving": true });
-      const button = el("button", { type: "button", class: "panel", "data-vs": "panel" }, strip, el("span", { class: "shot" }, picture, arrows), camera, moving);
-      made = { root: button, picture, arrows, strip, camera, moving, panel };
+      const button = el("button", { type: "button", class: "panel", "data-vs": "panel" }, strip, el("span", { class: "shot" }, picture, arrows, coming), comes, camera, moving);
+      made = { root: button, picture, arrows, strip, coming, comes, camera, moving, panel };
       const mine = made;
       // A press of the keyboard has no place on the page: `detail` counts the clicks of a hand.
       button.addEventListener("click", (event) => on.open(mine.panel, event.detail === 0));
@@ -100,11 +106,15 @@ export function createBoard(on: { draw(panels: Panel[]): Promise<ImageBitmap[]>;
     made.strip.replaceChildren(
       el("span", { class: "tab" }, String(panel.index + 1)), el("span", { class: "moment" }, panel.label),
       el("span", { class: "at" }, panel.time), el("span", { class: "at" }, `${panel.frame}f`));
+    const comes = panel.transition === null ? "" : `transition ${panel.transition.name} ${panel.transition.time}`;
+    made.comes.replaceChildren(...(comes === "" ? [] : [icon("transition", 14), el("span", {}, comes)]));
+    made.comes.hidden = comes === "";
+    made.coming.toggleAttribute("hidden", comes === "");
     const camera = panel.camera.join(", ");
     made.camera.replaceChildren(...(camera === "" ? [] : [icon("camera", 14), el("span", {}, camera)]));
     made.camera.hidden = camera === "";
     made.root.dataset.frame = String(panel.frame);
-    made.root.setAttribute("aria-label", `Panel ${panel.index + 1}, scene ${panel.scene}, ${panel.label}, ${panel.time}.${camera === "" ? "" : ` The camera ${panel.camera.join(" and ")}.`} Open it in the timeline`);
+    made.root.setAttribute("aria-label", `Panel ${panel.index + 1}, scene ${panel.scene}, ${panel.label}, ${panel.time}.${comes === "" ? "" : ` It comes in by ${comes}.`}${camera === "" ? "" : ` The camera ${panel.camera.join(" and ")}.`} Open it in the timeline`);
     made.root.setAttribute("aria-describedby", about);
     return made;
   }

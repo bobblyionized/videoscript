@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Types only from the engine: its code runs in the page, never in the test process.
 import type { PieceFacts, Player, Quality } from "@videoscript/engine";
 import { boardPanels, frameRecipe, type FrameRecipe, type Layer, type Panel, type RGBA, type SceneInfo, type Timeline, type Track } from "@videoscript/lang";
+import { ensureMedia } from "../helpers/project.js";
 import {
   backdrop, bounds, boundsIn, camera, count, differing, expectGolden, finish, glowOf, key, openHarness, pngOf, px, rect, renderPicture, rgb, shadowOf, source, sources, text, tlOf, tracksOf, image,
   type GpuInfo, type PackedPicture, type Picture,
@@ -344,7 +345,7 @@ const three = (): Timeline => tlOf(1080, 1920, [
 
 /** A panel of a frame, for what only looks at the frame. */
 const panelAt = (frame: number, index = 0): Panel => ({
-  scene: "s", index, frame, time: `${(frame / 30).toFixed(2)}s`, label: "pose", caption: { title: "s", time: "0.00s – 1.00s", intent: null, notes: [], texts: [] },
+  scene: "s", index, frame, time: `${(frame / 30).toFixed(2)}s`, label: "pose", transition: null, caption: { title: "s", time: "0.00s – 1.00s", intent: null, notes: [], texts: [] },
   camera: [], changes: [], arrows: [], turns: [], also: { names: [], more: 0 },
 });
 
@@ -633,6 +634,7 @@ test.describe("renderBoard", () => {
   });
 
   test("images are waited for; a missing one is a crossed box", async ({ page, baseURL }) => {
+    ensureMedia();
     // An ID of this test's own: no other test names it.
     const id = "00000000000000b1";
     expect((await fetch(`${baseURL}/media/source/${id}`, { method: "PUT", body: "still.png" })).status).toBe(204);
@@ -778,6 +780,41 @@ test.describe("sheets", () => {
       expect(px(sheet.bytes, sheet.width, r.x + 1, r.y - 20).slice(0, 3)).toEqual([42, 42, 42]);
       expect(boundsIn(sheet.bytes, sheet.width, { x0: r.x, y0: r.y - 24, x1: r.x + 29, y1: r.y - 3 }, (cr) => cr > 200)).not.toBeNull();
     }
+  });
+
+  test("how a scene goes over into the next is a word and an arrow between the two", async ({ page }) => {
+    const wipe = { transition: { name: "wipe", time: "0.20s" } };
+    // Two scenes in a row and a third in the next, and the same without the transitions.
+    const list = (over: Partial<Panel>): Panel[] => scenes(2, 1, 2).map((p, i) => (i === 2 || i === 3 ? { ...p, ...over } : p));
+    const [[plain], [sheet]] = [await flatSheets(page, list({}), LANDSCAPE), await flatSheets(page, list(wipe), LANDSCAPE)];
+    expect(rows(sheet!)).toEqual([3, 2]);
+    const motionIn = (of: SheetPicture, x0: number, y0: number, x1: number, y1: number) => boundsIn(of.bytes, of.width, { x0, y0, x1, y1 }, isMotion);
+    for (const [i, r] of sheet!.rects.entries()) {
+      const comes = i === 2 || i === 3;
+      // Between the pictures, or in the margin when the scene before is in the row above: from left to right, half way up.
+      const [left, mark] = [i === 3 ? 32 : 28, motionIn(sheet!, Math.max(0, r.x - 32), r.y - 26, r.x - 1, r.y + r.h)];
+      expect(mark !== null, `panel ${i}`).toBe(comes);
+      if (mark !== null) {
+        expect(mark.x0).toBeGreaterThan(r.x - left);
+        expect(mark.x1).toBeLessThan(r.x - 2);
+        expect(mark.x1 - mark.x0).toBeGreaterThan(16);
+        expect(Math.abs((mark.y0 + mark.y1) / 2 - (r.y + r.h / 2))).toBeLessThan(1.5);
+        // The head is at the right end: that column of it is a point, and a third of the way back it is high.
+        const high = (x: number): number => { const b = motionIn(sheet!, x, r.y, x, r.y + r.h); return b === null ? 0 : b.y1 - b.y0 + 1; };
+        expect(high(mark.x1 - 1)).toBeLessThan(5);
+        expect(high(mark.x1 - 10)).toBeGreaterThan(7);
+        expect(high(mark.x0 + 2)).toBeLessThan(5);
+      }
+      // Its name stands under the panel, and nothing lies on the picture.
+      const words = motionIn(sheet!, r.x, r.y + r.h + 4, r.x + r.w - 1, r.y + r.h + 32);
+      expect(words !== null, `panel ${i}`).toBe(comes);
+      if (words !== null) expect(words.x1 - words.x0).toBeGreaterThan(200);
+      expect(motionIn(sheet!, r.x, r.y, r.x + r.w - 1, r.y + r.h - 1)).toBeNull();
+    }
+    expect(motionIn(plain!, 0, 120, plain!.width - 1, plain!.height - 1)).toBeNull();
+    // What else is said under the panel has its own line under that.
+    const [both] = await flatSheets(page, list({ ...wipe, camera: ["pushes in"], changes: ["title: in fade"] }), LANDSCAPE);
+    expect(both!.height).toBeGreaterThanOrEqual(sheet!.height + 40);
   });
 
   test("the words of a scene stand once, over all of its panels", async ({ page }) => {

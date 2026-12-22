@@ -59,7 +59,7 @@ const LOOKS = 24 / 60;
 const TIME_UNITS: ReadonlySet<string> = new Set(["s", "ms", "f", "b", "bar"]);
 
 /** The place right behind something, where a word is missing. */
-const behind = (span: Span): Span => ({ ...span, line: span.endLine, col: span.endCol });
+export const behind = (span: Span): Span => ({ ...span, line: span.endLine, col: span.endCol });
 
 /** What to say of a second line `in …` or `out …` for one thing. */
 export const secondOf = (s: MoveStmt, first: MoveStmt): string =>
@@ -67,13 +67,13 @@ export const secondOf = (s: MoveStmt, first: MoveStmt): string =>
 
 export class Entries extends Effects {
   /** Whether a value is a length of time and nothing else. */
-  private isTime(value: Value): boolean {
+  protected isTime(value: Value): boolean {
     const v = this.deref(value);
     return v?.kind === "num" && partsOf(v).every(({ unit }) => TIME_UNITS.has(unit));
   }
 
   /** How long something ready-made takes, in frames. */
-  private lengthOf(value: Value, what: string): number | undefined {
+  protected lengthOf(value: Value, what: string): number | undefined {
     const d = this.duration(value as Scalar, `how long "${what}" takes`);
     if (d === undefined || d > 0) return d;
     this.report("E303", value.span, `"${what}" takes longer than zero`);

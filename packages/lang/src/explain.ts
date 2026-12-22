@@ -9,17 +9,19 @@ import { PAINT_NUMBERS, PROPERTIES } from "./compile/properties.js";
 import { COLOR_NAMES, hexOf as hex } from "./compile/units.js";
 import { plainNumber } from "./fmt.js";
 import { quoted, quoteString } from "./syntax/lexer.js";
-import { cameraTracks, finishTracks, sceneAt } from "./timeline/camera.js";
+import { cameraTracks, finishTracks, sceneAt, scenesAt } from "./timeline/camera.js";
 import { coloursOf, isMove, meaningAt } from "./timeline/color.js";
 import { DEFAULT_EASE, EASE_FUNCTIONS, EASINGS } from "./timeline/easing.js";
 import { entryAt } from "./timeline/film.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
-import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stop, Stroke, Timeline, Track, Trip } from "./timeline/ir.js";
-import { isPanel, type EffectDraw } from "./timeline/picture.js";
+import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, SceneInfo, ShapeSpec, Stop, Stroke, Timeline, Track, TransitionKind, Trip } from "./timeline/ir.js";
+import { finishAt } from "./timeline/finish.js";
+import { isPanel, type EffectDraw, type Picture } from "./timeline/picture.js";
 import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { focusOf } from "./timeline/soft.js";
 import { evalTrack, nextKey } from "./timeline/tracks.js";
+import type { TransitionDraw } from "./timeline/transition.js";
 
 // ---------------------------------------------------------------------------
 // Codes
@@ -709,6 +711,61 @@ export interface Described {
   more: readonly string[];
 }
 
+/** What a transition is, as a script writes it: its name and what it takes, with the colours as they are on this frame. */
+function written({ kind, values, colors }: TransitionDraw): string {
+  const painted = colors.map(hex).join(", ");
+  const said: Record<TransitionKind, string> = {
+    fade: "", zoom: "", blur: ` ${px(values[0]!)}`, wipe: ` ${deg(values[0]!)}`, glow: ` ${painted}`, blocks: ` ${painted}`,
+    scramble: ` rows ${values[0]!}${painted === "" ? "" : ` bars ${painted}`}`,
+  };
+  return `${kind}${said[kind]}`;
+}
+
+/** What one scene makes of a frame besides its layers: the palette, the camera, the finish and what is done to the whole of it. */
+function sceneLook(tl: Timeline, scene: SceneInfo | null, frame: number, { effects, blur }: Pick<Picture, "effects" | "blur">): string[] {
+  const lines: string[] = [];
+  if (scene !== null && Object.keys(scene.colors).length > 0) {
+    const meaning = meaningAt(tl, scene, frame);
+    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) =>
+      entry(`${color} ${hex(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn(c, scene.colors)))).join(", ")}`);
+  }
+
+  // The defaults are those of `camera.ts` and `recipe.ts`.
+  const cam = cameraTracks(tl, scene);
+  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
+  /** `dof` with the thing in focus, or with the two that the focus is on its way between. */
+  const focus = (): string => {
+    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
+    const names = things.map(({ of }) => (of === null ? "the point it looks at" : name(of)));
+    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
+  };
+  lines.push(`camera: ${[
+    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame, [], headed(looksOf(tl, scene), frame)),
+    entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
+    entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
+    entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
+    ...(at(cam.dof, 0) === 0 ? [] : [focus()]),
+  ].join(", ")}`);
+
+  const ft = finishTracks(tl, scene);
+  const fin = finishAt(ft, frame);
+  const finish: string[] = [];
+  if (blur !== 0) finish.push(entry(`blur ${px(blur)}`, [ft.blur], frame));
+  if (fin.exposure !== 0) finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
+  if (fin.contrast !== 1) finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));
+  if (fin.saturation !== 1) finish.push(entry(`saturation ${percent(fin.saturation)}`, [ft.saturation], frame));
+  if (fin.temperature !== 0) finish.push(entry(`temperature ${show(fin.temperature)}`, [ft.temperature], frame));
+  if (fin.vignette !== 0) finish.push(entry(`vignette ${percent(fin.vignette)}`, [ft.vignette], frame));
+  if (fin.grain !== 0) finish.push(entry(`grain ${percent(fin.grain)}`, [ft.grain], frame));
+  if (fin.rgbsplit !== 0) finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
+  if (fin.flash !== 0) finish.push(`flash ${percent(fin.flash)} ${hex([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
+  lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
+  if (scene !== null && effects.length > 0) {
+    lines.push(`effects on the scene: ${effects.map((e) => effect(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
+  }
+  return lines;
+}
+
 /**
  * What is on screen at a frame, and which line of the script put it there:
  * the scene and what it makes of the palette, the camera, the finish, every layer that is drawn (back to
@@ -746,62 +803,36 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
 
   lines.push(`frame ${show(frame)} of ${show(tl.duration)} (${seconds(frame)} of ${seconds(tl.duration)}), ${show(tl.width)}x${show(tl.height)} at ${show(tl.fps)} fps`);
 
-  const scene = sceneAt(tl, frame);
-  if (scene === null) lines.push("no scene covers this frame");
-  else {
-    lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
-    if (scene.intent !== null) lines.push(`  intent: ${scene.intent}`);
-    for (const note of scene.notes) lines.push(`  note: ${note}`);
+  // While one goes over into the next there are two, and each has a picture of its own.
+  const [first = null, next] = scenesAt(tl, frame);
+  const recipe = frameRecipe(tl, frame);
+  const { transition } = recipe;
+  if (next !== undefined && transition !== null) {
+    const { length } = next.transition!;
+    const step = transition.steps === 0 ? "" : `, step ${Math.min(transition.steps, Math.floor(transition.eased * transition.steps) + 1)} of ${transition.steps}`;
+    lines.push(`transition ${written(transition)} from scene ${first!.name} to scene ${next.name}: frame ${show(Math.floor(frame - next.start) + 1)} of ${show(length)}${step}, ${show(Math.round(transition.eased * 100))}% of the way`);
   }
+  /** The scene that is told of. */
+  let scene = first;
+  const heading = (): void => {
+    if (scene === null) lines.push("no scene covers this frame");
+    else {
+      lines.push(`scene ${scene.name}, ${frames(scene.start, scene.end)}`);
+      if (scene.intent !== null) lines.push(`  intent: ${scene.intent}`);
+      for (const note of scene.notes) lines.push(`  note: ${note}`);
+    }
+  };
+  if (transition === null) heading();
 
   const marks = Object.keys(tl.marks).filter((m) => Math.floor(tl.marks[m]!) === Math.floor(frame));
   if (marks.length > 0) lines.push(`marks on this frame: ${marks.join(", ")}`);
 
-  if (scene !== null && Object.keys(scene.colors).length > 0) {
-    const meaning = meaningAt(tl, scene, frame);
-    lines.push(`palette: ${Object.entries(scene.colors).map(([color, track]) =>
-      entry(`${color} ${hex(meaning({ name: color, alpha: 1 }))}`, [track], frame, partsAt(track, [0, 0, 0, 0], frame).flatMap((c) => namesIn(c, scene.colors)))).join(", ")}`);
-  }
-
-  // The defaults are those of `camera.ts` and `recipe.ts`.
-  const cam = cameraTracks(tl, scene);
-  const at = (track: Track | undefined, fallback: number): number => evalTrack(track, frame, fallback);
-  /** `dof` with the thing in focus, or with the two that the focus is on its way between. */
-  const focus = (): string => {
-    const things = focusOf(tl, scene).filter(({ weight }) => at(weight, 0) !== 0);
-    const names = things.map(({ of }) => (of === null ? "the point it looks at" : name(of)));
-    return entry(`dof ${px(at(cam.dof, 0))}${names.length === 0 ? "" : ` focus ${names.length > 1 ? "between " : ""}${list(names)}`}`, [cam.dof, ...things.map(({ weight }) => weight)], frame);
-  };
-  lines.push(`camera: ${[
-    entry(`look ${px(at(cam.lookX, tl.width / 2))} ${px(at(cam.lookY, tl.height / 2))} ${px(at(cam.lookZ, 0))}`, [cam.lookX, cam.lookY, cam.lookZ], frame, [], headed(looksOf(tl, scene), frame)),
-    entry(`zoom ${percent(at(cam.zoom, 1))}`, [cam.zoom], frame),
-    entry(`orbit ${deg(at(cam.yaw, 0))} ${deg(at(cam.pitch, 0))}`, [cam.yaw, cam.pitch], frame),
-    entry(`roll ${deg(at(cam.roll, 0))}`, [cam.roll], frame),
-    ...(at(cam.dof, 0) === 0 ? [] : [focus()]),
-  ].join(", ")}`);
-
-  const recipe = frameRecipe(tl, frame);
-  const fin = recipe.finish;
-  const ft = finishTracks(tl, scene);
-  const finish: string[] = [];
-  if (recipe.picture.blur !== 0) finish.push(entry(`blur ${px(recipe.picture.blur)}`, [ft.blur], frame));
-  if (fin.exposure !== 0) finish.push(entry(`exposure ${show(fin.exposure)}`, [ft.exposure], frame));
-  if (fin.contrast !== 1) finish.push(entry(`contrast ${percent(fin.contrast)}`, [ft.contrast], frame));
-  if (fin.saturation !== 1) finish.push(entry(`saturation ${percent(fin.saturation)}`, [ft.saturation], frame));
-  if (fin.temperature !== 0) finish.push(entry(`temperature ${show(fin.temperature)}`, [ft.temperature], frame));
-  if (fin.vignette !== 0) finish.push(entry(`vignette ${percent(fin.vignette)}`, [ft.vignette], frame));
-  if (fin.grain !== 0) finish.push(entry(`grain ${percent(fin.grain)}`, [ft.grain], frame));
-  if (fin.rgbsplit !== 0) finish.push(entry(`rgbsplit ${px(fin.rgbsplit)}`, [ft.rgbsplit], frame));
-  if (fin.flash !== 0) finish.push(`flash ${percent(fin.flash)} ${hex([fin.flashColor[0], fin.flashColor[1], fin.flashColor[2], 1])}`);
-  lines.push(`finish: ${finish.length === 0 ? "nothing set" : finish.join(", ")}`);
-  if (scene !== null && recipe.picture.effects.length > 0) {
-    lines.push(`effects on the scene: ${recipe.picture.effects.map((e) => effect(scene.effects, e, paintedAt(frame, scene.colors))).join(", ")}`);
-  }
-
   const byId = new Map(tl.layers.map((l) => [l.id, l] as const));
-  const { clock, panel } = layersAt(tl, frame, layerIndex(tl), scene);
+  const { clock, panel } = layersAt(tl, frame, layerIndex(tl));
   const paints = (layer: Layer): Painted => paintedAt(frame, (tl.scenes.find((s) => s.name === layer.scene) ?? scene)?.colors ?? {});
+  /** What has been told of in the picture that is told of, and for what is in two of them the scene of the first. */
   const shown = new Set<string>();
+  const before = new Map<string, string>();
   /** What lies over each element for a while, by the element's ID. */
   const over = new Map<string, DrawLayer[]>();
   const drawnOf = new Map<string, DrawLayer>();
@@ -814,14 +845,21 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
       if (draw.mask !== null) gather([draw.mask.layer]);
     }
   };
-  gather(recipe.picture.layers);
   /** One layer or group: its ID, what it is, the group it is in, where it was written; then its values, and what is to be said of parts of it. */
   const describe = (layer: Layer, kind: string, values: string[], more: string[] = []): void => {
     shown.add(layer.id);
     const head = [name(layer.id), kind, home(tl, layer), where(tl, layer.id)].filter((p) => p !== "").join("  ");
     const became = Object.hasOwn(tl.statements, layer.id) ? tl.statements[layer.id]!.became : undefined;
     const all = [...more, ...ways(tl, layer, frame), ...laidOver(over.get(layer.id) ?? [])];
-    of.set(layer.id, { head, became, values, more: all });
+    const known = of.get(layer.id);
+    const told = { head, became, values, more: all };
+    // By itself it is what the scene that is mostly seen makes of it.
+    if (known === undefined || scene === sceneAt(tl, frame)) of.set(layer.id, told);
+    if (known !== undefined && JSON.stringify(known) === JSON.stringify(told)) {
+      lines.push(`  ${name(layer.id)}  as in scene ${before.get(layer.id)!}`);
+      return;
+    }
+    before.set(layer.id, scene?.name ?? "");
     lines.push(`  ${head}`);
     if (became !== undefined) lines.push(`    came to: ${became}`);
     if (values.length > 0) lines.push(`    ${values.join(", ")}`);
@@ -922,6 +960,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
   const describePart = (one: Layer): void => {
     const { whole, number, count } = partOf(tl, one)!;
     const pieces = one.shape === null ? tl.layers.filter((l) => l.parent === one.id) : [one];
+    if (of.has(one.id) && !pieces.some(({ id }) => drawnOf.has(id))) return;
     const looks = new Set(pieces.flatMap((piece) => {
       const draw = drawnOf.get(piece.id);
       if (draw === undefined) return [];
@@ -936,6 +975,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
     });
   };
 
+  /** The masks of a picture. */
   const masks = new Map<string, DrawLayer>();
   /** The layers of one picture. What is in a picture among them comes after it. */
   const tell = (layers: readonly DrawLayer[]): void => {
@@ -969,13 +1009,31 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
       if (draw.picture !== null) tell(draw.picture.layers.filter((child) => child.id !== draw.id));
     }
   };
-  if (recipe.picture.layers.length === 0) lines.push("drawn: nothing");
-  else lines.push("drawn, back to front:");
-  tell(recipe.picture.layers);
-  if (part !== null) describePart(part);
-  if (masks.size > 0) lines.push("masks, which are not drawn themselves:");
-  // A mask may have a mask, and then the list grows while it is read.
-  for (const mask of masks.values()) tell([mask]);
+  /** All that is in one picture, under a title. */
+  const tellAll = ({ layers }: Picture, title: string): void => {
+    for (const held of [shown, over, drawnOf, masks]) held.clear();
+    gather(layers);
+    lines.push(`${title}${layers.length === 0 ? ": nothing" : ", back to front:"}`);
+    tell(layers);
+    if (part !== null) describePart(part);
+    if (masks.size > 0) lines.push("masks, which are not drawn themselves:");
+    // A mask may have a mask, and then the list grows while it is read.
+    for (const mask of masks.values()) tell([mask]);
+  };
+  if (transition === null) {
+    lines.push(...sceneLook(tl, scene, frame, recipe.picture));
+    tellAll(recipe.picture, "drawn");
+  } else {
+    // What is done to both scenes alike may be done once, to what lies over both as well.
+    const treated = (picture: Picture): Picture => (recipe.over !== null && picture.effects.length === 0 && picture.blur === 0 ? recipe.over : picture);
+    for (const [one, picture] of [[first, recipe.picture], [next!, recipe.next!.picture]] as const) {
+      scene = one;
+      heading();
+      lines.push(...sceneLook(tl, one, frame, treated(picture)));
+      tellAll(picture, "drawn");
+    }
+    if (recipe.over !== null && recipe.over.layers.length > 0) tellAll(recipe.over, "over both scenes");
+  }
 
   // Any other group is not drawn, but what is written for it moves everything inside it.
   const alive = (layer: Layer): boolean => {
@@ -987,7 +1045,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
     return true;
   };
   // The groups in a text are told of with the text, and one that the compiler made to put something around another thing is no group of the author's.
-  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !shown.has(l.id));
+  const groups = tl.layers.filter((l) => l.kind === "group" && l.of === null && alive(l) && !of.has(l.id));
   if (groups.length > 0) lines.push("groups:");
   for (const group of groups) describe(group, undrawn(tl, group), placement(tl, group, frame, clock(group, frame), null, panel(group, frame)));
 

@@ -28,6 +28,7 @@
  *   places.ts     where something is that is named, and what goes round it
  *   focus.ts      what the camera is focused on
  *   palettes.ts   what a scene makes of the palette
+ *   crossings.ts  how one scene takes over from the one before it
  *   followers.ts  what goes to where something is that it names
  *   piece.ts      scenes, camera, finish, flashes and music
  *   this file     the order in which all of that happens, and the timeline

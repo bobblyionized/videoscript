@@ -12,9 +12,9 @@
  * The box of `[data-vs="timeline"]` is the time axis: its left edge is frame 0
  * and its right edge the end of the piece.
  */
-import type { Timeline } from "@videoscript/lang";
+import { sceneAt, type Timeline } from "@videoscript/lang";
 import type { StatePayload } from "../api.js";
-import { alive, barTicks, layerRows, rulerTicks, sceneAt, timecode, type Row, type Tick } from "../state.js";
+import { alive, barTicks, layerRows, rulerTicks, timecode, type Row, type Tick } from "../state.js";
 import { el, say, tone } from "./dom.js";
 import { grip, icon } from "./icons.js";
 
@@ -144,7 +144,8 @@ export function createTimeline(on: Scrubbing): TimelineView {
     ctx.rect(0, head, width, Math.max(0, bottom - head));
     ctx.clip();
     ctx.fillStyle = ink("hair");
-    for (const scene of tl.scenes) if (scene.start > 0) ctx.fillRect(edge(scene.start), head, 1, bottom - head);
+    // Where a scene begins, and where it is the only one again.
+    for (const { start, transition } of tl.scenes) for (const at of transition === null ? [start] : [start, start + transition.length]) if (at > 0) ctx.fillRect(edge(at), head, 1, bottom - head);
     const offset = head - scroll.scrollTop;
     const first = Math.max(0, Math.floor((head - offset) / ROW));
     const last = Math.min(rows.length, Math.ceil((bottom - offset) / ROW));
@@ -229,18 +230,29 @@ export function createTimeline(on: Scrubbing): TimelineView {
     }
   }
 
+  /** A bar for every scene. Where one goes over into the next both are there: the one that goes gets lower and the one that comes gets higher, with a slanted line between them. */
   function drawScenes(piece: Timeline, top: number): void {
     const here = sceneAt(piece, frame);
     ctx.font = face(600, 12);
-    for (const scene of piece.scenes) {
+    const [high, low] = [top + 3, top + SCENES - 3];
+    piece.scenes.forEach((scene, i) => {
+      const next = piece.scenes[i + 1]?.transition ? piece.scenes[i + 1]! : null;
       const left = edge(scene.start);
-      const whole = edge(scene.end) - left;
-      const wide = Math.max(1, whole > 4 ? whole - 1 : whole);
+      const end = edge(scene.end);
+      const right = Math.max(left + 1, end - left > 4 ? end - 1 : end);
+      const comes = scene.transition === null ? left : edge(scene.start + scene.transition.length);
+      const goes = next === null ? right : Math.max(left + 1, edge(next.start) - 1);
       ctx.fillStyle = ink(scene === here ? "band-here" : "band");
-      ctx.fillRect(left, top + 3, wide, SCENES - 6);
+      ctx.beginPath();
+      ctx.moveTo(comes, high);
+      ctx.lineTo(right, high);
+      ctx.lineTo(goes, low);
+      ctx.lineTo(left, low);
+      ctx.closePath();
+      ctx.fill();
       ctx.fillStyle = ink(scene === here ? "text" : "muted");
-      write(scene.name, left + 8, top + SCENES / 2 + 0.5, wide - 14);
-    }
+      write(scene.name, comes + 8, top + SCENES / 2 + 0.5, goes - comes - 14);
+    });
   }
 
   function drawSegments(top: number): void {
