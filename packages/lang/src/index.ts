@@ -7,7 +7,7 @@ export const LANG_VERSION = "0.0.3";
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";
 export { evalTrack } from "./timeline/tracks.js";
-export { BUNDLED_FONTS, type BundledFont } from "./timeline/fonts.js";
+export { BUNDLED_FONTS, FONT_FILES, type BundledFont } from "./timeline/fonts.js";
 export {
   identity, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
   type Vec3,

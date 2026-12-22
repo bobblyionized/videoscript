@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUNDLED_FONTS } from "@videoscript/lang";
+import { BUNDLED_FONTS, FONT_FILES } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
-import { FONT_FILES, FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
+import { FONT_WEIGHTS, fontsGeneration, loadFonts } from "./fonts.js";
 
 // The table of bundled fonts against the files it names. Loading them into a browser is
 // tested in one: tests/browser/text.spec.ts.
@@ -43,7 +43,7 @@ describe("the bundled fonts", () => {
     expect(Object.keys(FONT_WEIGHTS)).toEqual([...BUNDLED_FONTS]);
     expect(new Set(Object.values(FONT_FILES)).size).toBe(BUNDLED_FONTS.length);
     for (const family of BUNDLED_FONTS) {
-      const file = FONT_FILES[family]!;
+      const file = FONT_FILES[family];
       expect(file, family).toMatch(/^[A-Za-z]+-(Variable|Regular)\.ttf$/);
       expect(existsSync(join(FONTS, file)), file).toBe(true);
       // A TrueType file, not a page saying where to find one.
@@ -67,7 +67,7 @@ describe("the bundled fonts", () => {
 
   test("each family is registered for the weights its file really has", () => {
     for (const family of BUNDLED_FONTS) {
-      const weight = axes(readFileSync(join(FONTS, FONT_FILES[family]!))).wght;
+      const weight = axes(readFileSync(join(FONTS, FONT_FILES[family]))).wght;
       // A variable font by the range of its weight axis; a static one, which has no axis, for every weight.
       expect(FONT_WEIGHTS[family], family).toEqual(weight ?? [1, 1000]);
     }

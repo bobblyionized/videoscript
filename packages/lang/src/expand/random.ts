@@ -1,0 +1,27 @@
+import { chance } from "../timeline/noise.js";
+
+/** FNV-1a, 32 bits. */
+function hash(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h;
+}
+
+/**
+ * The numbers `rand` and its like draw, from 0 up to 1. They belong to the
+ * piece's seed and to a place in the piece, given by its path: the same place
+ * has the same numbers every time, and moving other things about in the script
+ * does not shuffle them.
+ */
+export class Random {
+  private readonly own: number;
+  private drawn = 0;
+
+  constructor(seed: number, path: string) {
+    this.own = Math.imul(seed, 0x9e3779b1) ^ hash(path);
+  }
+
+  next(): number {
+    return chance(this.own, this.drawn++);
+  }
+}
