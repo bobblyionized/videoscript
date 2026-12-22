@@ -3,7 +3,8 @@
  *
  * It is a recursive-descent parser over one line at a time; the block structure
  * comes from the lexer's indent and dedent tokens and is kept on an explicit
- * stack, so nesting depth costs no call stack.
+ * stack, so nesting depth costs no call stack here. What reads the tree may
+ * recurse: groups nest `MAX_DEPTH` deep, and what is deeper is not in it.
  *
  * `parse` never throws. A line that cannot be parsed is reported, dropped, and
  * parsing goes on with the next line.
@@ -65,6 +66,9 @@ const KEYWORDS: readonly string[] = [
   ...[...ELEMENTS.keys()].filter((k) => k !== "image"),
   ...PROPERTIES,
 ];
+
+/** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
+const MAX_DEPTH = 32;
 
 /** Where a line sits. `lost` is a block whose header could not be trusted: anything is accepted there, so one mistake is not reported again on every line under it. */
 type Context = "top" | "scene" | "group" | "leaf" | "lost";
@@ -217,7 +221,14 @@ class Parser {
       if (t.kind === "eof") break;
       if (t.kind === "indent") {
         this.pos++;
-        stack.push(this.open(prev, t, troubled));
+        let frame = this.open(prev, t, troubled);
+        if (frame.context === "group" && stack.filter((f) => f.context === "group").length >= MAX_DEPTH) {
+          // Said at the first group that is too deep. The rest of its top-level block is in trouble from here on, and those inside it are not blamed.
+          if (!troubled) this.report("E209", prev!.stmt!.span, `groups can be nested ${MAX_DEPTH} deep at most`);
+          troubled = true;
+          frame = { body: [], context: "lost" };
+        }
+        stack.push(frame);
         prev = null;
         continue;
       }

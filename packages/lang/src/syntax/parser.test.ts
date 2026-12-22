@@ -286,20 +286,29 @@ describe("elements", () => {
     expect(group.body.map((s) => (s as ElementStmt).element)).toEqual(["rect", "ellipse"]);
     expect(kinds((ast.body[1] as SceneStmt).body)).toEqual(["element"]);
   });
-  test("a thousand nested groups parse without a stack overflow", () => {
-    const depth = 1000;
-    let src = "";
-    for (let i = 0; i < depth; i++) src += `${" ".repeat(i)}group:\n`;
-    src += `${" ".repeat(depth)}rect 1 1\n`;
-    const { ast, diagnostics } = parse(src, "deep.vs");
-    expect(diagnostics).toEqual([]);
-    let node = ast.body[0] as ElementStmt;
-    let seen = 1;
-    while (node.element === "group") {
-      node = node.body[0] as ElementStmt;
-      seen++;
+  test("groups nest 32 deep, and what is in the next one is reported once and left out", () => {
+    const nest = (depth: number, after = ""): ReturnType<typeof parse> => {
+      let src = "";
+      for (let i = 0; i < depth; i++) src += `${" ".repeat(i)}group:\n`;
+      return parse(`${src}${" ".repeat(depth)}rect 1 1\n${after}`, "deep.vs");
+    };
+    /** How many elements are inside each other, the last one included. */
+    const depthOf = (stmt: Stmt | undefined): number => {
+      let seen = 0;
+      for (let s = stmt; s !== undefined; s = (s as ElementStmt).body[0]) seen++;
+      return seen;
+    };
+    expect(nest(32).diagnostics).toEqual([]);
+    expect(depthOf(nest(32).ast.body[0])).toBe(33);
+    for (const depth of [33, 34, 1000]) {
+      const { ast, diagnostics } = nest(depth, "lens 50\n");
+      expect(diagnostics, String(depth)).toMatchObject([{ code: "E209", line: 33, col: 33, endCol: 39, message: "groups can be nested 32 deep at most" }]);
+      expect(depthOf(ast.body[0])).toBe(33);
+      // Whatever comes after it is read as ever.
+      expect(kinds(ast.body)).toEqual(["element", "lens"]);
     }
-    expect(seen).toBe(depth + 1);
+    // One deep block does not use up what the next one has.
+    expect(nest(32, "group:\n  group:\n    rect 1 1\n").diagnostics).toEqual([]);
   });
 });
 
@@ -577,8 +586,16 @@ describe("lexical errors", () => {
     expect(diags("zoom 10pt\n")).toMatchObject([{ code: "E204", line: 1, col: 6, endCol: 10 }]);
     expect(codes("zoom 12fps\n")).toEqual(["E204"]);
   });
-  test("a number too large to hold is E209", () => {
-    expect(codes(`lens ${"9".repeat(400)}\n`)).toEqual(["E209"]);
+  test("a number has a limit, and past it is E209", () => {
+    expect(codes("lens 1000000000\nroll -1000000000deg\nlens 999999999.999\n")).toEqual([]);
+    for (const over of ["1000000001", "-1000000001", "1000000000.5", "9".repeat(400)]) {
+      expect(diags(`roll ${over}deg\n`), over).toMatchObject([{ code: "E209", line: 1, col: 6, message: "this number is too large: a number goes up to 1000000000" }]);
+    }
+    // In a let as well, used or not, and in the numbers that are written in a way of their own.
+    expect(codes("let w = 2000000000\n")).toEqual(["E209"]);
+    expect(codes('project "t" 2000000000x100 @30\n')).toEqual(["E209"]);
+    expect(codes('project "t" 100x100 @2000000000\n')).toEqual(["E209"]);
+    expect(codes("mark a at @2000000000:1\n")).toEqual(["E209"]);
   });
   test("a malformed musical position", () => {
     expect(codes("mark a at @17:\n")).toEqual(["E110"]);

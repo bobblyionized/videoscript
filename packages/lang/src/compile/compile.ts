@@ -103,8 +103,6 @@ const SLACK = 1 - EPS;
 const MAX_FRAMES = 1e9;
 const MAX_SIDE = 16384;
 const MAX_FPS = 240;
-/** How deep groups may nest. `recipe.ts` follows at most 64 parents; staying well inside keeps every layer placed. */
-const MAX_DEPTH = 32;
 /** The box a missing image is drawn in, when the script gives it no size. */
 const PLACEHOLDER_SIDE = 400;
 /**
@@ -766,10 +764,6 @@ class Compiler {
       this.report("E204", value.span, `${what} takes ${describeKind(kind)}, not "${v.unit}"`);
       return undefined;
     }
-    if (!Number.isFinite(n)) {
-      this.report("E209", value.span, "this number is too large");
-      return undefined;
-    }
     return n;
   }
 
@@ -1043,7 +1037,7 @@ class Compiler {
           this.scene(this.sceneOf.get(s)!);
           break;
         case "element":
-          this.element(s, piece, null, 0);
+          this.element(s, piece, null);
           break;
         case "bg":
           this.backdrop(s, piece);
@@ -1078,7 +1072,7 @@ class Compiler {
           this.backdrop(s, block);
           break;
         case "element":
-          this.element(s, block, null, 0);
+          this.element(s, block, null);
           break;
         case "prop":
           this.pieceProperty(s, block);
@@ -1116,7 +1110,7 @@ class Compiler {
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
   }
 
-  private element(stmt: ElementStmt, parent: Block, parentId: string | null, depth: number): void {
+  private element(stmt: ElementStmt, parent: Block, parentId: string | null): void {
     const counter = parent.scene?.counter ?? this.counter;
     // Every element is counted, named or not, so that naming one does not renumber the rest.
     const number = ++counter.elements;
@@ -1129,12 +1123,7 @@ class Compiler {
     this.properties(stmt, layer, block);
     if (stmt.element !== "group") return;
     for (const child of stmt.body) {
-      if (child.kind !== "element") continue;
-      if (depth + 1 > MAX_DEPTH) {
-        this.report("E209", child.span, `groups can be nested ${MAX_DEPTH} deep at most`);
-        return;
-      }
-      this.element(child, block, id, depth + 1);
+      if (child.kind === "element") this.element(child, block, id);
     }
   }
 
@@ -1525,13 +1514,7 @@ class Compiler {
     // One scale is the scale of both axes.
     if (spec.name === "scale" && out.length === 1) out.push(out[0]!);
     if (origin !== undefined) {
-      for (let i = 0; i < out.length; i++) {
-        out[i] = tidy(out[i]! + origin[i]!);
-        if (!Number.isFinite(out[i])) {
-          this.report("E209", values[i]!.span, "this number is too large");
-          return undefined;
-        }
-      }
+      for (let i = 0; i < out.length; i++) out[i] = tidy(out[i]! + origin[i]!);
     }
     return out;
   }

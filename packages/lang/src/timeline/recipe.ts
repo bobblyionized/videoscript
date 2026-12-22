@@ -19,6 +19,8 @@ const FAR = 1e6;
 /** Depth reported for backdrops, which sit behind everything. */
 const BACKDROP_DEPTH = 1e9;
 const MAX_PARENT_DEPTH = 64;
+/** A box this thin, in pixels, has no picture that could be stretched, and what it would have to be stretched by can be too large for a number. */
+const THIN = 1e-6;
 
 /** One layer of one frame, with every number resolved. This is all the engine needs to draw it. */
 export interface DrawLayer {
@@ -289,8 +291,8 @@ export function frameRecipe(tl: Timeline, frame: number): FrameRecipe {
       const dy = -layer.anchorY * b.height;
       const w = world(layer, t);
       let m = dx === 0 && dy === 0 ? w : multiply(w, translation(dx, dy, 0));
-      const sx = box.width > 0 && b.width !== box.width ? b.width / box.width : 1;
-      const sy = box.height > 0 && b.height !== box.height ? b.height / box.height : 1;
+      const sx = box.width > THIN && b.width !== box.width ? b.width / box.width : 1;
+      const sy = box.height > THIN && b.height !== box.height ? b.height / box.height : 1;
       if (sx !== 1 || sy !== 1) m = multiply(m, scaling(sx, sy, 1));
       return m;
     };

@@ -33,7 +33,7 @@
 import { PROPERTIES, findProperty, type PropertyPlace, type SlotKind } from "./compile/properties.js";
 import { convert, type NumberKind } from "./compile/units.js";
 import type { File, MposValue, NumValue, Scalar, Stmt, StrValue, TimeExpr, Unit, Value } from "./syntax/ast.js";
-import { quoteString } from "./syntax/lexer.js";
+import { MAX_NUMBER, quoteString } from "./syntax/lexer.js";
 import { parse } from "./syntax/parser.js";
 
 /**
@@ -95,13 +95,15 @@ const ANY_FRAME = { width: 1, height: 1 };
  * read the old one as. That always holds for a length, an angle and a gain. A
  * ratio becomes a percent that is then divided by a hundred again, and for
  * some fractions that does not come back to the same number (`33.3 / 100` is
- * not `0.333`); such a ratio is left as it is written.
+ * not `0.333`); such a ratio is left as it is written, and so is one whose
+ * percent would be larger than a number may be.
  */
 function settle(v: Value | undefined, kind: SlotKind | undefined): void {
   if (v === undefined || v.kind !== "num" || v.unit !== "") return;
   const unit = unitFor(kind);
   if (unit === undefined) return;
   const value = unit === "%" ? timesHundred(v.value) : v.value;
+  if (Math.abs(value) > MAX_NUMBER) return;
   if (convert(value, unit, kind as NumberKind, ANY_FRAME) !== convert(v.value, "", kind as NumberKind, ANY_FRAME)) return;
   v.value = value;
   v.unit = unit;

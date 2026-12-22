@@ -182,4 +182,4 @@ A spring needs time to settle: its `over` is the whole swing, and most of the wa
 
 ## Limits
 
-Groups nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A number goes up to 1000000000, a scale to 100000000%. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.

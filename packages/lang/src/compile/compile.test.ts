@@ -1391,7 +1391,9 @@ describe("diagnostics", () => {
       expect(codes(scene("star 5 -10 5"))).toEqual(["E209"]);
     });
     test("properties", () => {
-      for (const prop of ["opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
+      expect(diag(scene("group:", "  scale 1000001"), "E209").message).toBe('"scale" is between -100000000% and 100000000%');
+      expect(codes(scene("rect 1 1:", "  scale -1000000"))).toEqual([]);
+      for (const prop of ["scale -1000001", "scale 1 2000000", "opacity 200%", "opacity -0.5", "trim 0% 150%", "size -1 10", "radius -4", "stroke red -1", "dash -1 2", "shadow red -4 0 0", "blend overlay", "blur maybe",
         "opacity 0% -> 150% over 5f"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E209"]);
       }
@@ -1764,14 +1766,11 @@ describe("names and nesting at the edges", () => {
 });
 
 describe("a timeline holds only finite numbers", () => {
-  const huge = `1${"0".repeat(308)}`; // 1e308: the lexer reads it, and twice it is Infinity
+  const huge = "1000000000"; // the largest number there is
 
   test("a number too large for its place is out of range", () => {
-    expect(Number(huge) * 2).toBe(Infinity);
-    expect(codes(scene("rect 1 1:", `  pos ${huge}% 0`))).toEqual(["E209"]);
-    expect(codes(`${P30}\nscene s for 1s origin ${huge} 0 0:\n  look ${huge} 0\n`)).toEqual(["E209"]);
     expect(codes(`${P30}\nscene s for ${huge}s\n`)).toEqual(["E209"]);
-    expect(codes(scene(`rect 1 1 at ${huge}f`))).toEqual(["E209"]);
+    expect(codes(scene(`rect 1 1 at ${huge}s`))).toEqual(["E209"]);
     expect(codes(`${P30}\ntempo 120\nscene s for 1s:\n  rect 1 1 at @${huge}:1\n`)).toEqual(["E209"]);
   });
 
@@ -1781,9 +1780,11 @@ describe("a timeline holds only finite numbers", () => {
   });
 
   test("a number that is merely large is kept as it is", () => {
-    const tl = clean(scene("rect 1 1:", `  pos ${huge} 0`, "  scale 100000000000000000000%"));
-    expect(keys(tl.layers[0]!, "posX")).toEqual([{ f: 0, v: 1e308 }]);
-    expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 1e18 }]);
+    const tl = clean(`${P30}\nscene s for 1s origin ${huge} 0 0:\n  rect 1 1:\n    pos ${huge} ${huge}%\n    scale 1000000\n  look ${huge} 0\n`);
+    expect(keys(tl.layers[0]!, "posX")).toEqual([{ f: 0, v: 1e9 }]);
+    expect(keys(tl.layers[0]!, "posY")).toEqual([{ f: 0, v: 1.92e10 }]);
+    expect(keys(tl.layers[0]!, "scaleX")).toEqual([{ f: 0, v: 1e6 }]);
+    expect(tl.camera.tracks.lookX!.keys[0]!.v).toBe(2e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });
 });
@@ -1797,7 +1798,7 @@ describe("degenerate geometry is left for the engine to refuse", () => {
   });
 
   test("a zoom of a billion compiles", () => {
-    const tl = clean(scene("rect 10 10", "zoom 100000000000%"));
+    const tl = clean(scene("rect 10 10", "zoom 1000000000"));
     expect(tl.camera.tracks.zoom!.keys[0]!.v).toBe(1e9);
     expect(() => frameRecipe(tl, 0)).not.toThrow();
   });

@@ -45,6 +45,15 @@ export interface LayoutToken extends TokenBase { kind: "blank" | "newline" | "in
 export type Token =
   | IdentToken | NumToken | StrToken | HashToken | SizeToken | FpsToken | MposToken | PunctToken | CommentToken | LayoutToken;
 
+/**
+ * The largest number that can be written, whatever its unit. It is far beyond
+ * any use (a frame is at most 16384 pixels wide), and small enough that no sum
+ * or product the compiler and the frame recipe make of such numbers runs out
+ * of the range of a double.
+ */
+export const MAX_NUMBER = 1e9;
+const tooLarge = (n: number): boolean => Math.abs(n) > MAX_NUMBER;
+
 const UNITS: ReadonlySet<string> = new Set(["%", "px", "deg", "db", "s", "ms", "f", "b", "bar"]);
 const PUNCT = ":,=()+-";
 
@@ -178,7 +187,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
         while (isDigit(line[k])) k++;
         const w = Number(line.slice(i, j));
         const h = Number(line.slice(j + 1, k));
-        if (!Number.isFinite(w) || !Number.isFinite(h)) return stop("E209", k, "this size is too large");
+        if (tooLarge(w) || tooLarge(h)) return stop("E209", k, "this size is too large");
         out.push({ kind: "size", w, h, text: line.slice(i, k), span: span(k) });
         i = k;
         continue;
@@ -190,7 +199,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
       if (unit !== "" && !UNITS.has(unit)) return stop("E204", k, `unknown unit "${unit}" (the units are % px deg db s ms f b bar)`);
       // "|| 0" turns the negative zero of "-0" into a plain zero.
       const value = Number(line.slice(i, j)) || 0;
-      if (!Number.isFinite(value)) return stop("E209", k, "this number is too large");
+      if (tooLarge(value)) return stop("E209", k, `this number is too large: a number goes up to ${MAX_NUMBER}`);
       out.push({ kind: "num", value, unit: unit as Unit, sign: signed ? (c as "+" | "-") : "", text: line.slice(i, k), span: span(k) });
       i = k;
       continue;
@@ -212,7 +221,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
         }
         token.text = line.slice(i, k);
         token.span = span(k);
-        if (!Number.isFinite(token.bar) || !Number.isFinite(token.beat) || !Number.isFinite(token.sixteenth ?? 0)) return stop("E209", k, "this position is too large");
+        if (tooLarge(token.bar) || tooLarge(token.beat) || tooLarge(token.sixteenth ?? 0)) return stop("E209", k, "this position is too large");
         out.push(token);
         i = k;
         continue;
@@ -222,7 +231,7 @@ function lexLine(line: string, from: number, lineNo: number, report: Report, out
         while (isDigit(line[j])) j++;
       }
       const value = Number(line.slice(i + 1, j));
-      if (!Number.isFinite(value)) return stop("E209", j, "this frame rate is too large");
+      if (tooLarge(value)) return stop("E209", j, "this frame rate is too large");
       out.push({ kind: "fps", value, text: line.slice(i, j), span: span(j) });
       i = j;
       continue;
