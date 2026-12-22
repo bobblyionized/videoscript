@@ -1,6 +1,6 @@
-import type { ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -10,7 +10,7 @@ import { ENGINE_VERSION } from "@videoscript/engine/version";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { decodedLumas, encodeSegment, lumaOf, lumas, streamInfo } from "../test/segments.js";
-import { segmentFile } from "./export.js";
+import { complaint, segmentFile } from "./export.js";
 import { RawPipe, chooseRawEncoder, rawEngine, type RawEncoder } from "./rawpipe.js";
 import { startServer, type ServerHandle } from "./server.js";
 import { Session } from "./session.js";
@@ -74,10 +74,13 @@ interface Running {
 const PIECE = 'project "raw" 64x64 @30\nscene one for 5s:\n  rect 10 10\n';
 
 /** 150 frames of 64x64: segments of 60, 60 and 30. */
-async function serve(options: { text?: string; encoder?: RawEncoder; toolchain?: Toolchain; engine?: string; raw?: boolean } = {}): Promise<Running> {
-  const { text = PIECE, encoder = "libx264", toolchain = tc, raw = true } = options;
-  const dir = await mkdtemp(join(tmpdir(), "vs-raw-"));
-  made.push(dir);
+async function serve(options: { text?: string; encoder?: RawEncoder; toolchain?: Toolchain; engine?: string; raw?: boolean; files?: string[]; below?: string } = {}): Promise<Running> {
+  const { text = PIECE, encoder = "libx264", toolchain = tc, raw = true, files = [], below = "" } = options;
+  const top = await mkdtemp(join(tmpdir(), "vs-raw-"));
+  made.push(top);
+  const dir = join(top, below);
+  await mkdir(dir, { recursive: true });
+  for (const file of files) await copyFile(file, join(dir, basename(file)));
   const entry = join(dir, "raw.vs");
   await writeFile(entry, text);
   const session = await Session.open(entry, toolchain, { engine: options.engine ?? (raw ? rawEngine(encoder) : ENGINE_VERSION) });
@@ -168,6 +171,39 @@ describe("raw frames", () => {
     for (const [i, luma] of lumas(0, 150).entries()) expect(Math.abs(seen[i]! - luma), `frame ${i}`).toBeLessThanOrEqual(1);
     const [stream] = streamInfo(tc, output);
     expect(stream).toMatchObject({ codec_name: "h264", pix_fmt: "yuv420p", color_range: "tv", color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709" });
+  });
+
+  test("a project deeper than the 260 characters Windows paths once had is read, encoded and joined like any other", async () => {
+    // Beyond that a program sees only what it asks for in the long form of a path, and the older of the two tools
+    // gives up a good deal earlier.
+    const top = await mkdtemp(join(tmpdir(), "vs-raw-"));
+    made.push(top);
+    const [pic, bed] = [join(top, "pic.png"), join(top, "it's a bed.wav")];
+    for (const args of [["testsrc2=size=64x64:rate=1", "-frames:v", "1", pic], ["sine=frequency=440:duration=5", bed]]) {
+      expect(spawnSync(tc.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", ...args], { windowsHide: true }).status).toBe(0);
+    }
+    const below = join(...Array.from({ length: 6 }, (_, i) => `a folder whose name is a good deal longer than most, ünï, ${i}`));
+    const text = 'project "raw" 64x64 @30\nimage pic = "pic.png"\nmusic "it\'s a bed.wav"\nscene one for 5s:\n  image pic\n';
+    const r = await serve({ text, files: [pic, bed], below });
+    expect(r.dir.length).toBeGreaterThan(400);
+    expect(r.session.state().diagnostics).toEqual([]);
+    const client = await Client.open(r);
+    for (const segment of r.all) sendSegment(r, client, segment);
+    await vi.waitFor(() => expect(client.stored()).toHaveLength(3), { timeout: 20_000 });
+    const { output } = await r.handle.exports.finish(r.handle.exports.begin(r.session.settings.bitrate).jobId);
+    await copyFile(output, join(top, "out.mp4"));
+    expect(decodedLumas(tc, join(top, "out.mp4"))).toHaveLength(150);
+    expect(streamInfo(tc, join(top, "out.mp4")).map((s) => s.codec_name)).toEqual(["h264", "aac"]);
+  });
+
+  test.runIf(process.platform === "win32")("what FFmpeg says of a file is told by the file's name, however its path was given", async () => {
+    const file = "C:\\Users\\some one\\halo\\.videoscript\\cache\\segments\\ab.mp4";
+    for (const spelt of [file, `file:${file}`, `file:\\\\?\\${file}`, `\\\\?\\${file}`, `file:${file.replaceAll("\\", "/")}`]) {
+      expect(complaint(`[in#0 @ 0001] Error opening input: ${spelt}: No such file\n`, [file]), spelt).toBe(": Error opening input: ab.mp4: No such file");
+    }
+    const share = "\\\\server\\share\\halo\\ab.mp4";
+    expect(complaint(`file:\\\\?\\UNC\\server\\share\\halo\\ab.mp4: Permission denied\n`, [share])).toBe(": ab.mp4: Permission denied");
+    expect(complaint("C:\\Users\\some one\\other.mp4: No such file\n", [file])).toBe("");
   });
 
   test("the encoder is told the piece's rate and no other colours than the frames have", async () => {

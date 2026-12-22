@@ -34,6 +34,11 @@
  * `trusts` before anything else is looked at, and no answer carries a header
  * that would let another origin read it.
  *
+ * The project's own files are not trusted either: a project can be somebody
+ * else's. A source is only ever sent as a picture, as sound or as bytes to
+ * download, and never as something this server's origin would run
+ * (`SOURCE_TYPES`, `SOURCE_POLICY`).
+ *
  * What is answered with. No path taken from a request is ever handed to the
  * file system. A source is found by its id through the session; a font and a
  * file of the editor are found by comparing each part of the path with the
@@ -187,16 +192,12 @@ const SOURCE_ID = /^[0-9a-f]{16}$/;
 /** A change, named from the project's folder, that is inside the folder of caches and outputs. */
 const OWN_FOLDER = /^\.videoscript(?:[\\/]|$)/i;
 
-/** Content types by file extension. Anything else is `application/octet-stream`, which a browser will only download. */
-const TYPES: Readonly<Record<string, string>> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".map": "application/json; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-  ".svg": "image/svg+xml",
+/**
+ * The content types a source of the project can have, by file extension:
+ * pictures and sound, none of which a browser runs anything from. SVG is left
+ * out because it can hold scripts.
+ */
+const SOURCE_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -205,11 +206,6 @@ const TYPES: Readonly<Record<string, string>> = {
   ".gif": "image/gif",
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
-  ".wasm": "application/wasm",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
   ".wav": "audio/wav",
   ".mp3": "audio/mpeg",
   ".m4a": "audio/mp4",
@@ -217,11 +213,40 @@ const TYPES: Readonly<Record<string, string>> = {
   ".flac": "audio/flac",
   ".ogg": "audio/ogg",
   ".opus": "audio/ogg",
+};
+
+/** The content types of the editor's own files and of the fonts, by file extension. */
+const PAGE_TYPES: Readonly<Record<string, string>> = {
+  ...SOURCE_TYPES,
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
   ".mp4": "video/mp4",
   ".webm": "video/webm",
 };
 
-const typeOf = (path: string): string => TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+/** The content type of a file by its extension. One that is not listed is `application/octet-stream`, which a browser will only download. */
+const typeOf = (path: string, types: Readonly<Record<string, string>>): string => types[extname(path).toLowerCase()] ?? "application/octet-stream";
+
+/**
+ * Sent with every answer under `/media/source`. A project's files come from
+ * anywhere, and one file can be a song and a web page at once; opened as a
+ * document, it is given an origin of its own, runs nothing and loads nothing.
+ * An image or a sound that a page fetches is not a document, and is not touched
+ * by this.
+ */
+const SOURCE_POLICY = "default-src 'none'; sandbox";
 
 /** The words sent with a status that has no other body. */
 const REASONS: Readonly<Record<number, string>> = {
@@ -676,7 +701,9 @@ class LocalServer {
    *     the page's own or the user's. That closes what `Origin` leaves open:
    *     another site's `<img>`, `<script>` or `<audio>` aimed here carries no
    *     `Origin`. A link followed from another site to a page here is the
-   *     user opening the editor, and is let through as the plain GET it is.
+   *     user opening the editor, and is let through as the plain GET it is. A
+   *     link to anything else here, the project's state or one of its files,
+   *     is nobody opening the editor, and is not.
    */
   private trusts(req: IncomingMessage): boolean {
     const host = req.headers.host;
@@ -686,7 +713,10 @@ class LocalServer {
     const site = req.headers["sec-fetch-site"];
     if (site === undefined || site === "same-origin" || site === "none") return true;
     const reading = req.method === "GET" || req.method === "HEAD";
-    return reading && req.headers.upgrade === undefined && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
+    if (!reading || req.headers.upgrade !== undefined || req.headers["sec-fetch-mode"] !== "navigate" || req.headers["sec-fetch-dest"] !== "document") return false;
+    // An address that cannot be read is let through to be told so.
+    const parts = pathParts(req.url);
+    return parts === null || !this.reserved.has(parts[0]!);
   }
 
   // -------------------------------------------------------------------------
@@ -749,36 +779,38 @@ class LocalServer {
   }
 
   private async sendSource(call: Call): Promise<void> {
+    call.res.setHeader("Content-Security-Policy", SOURCE_POLICY);
     const id = call.params[0]!;
     // The session answers only for ids of the timeline now shown, and only while the file still holds those bytes.
     // An export under way is of the timeline it began with, which may name files that the one now shown does not.
     const path = SOURCE_ID.test(id) ? (this.session.sourcePath(id) ?? this.exports.sourcePath(id)) : null;
     if (path === null) return this.sendReason(call, 404);
-    await this.sendFile(call, path, true);
+    await this.sendFile(call, path, typeOf(path, SOURCE_TYPES), true);
   }
 
   private async sendFont(call: Call): Promise<void> {
     const path = await fileWithin(this.fontsDir, call.params);
     if (path === null) return this.sendReason(call, 404);
-    await this.sendFile(call, path, false);
+    await this.sendFile(call, path, typeOf(path, PAGE_TYPES), false);
   }
 
   private async sendPage(call: Call): Promise<void> {
     const names = call.params.length === 1 && call.params[0] === "" ? ["index.html"] : call.params;
     const path = await fileWithin(this.editorDir, names);
     if (path === null) return this.sendReason(call, 404);
-    await this.sendFile(call, path, false);
+    await this.sendFile(call, path, typeOf(path, PAGE_TYPES), false);
   }
 
   /**
-   * Sends a file this server chose. With `ranges` it answers a `Range` header
-   * with that part (206), or with 416 when the file has no such part.
+   * Sends a file this server chose, as the content type the caller says. With
+   * `ranges` it answers a `Range` header with that part (206), or with 416 when
+   * the file has no such part.
    *
    * The file is opened once and both sized and read through that one handle,
    * so the length sent is the length of what is sent even if the file is
    * replaced meanwhile.
    */
-  private async sendFile(call: Call, path: string, ranges: boolean): Promise<void> {
+  private async sendFile(call: Call, path: string, type: string, ranges: boolean): Promise<void> {
     const { req, res } = call;
     let file: FileHandle;
     try {
@@ -800,7 +832,7 @@ class LocalServer {
       const start = range?.start ?? 0;
       const end = range?.end ?? size - 1;
       if (range !== null) res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
-      res.writeHead(range === null ? 200 : 206, { "Content-Type": typeOf(path), "Content-Length": end - start + 1 });
+      res.writeHead(range === null ? 200 : 206, { "Content-Type": type, "Content-Length": end - start + 1 });
       if (call.head || end < start) {
         res.end();
         return;

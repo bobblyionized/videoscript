@@ -99,6 +99,15 @@ class EncoderFailure extends VsError {
   }
 }
 
+/**
+ * What the page says when it is the piece that has to be changed: no second
+ * try and no other encoder would help. The page passes on the engine's words
+ * and no more than that, so the words are what it is told by here (they are in
+ * `packages/engine/src/exporter.ts`). A render that fails for another reason
+ * is not the script's fault.
+ */
+const OF_THE_PIECE = /^The image .* cannot be decoded by this browser\b|^This GPU cannot draw a picture of /s;
+
 /** What the page says now; null when it says nothing, or is gone. */
 const stateOf = (page: Page): Promise<PageState | null> =>
   page.evaluate(() => (window as unknown as { vsRender?: PageState }).vsRender ?? null).catch(() => null);
@@ -106,6 +115,7 @@ const stateOf = (page: Page): Promise<PageState | null> =>
 /** The page's failure as an error: with the code the server gave it, if it was the server that refused. */
 function failureOf({ message, code, encoder }: NonNullable<PageState["failure"]>): VsError {
   if (encoder) return new EncoderFailure(message);
+  if (OF_THE_PIECE.test(message)) return new VsError("X206", `the piece cannot be rendered: ${message}`);
   // Such words begin with their code, as every message of this package does.
   if (code !== null && /^X\d{3}$/.test(code)) return new VsError(code, message.replace(`${code} `, ""));
   return new VsError("X204", `${FAILED}: ${message}`);
@@ -232,7 +242,8 @@ async function renderAs(session: Session, encoder: RawEncoder | null, opts: Rend
  * @throws VsError `X006` when the file has errors and `X103` when it has no
  *   scenes, both before a browser is started; `X003` when the output cannot be
  *   written; `X201` when there is no GPU to draw with, `X202` when the browser
- *   is not installed, `X203` when it fails, `X204` when the page does, `X205`
+ *   is not installed, `X203` when it fails, `X204` when the page does, `X206`
+ *   when something in the piece cannot be drawn into a video, `X205`
  *   when FFmpeg does.
  * @throws the signal's reason when it was aborted. By then the browser, FFmpeg
  *   and the server are gone, and so is every temporary file.

@@ -327,6 +327,20 @@ describe("the probe", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Files on the network
+// ---------------------------------------------------------------------------
+
+test("a path on the network is never probed: only asking for the file would call on the machine it names", async () => {
+  const text = `${P}image a = "//cdn.example/share/a.png"\nimage b = "\\\\\\\\cdn.example\\\\share\\\\b.png"\nimage c = "file://cdn.example/c.png"\nmusic "//cdn.example/bed.wav"\n`;
+  // A project that is on a share itself is another matter: what is beside the script is where the script is.
+  const entry = "//server/share/halo/main.vs";
+  const { io, probed } = fakeIO({ [entry]: `${text}image d = "d.png"\n` });
+  const input = await loadProject(entry, io);
+  expect(probed).toEqual([join("//server/share/halo", "d.png")]);
+  expect(compile(input).diagnostics.filter((d) => d.severity === "error").map((d) => `${d.code}:${d.line}`)).toEqual(["E213:2", "E213:3", "E213:4", "E213:5"]);
+});
+
+// ---------------------------------------------------------------------------
 // With the pipeline
 // ---------------------------------------------------------------------------
 

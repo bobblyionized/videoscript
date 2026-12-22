@@ -7,7 +7,10 @@
 //
 //   --check     build nothing: exit 1 when plugin/dist was made from other sources than the ones here
 //   --no-build  take the packages as they were last built
-//   --out       another folder than plugin/dist; it is emptied first, so it has to be new, empty, or made by this script
+//   --out       another folder than plugin/dist; it is emptied first, so it has to be new, empty, or filled by this script
+//
+// It can be stopped at any moment and run again: the folder is marked as this
+// script's before anything goes into it, and until it is emptied.
 
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -20,8 +23,14 @@ import { build } from "esbuild";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const at = (...parts) => join(ROOT, ...parts);
 
-/** What says from which sources a bundle was made. It also marks a folder as this script's own, to be emptied. */
+/**
+ * What says from which sources a bundle was made. It also marks a folder as
+ * this script's own, to be emptied: by what it says, since another program may
+ * well have a `bundle.json` too. One that names no sources is of a bundle that
+ * is being made, or was stopped.
+ */
 const MANIFEST = "bundle.json";
+const MADE_BY = "scripts/bundle-plugin.mjs of Videoscript";
 
 function fail(message) {
   console.error(message);
@@ -86,14 +95,28 @@ function run(command) {
   if (error || status !== 0) fail(`"${command}" failed`);
 }
 
-/** Empties the folder the bundle goes into, if it may be. */
-function clear(out) {
-  if (existsSync(out)) {
-    const there = readdirSync(out);
-    if (there.length > 0 && !there.includes(MANIFEST)) fail(`${out} has something in it that this script did not make: nothing was changed`);
-    rmSync(out, { recursive: true });
+/** The manifest in a folder, or null when there is none that this script has written. */
+function manifestIn(out) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(out, MANIFEST), "utf8"));
+  } catch {
+    return null;
   }
+  if (typeof manifest !== "object" || manifest === null) return null;
+  // The first bundles had these two and no name.
+  const first = Object.keys(manifest).sort().join() === "sources,version" && /^[0-9a-f]{64}$/.test(manifest.sources);
+  return manifest.madeBy === MADE_BY || first ? manifest : null;
+}
+
+const mark = (out, more) => writeFileSync(join(out, MANIFEST), `${JSON.stringify({ madeBy: MADE_BY, ...more }, null, 2)}\n`);
+
+/** Empties the folder the bundle goes into, if it may be, and marks it. The mark is there before the emptying starts, and stays. */
+function clear(out) {
   mkdirSync(out, { recursive: true });
+  if (readdirSync(out).length > 0 && manifestIn(out) === null) fail(`${out} has something in it that this script did not make: nothing was changed`);
+  mark(out, {});
+  for (const name of readdirSync(out)) if (name !== MANIFEST) rmSync(join(out, name), { recursive: true });
 }
 
 async function bundleCommand(out) {
@@ -171,8 +194,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const sources = sourcesHash();
   if (args.check) {
-    const manifest = join(args.out, MANIFEST);
-    const made = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).sources : null;
+    const made = manifestIn(args.out)?.sources ?? null;
     if (made === sources) return console.log("the bundle is of these sources");
     fail(made === null ? 'there is no bundle: run "npm run bundle"' : 'the bundle is of other sources: run "npm run bundle"');
   }
@@ -189,9 +211,10 @@ async function main() {
   }
   cpSync(at(...EXAMPLE.split("/")), join(args.out, "examples", "halo-one.vs"));
   writeFileSync(join(args.out, "THIRD-PARTY.md"), notices());
-  const { version } = JSON.parse(readFileSync(at("plugin", ".claude-plugin", "plugin.json"), "utf8"));
-  writeFileSync(join(args.out, MANIFEST), `${JSON.stringify({ version, sources }, null, 2)}\n`);
   lookForPaths(args.out);
+  // Last: from here on it is a whole bundle.
+  const { version } = JSON.parse(readFileSync(at("plugin", ".claude-plugin", "plugin.json"), "utf8"));
+  mark(args.out, { version, sources });
 
   const files = filesIn(args.out);
   const bytes = files.reduce((sum, file) => sum + readFileSync(join(args.out, file)).length, 0);

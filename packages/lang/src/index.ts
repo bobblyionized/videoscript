@@ -20,7 +20,7 @@ export { SEGMENT_SECONDS, dirtySegments, segmentKey, segmentRanges, type ExportS
 export { ALL_CODES, formatDiagnostic, type Diagnostic } from "./diagnostics.js";
 export type * from "./syntax/ast.js";
 export { parse } from "./syntax/parser.js";
-export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta } from "./compile/compile.js";
+export { collectRefs, compile, type CompileInput, type CompileResult, type Refs, type SourceMeta, type SourceProblem } from "./compile/compile.js";
 export { nearest } from "./compile/names.js";
 export { PROPERTIES, findProperty, type PropertyPlace, type PropertySpec, type SlotKind } from "./compile/properties.js";
 export { format } from "./fmt.js";

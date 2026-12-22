@@ -11,18 +11,19 @@
  * It lives in the Node entry because it works on paths with `node:path`.
  */
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
-import { collectRefs, type CompileInput, type SourceMeta } from "../compile/compile.js";
+import { collectRefs, type CompileInput, type SourceMeta, type SourceProblem } from "../compile/compile.js";
+import { isNetworkPath } from "../compile/paths.js";
 import { parse } from "../syntax/parser.js";
 
 export interface LoaderIO {
   /** The text of a file. Rejects when the file cannot be read. */
   readFile(path: string): Promise<string>;
   /**
-   * What a media file is, or null when it is missing or is not an image or
-   * audio. A rejection is for something else: the machinery that probes is
-   * broken. It is not turned into "not found".
+   * What a media file is; what is wrong with one that is there and cannot be
+   * used; or null when it is missing. A rejection is for something else: the
+   * machinery that probes is broken. It is not turned into "not found".
    */
-  probe(path: string): Promise<SourceMeta | null>;
+  probe(path: string): Promise<SourceMeta | SourceProblem | null>;
   /**
    * The font families that can be used. Read once, after the entry file has
    * been read and its files probed, so a reader that decides the fonts from
@@ -50,7 +51,8 @@ function put<T>(record: Record<string, T>, key: string, value: T): void {
  * entry gives relative paths: where the process runs is never asked. Files are
  * probed one at a time, in source order, and a file named more than once,
  * however it is spelt, is probed once. An empty path is not probed: it names
- * the folder itself.
+ * the folder itself. Nor is one that leads to another machine: the compiler
+ * refuses it, and the probe would already have connected to the place.
  *
  * A file with syntax errors loads like any other, since the caller wants its
  * diagnostics from `compile`.
@@ -62,11 +64,11 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
   const text = await io.readFile(entry);
   const file = basename(entry);
   const folder = dirname(entry);
-  const sources: Record<string, SourceMeta | null> = {};
-  const known = new Map<string, SourceMeta | null>();
+  const sources: Record<string, SourceMeta | SourceProblem | null> = {};
+  const known = new Map<string, SourceMeta | SourceProblem | null>();
   for (const written of collectRefs(parse(text, file).ast).sources) {
-    let meta: SourceMeta | null = null;
-    if (written !== "") {
+    let meta: SourceMeta | SourceProblem | null = null;
+    if (written !== "" && !isNetworkPath(written)) {
       const path = isAbsolute(written) ? normalize(written) : join(folder, written);
       const seen = known.get(path);
       if (seen !== undefined) meta = seen;

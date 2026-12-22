@@ -45,6 +45,7 @@ import type {
 import { restPosition } from "../timeline/recipe.js";
 import { readPath } from "../timeline/path.js";
 import { suggest } from "./names.js";
+import { isFontFile, isNetworkPath } from "./paths.js";
 import {
   ALIGNMENTS, BLEND_MODES, CAMERA_TRACKS, FINISH_TRACKS, LAYER_TRACKS, PROPERTIES, PROPERTY_NAMES, findProperty, propertiesOf,
   type PropertyPlace, type PropertySpec,
@@ -52,6 +53,11 @@ import {
 import {
   COLOR_NAMES, convert, describeKind, durationFrames, hexColor, namedColor, positionFrames, tidy, type NumberKind, type Tempo,
 } from "./units.js";
+
+/** Why a file that is there cannot be used, as a sentence without its full stop: "it is a video, and …". */
+export interface SourceProblem {
+  problem: string;
+}
 
 /** What the caller found out about one file a script names. The fields are those of a timeline `Source`. */
 export interface SourceMeta {
@@ -75,7 +81,7 @@ export interface CompileInput {
   file: string;
   text: string;
   /** What is known about each file the script names. The key is the path as written; `null`, or no entry, means the file was not found. */
-  sources: Record<string, SourceMeta | null>;
+  sources: Record<string, SourceMeta | SourceProblem | null>;
   /** The font families that can be used. */
   fonts: string[];
 }
@@ -102,7 +108,14 @@ const EPS = 1e-4;
 const SLACK = 1 - EPS;
 /** The longest time anything may be, in frames: half a year at 60 fps. Beyond it whole frames stop being exact. */
 const MAX_FRAMES = 1e9;
+/**
+ * The most frames a piece has: more than two hours at 60 fps. Every save hashes each segment of the piece, so the time
+ * that takes grows with its length, and a slip of the finger ("for 3000s") must not stop whoever is waiting for it.
+ */
+const MAX_PIECE = 500_000;
 const MAX_SIDE = 16384;
+/** FFmpeg takes no picture whose sides, each with 128 added, multiply to this or more. */
+const MAX_AREA = 2 ** 28;
 const MAX_FPS = 240;
 /** The box a missing image is drawn in, when the script gives it no size. */
 const PLACEHOLDER_SIDE = 400;
@@ -549,21 +562,31 @@ class Compiler {
   }
 
   /** What is known about a file, or `null` when it was not found. A path is looked up as a key of its own, so `constructor` is just a path. */
-  private lookUp(path: string): SourceMeta | null {
+  private lookUp(path: string): SourceMeta | SourceProblem | null {
     const sources = this.input.sources;
     return sources != null && Object.hasOwn(sources, path) ? (sources[path] ?? null) : null;
+  }
+
+  /** Whether a path leads to another machine, which is reported here. No file and no font is taken from there. */
+  private elsewhere(path: string, span: Span): boolean {
+    if (!isNetworkPath(path)) return false;
+    this.report("E213", span, `${quoteString(path)} is on the network, and a script names files on this machine only: copy the file into the project`);
+    return true;
   }
 
   /** The source an image name stands for. A file that is missing, or is not an image, becomes a placeholder: a storyboard can be made before the assets exist. */
   private imageSource(stmt: ImageDeclStmt): Source {
     const path = stmt.path.value;
     const meta = this.lookUp(path);
-    if (meta !== null && meta.kind === "image") {
-      return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+    if (!this.elsewhere(path, stmt.path.span)) {
+      if (meta !== null && "kind" in meta && meta.kind === "image") {
+        return { id: meta.id, kind: "image", path: meta.path, duration: meta.duration, width: meta.width, height: meta.height };
+      }
+      this.report("W405", stmt.path.span, meta === null
+        ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder`
+        : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the image "${stmt.name}" is drawn as a placeholder`
+        : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     }
-    this.report("W405", stmt.path.span, meta === null
-      ? `the file ${quoteString(path)} was not found: the image "${stmt.name}" is drawn as a placeholder`
-      : `${quoteString(path)} is not an image: "${stmt.name}" is drawn as a placeholder`);
     return { id: `missing:${stmt.name}`, kind: "image", path, duration: 0, width: PLACEHOLDER_SIDE, height: PLACEHOLDER_SIDE };
   }
 
@@ -583,10 +606,16 @@ class Compiler {
     if (p.size !== undefined) {
       const { w, h } = p.size;
       const fits = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
-      if (fits(w) && fits(h)) {
+      const even = (n: number): number => Math.max(2, n - (n % 2));
+      if (!fits(w) || !fits(h)) this.report("E209", p.size.span, `the frame is from 2 to ${MAX_SIDE} pixels on each side`);
+      else if (even(w) !== w || even(h) !== h) {
+        const text = `${even(w)}x${even(h)}`;
+        this.report("E209", p.size.span, "each side of the frame has to be an even number of pixels: an H.264 video has no other sizes", { suggestion: text, fix: { ...p.size.span, text } });
+      } else if ((w + 128) * (h + 128) >= MAX_AREA) this.report("E209", p.size.span, `a frame of ${w}x${h} has more pixels than a video can have`);
+      else {
         this.width = w;
         this.height = h;
-      } else this.report("E209", p.size.span, `the frame is from 1 to ${MAX_SIDE} pixels on each side`);
+      }
     }
     if (p.fps !== undefined) {
       if (p.fps.value > 0 && p.fps.value <= MAX_FPS) this.fps = p.fps.value;
@@ -641,10 +670,12 @@ class Compiler {
       else gainDb = gain;
     }
     const path = s.path.value;
+    if (this.elsewhere(path, s.path.span)) return;
     const meta = this.lookUp(path);
-    if (meta === null || meta.kind !== "audio") {
+    if (meta === null || !("kind" in meta) || meta.kind !== "audio") {
       this.report("W405", s.path.span, meta === null
         ? `the file ${quoteString(path)} was not found: the piece has no music`
+        : "problem" in meta ? `${quoteString(path)} cannot be used: ${meta.problem}; the piece has no music`
         : `${quoteString(path)} is not a sound file: the piece has no music`);
       return;
     }
@@ -676,8 +707,9 @@ class Compiler {
       }
       const t0 = cursor;
       const start = round(t0);
-      if (frames !== undefined && cursor + frames > MAX_FRAMES) {
-        this.report("E209", s.duration?.span ?? s.span, "the piece is too long: a scene cannot end this late");
+      if (frames !== undefined && cursor + frames > MAX_PIECE) {
+        const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+        this.report("E209", s.duration?.span ?? s.span, `the piece is too long: it can have ${count(MAX_PIECE)} frames, which is ${Math.floor(MAX_PIECE / this.fps / 60)} minutes at ${this.fps} fps, and this scene ends at frame ${count(Math.ceil(cursor + frames))}`);
         frames = undefined;
       }
       cursor += frames ?? 0;
@@ -1445,7 +1477,13 @@ class Compiler {
       else this.report("E204", value.span, `"font" is the name of a font in quotes, not ${describeValue(v)}`);
       return undefined;
     }
+    if (this.elsewhere(v.value, v.span)) return undefined;
     const fonts = this.input.fonts ?? [];
+    // Nothing can load one yet, and a family drawn in its place would be a guess that nobody is told of.
+    if (isFontFile(v.value)) {
+      this.report("E208", v.span, `${quoteString(v.value)} is a font file, and font files cannot be used yet: the fonts are ${fonts.join(", ")}`);
+      return undefined;
+    }
     if (fonts.includes(v.value)) return v.value;
     const found = suggest(v.value, fonts);
     // The fix replaces the string where it is written, which is the let when the font came through one.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `vs` command: check, fmt, explain, compile, board, render and serve.
+ * The `vs` command: check, fmt, explain, compile, board, render, sheet and serve.
  *
  * `main` takes the arguments and a function that receives each line of output,
  * and returns the exit code. It never ends the process and never prints any
@@ -8,32 +8,36 @@
  * did. The exit codes:
  *
  *   0  the command did what it was asked (`serve`: it ran until it was stopped)
- *   1  the `.vs` file needs work: it has errors, is not in canonical form, or
- *      has no scenes where a video was asked for
+ *   1  the `.vs` file needs work: it has errors, is not in canonical form, has
+ *      no scenes where a video was asked for, or uses a picture that cannot be
+ *      drawn
  *   2  the command could not be run, or not to its end: a wrong command line, a
  *      file that cannot be read or written, a toolchain that is not there, a
- *      render that was stopped
+ *      render that was stopped, no video to take a sheet from
  *   3  there is no browser or no GPU to draw with (`board`, `render`)
  *
  * Diagnostics are printed one to a line as `CODE file:line:col message`, where
  * `file` is the entry's own name without its folders.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { constants, existsSync, realpathSync } from "node:fs";
+import { access, chmod, mkdir, readFile, realpath, rename, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION } from "@videoscript/engine/version";
 import {
-  ALL_CODES, applyFixes, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
+  ALL_CODES, applyFixes, collectRefs, explainAt, explainCode, format, formatDiagnostic, nearest, parse,
   type Diagnostic, type ProjectState, type Timeline,
 } from "@videoscript/lang";
 import { boardProject } from "./board.js";
+import { exportFileName } from "./export.js";
 import { BROWSERS, type BrowserName } from "./browser.js";
+import { discard, patiently, sameFile, temporaryIn, writeThrough } from "./disk.js";
 import { assetFolders } from "./folders.js";
 import { startServer } from "./server.js";
 import { renderProject, type RenderProgress } from "./render.js";
 import { Session, fileProblem, unreadable } from "./session.js";
+import { MAX_SHEETS, MAX_SHOWN, countOf, drawFrame, drawSheets, lookAt, type Video } from "./sheet.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
 type Out = (line: string) => void;
@@ -46,7 +50,7 @@ const USAGE: readonly string[] = [
   "  vs explain CODE                    what a diagnostic code means",
   "  vs explain FILE @TIME              what is on screen at a time (@1s, @45f, @hit, @two.start) and which line put it there;",
   "                                     the @ may be left out, and in PowerShell has to be, or be quoted",
-  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH or to standard output",
+  "  vs compile FILE [-o PATH]          the timeline as JSON, to PATH, which ends in .json, or to standard output",
   "  vs board FILE [-o DIR] [--headed] [--browser NAME]",
   "                                     draw the storyboard: the scenes as sketched panels with captions and arrows, on sheets",
   "                                     board-01.png, board-02.png, … in .videoscript/out beside the file, or in DIR, and print",
@@ -56,12 +60,19 @@ const USAGE: readonly string[] = [
   "                                     path that ends in .mp4; its path is the last line printed. Parts that an earlier render or",
   "                                     the editor has drawn are used again. A CPU instead of a GPU is refused unless",
   "                                     --allow-software; --raw has FFmpeg encode in place of the browser; Ctrl+C stops it",
+  "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
+  "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
+  "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
+  "                                     NAME-sheet.png in .videoscript/out beside the file, or PNG. --every N takes every Nth",
+  "                                     frame, --from and --to a part, --at one frame at full size. More than 60 frames go on more",
+  "                                     sheets, -01, -02, …; their paths are the last lines printed. A TIME is written as for",
+  "                                     vs explain, and for an .mp4 as 12f or 1.5s",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
   "                                     http://127.0.0.1:4717, or the next free port (N is tried first when given);",
   "                                     the project is read again whenever a file changes, unless --no-watch; Ctrl+C stops it",
   "",
-  "  --data DIR    the data directory with the toolchain; else VIDEOSCRIPT_DATA, CLAUDE_PLUGIN_DATA, then ./.vsdata",
+  "  --data DIR    the data directory with the toolchain; else the one in VIDEOSCRIPT_DATA, else in CLAUDE_PLUGIN_DATA",
   "  -h, --help    this text",
   "",
   "exit codes: 0 done, 1 the file needs work, 2 the command could not be run, 3 no usable browser or GPU",
@@ -78,6 +89,10 @@ const OPTIONS = {
   browser: { type: "string" },
   "allow-software": { type: "boolean" },
   raw: { type: "boolean" },
+  every: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+  at: { type: "string" },
   port: { type: "string" },
   "no-watch": { type: "boolean" },
   data: { type: "string" },
@@ -114,7 +129,7 @@ class UsageError extends Error {}
 // Files
 // ---------------------------------------------------------------------------
 
-/** The toolchain of the data directory: `--data`, then the two variables, then `./.vsdata`. */
+/** The toolchain of the data directory: `--data`, then what `resolveDataDir` finds without it. */
 function toolchain(flags: Flags): Toolchain {
   return findToolchain(resolveDataDir(flags.data));
 }
@@ -128,15 +143,47 @@ async function readEntry(file: string): Promise<string> {
   }
 }
 
-/** Writes a file, making the folders it needs. `shown` is the path as the user knows it. */
-async function writeText(path: string, shown: string, text: string): Promise<void> {
+/**
+ * Writes a file, making the folders it needs. `shown` is the path as the user
+ * knows it. The text is written under a temporary name first, so whoever reads
+ * the file meanwhile, and whatever goes wrong, finds all of the old or all of
+ * the new one.
+ *
+ * With `expected`, the file is replaced only if that is what it still holds
+ * when the new text is ready; false when it is not, and then nothing has been
+ * done. Someone may be at work on a script while a command rewrites it.
+ */
+async function writeText(path: string, shown: string, text: string, expected?: string): Promise<boolean> {
+  let temporary: string | null = null;
   try {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, text, "utf8");
+    // Where the path goes through a link, the file it leads to: a rename would put the new file in the link's place.
+    const file = await realpath(path).catch(() => path);
+    const there = await stat(file).catch(() => null);
+    const unchanged = async () => expected === undefined || (await readFile(file, "utf8")) === expected;
+    if (!(await unchanged())) return false;
+    // A rename does not ask whether the file it replaces may be written.
+    if (there !== null) await access(file, constants.W_OK);
+    temporary = temporaryIn(dirname(file));
+    await writeThrough(temporary, Buffer.from(text, "utf8"));
+    if (there !== null) await chmod(temporary, there.mode);
+    let done = false;
+    await patiently(async () => {
+      done = await unchanged();
+      if (done) await rename(temporary!, file);
+    });
+    return done;
   } catch (error) {
     throw new VsError("X003", `cannot write "${shown}": ${fileProblem(error)}`);
+  } finally {
+    if (temporary !== null) await discard(temporary);
   }
 }
+
+/** How many times a script is read again because it was saved while it was being rewritten, before that is given up. */
+const REWRITE_TRIES = 5;
+
+const neverStill = (shown: string): VsError => new VsError("X003", `cannot write "${shown}": it is being changed by another program all the time, and was left as it is`);
 
 /** Prints a text one line at a time. The text's own line break at the end is not a line of its own. */
 function printText(text: string, out: Out): void {
@@ -163,13 +210,16 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
   let state: ProjectState = session.state();
   if (flags.fix) {
     let rewritten = false;
-    for (let pass = 0; pass < FIX_PASSES; pass++) {
+    let overtaken = 0;
+    for (let pass = 0; pass < FIX_PASSES; ) {
       // The session's text is the text these diagnostics were made from, so the fixes land where they point.
       const text = session.text();
       const fixed = applyFixes(text, state.diagnostics);
       if (fixed === text) break;
-      await writeText(session.entry, args[0]!, fixed);
-      rewritten = true;
+      if (await writeText(session.entry, args[0]!, fixed, text)) {
+        rewritten = true;
+        pass++;
+      } else if (++overtaken === REWRITE_TRIES) throw neverStill(args[0]!);
       state = await session.refresh();
     }
     if (rewritten && !flags.json) out(`fixed ${basename(session.entry)}`);
@@ -186,7 +236,15 @@ async function check(args: string[], flags: Flags, out: Out): Promise<number> {
 /** Formatting needs only the text: nothing is probed, so it works before the toolchain is set up. */
 async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
   if (flags.check && flags.write) throw new UsageError('"--check" and "--write" cannot be used together');
-  const file = args[0]!;
+  for (let tries = 0; tries < REWRITE_TRIES; tries++) {
+    const code = await formatOnce(args[0]!, flags, out);
+    if (code !== null) return code;
+  }
+  throw neverStill(args[0]!);
+}
+
+/** `null` when the file was saved between being read and being rewritten, and nothing has been done. */
+async function formatOnce(file: string, flags: Flags, out: Out): Promise<number | null> {
   const name = basename(file);
   const text = await readEntry(file);
   // A file that cannot be read as a tree cannot be printed from one. It is left as it is.
@@ -203,7 +261,7 @@ async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
   }
   if (flags.write) {
     if (formatted === text) return 0;
-    await writeText(resolve(file), file, formatted);
+    if (!(await writeText(resolve(file), file, formatted, text))) return null;
     out(`formatted ${name}`);
     return 0;
   }
@@ -219,7 +277,7 @@ async function fmt(args: string[], flags: Flags, out: Out): Promise<number> {
 const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X001",
-    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else .vsdata in the working directory. Run the setup command the message gives, or point --data at a directory that has been set up.',
+    'X001 toolchain missing. The command needs FFmpeg and ffprobe, which are not part of the package: the setup script installs them into the data directory and describes them in toolchain.json there. The code is given when no data directory is named, when that file is missing or cannot be trusted, when it names a program that is no longer there, and when ffprobe cannot be started. "vs board" also needs playwright-core, which drives the browser and is installed the same way. The data directory is the one given with --data, else the one in the VIDEOSCRIPT_DATA variable, else the one in CLAUDE_PLUGIN_DATA, else, in a checkout of the repository, .vsdata there. The working directory is never looked in, and a program that toolchain.json names outside the data directory is not run. Run the setup command the message gives, or point --data at a directory that has been set up.',
   ],
   [
     "X002",
@@ -227,7 +285,7 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "X003",
-    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.',
+    'X003 file cannot be written. The file "vs check --fix" or "vs fmt --write" was to rewrite, the output of "vs compile -o", a sheet of "vs board" or "vs sheet" or the video of "vs render" cannot be written: the file is read-only or in use (a video that is open in a player is), the folder cannot be created, a file is where a folder would have to be, or the name of a video does not end in .mp4. It is also refused when something would be lost by it: when the output is the script or a file the script uses, when a sheet would replace a picture that this tool did not make, and when a script that was to be rewritten is being changed by another program all the time. Free the file or choose another path. A video that was drawn and could not be written is not lost: its parts are kept, and the next render only joins them.',
   ],
   [
     "X004",
@@ -272,6 +330,14 @@ const TOOL_CODES: ReadonlyMap<string, string> = new Map([
   [
     "X205",
     "X205 FFmpeg could not encode. With --raw, or when the browser's own encoder is of no use, the frames of a video are encoded by FFmpeg, two seconds at a time. It ended before a part was done; the message has the frames of that part and the last thing FFmpeg said. The parts before it are kept. Render again; if the code comes back, the disk may be full, or the FFmpeg in the data directory damaged, which the setup script puts right.",
+  ],
+  [
+    "X206",
+    "X206 the piece cannot be rendered. Something in it cannot be drawn into a video, however often it is tried: a picture that is damaged or of a kind the browser cannot decode, which shows only when it is decoded and not when the file is checked, or a frame larger than this graphics card can draw. The message names it. Change it in the project and render again; the parts that were already drawn are kept.",
+  ],
+  [
+    "X301",
+    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.',
   ],
 ]);
 
@@ -444,6 +510,10 @@ function stableJson(value: unknown, indent = ""): string {
 }
 
 async function compileFile(args: string[], flags: Flags, out: Out): Promise<number> {
+  // Asked for by name, so that a slip ("-o" and the script again) cannot replace what is not a timeline.
+  if (flags.out !== undefined && extname(flags.out).toLowerCase() !== ".json") {
+    throw new UsageError(`the timeline is written as JSON: "-o" takes a path that ends in .json, not "${flags.out}"`);
+  }
   const session = await Session.open(args[0]!, toolchain(flags));
   const { timeline, diagnostics } = session.state();
   if (timeline === null) {
@@ -457,6 +527,10 @@ async function compileFile(args: string[], flags: Flags, out: Out): Promise<numb
     return 0;
   }
   printDiagnostics(diagnostics, out);
+  const own = [session.entry, ...collectRefs(parse(session.text(), basename(session.entry)).ast).sources.map((path) => resolve(dirname(session.entry), path))];
+  for (const [i, path] of own.entries()) {
+    if (await sameFile(path, flags.out)) throw new VsError("X003", `cannot write "${flags.out}": it is ${i === 0 ? "the script itself" : "a file the script uses"}`);
+  }
   await writeText(resolve(flags.out), flags.out, `${json}\n`);
   out(`wrote ${flags.out} (${timeline.duration} frames)`);
   return 0;
@@ -599,6 +673,92 @@ function aborted(signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A time in a video that has no script: frames, seconds or milliseconds from its start. */
+const VIDEO_TIME = new RegExp(`^@?(${NUMBER})(f|s|ms)$`);
+
+/** The frame on screen at a time of a video. */
+function frameIn(video: Video, written: string): number {
+  const m = VIDEO_TIME.exec(written.replace(/\s+/g, ""));
+  if (m === null) throw new TimeProblem(`"${written}" is not a time of a video: write 12f or 1.5s (the marks, scenes and beats of a piece are in its .vs file: name that)`);
+  const value = Number(m[1]);
+  return Math.floor(tidy(m[2] === "f" ? value : (value * video.fps) / (m[2] === "s" ? 1 : 1000)));
+}
+
+/** The video of a `.vs` file: the one a render without -o makes. Says so when it is older than what it is made of. */
+async function videoOf(session: Session, timeline: Timeline, out: Out): Promise<string> {
+  const path = join(dirname(session.cacheDir), "out", exportFileName(timeline.name));
+  const made = await stat(path).catch(() => null);
+  if (made === null) throw new VsError("X301", `no video to take frames from: "${basename(session.entry)}" has not been rendered to .videoscript/out/${basename(path)}: run "vs render" first, or name the .mp4`);
+  const script = await stat(session.entry).catch(() => null);
+  const newer = script !== null && script.mtimeMs > made.mtimeMs
+    ? "the script"
+    : Object.entries(timeline.sources).find(([id]) => (session.sourceFile(id)?.mtimeMs ?? 0) > made.mtimeMs)?.[1].path;
+  if (newer !== undefined) out(`the video is older than ${newer}: "vs render" makes it anew`);
+  return path;
+}
+
+const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/** About how many frames a sheet shows when nobody says how many. */
+const USUAL_TILES = 40;
+
+async function sheet(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
+  const { every, from, to, at } = flags;
+  if (at !== undefined && (every ?? from ?? to) !== undefined) throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--from" or "--to"');
+  if (every !== undefined && !/^0*[1-9]\d{0,8}$/.test(every)) throw new UsageError(`"--every" takes a whole number from 1, not "${every}"`);
+  if (flags.out !== undefined && extname(flags.out).toLowerCase() !== ".png") throw new UsageError(`a sheet is a PNG: "-o" takes a path that ends in .png, not "${flags.out}"`);
+  const target = flags.out === undefined ? undefined : resolve(flags.out);
+  const file = args[0]!;
+  const tc = toolchain(flags);
+
+  return interruptible(run.signal, async (signal) => {
+    let path = resolve(file);
+    let timeline: Timeline | null = null;
+    if (extname(file).toLowerCase() !== ".mp4") {
+      const session = await Session.open(file, tc);
+      const state = session.state();
+      timeline = state.timeline;
+      if (timeline === null) {
+        printDiagnostics(state.diagnostics, out);
+        return 1;
+      }
+      path = await videoOf(session, timeline, out);
+    }
+    const video = await lookAt(tc, path, signal);
+    const last = video.frames - 1;
+    /** The end of the video counts as its last frame, as the end of a piece is where nothing comes after it. */
+    const frameOf = (written: string): number => {
+      const frame = timeline === null ? frameIn(video, written) : frameAt(timeline, written);
+      if (frame === video.frames) return last;
+      if (frame < 0 || frame > last) throw new TimeProblem(`"${written}" is frame ${frame}, and the video has the frames 0 to ${last}`);
+      return frame;
+    };
+
+    try {
+      if (at !== undefined) {
+        const frame = frameOf(at);
+        const picture = await drawFrame(tc, video, frame, target, signal);
+        out(`frame ${frame}`);
+        out(picture);
+        return 0;
+      }
+      const shown = { from: from === undefined ? 0 : frameOf(from), to: to === undefined ? last : frameOf(to), every: 1 };
+      if (shown.to < shown.from) throw new TimeProblem(`"--from" is frame ${shown.from} and "--to" frame ${shown.to}: the part has to begin before it ends`);
+      shown.every = every === undefined ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Number(every);
+      const count = countOf(shown);
+      if (count > MAX_SHOWN) throw new TimeProblem(`that is ${count} frames, and ${MAX_SHEETS} sheets have room for ${MAX_SHOWN}: take fewer with --every, --from or --to`);
+      const sheets = await drawSheets(tc, video, shown, target, signal);
+      out(`every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame, ${shown.from} to ${shown.to}`);
+      for (const path of sheets) out(path);
+      return 0;
+    } catch (error) {
+      if (!(error instanceof TimeProblem) && !signal.aborted) throw error;
+      out(error instanceof TimeProblem ? error.message : "stopped: no sheet was written");
+      return 2;
+    }
+  });
+}
+
 async function serve(args: string[], flags: Flags, out: Out, run: RunOptions): Promise<number> {
   let port: number | undefined;
   if (flags.port !== undefined) {
@@ -630,10 +790,14 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   compile: { options: ["out"], args: [1, 1], takes: "one file", run: compileFile },
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   render: { options: ["out", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
+  sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve },
 };
 
 /** What the user typed, sorted into arguments and options. An option is kept as it was typed, for messages. */
+type ValueOption = { [K in OptionName]: (typeof OPTIONS)[K]["type"] extends "string" ? K : never }[OptionName];
+const takesValue = (name: OptionName): name is ValueOption => OPTIONS[name].type === "string";
+
 function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<OptionName, string> } {
   const { tokens } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const args: string[] = [];
@@ -645,7 +809,7 @@ function readArgs(argv: string[]): { args: string[]; flags: Flags; typed: Map<Op
     if (!Object.hasOwn(OPTIONS, token.name)) throw new UsageError(`unknown option "${token.rawName}"`);
     const name = token.name as OptionName;
     typed.set(name, token.rawName);
-    if (name === "out" || name === "data" || name === "port" || name === "browser") {
+    if (takesValue(name)) {
       // "--data --fix" is a value that was left out, not a directory called "--fix"; "--data=-x" says otherwise.
       if (typeof token.value !== "string" || (!token.inlineValue && token.value.startsWith("-"))) throw new UsageError(`"${token.rawName}" needs a value`);
       flags[name] = token.value;
@@ -676,7 +840,7 @@ async function dispatch(argv: string[], out: Out, run: RunOptions): Promise<numb
 }
 
 /** The exit codes of failures that are not "the command could not be run", by their code. */
-const EXITS: Readonly<Record<string, number>> = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3 };
+const EXITS: Readonly<Record<string, number>> = { X006: 1, X103: 1, X201: 3, X202: 3, X203: 3, X206: 1 };
 
 /** Prints to standard output. */
 function print(line: string): void {

@@ -511,7 +511,7 @@ describe("vs render", () => {
     const { text } = await run(["--help"]);
     expect(text).toContain("vs render FILE [-o OUT] [--headed] [--allow-software] [--browser NAME] [--raw]");
     expect(text).toMatch(/exit codes: 0 .*1 .*2 .*3 .*(browser|GPU)/);
-    for (const code of ["X003", "X101", "X103", "X201", "X202", "X203", "X204", "X205"]) {
+    for (const code of ["X003", "X101", "X103", "X201", "X202", "X203", "X204", "X205", "X206"]) {
       const r = await run(["explain", code]);
       expect(r.code, code).toBe(0);
       expect(r.lines, code).toHaveLength(1);
@@ -571,15 +571,27 @@ describe("when the browser's encoder cannot", () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
-  test("a size no H.264 video can have is not tried again: FFmpeg has no other answer to it", async () => {
+  test("a size no H.264 video can have is an error of the script, and no browser is asked", async () => {
     const odd = await script("odd.vs", 'project "odd" 541x301 @30\nscene a for 1s:\n  rect 100 100\n');
-    for (const mode of [undefined, "raw"] as const) {
-      opened.mockClear();
-      const error = await errorOf(renderFile(odd, tc, mode === undefined ? {} : { mode }));
-      expect(error.message).toMatch(/541x301.*even width/);
-      expect(opened.mock.calls.length).toBeLessThanOrEqual(1);
+    for (const options of [[], ["--raw"]]) {
+      expect(await run(["render", odd, ...options])).toMatchObject({ code: 1, lines: [expect.stringMatching(/^E209 odd\.vs:1:15 each side of the frame .*even/)] });
     }
+    expect(opened).not.toHaveBeenCalled();
     expect(await names(segmentsDir())).toEqual([]);
+  });
+
+  test("a picture the browser cannot decode is the piece's fault: X206, exit 1, and no second try", async () => {
+    // Its size can be read and most of its lines are gone, which only decoding it shows.
+    const whole = join(dir, "whole.jpg");
+    expect(spawnSync(tc.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=1", "-frames:v", "1", whole], { windowsHide: true }).status).toBe(0);
+    const bytes = await readFile(whole);
+    await writeFile(join(dir, "cut.jpg"), bytes.subarray(0, bytes.length >> 1));
+    const file = await script("cut.vs", 'project "cut" 64x64 @30\nimage pic = "cut.jpg"\nscene a for 1s:\n  image pic\n');
+    expect(await run(["check", file])).toMatchObject({ code: 0, lines: [] });
+    const r = await run(["render", file]);
+    expect(r.lines.at(-1)).toMatch(/^X206 the piece cannot be rendered: The image cut\.jpg cannot be decoded by this browser\. /);
+    expect(r.code).toBe(1);
+    expect(opened).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -682,13 +694,17 @@ describe("when the page or the browser fails", () => {
   test("an FFmpeg that is nowhere is the toolchain's fault: X001, however late it is noticed", async () => {
     // Noticed when the GPU's encoder is tried, or, where there is none to try, by the first frame: then it has come
     // back from the server by way of the page, and still has its own code.
-    for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }]) {
-      const bare = { ...tc, encoders, ffmpeg: join(dir, "no-ffmpeg.exe") };
-      const error = await errorOf(renderFile(await script("mid.vs", SMALL.replace("64x64", "640x360")), bare, { mode: "raw" }));
-      expect(error.message).toMatch(/^X001 toolchain missing: .*ffmpeg cannot be started/);
-      expect(error.message).not.toContain(dir);
+    // So is one that is there and is no program, as an install that was cut off leaves it.
+    await writeFile(join(dir, "half-ffmpeg.exe"), "MZ, and no more");
+    for (const name of ["no-ffmpeg.exe", "half-ffmpeg.exe"]) {
+      for (const encoders of [{ h264_qsv: true, libx264: true }, { libx264: true }]) {
+        const bare = { ...tc, encoders, ffmpeg: join(dir, name) };
+        const error = await errorOf(renderFile(await script("mid.vs", SMALL.replace("64x64", "640x360")), bare, { mode: "raw" }));
+        expect(error.message, name).toMatch(/^X001 toolchain missing: .*ffmpeg cannot be started/);
+        expect(error.message, name).not.toContain(dir);
+      }
     }
-    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledTimes(2);
     expect(await names(segmentsDir())).toEqual([]);
   });
 });

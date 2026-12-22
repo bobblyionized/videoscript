@@ -40,6 +40,7 @@ import { ENGINE_VERSION } from "@videoscript/engine/version";
 import type { Timeline } from "@videoscript/lang";
 import { WebSocket } from "ws";
 import { discard } from "./disk.js";
+import { ffFile } from "./ffpath.js";
 import { STDERR_KEPT, complaint, run, type AwaitedSegment, type ExportStore } from "./export.js";
 import { setupCommand } from "./folders.js";
 import { VsError, type Toolchain } from "./toolchain.js";
@@ -112,6 +113,7 @@ export async function chooseRawEncoder(tc: Toolchain, piece: Piece, bitrate: num
 const frameSize = ({ width, height }: Piece): number => width * height * 1.5;
 
 const refused = (why: string): VsError => new VsError("X102", `invalid segment: ${why}`);
+const unstarted = (code = "unknown error"): VsError => new VsError("X001", `toolchain missing: run setup again: ffmpeg cannot be started (${code})`);
 
 /** One segment on its way through an FFmpeg of its own. */
 class Encoding {
@@ -123,16 +125,26 @@ class Encoding {
   /** Resolves when the process is gone, with its exit code; null when it was killed, or never was. */
   private readonly over: Promise<number | null>;
 
-  /** `file` is where FFmpeg writes. It is this object's to delete. */
+  /**
+   * `file` is where FFmpeg writes. It is this object's to delete.
+   *
+   * @throws VsError `X001` when FFmpeg is no program at all. One that cannot be
+   *   started for another reason is noticed by the first frame.
+   */
   constructor(tc: Toolchain, encoder: RawEncoder, readonly place: AwaitedSegment, private readonly file: string) {
     const { segment, timeline, bitrate } = place;
     this.next = segment.start;
     const args = [
       "-hide_banner", "-nostdin", "-v", "error", "-y",
       "-f", "rawvideo", "-pix_fmt", "nv12", "-video_size", `${timeline.width}x${timeline.height}`, "-framerate", String(timeline.fps), ...BT709, "-i", "pipe:0",
-      ...encoding(encoder, bitrate, segment.end - segment.start), "-f", "mp4", `file:${file}`,
+      ...encoding(encoder, bitrate, segment.end - segment.start), "-f", "mp4", ffFile(file),
     ];
-    const child = (this.child = spawn(tc.ffmpeg, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }));
+    try {
+      this.child = spawn(tc.ffmpeg, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      throw unstarted((error as NodeJS.ErrnoException).code);
+    }
+    const { child } = this;
     child.stdout.resume();
     child.stderr.setEncoding("utf8").on("data", (text: string) => (this.stderr = (this.stderr + text).slice(-STDERR_KEPT)));
     // A write that fails says so to whoever wrote.
@@ -176,7 +188,7 @@ class Encoding {
   }
 
   private failure(): VsError {
-    if (this.unstarted !== null) return new VsError("X001", `toolchain missing: run setup again: ffmpeg cannot be started (${this.unstarted})`);
+    if (this.unstarted !== null) return unstarted(this.unstarted);
     const { start, end } = this.place.segment;
     return new VsError("X205", `ffmpeg could not encode frames ${start} to ${end - 1}${complaint(this.stderr, [this.file])}`);
   }

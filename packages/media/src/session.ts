@@ -21,8 +21,8 @@
  * `sourcePath` is the only way from an id back to a file.
  */
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { BUNDLED_FONTS, Project, collectRefs, formatDiagnostic, parse, type ExportSettings, type ProjectState, type SourceMeta, type Timeline } from "@videoscript/lang";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { BUNDLED_FONTS, Project, formatDiagnostic, type ExportSettings, type ProjectState, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
 import { loadProject, sha256, type LoaderIO } from "@videoscript/lang/node";
 import { HashCache, sourceId } from "./hashes.js";
 import { probe } from "./probe.js";
@@ -36,8 +36,8 @@ import { VsError, type Toolchain } from "./toolchain.js";
  */
 export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned" });
 
-/** A font named by the path of its file ends in one of these. */
-const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
+/** How long the segments of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
+const LONGEST_TURN_MS = 20;
 
 /** What a remembered probe is trusted on. */
 interface Stamp {
@@ -50,9 +50,9 @@ export interface SourceFile extends Stamp {
   path: string;
 }
 
-/** What ffprobe said about a file when it had this size and modification time; `null` for a file that is not media. */
+/** What was learnt about a file when it had this size and modification time: what it is, or why it cannot be used. */
 interface Probed extends Stamp {
-  meta: SourceMeta | null;
+  meta: SourceMeta | SourceProblem;
 }
 
 /** The entry file could not be read. Kept apart from every other failure: it is the one a refresh survives. */
@@ -103,14 +103,6 @@ export function compiled(session: Session): Timeline {
   const errors = diagnostics.filter((d) => d.severity === "error");
   const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
   throw new VsError("X006", `the file has errors: ${errors[0] === undefined ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
-}
-
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export class Session {
@@ -231,7 +223,7 @@ export class Session {
     // The timeline may be older than the disk (a broken save keeps the last good one). A file that has since been
     // replaced no longer holds the bytes this id stands for, and an id must never answer with other bytes.
     const known = path === undefined ? undefined : this.probes.get(path);
-    return path !== undefined && known?.meta?.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
+    return path !== undefined && known !== undefined && "id" in known.meta && known.meta.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
   }
 
   private async reload(): Promise<ProjectState> {
@@ -250,42 +242,28 @@ export class Session {
     const io: LoaderIO = {
       fonts: [...BUNDLED_FONTS],
       readFile: async (path) => {
-        let text: string;
         try {
-          text = await readFile(path, "utf8");
+          return await readFile(path, "utf8");
         } catch (error) {
           throw new EntryUnreadable(error);
         }
-        // The loader takes the fonts after it has read the entry, so they can be decided from its text.
-        io.fonts = [...BUNDLED_FONTS, ...(await this.fontFiles(text))];
-        return text;
       },
       probe: (path) => this.probeSource(path),
     };
     const input = await loadProject(this.entry, io);
-    const next = this.project.update(input);
+    let since = performance.now();
+    const next = await this.project.updateWithPauses(input, () => {
+      if (performance.now() - since < LONGEST_TURN_MS) return undefined;
+      // Whatever has come in meanwhile gets its turn: a request, a socket, a signal to stop.
+      return new Promise<void>((resume) => setImmediate(() => {
+        since = performance.now();
+        resume();
+      }));
+    });
     this.source = input.text;
     this.unread = null;
     this.current = next;
     return next;
-  }
-
-  /** A path the script names, as an absolute path: the loader's rule, so both look in the same place. */
-  private locate(written: string): string {
-    return isAbsolute(written) ? normalize(written) : join(this.folder, written);
-  }
-
-  /**
-   * The fonts the script names by the path of a font file that is there. They
-   * are usable under the name the script gives them, beside the bundled
-   * families; a font file that is missing is an unknown font.
-   */
-  private async fontFiles(text: string): Promise<string[]> {
-    const found: string[] = [];
-    for (const name of collectRefs(parse(text, basename(this.entry)).ast).fonts) {
-      if (FONT_FILE.test(name) && (await isFile(this.locate(name)))) found.push(name);
-    }
-    return found;
   }
 
   /**
@@ -300,17 +278,16 @@ export class Session {
   }
 
   /**
-   * The loader's probe: what a file is and the id of its content, or `null`
-   * when it is missing or is not an image or audio. ffprobe and the hash are
+   * The loader's probe: what a file is and the id of its content, why it
+   * cannot be used, or `null` when it is missing. ffprobe and the hash are
    * asked only when the file is new here or its size or modification time
    * has changed.
    */
-  private async probeSource(path: string): Promise<SourceMeta | null> {
+  private async probeSource(path: string): Promise<SourceMeta | SourceProblem | null> {
     const absolute = resolve(path);
     let stamp: Stamp;
     try {
       const info = await stat(absolute);
-      if (!info.isFile()) throw new Error("not a file");
       stamp = { size: info.size, mtimeMs: info.mtimeMs };
     } catch {
       this.probes.delete(absolute);
@@ -320,15 +297,25 @@ export class Session {
     if (known !== undefined && known.size === stamp.size && known.mtimeMs === stamp.mtimeMs) return this.remember(absolute, known.meta);
 
     const found = await probe(this.toolchain, absolute);
-    let meta: SourceMeta | null = null;
-    if (found !== null) {
+    // There a moment ago, gone now: the same as missing, and what was known about it no longer holds.
+    const gone = (): null => {
+      this.probes.delete(absolute);
+      return null;
+    };
+    if (found === null) return gone();
+    let meta: SourceMeta | SourceProblem;
+    if ("problem" in found) {
+      meta = { problem: found.problem };
+      if (found.passing === true) {
+        this.probes.delete(absolute);
+        return meta;
+      }
+    } else {
       let hash: string;
       try {
         hash = await this.hashes.hashFile(absolute);
       } catch {
-        // There a moment ago, gone now: the same as missing, and what was known about it no longer holds.
-        this.probes.delete(absolute);
-        return null;
+        return gone();
       }
       meta = { id: sourceId(hash), path: this.shownPath(absolute), kind: found.kind, duration: found.duration, width: found.width, height: found.height };
     }
@@ -337,8 +324,8 @@ export class Session {
     return this.remember(absolute, meta);
   }
 
-  private remember(absolute: string, meta: SourceMeta | null): SourceMeta | null {
-    if (meta !== null) this.paths.set(meta.id, absolute);
+  private remember(absolute: string, meta: SourceMeta | SourceProblem): SourceMeta | SourceProblem {
+    if ("id" in meta) this.paths.set(meta.id, absolute);
     return meta;
   }
 }

@@ -422,6 +422,28 @@ describe("edits that change no picture", () => {
 // Broken saves
 // ---------------------------------------------------------------------------
 
+describe("an update that lets others work in between", () => {
+  test("gives what update gives, and pauses between the segments", async () => {
+    const other = new Project(SETTINGS, sha256);
+    for (const text of [SRC, SRC, edit(SRC, "#00ff00", "#00ffff"), "", edit(SRC, "for 2s", "for 1s")]) {
+      let pauses = 0;
+      const state = await project.updateWithPauses(input(text), async () => void pauses++);
+      expect(state).toEqual(other.update(input(text)));
+      expectConsistent(state);
+      // Only what is worked out again is paused in: nothing is for the same text, and nothing for a broken one.
+      expect(pauses).toBe(state.dirty.length === 0 ? 0 : state.segments.length);
+    }
+  });
+
+  test("a pause that fails leaves the project as it was", async () => {
+    const before = project.update(input(SRC));
+    const longer = input(`${SRC}scene four for 2s:\n  rect 10 10\n`);
+    await expect(project.updateWithPauses(longer, () => Promise.reject(new Error("called off")))).rejects.toThrow("called off");
+    expect(project.update(input(SRC))).toEqual({ ...before, dirty: [], dirtyRanges: [] });
+    expect(project.update(longer).dirty).toEqual([3]);
+  });
+});
+
 describe("broken saves", () => {
   test("a broken save reports the last good timeline's segments, nothing dirty, the same revision, and its own diagnostics", () => {
     const good = project.update(input(edit(SRC, "scene one", "let spare = 3\nscene one")));

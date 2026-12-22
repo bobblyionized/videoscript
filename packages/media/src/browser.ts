@@ -101,7 +101,8 @@ export async function openPage(tc: Toolchain, url: string, opts: OpenOptions = {
   try {
     // Without a user data directory of ours to name, Playwright makes a new one for the run and deletes it after.
     const interrupts = opts.signal === undefined ? {} : { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
-    browser = await driver.launch({ channel: name, headless: opts.headed !== true, args: [...ARGS, ...(opts.extraArgs ?? [])], timeout: START_MS, ...interrupts });
+    // Left to itself, Playwright starts the browser without its sandbox, and what is opened here can be anybody's project.
+    browser = await driver.launch({ channel: name, headless: opts.headed !== true, chromiumSandbox: true, args: [...ARGS, ...(opts.extraArgs ?? [])], timeout: START_MS, ...interrupts });
   } catch (error) {
     opts.signal?.throwIfAborted();
     const why = reason(error);

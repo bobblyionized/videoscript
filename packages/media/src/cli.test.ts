@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, readFile, readdir, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { ALL_CODES, BUNDLED_FONTS, format, type Diagnostic, type Timeline } from "@videoscript/lang";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { main } from "./cli.js";
+import { writeThrough } from "./disk.js";
 import * as api from "./index.js";
 import { probe } from "./probe.js";
 import { DEFAULT_EXPORT_SETTINGS, Session } from "./session.js";
@@ -19,6 +20,13 @@ vi.mock("./probe.js", async (importOriginal) => {
   return { ...actual, probe: vi.fn(actual.probe) };
 });
 const probed = vi.mocked(probe);
+// What is written beside a project, with a way in for another program: one that saves the same file just then.
+const realWrite = (await vi.importActual<typeof import("./disk.js")>("./disk.js")).writeThrough;
+vi.mock("./disk.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./disk.js")>();
+  return { ...actual, writeThrough: vi.fn(actual.writeThrough) };
+});
+const written = vi.mocked(writeThrough);
 /** The base names of the files ffprobe was asked about since the last `mockClear`, in order. */
 const probedNames = (): string[] => probed.mock.calls.map(([, path]) => basename(path));
 
@@ -384,6 +392,71 @@ describe("check", () => {
     expect(r.lines.slice(1).map((l) => l.split(" ")[0])).toEqual(["E301"]);
   });
 
+  test("--fix never puts an older text over a newer one: what was saved meanwhile is what gets fixed", async () => {
+    const text = `${P30}image pic = "media/still.png"\nscene s for 1s:\n  image pic:\n    scale 1 -> 2 ease snapp\n`;
+    const newer = `${text}scene added for 1s:\n  rect 10 10\n`;
+    // Saved while the file's media is being looked at, which can take seconds; and again while the fix is being written.
+    const bad = await script("bad.vs", text);
+    probed.mockImplementationOnce(async (...args) => {
+      await writeFile(bad, newer);
+      return probe(...args);
+    });
+    expect(await run(["check", bad, "--fix"])).toMatchObject({ code: 0, lines: ["fixed bad.vs"] });
+    expect(await readFile(bad, "utf8")).toBe(newer.replace("snapp", "snap"));
+
+    await writeFile(bad, text);
+    written.mockImplementationOnce(async (...args) => {
+      await writeFile(bad, newer);
+      return writeThrough(...args);
+    });
+    expect(await run(["check", bad, "--fix"])).toMatchObject({ code: 0, lines: ["fixed bad.vs"] });
+    expect(await readFile(bad, "utf8")).toBe(newer.replace("snapp", "snap"));
+    expect((await readdir(dir)).filter((name) => name.startsWith(".vs-"))).toEqual([]);
+  });
+
+  test("--fix gives up on a file that does not stop changing, and leaves it to whoever is writing it", async () => {
+    const bad = await script("bad.vs", BAD);
+    let n = 0;
+    written.mockImplementation(async (...args) => {
+      await writeFile(bad, `${BAD}# ${++n}\n`);
+      return realWrite(...args);
+    });
+    try {
+      const r = await run(["check", bad, "--fix"]);
+      expect(r.code).toBe(2);
+      expect(r.lines).toEqual([`X003 cannot write "${bad}": it is being changed by another program all the time, and was left as it is`]);
+    } finally {
+      written.mockImplementation(realWrite);
+    }
+    expect(n).toBeGreaterThan(2);
+    expect(await readFile(bad, "utf8")).toBe(`${BAD}# ${n}\n`);
+    expect((await readdir(dir)).filter((name) => name.startsWith(".vs-"))).toEqual([]);
+  });
+
+  test("a script is whole at every moment while it is rewritten, and stays so when the disk is full", async () => {
+    for (const [command, text] of [[["check", "--fix"], BAD], [["fmt", "--write"], UNTIDY]] as const) {
+      const file = await script("whole.vs", text);
+      written.mockImplementationOnce(async (to, data) => {
+        await writeFile(to, data.subarray(0, 10));
+        expect(await readFile(file, "utf8"), command[0]).toBe(text);
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      });
+      const r = await run([command[0], file, command[1]]);
+      expect(r, command[0]).toMatchObject({ code: 2, lines: [`X003 cannot write "${file}": the disk is full`] });
+      expect(await readFile(file, "utf8"), command[0]).toBe(text);
+      expect((await readdir(dir)).filter((name) => name.startsWith(".vs-")), command[0]).toEqual([]);
+    }
+  });
+
+  test("a script that is reached by a link stays where it is, and the link stays a link", async () => {
+    await mkdir(p("real"));
+    await writeFile(p("real", "bad.vs"), BAD);
+    await symlink(p("real"), p("way"), "junction");
+    expect((await run(["check", p("way", "bad.vs"), "--fix"])).code).toBe(0);
+    expect(await readFile(p("real", "bad.vs"), "utf8")).toBe(BAD_FIXED);
+    expect((await lstat(p("way"))).isSymbolicLink()).toBe(true);
+  });
+
   test("--fix keeps the line endings and everything else it was not asked to change", async () => {
     const crlf = BAD.replaceAll("\n", "\r\n");
     const path = await script("crlf.vs", crlf);
@@ -453,17 +526,30 @@ describe("check", () => {
     expect(r.lines[0]).toMatch(/^W405 assets\.vs:4:14 /);
   });
 
-  test("a font file the script names is a usable font, when the file is there", async () => {
+  test("a font file the script names is refused, there or not: the engine would draw another font in its place", async () => {
     await mkdir(p("fonts"));
     await writeFile(p("fonts", "Custom Face.ttf"), "not a real font, but a file with a font's name");
     const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
-    expect(await run(["check", await script("font.vs", use("fonts/Custom Face.ttf"))])).toMatchObject({ code: 0, lines: [] });
-    for (const font of ["fonts/Missing.ttf", "Nope Sans", "media/still.png"]) {
+    for (const [font, said] of [["fonts/Custom Face.ttf", "is a font file, and font files cannot be used yet"], ["fonts/Missing.ttf", "is a font file, and font files cannot be used yet"],
+      ["Nope Sans", "unknown font"], ["media/still.png", "unknown font"]] as const) {
       const r = await run(["check", await script("font.vs", use(font))]);
       expect(r.code, font).toBe(1);
-      expect(r.lines[0], font).toMatch(/^E208 font\.vs:4:10 unknown font /);
+      expect(r.lines, font).toHaveLength(1);
+      expect(r.lines[0], font).toMatch(/^E208 font\.vs:4:10 /);
+      expect(r.lines[0], font).toContain(said);
       expect(r.lines[0], font).toContain(`the fonts are ${BUNDLED_FONTS.join(", ")}`);
     }
+  });
+
+  test("a file on another machine is refused, and nobody asks for it", async () => {
+    // Asking is what gives the user away, so it is the asking that is counted here, whoever does it.
+    probed.mockClear();
+    const text = `${P30}image a = "//127.0.0.1/share/a.png"\nimage b = "file://127.0.0.1/share/b.png"\nmusic "//127.0.0.1/share/c.wav"\n`
+      + 'scene s for 1s:\n  image a\n  image b\n  text "x":\n    font "//127.0.0.1/share/d.ttf"\n';
+    const r = await run(["check", await script("far.vs", text)]);
+    expect(r.code).toBe(1);
+    expect(r.lines.map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(["E213 far.vs:2:11", "E213 far.vs:3:11", "E213 far.vs:4:7", "E213 far.vs:9:10"]);
+    expect(probed).not.toHaveBeenCalled();
   });
 });
 
@@ -861,6 +947,32 @@ describe("compile", () => {
     expect(Object.values(tl.statements).every((s) => s.file === "ödd name.vs")).toBe(true);
   });
 
+  test("-o is a .json file, and never the script or a file the script names", async () => {
+    const before = { script: await readFile(entry), picture: await sha256File(p("media", "still.png")) };
+    for (const target of [entry, p("media", "still.png"), p("timeline"), p("tl.json.txt")]) {
+      const r = await run(["compile", entry, "-o", target]);
+      expect(r.code, target).toBe(2);
+      expect(r.lines[0], target).toBe(`the timeline is written as JSON: "-o" takes a path that ends in .json, not "${target}"`);
+    }
+    expect(await readFile(entry)).toEqual(before.script);
+    expect(await sha256File(p("media", "still.png"))).toBe(before.picture);
+
+    // One with the right name can still be one of the project's own, under any spelling and whatever it is.
+    const text = `${P30}image notes = "media/Notes.json"\nmusic "bed.json"\nscene s for 1s:\n  image notes\n`;
+    await writeFile(p("media", "Notes.json"), '{"mine":1}');
+    await copyFile(p("media", "click_120bpm.wav"), p("bed.json"));
+    const named = await script("named.json", text);
+    await link(named, p("linked.json"));
+    for (const [target, what] of [[named, "the script itself"], [p("linked.json"), "the script itself"], [p("media", ".", "Notes.json"), "a file the script uses"], [p("bed.json"), "a file the script uses"]] as const) {
+      const bytes = await readFile(target);
+      const r = await run(["compile", named, "-o", target]);
+      expect(r.code, target).toBe(2);
+      expect(r.lines.at(-1), target).toBe(`X003 cannot write "${target}": it is ${what}`);
+      expect(await readFile(target), target).toEqual(bytes);
+    }
+    expect((await run(["compile", named, "-o", p("TL.JSON")])).code).toBe(0);
+  });
+
   test("an output that cannot be written is one line and exit 2", async () => {
     // A folder cannot be created under a file.
     const r = await run(["compile", entry, "-o", p("mini.vs", "tl.json")]);
@@ -1178,21 +1290,17 @@ describe("Session", () => {
     expect(hashes(slower)).not.toEqual(hashes(newer));
   });
 
-  test("a font file the script names is offered to the compiler; one that is not there is not", async () => {
+  test("the fonts are the bundled families, and a font file that is there is not one more", async () => {
     await mkdir(p("fonts"));
     await writeFile(p("fonts", "Custom.otf"), "stand-in");
     const use = (font: string) => `${P30}scene s for 1s:\n  text "x":\n    font "${font}"\n`;
     const session = await Session.open(await script("font.vs", use("fonts/Custom.otf")), tc);
-    expect(session.state().diagnostics).toEqual([]);
-    expect(session.state().timeline!.layers[0]!.text!.font).toBe("fonts/Custom.otf");
-
-    await rm(p("fonts", "Custom.otf"));
-    const gone = await session.refresh();
-    expect(gone.diagnostics.map((d) => d.code)).toEqual(["E208"]);
-    expect(gone.diagnostics[0]!.message).toBe(`unknown font "fonts/Custom.otf": the fonts are ${BUNDLED_FONTS.join(", ")}`);
+    expect(session.state().diagnostics.map((d) => d.code)).toEqual(["E208"]);
+    expect(session.state().timeline).toBeNull();
 
     await writeFile(session.entry, use("Instrument Serif"));
     expect((await session.refresh()).diagnostics).toEqual([]);
+    expect(session.state().timeline!.layers[0]!.text!.font).toBe("Instrument Serif");
   });
 });
 
@@ -1234,7 +1342,7 @@ describe.skipIf(!builtIsCurrent)("the built command (skipped until `npm run buil
   /** Runs `node dist/cli.js` as a user would, with no shell in between. */
   const vs = (args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
     spawnSync(process.execPath, [builtCli, ...args], { encoding: "utf8", windowsHide: true, cwd: options.cwd ?? root, env: options.env ?? process.env });
-  /** The environment with neither data variable, so only --data and ./.vsdata are left. */
+  /** The environment with neither data variable, so only --data and the repository's own .vsdata are left. */
   const bare = (): NodeJS.ProcessEnv => {
     const env = { ...process.env };
     delete env.VIDEOSCRIPT_DATA;
@@ -1281,17 +1389,21 @@ describe.skipIf(!builtIsCurrent)("the built command (skipped until `npm run buil
     expect(vs(["explain", "nothing-here"], { cwd: dir }).stdout).toMatch(/^unknown code "nothing-here": /);
   });
 
-  test("with no flag and no variable the data directory is ./.vsdata", async () => {
-    // A working directory whose .vsdata describes the same toolchain.
-    await mkdir(p("cwd", ".vsdata"), { recursive: true });
-    await copyFile(join(dataDir, "toolchain.json"), p("cwd", ".vsdata", "toolchain.json"));
-    expect(vs(["check", entry], { cwd: p("cwd"), env: bare() }).status).toBe(0);
+  test("with no flag and no variable a .vsdata in the working directory is not looked at", async () => {
+    // A project that brings a toolchain of its own: what its toolchain.json names would be run.
+    await mkdir(p("theirs", ".vsdata"), { recursive: true });
+    const tool = p("theirs", ".vsdata", "tool.exe");
+    await writeFile(tool, "not a program");
+    await writeFile(p("theirs", ".vsdata", "toolchain.json"), JSON.stringify({ ffmpeg: { ok: true, ffmpeg: tool, ffprobe: tool } }));
+    // The premise: named on the command line, it is used.
+    expect(vs(["check", entry, "--data", ".vsdata"], { cwd: p("theirs"), env: bare() }).stdout).toContain(tool);
 
-    // And one with no .vsdata: the toolchain is missing.
-    await mkdir(p("elsewhere"));
-    const none = vs(["check", entry], { cwd: p("elsewhere"), env: bare() });
-    expect(none.status).toBe(2);
-    expect(none.stdout).toMatch(/^X001 toolchain missing/);
-    expect(none.stdout).toContain(p("elsewhere", ".vsdata"));
+    const got = vs(["check", entry], { cwd: p("theirs"), env: bare() });
+    expect(got.stdout + got.stderr).not.toContain("theirs");
+    // The repository's own is, wherever the command is run from; when it has none, it is named.
+    const own = join(root, ".vsdata");
+    if (existsSync(join(own, "toolchain.json"))) expect(got).toMatchObject({ status: 0, stdout: "" });
+    else expect(got).toMatchObject({ status: 2, stdout: expect.stringMatching(/^X001 toolchain missing/) as unknown });
+    expect(vs(["check", entry], { cwd: dir, env: bare() }).stdout).toBe(got.stdout);
   });
 });

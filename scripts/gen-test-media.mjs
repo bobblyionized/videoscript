@@ -18,7 +18,7 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument: ${argv[i]}`);
   }
   args.out = resolve(args.out);
-  args.data = resolve(args.data ?? process.env.VIDEOSCRIPT_DATA ?? process.env.CLAUDE_PLUGIN_DATA ?? ".vsdata");
+  args.data = resolve(args.data ?? process.env.VIDEOSCRIPT_DATA ?? process.env.CLAUDE_PLUGIN_DATA ?? fileURLToPath(new URL("../.vsdata", import.meta.url)));
   return args;
 }
 

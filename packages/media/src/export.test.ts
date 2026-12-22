@@ -156,6 +156,17 @@ async function hold(file: string): Promise<() => Promise<void>> {
 // The tests of the plan
 // ---------------------------------------------------------------------------
 
+test("a video is never written over the project's own music, whatever that is called", async () => {
+  const song = wav("sin(440*2*PI*t)", 1);
+  const p = await small(`music "song.mp4"\n${FOUR_SECONDS}`, { files: { "song.mp4": song } });
+  expect(p.session.state().timeline!.audio).toHaveLength(1);
+  const { jobId } = p.store.begin(12e6);
+  for (const said of [failure(p.store.checkOutput(jobId, join(p.dir, "SONG.mp4"))), failure(p.store.finish(await drawn(p), join(p.dir, "song.mp4")))]) {
+    expect((await said).message).toMatch(/^X003 cannot write "song\.mp4": the piece uses this file/i);
+  }
+  expect((await readFile(join(p.dir, "song.mp4"))).equals(song)).toBe(true);
+});
+
 describe("the plan's tests", () => {
   let p: Opened;
   let store: ExportStore;

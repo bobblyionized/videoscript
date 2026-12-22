@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ALL_CODES, formatDiagnostic, type Diagnostic } from "../diagnostics.js";
+import { quoteString } from "../syntax/lexer.js";
 import { parse } from "../syntax/parser.js";
 import { EASINGS } from "../timeline/easing.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
@@ -1148,10 +1149,10 @@ describe("diagnostics", () => {
     for (const src of [
       scene("image nope"), scene("rect 1 1:", "  scael 2"), scene("rect 1 1:", "  scale 1 -> 2 ease snapp"), scene("rect 1 1:", "  rotate 10px"),
       scene("rect 1 1 at nope"), `${P30}\nlet a = 1\nlet a = 2\nscene s for 1s\n`, scene('text "x":', '  font "Nope"'), scene("rect 1 1:", "  opacity 200%"),
-      `${P30}\nscene s for 1bar\n`, 'project "t"\n', scene("ellipse 1 1:", "  radius 4"), `${P30}\nscene s\n`, scene("rect 1 1 for 2s"),
+      `${P30}\nscene s for 1bar\n`, 'project "t"\n', scene("ellipse 1 1:", "  radius 4"), `${P30}\nscene s\n`, scene("rect 1 1 for 2s"), scene('text "x":', '  font "//host/share/a.ttf"'),
       scene("rect 1 1 for 0s"), scene("rect 1 1 at -1s"), scene("rect 1 1:", "  scale 1", "  scale 2"), `${P30}\nimage m = "missing.png"\n`,
     ]) for (const code of codes(src)) seen.add(code);
-    expect([...seen].sort()).toEqual(["E201", "E202", "E203", "E204", "E205", "E206", "E208", "E209", "E210", "E211", "E212", "E301", "E302", "E303", "E304", "E305", "W401", "W404", "W405"]);
+    expect([...seen].sort()).toEqual(["E201", "E202", "E203", "E204", "E205", "E206", "E208", "E209", "E210", "E211", "E212", "E213", "E301", "E302", "E303", "E304", "E305", "W401", "W404", "W405"]);
     for (const code of seen) expect(ALL_CODES).toContain(code);
   });
 
@@ -1375,7 +1376,42 @@ describe("diagnostics", () => {
     });
   });
 
+  describe("E213 path on the network", () => {
+    const places = ["//cdn.example/share/logo.png", "\\\\cdn.example\\share\\logo.png", "/\\cdn.example/share/logo.png", "\\/cdn.example/share/logo.png",
+      "\\\\?\\UNC\\cdn.example\\share\\logo.png", "\\\\?\\C:\\logo.png", "file://cdn.example/share/logo.png", "FILE:\\\\cdn.example\\share\\logo.png", "//"];
+    const named = (path: string) => quoteString(path);
+    test("for a picture, for music and for a font, whatever the caller knows of the file", () => {
+      for (const path of places) {
+        const meta: SourceMeta = { id: "eeeeeeeeeeeeeeee", path, kind: "image", duration: 0, width: 4, height: 4 };
+        for (const sources of [{}, { [path]: null }, { [path]: meta }]) {
+          const image = compile(input(`${P30}\nimage a = ${named(path)}\nscene s for 1s:\n  image a\n`, { sources }));
+          expect(image.diagnostics.map((d) => [d.code, d.severity, d.line, d.col]), path).toEqual([["E213", "error", 2, 11]]);
+          expect(image.timeline, path).toBeNull();
+          expect(compile(input(`${P30}\nmusic ${named(path)}\nscene s for 1s\n`, { sources })).diagnostics.map((d) => [d.code, d.line]), path).toEqual([["E213", 2]]);
+        }
+        expect(codes(scene('text "x":', `  font ${named(path)}`)), path).toEqual(["E213"]);
+      }
+      expect(diag(`${P30}\nimage a = "//cdn.example/x.png"\nscene s for 1s:\n  image a\n`, "E213").message)
+        .toBe('"//cdn.example/x.png" is on the network, and a script names files on this machine only: copy the file into the project');
+    });
+    test("not for a path that only looks a little like one", () => {
+      for (const path of ["/logo.png", "a//b.png", "C:\\pictures\\logo.png", "file:/logo.png", "file:///C:/logo.png", "files//logo.png", "http://cdn.example/logo.png", " //x.png"]) {
+        expect(codes(`${P30}\nimage a = ${named(path)}\nscene s for 1s:\n  image a\n`), path).toEqual(["W405"]);
+      }
+    });
+  });
+
   describe("E208 unknown font", () => {
+    test("a font given as a file says that files cannot be used yet, and offers none in its place", () => {
+      for (const path of ["Mine.ttf", "fonts/Anton.otf", "C:\\fonts\\Inter.WOFF2", "inter.woff", "all.ttc"]) {
+        const d = diag(scene('text "x":', `  font ${quoteString(path)}`), "E208");
+        expect(d.message, path).toBe(`${quoteString(path)} is a font file, and font files cannot be used yet: the fonts are ${BUNDLED_FONTS.join(", ")}`);
+        expect(d, path).not.toHaveProperty("suggestion");
+        expect(d, path).not.toHaveProperty("fix");
+      }
+      // Whatever the caller offers.
+      expect(compile(input(scene('text "x":', '  font "Mine.ttf"'), { fonts: ["Mine.ttf"] })).diagnostics.map((d) => d.code)).toEqual(["E208"]);
+    });
     test("with the nearest font, quoted, as a fix", () => {
       const d = diag(scene('text "x":', '  font "Intre"'), "E208");
       expect(d).toMatchObject({ line: 4, col: 10, endCol: 17, suggestion: "Inter", fix: { line: 4, col: 10, endLine: 4, endCol: 17, text: '"Inter"' } });
@@ -1394,6 +1430,15 @@ describe("diagnostics", () => {
       expect(codes('project "t" 1080x1920 @0\nscene s for 1s\n')).toEqual(["E209"]);
       expect(codes('project "t" 1080x1920 @1000\nscene s for 1s\n')).toEqual(["E209"]);
       expect(codes('project "t" 99999x1920 @30\nscene s for 1s\n')).toEqual(["E209"]);
+    });
+    test("a frame no video can have: H.264 has even sides only, and FFmpeg takes no more than so many pixels", () => {
+      for (const [size, near] of [["321x180", "320x180"], ["320x181", "320x180"], ["1081x1921", "1080x1920"], ["1x1", "2x2"]] as const) {
+        const d = diag(`project "t" ${size} @30\nscene s for 1s\n`, "E209");
+        expect(d, size).toMatchObject({ line: 1, col: 13, endCol: 13 + size.length, suggestion: near, fix: { line: 1, col: 13, endLine: 1, endCol: 13 + size.length, text: near } });
+        expect(d.message, size).toBe("each side of the frame has to be an even number of pixels: an H.264 video has no other sizes");
+      }
+      expect(codes('project "t" 16384x16384 @30\nscene s for 1s\n')).toEqual(["E209"]);
+      for (const size of ["2x2", "16384x2", "2x16384", "16384x8192", "7680x4320"]) expect(codes(`project "t" ${size} @30\nscene s for 1s\n`), size).toEqual([]);
     });
     test("top-level numbers", () => {
       expect(codes(`${P30}\ntempo 0\nscene s for 1s\n`)).toEqual(["E209"]);
@@ -1677,6 +1722,16 @@ describe("diagnostics", () => {
         expect(r.timeline).toMatchObject({ audio: [], sources: {} });
       }
     });
+    test("a file that is there and cannot be used is not called missing", () => {
+      const why = { problem: "SVG is not supported yet: export it as a PNG" };
+      const r = compile(input(`${P30}\nmusic "a.svg"\nimage pic = "b.svg"\nscene s for 1s:\n  image pic\n`, { sources: { "a.svg": why, "b.svg": why } }));
+      expect(r.diagnostics.map((d) => [d.code, d.severity, d.message])).toEqual([
+        ["W405", "warning", '"a.svg" cannot be used: SVG is not supported yet: export it as a PNG; the piece has no music'],
+        ["W405", "warning", '"b.svg" cannot be used: SVG is not supported yet: export it as a PNG; the image "pic" is drawn as a placeholder'],
+      ]);
+      expect(r.timeline!.audio).toEqual([]);
+      expect(r.timeline!.layers[0]!.source).toBe("missing:pic");
+    });
     test("a file of the wrong kind is treated as missing", () => {
       const r = compile(input(`${P30}\nmusic "a.png"\nimage pic = "bed.wav"\nscene s for 1s:\n  image pic\n`));
       expect(r.diagnostics.map((d) => d.code)).toEqual(["W405", "W405"]);
@@ -1792,9 +1847,11 @@ describe("a timeline holds only finite numbers", () => {
     expect(codes(`${P30}\ntempo 120\nscene s for 1s:\n  rect 1 1 at @${huge}:1\n`)).toEqual(["E209"]);
   });
 
-  test("the piece cannot be longer than whole frames can count", () => {
-    expect(codes(`${P30}\nscene a for 30000000s\nscene b for 30000000s\n`)).toEqual(["E209"]);
-    expect(codes(`${P30}\nscene a for 30000000s\n`)).toEqual([]);
+  test("the piece has at most 500,000 frames, and the scene that makes it longer is where it is said", () => {
+    expect(codes(`${P30}\nscene a for 300000f\nscene b for 200000f\n`)).toEqual([]);
+    const over = diag(`${P30}\nscene a for 300000f\nscene b for 200001f\nscene c for 1s\n`, "E209");
+    expect(over).toMatchObject({ line: 3, col: 13, message: "the piece is too long: it can have 500,000 frames, which is 277 minutes at 30 fps, and this scene ends at frame 500,001" });
+    expect(codes(`${P60}\nscene a for 16000000s\n`)).toEqual(["E209"]);
   });
 
   test("a number that is merely large is kept as it is", () => {
