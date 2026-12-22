@@ -691,6 +691,8 @@ export class Painter {
     else gl.uniform4f(uniform(program, "uTexel"), scale / texture.width, scale / texture.height, left / texture.width, top / texture.height);
     gl.uniform4f(uniform(program, "uRect"), rect.x0, rect.y0, rect.x1, rect.y1);
     gl.uniform1f(uniform(program, "uOpacity"), opacity);
+    // What it is drawn on is kept only where it is.
+    gl.uniform1i(uniform(program, "uEverywhere"), color === CUT ? 1 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
