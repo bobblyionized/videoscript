@@ -8,6 +8,7 @@
  */
 import type { Layer, Mat4, Timeline } from "../timeline/ir.js";
 import { identity, multiply, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
+import { isGiven } from "../timeline/placement.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { boxOf, inFrame, seenAt, type Stage } from "./stage.js";
 
@@ -64,15 +65,16 @@ const size = (a: number[]): number => Math.hypot(...a);
 const hundredth = (v: number): number => Math.round(v * 100) / 100 + 0;
 const rounded = ([x, y]: Point): Point => [hundredth(x), hundredth(y)];
 
-/** The name the author gave a layer. One the compiler made has a slash in it, which an author's cannot have. */
-const givenName = (layer: Layer): string | null => (layer.id.includes("/") ? null : layer.id);
+/** The name the author gave a layer. */
+const givenName = (layer: Layer): string | null => (isGiven(layer.id) ? layer.id : null);
 
 /** What a thing is called on the board: by its given name, its words or its file; a group without a name by the only thing in it that has one. */
 function nameOf(tl: Timeline, part: Part): string | null {
   const { layer } = part;
   const given = givenName(layer);
   if (given !== null) return given;
-  if (part.kids.length > 0) {
+  // A text in pieces is a group with all of its words.
+  if (part.kids.length > 0 && layer.words === null) {
     const names = new Set(part.kids.map((kid) => nameOf(tl, kid)).filter((name) => name !== null));
     return names.size === 1 ? [...names][0]! : null;
   }

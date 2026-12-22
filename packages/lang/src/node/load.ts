@@ -12,7 +12,9 @@
  */
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { collectRefs, type CompileInput, type SourceMeta, type SourceProblem } from "../compile/compile.js";
-import { isNetworkPath } from "../compile/paths.js";
+import { isFontFile, isNetworkPath } from "../compile/paths.js";
+import { everyStatement } from "../compile/scope.js";
+import type { FontBook } from "../fonts/types.js";
 import { parse } from "../syntax/parser.js";
 
 export interface LoaderIO {
@@ -25,12 +27,24 @@ export interface LoaderIO {
    */
   probe(path: string): Promise<SourceMeta | SourceProblem | null>;
   /**
-   * The font families that can be used. Read once, after the entry file has
-   * been read and its files probed, so a reader that decides the fonts from
-   * the text can set them while it reads.
+   * The fonts to set the script's texts in: those that every script can use,
+   * and those in the files that this one names, each under its path as written.
+   * Asked for only when there is a text: a font takes longer to open than all
+   * else about a small script. What is wrong with a file goes to `problems`, by
+   * the same path, and null there says that it was not found; that font is then
+   * not in the book. A rejection is for something else, as with `probe`.
    */
-  fonts: string[];
+  fonts(files: readonly FontRef[]): Promise<{ book: FontBook; problems: Record<string, SourceProblem | null> }>;
 }
+
+/** A font file that a script names: how it is written there, and where that is. */
+export interface FontRef {
+  written: string;
+  path: string;
+}
+
+/** For a script without a text. */
+const NO_FONTS: FontBook = { families: [], key: "none", face: () => null };
 
 /** Sets `key` on a record as a property of its own, whatever the key is: `__proto__` is a legal path. */
 function put<T>(record: Record<string, T>, key: string, value: T): void {
@@ -66,10 +80,13 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
   const folder = dirname(entry);
   const sources: Record<string, SourceMeta | SourceProblem | null> = {};
   const known = new Map<string, SourceMeta | SourceProblem | null>();
-  for (const written of collectRefs(parse(text, file).ast).sources) {
+  const { ast } = parse(text, file);
+  const refs = collectRefs(ast);
+  const placeOf = (written: string): string => (isAbsolute(written) ? normalize(written) : join(folder, written));
+  for (const written of refs.sources) {
     let meta: SourceMeta | SourceProblem | null = null;
     if (written !== "" && !isNetworkPath(written)) {
-      const path = isAbsolute(written) ? normalize(written) : join(folder, written);
+      const path = placeOf(written);
       const seen = known.get(path);
       if (seen !== undefined) meta = seen;
       else {
@@ -79,5 +96,12 @@ export async function loadProject(entry: string, io: LoaderIO): Promise<CompileI
     }
     put(sources, written, meta);
   }
-  return { file, text, sources, fonts: [...io.fonts] };
+  let fonts = NO_FONTS;
+  if ([...everyStatement(ast.body)].some((s) => s.kind === "element" && s.element === "text")) {
+    const files = refs.fonts.filter((written) => isFontFile(written) && !isNetworkPath(written));
+    const { book, problems } = await io.fonts(files.map((written) => ({ written, path: placeOf(written) })));
+    fonts = book;
+    for (const [written, problem] of Object.entries(problems)) put(sources, written, problem);
+  }
+  return { file, text, sources, fonts };
 }

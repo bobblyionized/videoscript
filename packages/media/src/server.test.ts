@@ -621,6 +621,19 @@ describe("the live socket", () => {
     }
   });
 
+  test("a font file put where the script says pushes the state with its letters", async () => {
+    const { url, entry, dir } = await start();
+    const client = await Live.open(url);
+    await client.take();
+    await writeFile(entry, 'project "t" 1080x1920 @30\nscene s for 1s:\n  text "Halo":\n    font "assets/Mine.ttf"\n');
+    const without = await client.take();
+    expect(without.diagnostics.map((d) => d.code)).toEqual(["E208"]);
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await copyFile(join(realFonts, "Anton-Regular.ttf"), join(dir, "assets", "Mine.ttf"));
+    const with_ = await client.take((m) => m.diagnostics.length === 0);
+    expect(Object.keys(with_.timeline!.glyphs).map((key) => key.split(":")[0])).toEqual(Array(4).fill("assets/Mine.ttf"));
+  });
+
   test("an asset replaced on disk pushes a state with a new source id", async () => {
     const { url, dir } = await start();
     const still = join(dir, "media", "still.png");

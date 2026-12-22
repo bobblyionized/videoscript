@@ -83,6 +83,13 @@ const around = (lines: Point[][]): number =>
     return part + Math.hypot(x - px, y - py);
   }, 0), 0);
 
+/** What the outlines cover, holes taken off: above zero when they run clockwise on screen, and below when they run the other way. */
+const turn = (lines: Point[][]): number =>
+  lines.reduce((sum, line) => sum + line.reduce((part, [x, y], i) => {
+    const [px, py] = line[(i + line.length - 1) % line.length]!;
+    return part + px * y - x * py;
+  }, 0), 0);
+
 function merged(lines: Point[][]): Point[][] {
   const clipper = new ClipperLib.Clipper();
   clipper.AddPaths(lines.map((line) => line.map(([x, y]) => ({ X: Math.round(x * GRID), Y: Math.round(y * GRID) }))), ClipperLib.PolyType.ptSubject, true);
@@ -100,6 +107,8 @@ export function outlineData(commands: FontCommand[], unitsPerEm: number): string
   if (lines.length === 0) return "";
   const union = merged(lines);
   if (around(union) < (1 - NOTHING) * around(lines)) {
+    // Clipper's always run clockwise. Letters are filled together, and where two of them meet that run opposite ways there would be a hole.
+    if (turn(lines) < 0) for (const line of union) line.reverse();
     return union.map((line) => `${line.map((p, i) => (i === 0 ? "M" : "L") + numbers(p)).join("")}Z`).join("");
   }
   return own.map(({ command, args }) => (LETTER[command] ?? "") + numbers(args)).join("");

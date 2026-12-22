@@ -2,12 +2,13 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
-import { compile, type CompileInput, type SourceMeta } from "../compile/compile.js";
+import { compile, type CompileInput, type SourceMeta, type SourceProblem } from "../compile/compile.js";
+import { boxFonts } from "../fonts/boxes.js";
 import { Project } from "../pipeline.js";
 import { BUNDLED_FONTS } from "../timeline/fonts.js";
 import { sha256 } from "./hash.js";
 import * as nodeEntry from "./index.js";
-import { loadProject, type LoaderIO } from "./load.js";
+import { loadProject, type FontRef, type LoaderIO } from "./load.js";
 
 const P = 'project "t" 1080x1920 @30\n';
 const image = (id: string, path: string): SourceMeta => ({ id, path, kind: "image", duration: 0, width: 640, height: 480 });
@@ -27,9 +28,11 @@ function usable(sources: CompileInput["sources"]): Record<string, SourceMeta | n
  * not exist: reading it fails as the file system would, probing it gives null.
  * `read` and `probed` list the paths asked for, in order.
  */
-function fakeIO(files: Record<string, string>, mediaFiles: Record<string, SourceMeta> = {}, fonts: string[] = [...BUNDLED_FONTS]) {
+function fakeIO(files: Record<string, string>, mediaFiles: Record<string, SourceMeta> = {}, families: string[] = [...BUNDLED_FONTS], problems: Record<string, SourceProblem | null> = {}) {
   const read: string[] = [];
   const probed: string[] = [];
+  /** The font files of each time that the fonts were asked for. */
+  const asked: (readonly FontRef[])[] = [];
   const io: LoaderIO = {
     async readFile(path) {
       read.push(path);
@@ -40,9 +43,12 @@ function fakeIO(files: Record<string, string>, mediaFiles: Record<string, Source
       probed.push(path);
       return Object.hasOwn(mediaFiles, path) ? mediaFiles[path]! : null;
     },
-    fonts,
+    async fonts(files) {
+      asked.push(files);
+      return { book: boxFonts([...families, ...files.map((f) => f.written).filter((written) => !Object.hasOwn(problems, written))]), problems };
+    },
   };
-  return { io, read, probed };
+  return { io, read, probed, asked };
 }
 
 // ---------------------------------------------------------------------------
@@ -56,7 +62,7 @@ describe("the plan's test", () => {
     const text = `${P}image badge = "assets/badge.png"\nimage ghost = "assets/ghost.png"\nmusic "bed.wav" gain -6db\nscene s for 1s:\n  image badge\n  image ghost\n`;
     const badge = image("1111111111111111", join(dir, "assets", "badge.png"));
     const bed = audio("2222222222222222", join(dir, "bed.wav"));
-    const { io, read, probed } = fakeIO({ [entry]: text }, { [badge.path]: badge, [bed.path]: bed });
+    const { io, read, probed, asked } = fakeIO({ [entry]: text }, { [badge.path]: badge, [bed.path]: bed });
 
     const input = await loadProject(entry, io);
 
@@ -69,7 +75,9 @@ describe("the plan's test", () => {
     expect(read).toEqual([entry]);
     expect(input.text).toBe(text);
     expect(input.file).toBe("main.vs");
-    expect(input.fonts).toEqual([...BUNDLED_FONTS]);
+    // It has no text, so nobody opens a font for it.
+    expect(asked).toEqual([]);
+    expect(input.fonts.families).toEqual([]);
 
     // And it is what `compile` wants: the found files become sources, the missing one a placeholder with a warning.
     const result = compile(input);
@@ -126,28 +134,59 @@ describe("the entry file", () => {
     expect(compile(input).diagnostics.map((d) => d.code)).toEqual(["E111", "E103"]);
   });
 
-  test("the fonts are the loader's list, as a copy", async () => {
-    const fonts = ["Inter", "My Face"];
-    const { io } = fakeIO({ "main.vs": `${P}scene s for 1s:\n  text "x":\n    font "My Face"\n` }, {}, fonts);
-    const input = await loadProject("main.vs", io);
-    expect(input.fonts).toEqual(["Inter", "My Face"]);
-    expect(input.fonts).not.toBe(fonts);
+  test("a script with a text has the loader's fonts, wherever the text is; one without has none, and they are not asked for", async () => {
+    for (const body of ['text "x"\nscene s for 1s\n', 'scene s for 1s:\n  text "x":\n    font "My Face"\n', 'scene s for 1s:\n  group:\n    group:\n      text "x"\n']) {
+      const { io, asked } = fakeIO({ "main.vs": P + body }, {}, ["Inter", "My Face"]);
+      const input = await loadProject("main.vs", io);
+      expect(input.fonts.families).toEqual(["Inter", "My Face"]);
+      expect(asked).toEqual([[]]);
+      expect(compile(input).diagnostics).toEqual([]);
+    }
+    for (const body of ["", 'scene s for 1s:\n  note "a text"\n  rect 1 1\n']) {
+      const { io, asked } = fakeIO({ "main.vs": P + body });
+      const input = await loadProject("main.vs", io);
+      expect(input.fonts.families).toEqual([]);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  test("font files are asked for by where they are, once each, and are in the book by what the script calls them", async () => {
+    const dir = resolve("work", "halo");
+    const entry = join(dir, "main.vs");
+    const far = join(resolve("elsewhere"), "Far.otf");
+    const text = `${P}scene s for 1s:\n  text "a":\n    font "assets/Mine.ttf"\n  text "b *c*":\n    font "assets/Mine.ttf"\n    em:\n      font "../b/Odd ünï.woff2"\n  text "d":\n    font "Anton"\n  text "e":\n    font ${JSON.stringify(far)}\n`;
+    const { io, asked, probed } = fakeIO({ [entry]: text });
+    const input = await loadProject(entry, io);
+    expect(asked).toEqual([[
+      { written: "assets/Mine.ttf", path: join(dir, "assets", "Mine.ttf") },
+      { written: "../b/Odd ünï.woff2", path: join(dir, "..", "b", "Odd ünï.woff2") },
+      { written: far, path: far },
+    ]]);
+    expect(probed).toEqual([]);
+    expect(input.sources).toEqual({});
     expect(compile(input).diagnostics).toEqual([]);
   });
 
-  test("the fonts are read after the entry file, so a reader can decide them from the text", async () => {
-    const text = `${P}scene s for 1s:\n  text "x":\n    font "My Face"\n`;
-    const io: LoaderIO = {
-      async readFile() {
-        io.fonts = text.includes("My Face") ? ["Inter", "My Face"] : ["Inter"];
-        return text;
-      },
-      probe: async () => null,
-      fonts: [],
-    };
-    const input = await loadProject("main.vs", io);
-    expect(input.fonts).toEqual(["Inter", "My Face"]);
-    expect(compile(input).diagnostics).toEqual([]);
+  test("a font file that is missing or broken is told of where it is written", async () => {
+    const text = `${P}scene s for 1s:\n  text "a":\n    font "gone.ttf"\n  text "b":\n    font "bad.otf"\n  text "c":\n    font "good.ttf"\n`;
+    const { io } = fakeIO({ "main.vs": text }, {}, [...BUNDLED_FONTS], { "gone.ttf": null, "bad.otf": { problem: "it is a picture" } });
+    const { diagnostics } = compile(await loadProject("main.vs", io));
+    expect(diagnostics.map((d) => `${d.code} ${d.line} ${d.message}`)).toEqual([
+      'E208 4 the font file "gone.ttf" was not found: its path is written from the folder of the script',
+      'E208 6 the font file "bad.otf" cannot be used: it is a picture',
+    ]);
+  });
+
+  test("a font on the network is not looked for", async () => {
+    const { io, asked } = fakeIO({ "main.vs": `${P}scene s for 1s:\n  text "a":\n    font "//host/share/a.ttf"\n` });
+    expect(compile(await loadProject("main.vs", io)).diagnostics.map((d) => d.code)).toEqual(["E213"]);
+    expect(asked).toEqual([[]]);
+  });
+
+  test("an error that is not about a font file is the loader's to throw", async () => {
+    const boom = new Error("the disk is gone");
+    const { io } = fakeIO({ "main.vs": `${P}scene s for 1s:\n  text "a"\n` });
+    await expect(loadProject("main.vs", { ...io, fonts: () => Promise.reject(boom) })).rejects.toBe(boom);
   });
 });
 
@@ -415,7 +454,7 @@ describe("on a real disk", () => {
           const there = await stat(path).then((s) => s.isFile(), () => false);
           return there ? image(sha256(await readFile(path, "utf8")).slice(0, 16), path) : null;
         },
-        fonts: [...BUNDLED_FONTS],
+        fonts: async () => ({ book: boxFonts(), problems: {} }),
       };
 
       const input = await loadProject(entry, io);

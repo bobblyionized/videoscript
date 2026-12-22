@@ -1,6 +1,7 @@
-import { identity, translation, type DrawLayer, type RGBA, type TextSpec } from "@videoscript/lang";
+import { identity, translation, type DrawLayer, type RGBA } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
-import { MAX_TEXTURE_SIDE, contentBox, contentKey, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
+import { madeUp, thinness, type Letters } from "./letters.js";
+import { MAX_TEXTURE_SIDE, contentBox, contentKey, gridShift, rasterScale, rasterSize, scaleStep, spill } from "./raster.js";
 
 // Only the parts of the rasterizer that need no canvas are tested here: what a layer's
 // texture is keyed by, how large it is, and how much margin it needs. Everything that
@@ -15,7 +16,7 @@ function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
   return {
     id: "a", kind: "shape", opacity: 1, blend: "normal",
     shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, shadow: null, trim: null,
-    text: null, source: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
+    paintBox: null, source: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
     ...over,
   };
 }
@@ -112,7 +113,7 @@ describe("contentKey", () => {
       stroke: { stroke: { color: BLACK, width: 4, dash: null } },
       shadow: { shadow: { color: BLACK, blur: 10, x: 0, y: 4 } },
       trim: { trim: [0, 0.5] },
-      text: { text: { text: "hi", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null } },
+      letters: { shape: { kind: "glyphs", size: 40, w: 100, h: 100, glyphs: [{ g: "a", x: 0, y: 60 }] } },
       source: { source: "badge" },
       width: { width: 120 },
       height: { height: 80 },
@@ -179,10 +180,10 @@ describe("contentBox", () => {
 
 describe("contentBox of images and text", () => {
   const image = (over: Partial<DrawLayer> = {}) => layerOf({ kind: "image", shape: null, fill: null, source: "badge", width: 640, height: 480, ...over });
-  const text = (over: Partial<TextSpec> = {}, layer: Partial<DrawLayer> = {}) => layerOf({
-    kind: "text", shape: null, fill: null, width: 0, height: 0,
-    text: { text: "Halo", font: "Inter", size: 40, weight: 700, color: WHITE, align: "center", tracking: 0, stroke: null, ...over }, ...layer,
-  });
+  /** Two letters 60 px wide in a box 120 px by 60: a square on the baseline, and one that hangs 100 units out of its place on the left and under it. */
+  const OUTLINES = { h: "M0 0L600 0L600-700L0-700Z", j: "M-100 200L500 200L500-700L-100-700Z" };
+  const letters = (over: Partial<Letters> = {}): Letters => ({ kind: "glyphs", size: 100, w: 120, h: 120, glyphs: [{ g: "h", x: 0, y: 95 }, { g: "h", x: 60, y: 95 }], ...over });
+  const text = (over: Partial<Letters> = {}, layer: Partial<DrawLayer> = {}) => layerOf({ kind: "text", shape: letters(over), width: over.w ?? 120, height: over.h ?? 120, ...layer });
 
   test("an image is drawn in its box, whether or not its file can be had", () => {
     expect(contentBox(image())).toEqual({ width: 640, height: 480 });
@@ -197,20 +198,41 @@ describe("contentBox of images and text", () => {
     expect(contentBox(image({ height: Number.NaN }))).toBeNull();
   });
 
-  test("a text with nothing to show has no box, and is not even measured", () => {
-    // Nothing here reaches the canvas, which Node does not have.
+  test("a text is drawn in the box that the compiler gives it", () => {
+    expect(contentBox(text())).toEqual({ width: 120, height: 120 });
+    // All stroke: hollow letters.
+    expect(contentBox(text({}, { fill: null, stroke: { color: BLACK, width: 2, dash: null } }))).toEqual({ width: 120, height: 120 });
+  });
+
+  test("a text with nothing to show has no box", () => {
+    const clear = { kind: "solid", color: [1, 1, 1, 0] as RGBA } as const;
     const none: Record<string, DrawLayer> = {
-      "no text": text({}, { text: null }),
-      "an empty text": text({ text: "" }),
-      "only spaces": text({ text: "   " }),
-      "only newlines": text({ text: "\n\n" }),
+      "no letters": text({ glyphs: [] }),
+      "no shape": text({}, { shape: null }),
       "a size of zero": text({ size: 0 }),
-      "a negative size": text({ size: -40 }),
       "a size that is not a number": text({ size: Number.NaN }),
-      "no colour and no stroke": text({ color: [1, 1, 1, 0] }),
-      "no colour and a stroke with no width": text({ color: [1, 1, 1, 0], stroke: { color: BLACK, width: 0 } }),
+      "a box that is not a number": text({ w: Number.NaN }),
+      "no colour and no stroke": text({}, { fill: clear }),
+      "no colour and a stroke with no width": text({}, { fill: clear, stroke: { color: BLACK, width: 0, dash: null } }),
     };
     for (const [name, layer] of Object.entries(none)) expect(contentBox(layer), name).toBeNull();
+  });
+
+  test("a text spills as far as its letters hang out of its box, and half its stroke more", () => {
+    expect(spill(text(), OUTLINES)).toBe(0);
+    // 10 px out on the left; 20 under the baseline, which is 25 above the bottom of the box.
+    expect(spill(text({ glyphs: [{ g: "j", x: 0, y: 95 }] }), OUTLINES)).toBeCloseTo(10, 9);
+    expect(spill(text({ glyphs: [{ g: "j", x: 0, y: 115 }] }), OUTLINES)).toBeCloseTo(15, 9);
+    expect(spill(text({ glyphs: [{ g: "h", x: 90, y: 95 }] }), OUTLINES)).toBeCloseTo(30, 9);
+    expect(spill(text({ glyphs: [{ g: "h", x: 0, y: 40 }] }), OUTLINES)).toBeCloseTo(30, 9);
+    // Joins are round, however sharp a letter: half the stroke is all that it adds.
+    expect(spill(text({}, { stroke: { color: BLACK, width: 10, dash: null } }), OUTLINES)).toBe(5);
+    expect(spill(text({}, { shadow: { color: BLACK, blur: 20, x: 0, y: 20 }, stroke: { color: BLACK, width: 10, dash: null } }), OUTLINES)).toBe(55);
+    // A letter that is not in the table draws nothing, and takes no room.
+    expect(spill(text({ glyphs: [{ g: "nowhere", x: 900, y: 900 }] }), OUTLINES)).toBe(0);
+    const hook = text({ glyphs: [{ g: "j", x: 0, y: 95 }] });
+    expect(rasterSize(hook, 2, OUTLINES)).toEqual({ width: 282, height: 282, pad: 21 });
+    expect(rasterScale(hook, 1, OUTLINES)).toBe(1);
   });
 
   test("an image spills only by its shadow, and its texture is its box and a margin", () => {
@@ -230,14 +252,85 @@ describe("contentBox of images and text", () => {
     expect(contentKey(image())).not.toBe(contentKey(image({ source: "other" })));
     expect(contentKey(image())).not.toBe(contentKey(image({ width: 641 })));
     const base = contentKey(text());
-    const changed: Partial<TextSpec>[] = [
-      { text: "Halo " }, { font: "Anton" }, { size: 41 }, { weight: 600 }, { color: [1, 1, 1, 0.5] }, { align: "left" }, { tracking: 1 },
-      { stroke: { color: BLACK, width: 2 } },
+    const other: DrawLayer[] = [
+      text({ glyphs: letters().glyphs.slice(0, 1) }), text({ size: 101 }), text({ w: 121 }), text({ glyphs: [{ g: "h", x: 0, y: 95 }, { g: "h", x: 61, y: 95 }] }),
+      text({ glyphs: [{ g: "h", x: 0, y: 95 }, { g: "j", x: 60, y: 95 }] }), text({}, { fill: { kind: "solid", color: [1, 1, 1, 0.5] } }),
+      text({}, { stroke: { color: BLACK, width: 2, dash: null } }),
     ];
-    const keys = new Set([base, ...changed.map((over) => contentKey(text(over)))]);
-    expect(keys.size).toBe(changed.length + 1);
+    expect(new Set([base, ...other.map(contentKey)]).size).toBe(other.length + 1);
     // Where the text is anchored is placement, not content.
     expect(contentKey(text({}, { ax: 0, ay: 1, opacity: 0.3 }))).toBe(base);
+  });
+
+  test("what a paint runs over is part of the content only for a paint that is not the same everywhere", () => {
+    const sweep = { kind: "linear", angle: 0, stops: [{ at: 0, color: WHITE }, { at: 1, color: BLACK }] } as const;
+    const over = (x: number) => ({ paintBox: { x, y: 0, w: 400, h: 120 } });
+    const swept = (x: number) => contentKey(text({}, { fill: { ...sweep, stops: [...sweep.stops] }, ...over(x) }));
+    expect(swept(0)).not.toBe(swept(-100));
+    // A word that is in a text twice is drawn once.
+    expect(contentKey(text({}, over(0)))).toBe(contentKey(text({}, over(-100))));
+    expect(contentKey(text({}, over(0)))).toBe(contentKey(text()));
+  });
+
+  test("a piece of a text begins where the texels of the whole text have it", () => {
+    expect(gridShift(text(), 1)).toEqual([0, 0]);
+    expect(gridShift(layerOf(), 1.3)).toEqual([0, 0]);
+    const piece = text({ at: { x: 300.25, y: 96 } });
+    expect(gridShift(piece, 1)).toEqual([0.25, 0]);
+    expect(gridShift(piece, 2)).toEqual([0.5, 0]);
+    expect(gridShift(piece, 0.5)).toEqual([0.125, 0]);
+    // A letter that leans out of a text on the left begins before it.
+    expect(gridShift(text({ at: { x: -0.25, y: -1.5 } }), 1)).toEqual([0.75, 0.5]);
+    // So near the next texel that it is the next: never a whole one.
+    expect(gridShift(text({ at: { x: 7.999, y: 8.001 } }), 1)).toEqual([0, 0]);
+    // 120 px that begin a quarter of a texel in reach into the 121st.
+    expect(rasterSize(piece, 1, OUTLINES)).toEqual({ width: 123, height: 122, pad: 1 });
+    // It is not part of the content: the cache adds it, at the scale that it draws at.
+    expect(contentKey(piece)).toBe(contentKey(text()));
+  });
+
+  test("a number that is not finite has no key", () => {
+    expect(() => contentKey(text({ glyphs: [{ g: "h", x: Number.NaN, y: 0 }] }))).toThrow();
+  });
+});
+
+describe("letters that would look thin", () => {
+  const plain = (v: number) => ({ kind: "solid", color: [v, v, v, 1] as RGBA }) as const;
+
+  test("are small and light: they are made up for in full, and less so the darker and the larger they are", () => {
+    expect(thinness(plain(1), 24)).toBe(1);
+    expect(thinness(plain(1), 100)).toBe(1);
+    expect(thinness(plain(1), 100 * Math.SQRT2)).toBeCloseTo(0.5, 9);
+    for (const texels of [200, 230, 4000]) expect(thinness(plain(1), texels), String(texels)).toBe(0);
+    expect(thinness(plain(0), 24)).toBe(0);
+    expect(thinness(plain(0.35), 24)).toBe(0);
+    expect(thinness(plain(0.675), 24)).toBeCloseTo(0.5, 9);
+    // Yellow is light, blue is dark.
+    expect(thinness({ kind: "solid", color: [1, 1, 0, 1] }, 24)).toBeGreaterThan(0.8);
+    expect(thinness({ kind: "solid", color: [0, 0, 1, 1] }, 24)).toBe(0);
+  });
+
+  test("a paint of several colours is as light as they are together, and one of none is not light", () => {
+    const stops = (...values: number[]) => ({ kind: "radial" as const, stops: values.map((v, i) => ({ at: i, color: [v, v, v, 1] as RGBA })) });
+    expect(thinness(stops(1, 1), 24)).toBeCloseTo(1, 9);
+    expect(thinness(stops(1, 0.35), 24)).toBeCloseTo(0.5, 9);
+    expect(thinness(stops(), 24)).toBe(0);
+    expect(thinness(plain(Number.NaN), 24)).toBe(0);
+  });
+
+  test("what is made up for is an edge: nothing stays nothing, all stays all, and in between it is more", () => {
+    for (const share of [0, 0.5, 1]) {
+      expect(madeUp(0, share)).toBe(0);
+      expect(madeUp(1, share)).toBe(1);
+      let before = 0;
+      for (let part = 0.05; part < 1; part += 0.05) {
+        const is = madeUp(part, share);
+        if (share === 0) expect(is).toBe(part);
+        else expect(is).toBeGreaterThan(part);
+        expect(is).toBeGreaterThan(before);
+        before = is;
+      }
+    }
   });
 });
 

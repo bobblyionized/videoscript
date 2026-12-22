@@ -53,13 +53,15 @@ const shifted = (line: Polyline, dx: number, dy: number): Polyline =>
 /**
  * The outline of a shape as polylines, in the shape's box with the origin at
  * the box's top left. Curves are split until they are within `tolerance`
- * pixels of the true curve.
+ * pixels of the true curve. For letters, `glyphs` is the table that has their
+ * outlines (`Timeline.glyphs`); they come one after another as they are read,
+ * each with its holes after it as the font has them.
  *
  * A shape with nothing to outline (an unreadable path, a polygon with fewer
  * than three sides, a size that is not a number) gives no polylines; nothing
  * here throws.
  */
-export function shapeOutline(shape: ShapeSpec, tolerance = 0.25): Polyline[] {
+export function shapeOutline(shape: ShapeSpec, tolerance = 0.25, glyphs: Readonly<Record<string, string>> = {}): Polyline[] {
   switch (shape.kind) {
     case "rect": {
       const { w, h } = shape;
@@ -101,6 +103,17 @@ export function shapeOutline(shape: ShapeSpec, tolerance = 0.25): Polyline[] {
     case "path": {
       const box = pathBounds(shape.d);
       return flattenPath(shape.d, tolerance).map((line) => shifted(tidy(line), -box.x, -box.y)).filter((line) => line.points.length > 1);
+    }
+    case "glyphs": {
+      const k = shape.size / 1000;
+      if (!(k > 0) || !finite(k)) return [];
+      const drawn = new Map<string, Polyline[]>();
+      return shape.glyphs.flatMap(({ g, x, y }) => {
+        if (!finite(x, y)) return [];
+        let lines = drawn.get(g);
+        if (lines === undefined) drawn.set(g, (lines = flattenPath(glyphs[g] ?? "", tolerance / k).map(tidy)));
+        return lines.map((line) => ({ points: line.points.map(([px, py]) => [x + px * k, y + py * k] as [number, number]), closed: line.closed }));
+      });
     }
   }
 }

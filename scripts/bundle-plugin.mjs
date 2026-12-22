@@ -75,7 +75,8 @@ function sourcesHash() {
   }
   for (const page of readdirSync(at("packages", "editor")).filter((name) => /\.(html|config\.ts)$/.test(name)).sort()) add(`packages/editor/${page}`);
   for (const folder of ["packages/engine/assets/fonts", "packages/editor/assets/fonts"]) for (const file of filesIn(at(folder))) add(`${folder}/${file}`);
-  for (const name of PACKED) hash.update(`${name}@${packageOf(name).version}\0`);
+  for (const name of ["mediabunny", ...IN_COMMAND.keys()]) hash.update(`${name}@${packageOf(name).version}\0`);
+  for (const file of filesIn(at("scripts", "licences"))) add(`scripts/licences/${file}`);
   add(EXAMPLE);
   add("scripts/bundle-plugin.mjs");
   return hash.digest("hex");
@@ -84,8 +85,15 @@ function sourcesHash() {
 /** The piece the skill points at as something to learn from. */
 const EXAMPLE = "examples/m1-cards/cards.vs";
 
-/** The packages from npm whose code ends up in the bundle. */
-const PACKED = ["ws", "mediabunny"];
+/**
+ * The packages from npm whose code ends up in the command, and the name of the
+ * licence of each. Its words are in the package's own LICENSE, or in
+ * `scripts/licences` for one that brings none. (The pages have Mediabunny.)
+ */
+const IN_COMMAND = new Map([
+  ["ws", "MIT licence"], ["fontkit", "MIT licence"], ["restructure", "MIT licence"], ["unicode-properties", "MIT licence"],
+  ["unicode-trie", "MIT licence"], ["dfa", "MIT licence"], ["clipper-lib", "Boost Software License 1.0"],
+]);
 
 const packageOf = (name) => JSON.parse(readFileSync(at("node_modules", name, "package.json"), "utf8"));
 
@@ -119,8 +127,14 @@ function clear(out) {
   for (const name of readdirSync(out)) if (name !== MANIFEST) rmSync(join(out, name), { recursive: true });
 }
 
+/** `unicode-properties` reads its table from a file beside its own when it runs in Node. The one it has for browsers is a module, which can be packed. */
+const tablesInside = {
+  name: "tables-inside",
+  setup: (build) => build.onResolve({ filter: /^#binary-trie$/ }, () => ({ path: at("node_modules", "unicode-properties", "binaryTrie.browser.js") })),
+};
+
 async function bundleCommand(out) {
-  await build({
+  const { metafile } = await build({
     entryPoints: [at("packages", "media", "dist", "cli.js")],
     // The command only runs itself when its file is called `vs` or `cli`.
     outfile: join(out, "vs.mjs"),
@@ -135,16 +149,30 @@ async function bundleCommand(out) {
     external: ["playwright-core"],
     // `ws` looks for two add-ons that are not here. Without this it would look in every folder above the bundle.
     define: { "process.env.WS_NO_BUFFER_UTIL": '"1"', "process.env.WS_NO_UTF_8_VALIDATE": '"1"' },
+    plugins: [tablesInside],
     legalComments: "none",
     logLevel: "warning",
+    metafile: true,
   });
+  // The bundle is public. What is not ours goes into it only with its licence.
+  const packed = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.keys(inputs)).map((path) => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1]);
+  const unknown = [...new Set(packed)].filter((name) => name !== undefined && !IN_COMMAND.has(name));
+  if (unknown.length > 0) fail(`${unknown.join(", ")} would be packed without a licence: add it to IN_COMMAND in scripts/bundle-plugin.mjs`);
 }
 
 /** The words the licences ask to go along with what is packed. */
 function notices() {
-  const { version: ws } = packageOf("ws");
   const { version: mediabunny } = packageOf("mediabunny");
-  const licence = (name) => readFileSync(at("node_modules", name, "LICENSE"), "utf8").replaceAll("\r\n", "\n").trim();
+  const licence = (name) => {
+    const own = at("node_modules", name, "LICENSE");
+    return readFileSync(existsSync(own) ? own : at("scripts", "licences", `${name}.txt`), "utf8").replaceAll("\r\n", "\n").trim();
+  };
+  const inCommand = [...IN_COMMAND].map(([name, under]) => `## ${name} ${packageOf(name).version}
+
+In \`vs.mjs\`. Under the ${under}:
+
+${licence(name).split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}
+`);
   return `# What is packed with Videoscript
 
 Videoscript itself is under the MIT licence. These parts of the bundle are the work of others.
@@ -155,12 +183,7 @@ In \`editor/assets/\`. Under the Mozilla Public License 2.0, unmodified. Its sou
 <https://github.com/Vanilagy/mediabunny> and in the npm package \`mediabunny@${mediabunny}\`; the licence is at
 <https://mozilla.org/MPL/2.0/>.
 
-## ws ${ws}
-
-In \`vs.mjs\`. Under the MIT licence:
-
-${licence("ws").split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}
-
+${inCommand.join("\n")}
 ## Fonts
 
 Inter, Anton, Instrument Serif and JetBrains Mono in \`fonts/\`, and Instrument Sans and JetBrains Mono in

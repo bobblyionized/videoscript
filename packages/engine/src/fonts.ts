@@ -1,9 +1,11 @@
 import { BUNDLED_FONTS, FONT_FILES, type BundledFont } from "@videoscript/lang";
 
 /**
- * The fonts the engine ships and draws text in. The files are in
- * `assets/fonts`, each beside its licence (the SIL Open Font License), and are
- * served to the engine from wherever its host puts them.
+ * The fonts that come with Videoscript, for the little that is written with the
+ * browser's own text: the captions of a storyboard, and the name in the place of
+ * a missing image. The words of a piece are drawn from outlines ("letters.ts").
+ * The files are in `assets/fonts`, each beside its licence (the SIL Open Font
+ * License), and are served to the engine from wherever its host puts them.
  *
  * Nothing is ever synthesized. A browser asked for a weight a font does not
  * have fakes it by smearing the letters wider, unless the font is registered as
@@ -36,17 +38,6 @@ export const FONT_WEIGHTS: Record<string, readonly [number, number]> = Object.fr
 
 /** What has been registered in each font set, by family. A failed load is forgotten, so it can be tried again. */
 const registered = new WeakMap<FontFaceSet, Map<string, Promise<void>>>();
-
-let generation = 0;
-
-/**
- * A number that changes whenever `loadFonts` has finished registering fonts.
- * Whatever was measured under an earlier number may have been measured in a
- * fallback font, and is to be measured again.
- */
-export function fontsGeneration(): number {
-  return generation;
-}
 
 /** The font set of this page or this Worker. */
 function ownFontSet(): FontFaceSet {
@@ -116,8 +107,6 @@ export function loadFonts(baseUrl: string, target?: FontFaceSet): Promise<void> 
     return load;
   });
   return Promise.allSettled(loads).then((results) => {
-    // Whatever was measured before these arrived was measured in a fallback.
-    generation++;
     const failures = results.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
     if (failures.length > 0) throw new Error(failures.join("; "));
   });

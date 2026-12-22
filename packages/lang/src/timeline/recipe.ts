@@ -1,8 +1,9 @@
 import { cameraAtRest, cameraPose, finishTracks, sceneAt } from "./camera.js";
-import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, TextSpec, Timeline } from "./ir.js";
+import type { BlendMode, Layer, Mat4, Paint, RGBA, Shadow, ShapeSpec, Stroke, Timeline } from "./ir.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
-import { layerIndex, layersAt, textExtent, type LayerIndex } from "./placement.js";
+import type { Box } from "./path.js";
+import { layerIndex, layersAt, type LayerIndex } from "./placement.js";
 import { evalTrack } from "./tracks.js";
 
 /** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
@@ -23,13 +24,14 @@ export interface DrawLayer {
   /** Shape with its numbers resolved at the frame. */
   shape: ShapeSpec | null;
   fill: Paint | null;
+  /** What the fill runs over, from the box's left and top; null for the box itself. */
+  paintBox: Box | null;
   stroke: Stroke | null;
   shadow: Shadow | null;
   /** Portion of the outline to draw, 0..1 each; null means the whole outline. */
   trim: [number, number] | null;
-  text: TextSpec | null;
   source: string | null;
-  /** Content box in pixels. 0 x 0 for text, whose box only the rasterizer knows. */
+  /** Content box in pixels. */
   width: number;
   height: number;
   ax: number;
@@ -62,6 +64,8 @@ export interface FrameRecipe {
   frame: number;
   width: number;
   height: number;
+  /** The outlines that the letters name: the timeline's own table, the same object on every frame. It is not in the key of a segment, since the keys of the letters say it all. */
+  glyphs: Record<string, string>;
   /** Draw order: backdrops, then by `z`, then far to near, with layers that lie in one plane in source order. */
   layers: DrawLayer[];
   /** The camera at the frame, at shutter open and at shutter close; and the camera of a piece in which nothing is set, which sees the layers that are `fixed`. */
@@ -73,19 +77,14 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /**
  * How far a layer's ink may reach past its box, in box pixels. Used only to tell whether two
- * layers can overlap on screen, so it errs on the large side. A text has no box in the recipe,
- * so its whole size is guessed from its letters.
+ * layers can overlap on screen, so it errs on the large side: a letter leans out of its box by a
+ * part of its size, and one that is larger than the text it stands in by more.
  */
 function reachOf(layer: Layer): number {
   let reach = 0;
-  const stroke = layer.kind === "text" ? layer.text?.stroke : layer.stroke;
-  if (stroke) reach += 2 * Math.abs(stroke.width);
+  if (layer.stroke) reach += 2 * Math.abs(layer.stroke.width);
   if (layer.shadow) reach += 1.5 * Math.abs(layer.shadow.blur) + Math.max(Math.abs(layer.shadow.x), Math.abs(layer.shadow.y));
-  if (layer.kind === "text" && layer.text) {
-    const lines = layer.text.text.split("\n");
-    const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-    reach += Math.max(longest * (1.2 * Math.abs(layer.text.size) + Math.abs(layer.text.tracking)), lines.length * 1.2 * Math.abs(layer.text.size));
-  }
+  if (layer.shape?.kind === "glyphs") reach += layer.shape.size;
   return reach;
 }
 
@@ -118,7 +117,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
       const m = identity();
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacityOf(layer), blend: layer.blend,
-        shape: null, fill, stroke: null, shadow: null, trim: null, text: null, source: null,
+        shape: null, fill, paintBox: null, stroke: null, shadow: null, trim: null, source: null,
         width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
       });
       return;
@@ -147,15 +146,8 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
 
-    const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of };
-    if (layer.text) {
-      // A text's model stands at its position, and its box is not known here. Taken for a point, a text that runs through
-      // a tilted layer would be wholly behind it, or wholly in front: it is given the box it has, near enough.
-      const extent = textExtent(layer.text);
-      Object.assign(item, extent, { model: multiply(model, translation(-ax * extent.width, -ay * extent.height, 0)) });
-    }
     placed.push({
-      item,
+      item: { model, width, height, ax, ay, reach: reachOf(layer), depth, order, z, fixed, of },
       draw: {
         id: layer.id,
         kind: layer.kind as "shape" | "text" | "image",
@@ -163,10 +155,10 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
         blend: layer.blend,
         shape: box.shape,
         fill,
+        paintBox: layer.paintBox,
         stroke: layer.stroke,
         shadow: layer.shadow,
         trim: tr.trimStart || tr.trimEnd ? [clamp(evalTrack(tr.trimStart, now, 0), 0, 1), clamp(evalTrack(tr.trimEnd, now, 1), 0, 1)] : null,
-        text: layer.text,
         source: layer.source,
         width,
         height,
@@ -188,6 +180,7 @@ export function frameRecipe(tl: Timeline, frame: number, index: LayerIndex = lay
     frame,
     width: tl.width,
     height: tl.height,
+    glyphs: tl.glyphs,
     layers: [...backdrops, ...ordered],
     camera: {
       viewProj: cam.viewProj,

@@ -1,7 +1,7 @@
-import { identity, type DrawLayer, type FinishDraw } from "@videoscript/lang";
+import { type FinishDraw } from "@videoscript/lang";
 import { describe, expect, test } from "vitest";
 import {
-  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, anchored, finishUniforms, outputSize, sketchReach, textureBox, type LayerTexture,
+  ENGINE_VERSION, PASSES, QUALITY_BOARD, QUALITY_FINAL, QUALITY_PLAY, finishUniforms, outputSize, sketchReach,
 } from "./renderer.js";
 
 // Only the parts of the renderer that need no GPU are tested here. Everything that
@@ -109,38 +109,5 @@ describe("finishUniforms", () => {
       QUALITY_FINAL, nan,
     );
     expect(u).toEqual(finishUniforms(neutral, QUALITY_FINAL, 1));
-  });
-});
-
-describe("a texture's box", () => {
-  const texture = (over: Partial<LayerTexture> = {}): LayerTexture => ({ tex: {} as WebGLTexture, width: 104, height: 54, scale: 1, pad: 2, ...over });
-
-  test("is what the texture holds inside its margin, at its scale", () => {
-    expect(textureBox(texture())).toEqual({ width: 100, height: 50 });
-    expect(textureBox(texture({ scale: 2 }))).toEqual({ width: 50, height: 25 });
-    expect(textureBox(texture({ pad: 0 }))).toEqual({ width: 104, height: 54 });
-  });
-
-  test("is the box the texture carries, when it carries one", () => {
-    // 70.6 px at a scale of the square root of two is 99.85 texels, held in 100: without the box it would read as 70.71.
-    const measured = texture({ scale: Math.SQRT2, box: { width: 70.6, height: 35.2 } });
-    expect(textureBox(measured)).toEqual({ width: 70.6, height: 35.2 });
-    expect(textureBox(texture({ scale: Math.SQRT2 })).width).toBeCloseTo(70.71, 2);
-  });
-
-  test("a text is anchored by that box, exactly", () => {
-    const m = identity();
-    const layer = (ax: number, ay: number): DrawLayer => ({
-      id: "t", kind: "text", opacity: 1, blend: "normal", shape: null, fill: null, stroke: null, shadow: null, trim: null,
-      text: null, source: null, width: 0, height: 0, ax, ay, model: m, open: m, close: m, fixed: false, depth: 0,
-    });
-    // Layer pixels straight onto output pixels, the box's corner at (300, 200).
-    const h = [1, 0, 300, 0, 1, 200, 0, 0, 1];
-    const measured = texture({ scale: Math.SQRT2, box: { width: 70.6, height: 35.2 } });
-    expect(anchored(h, layer(0, 0), measured)).toEqual(h);
-    expect(anchored(h, layer(1, 1), measured)).toEqual([1, 0, 300 - 70.6, 0, 1, 200 - 35.2, 0, 0, 1]);
-    expect(anchored(h, layer(0.5, 0.25), measured)).toEqual([1, 0, 300 - 35.3, 0, 1, 200 - 8.8, 0, 0, 1]);
-    // Without a box it falls back on the texture's size.
-    expect(anchored(h, layer(1, 0), texture())).toEqual([1, 0, 200, 0, 1, 200, 0, 0, 1]);
   });
 });

@@ -9,10 +9,12 @@
  * stands for is worked out in values.ts and times.ts.
  */
 import { correction, diagnostic, type Diagnostic } from "../diagnostics.js";
+import { isBlockHeader } from "../syntax/ast.js";
 import type {
   ImageDeclStmt, LensStmt, LetStmt, MarkStmt, MusicStmt, PaletteEntry, ProjectStmt, Span, Stmt, TempoStmt, TopStmt,
 } from "../syntax/ast.js";
 import { quoteString } from "../syntax/lexer.js";
+import type { FontBook } from "../fonts/types.js";
 import type { RGBA, Source, StatementInfo } from "../timeline/ir.js";
 import { suggest } from "./names.js";
 import { isNetworkPath } from "./paths.js";
@@ -40,8 +42,11 @@ export interface CompileInput {
   text: string;
   /** What is known about each file the script names. The key is the path as written; `null`, or no entry, means the file was not found. */
   sources: Record<string, SourceMeta | SourceProblem | null>;
-  /** The font families that can be used. */
-  fonts: string[];
+  /**
+   * The fonts that can be used, by the names a script gives them. A font file that a script names goes by its path as
+   * written; one that is not in the book has an entry in `sources` that says why.
+   */
+  fonts: FontBook;
 }
 
 const MAX_SIDE = 16384;
@@ -98,7 +103,7 @@ export function* everyStatement(body: readonly Stmt[]): Generator<Stmt> {
       continue;
     }
     yield stmt;
-    if (stmt.kind === "scene" || stmt.kind === "element") stack.push({ list: stmt.body, next: 0 });
+    if (isBlockHeader(stmt)) stack.push({ list: stmt.body, next: 0 });
   }
 }
 

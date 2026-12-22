@@ -4,7 +4,7 @@ import { PROPERTY_NAMES } from "./compile/properties.js";
 import { ALL_CODES } from "./diagnostics.js";
 import { explainAt, explainCode } from "./explain.js";
 import * as lang from "./index.js";
-import { layerOf, sceneOf, timelineOf } from "./testing.js";
+import { inputOf, layerOf, sceneOf, timelineOf } from "./testing.js";
 import { EASINGS, evalEase } from "./timeline/easing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
 import type { Layer, Timeline } from "./timeline/ir.js";
@@ -12,7 +12,7 @@ import type { Layer, Timeline } from "./timeline/ir.js";
 const SOURCES: Record<string, SourceMeta | null> = {
   "a.png": { id: "aaaaaaaaaaaaaaaa", path: "a.png", kind: "image", duration: 0, width: 1920, height: 1080 },
 };
-const input = (text: string): CompileInput => ({ file: "t.vs", text, sources: SOURCES, fonts: [...BUNDLED_FONTS] });
+const input = (text: string): CompileInput => inputOf(text, { sources: SOURCES });
 /** Compiles and insists on a timeline. */
 function timeline(text: string): Timeline {
   const r = compile(input(text));
@@ -74,6 +74,8 @@ const TITLES: Record<string, string> = {
   W401: "unused `let`, `image` or palette colour",
   W404: "no scenes",
   W405: "file not found (an image draws as a placeholder; music is silent)",
+  W406: "character not in the font",
+  W407: "right-to-left text",
 };
 
 describe("the plan's tests", () => {
@@ -179,7 +181,7 @@ describe("explainAt", () => {
       "    fill #0d0d0e",
       "  one/1  rect 100x100 radius 8  t.vs:7",
       `    scale ${scale}% (moving until frame 60), fill #ff0000`,
-      '  one/3  text "Hi"  in #pair  t.vs:13',
+      '  one/3  text "Hi" 184.32x184.32  in #pair  t.vs:13',
       '    pos 0px 40px, opacity 100% (50% with its groups), font "Inter", size 153.6px, weight 700, color #ffffff',
       "groups:",
       "  #pair  t.vs:10",
@@ -274,7 +276,7 @@ scene s for 1s:
       "  s/5  line -100 0 100 0.5  t.vs:10",
       '  s/6  path "M 0 0 L 100 0 L 50 80 Z"  t.vs:11',
       '  s/7  path "M 0 0 L 100 0 L 50 80 L 25 40 L 10 10..."  t.vs:12',
-      '  s/8  text "say \\"hi\\""  t.vs:13',
+      '  s/8  text "say \\"hi\\"" 737.28x184.32  t.vs:13',
       "  s/9  image a.png 1920x1080  t.vs:14",
       "  s/10  t.vs:15",
     ]);
@@ -318,7 +320,7 @@ scene s for 2s:
       "size 200px 100px (moving until frame 60)", "radius 14px (moving until frame 60)", "trim 0% 50% (moving until frame 60)",
       "fill #20002060 (moving until frame 60)", "stroke #ffffff 3px dash 6px 2px", "shadow #00000080 10px 2px 4px", "anchor 0% 100%", "blend add", "blur off",
     ].join(", "));
-    expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, align left, tracking 5px, stroke #000000 2px');
+    expect(at("  s/2 ")).toBe('    font "Anton", size 100px, weight 400, color #ff0000, stroke #000000 2px');
     // Half way through the fade.
     expect(explainAt(moving, 15)).toMatch(/opacity 50% \(moving until frame 30\)/);
   });
@@ -392,7 +394,7 @@ scene card for 3s intent "the card tilts in and settles":
       expect(text).toMatch(/^ {2}top\/bg1 {2}bg {2}t\.vs:7$/m);
       expect(text.includes("  #dot  ellipse 28x28  t.vs:11")).toBe(f < 120);
       expect(text.includes("  #card  t.vs:18")).toBe(f >= 120);
-      expect(text.includes('  card/4  text "Halo One"  in #card  t.vs:26')).toBe(f >= 132);
+      expect(text.includes('  card/4  text "Halo One" 313.344x78.336  in #card  t.vs:26')).toBe(f >= 132);
       expect(text.includes("marks on this frame: hit")).toBe(f === 150);
       expect(text).not.toMatch(/NaN|undefined|null|Infinity/);
       expect(text.endsWith("\n")).toBe(true);
@@ -408,13 +410,54 @@ scene card for 3s intent "the card tilts in and settles":
     expect(tl).toEqual(copy);
   });
 
+  test("a text in pieces is one text, with a line for each way that its words look", () => {
+    const marked = timeline(`project "t" 1080x1920 @30
+scene s for 1s:
+  group:
+    opacity 50%
+    text "make it *move* now":  #title
+      size 100px
+      pos 0px -480px -> 100px -480px ease linear over 20f
+      anchor 0% 50%
+      blend add
+      stroke blue 2px
+      em:
+        color red
+        weight 900
+  rect 10 10
+`);
+    const lines = explainAt(marked, 3).split("\n");
+    expect(lines.slice(lines.indexOf("drawn, back to front:"))).toEqual([
+      "drawn, back to front:",
+      '  #title  text "make it move now" 960x120  in s/1  t.vs:5',
+      "    pos 15px -480px (moving until frame 20), opacity 100% (50% with its groups), anchor 0% 50%, blend add",
+      '    "make it", "now": font "Inter", size 100px, weight 700, color #ffffff, stroke #0000ff 2px',
+      '    "move": font "Inter", size 100px, weight 900, color #ff0000, stroke #0000ff 2px',
+      "  s/3  rect 10x10  t.vs:14",
+      "    fill #ffffff",
+      "groups:",
+      "  s/1  t.vs:3",
+      "    opacity 50%",
+      "",
+    ]);
+    // A long text, which is in pieces only because it is too wide for one picture.
+    const long = explainAt(timeline(`project "t" 1080x1920 @30\nscene s for 1s:\n  text "${"word ".repeat(40).trim()}":\n    size 160px\n`), 3).split("\n");
+    expect(long.slice(long.indexOf("drawn, back to front:"))).toEqual([
+      "drawn, back to front:",
+      '  s/1  text "word word word word word word word wo..." 19104x192  t.vs:3',
+      '    font "Inter", size 160px, weight 700, color #ffffff',
+      "",
+    ]);
+  });
+
   test("a timeline made by hand, with pieces missing, is still explained", () => {
     const layer = (id: string, over: Partial<Layer>): Layer => layerOf(id, { end: 10, shape: { kind: "rect", w: 10, h: 10, radius: 0 }, ...over });
     const odd: Timeline = timelineOf([
       layer("orphan", { parent: "nobody" }),
       layer("picture", { kind: "image", shape: null, fill: null, source: "gone" }),
       layer("broken", { tracks: { posX: { keys: [{ f: 0, v: Number.NaN }] }, opacity: { keys: [] } } }),
-      layer("words", { kind: "text", shape: null, text: null }),
+      layer("words", { kind: "text", shape: null }),
+      layer("letters", { kind: "text", words: "abc", shape: { kind: "glyphs", size: 10, w: 18, h: 12, glyphs: [{ g: "no key", x: 0, y: 8 }] } }),
     ], { name: "odd", width: 100, height: 100, duration: 10, marks: { odd: Number.NaN } });
     const text = explainAt(odd, 5);
     expect(text).toMatch(/^frame 5 of 10/);
@@ -422,6 +465,7 @@ scene card for 3s intent "the card tilts in and settles":
     expect(text).toMatch(/^ {2}#orphan {2}rect 10x10 {2}in #nobody$/m);
     expect(text).toMatch(/^ {2}#picture {2}image$/m);
     expect(text).toMatch(/^ {2}#broken {2}rect 10x10$/m);
-    expect(text).toMatch(/^ {2}#words {2}text$/m);
+    expect(text).toMatch(/^ {2}#words {2}text "" 0x0$/m);
+    expect(text).toMatch(/^ {2}#letters {2}text "abc" 18x12\n {4}size 10px, color #ffffff$/m);
   });
 });

@@ -1,0 +1,185 @@
+/**
+ * A text as layers: which layers its letters are drawn in, and what is said of
+ * the characters that cannot be drawn. Where the letters stand is worked out in
+ * text.ts.
+ *
+ * A text is one layer, unless some of its words look different or it is larger
+ * than a picture should be. Then it is a group with everything that is said of
+ * the text as a whole, its place above all, and in it a layer for each piece.
+ */
+import type { FontBook } from "../fonts/types.js";
+import type { Layer, Paint, ShapeSpec, Stroke } from "../timeline/ir.js";
+import { layoutText, type Letter, type TextInput, type TextLayout, type TextStyle } from "./text.js";
+import { tidy } from "./units.js";
+
+/** How letters look: what can be written under a text for all of it, and under its `em` for the marked words alone. */
+export interface Look {
+  family: string;
+  weight: number;
+  /** The font size, in pixels. */
+  size: number;
+  tracking: number;
+  /** Figures of one width. */
+  tabular: boolean;
+  fill: Paint;
+  stroke: Stroke | null;
+}
+
+/** A text as the script has it. */
+export interface Text {
+  words: string;
+  look: Look;
+  align: TextInput["align"];
+  /** The height of a line, in sizes. */
+  leading: number;
+  wrap: number | null;
+  fit: number | null;
+  /** What is another way for the words between stars; null when the text has no `em`, and its stars are stars. */
+  em: Partial<Look> | null;
+}
+
+/** Letters of a text that are a layer of their own: those from `from` to `to`, that one not included, all of one run of the layout. */
+export interface LetterRun {
+  from: number;
+  to: number;
+  /** What they are filled and drawn round with, when it is not what the text as a whole is. */
+  fill?: Paint;
+  stroke?: Stroke | null;
+}
+
+export interface SetText {
+  layout: TextLayout;
+  /** All that it says, without the stars around marked words. */
+  words: string;
+  /** Which of the layout's runs are marked words. */
+  marked: boolean[];
+  /** The letters of each layer that the text has to be cut into; null when it is one layer. */
+  cuts: LetterRun[] | null;
+}
+
+/** The runs of a text: with `em`, what stands between two stars is marked. A star next to a space is a star on the side of the space, so that `2 * 3` stays as it is. */
+function runsOf(words: string, em: boolean): { text: string; marked: boolean }[] {
+  if (!em) return [{ text: words, marked: false }];
+  return words.split(/\*(?=[^\s*])([^*]*[^\s*])\*/u).map((text, i) => ({ text, marked: i % 2 === 1 })).filter((run) => run.text !== "");
+}
+
+/** A picture of letters is made no larger than this, in pixels: half of what a texture can be, so that a text twice as near the camera is still sharp. */
+const MOST = 2048;
+
+type Glyphs = Extract<ShapeSpec, { kind: "glyphs" }>;
+
+interface Bounds {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+const around = (a: Bounds, b: Bounds): Bounds => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
+/** Where a letter is: as wide as it is, and as high as its line. */
+function boundsOf({ lines, height }: TextLayout, letter: Letter): Bounds {
+  const { top } = lines[letter.line]!;
+  return { x0: letter.x, y0: top, x1: letter.x + letter.width, y1: top + height / lines.length };
+}
+const fits = ({ x0, y0, x1, y1 }: Bounds): boolean => x1 - x0 <= MOST && y1 - y0 <= MOST;
+/** To a thousandth of a pixel, as text.ts gives them. */
+const r = (value: number): number => Math.round(value * 1000) / 1000 + 0;
+
+/** The letters of a layer, in a box of its own that has its left and its top at `x0` and `y0`. What has no ink is left out: a space. */
+const glyphsOf = (letters: readonly Letter[], size: number, { x0, y0, x1, y1 }: Bounds): Glyphs => ({
+  kind: "glyphs", size, w: r(x1 - x0), h: r(y1 - y0),
+  glyphs: letters.flatMap((letter) => letter.glyphs).filter((g) => g.d !== "").map(({ key, x, y }) => ({ g: key, x: r(x - x0), y: r(y - y0) })),
+});
+
+/** Lays a text out, and says how it has to be cut: into the stretches of letters that look the same, and those into parts that are not too large, between words. */
+export function setText(text: Text, fonts: FontBook): SetText {
+  const { look, em, align, leading, wrap, fit } = text;
+  const runs = runsOf(text.words, em !== null);
+  const marked = runs.map((run) => run.marked);
+  const words = runs.map((run) => run.text).join("");
+  const style = ({ family, weight, tracking, tabular }: Look): Omit<TextStyle, "size"> => ({ family, weight, tracking, tabular });
+  const layout = layoutText({
+    runs: runs.map((run) => ({ text: run.text, style: run.marked ? { ...style({ ...look, ...em }), size: em?.size ?? null } : null })),
+    style: { ...style(look), size: look.size }, align, leading, wrap, fit,
+  }, fonts);
+  if (!marked.includes(true) && layout.width <= MOST && layout.height <= MOST) return { layout, words, marked, cuts: null };
+
+  /** The words, each in as many parts as there are looks in it: the least that a layer can have. */
+  const parts: { from: number; to: number; run: number; word: number; bounds: Bounds }[] = [];
+  layout.letters.forEach((letter, i) => {
+    const { run, word } = letter;
+    if (word < 0) return;
+    const before = parts.at(-1);
+    const bounds = boundsOf(layout, letter);
+    if (before?.run === run && before.word === word) Object.assign(before, { to: i + 1, bounds: around(before.bounds, bounds) });
+    else parts.push({ from: i, to: i + 1, run, word, bounds });
+  });
+  const joined: typeof parts = [];
+  for (const part of parts) {
+    const before = joined.at(-1);
+    const bounds = around(before?.bounds ?? part.bounds, part.bounds);
+    if (before?.run === part.run && fits(bounds)) Object.assign(before, { to: part.to, bounds });
+    else joined.push(part);
+  }
+  // A single word that is too large stays one layer, and a text of nothing but that is no group.
+  if (!marked.includes(true) && joined.length < 2) return { layout, words, marked, cuts: null };
+  return { layout, words, marked, cuts: joined.map(({ from, to, run }) => ({ from, to, ...(marked[run] ? { fill: em?.fill, stroke: em?.stroke } : {}) })) };
+}
+
+/** A text as one layer: the letters of the whole of it, in the box of the whole of it. Also one without a letter has a size and a place. */
+export const wholeShape = (layout: TextLayout): Glyphs => glyphsOf(layout.letters, layout.size, { x0: 0, y0: 0, x1: layout.width, y1: layout.height });
+
+/**
+ * A text as several layers, one for each of the `cuts`, in their order. `whole` is the text's own layer, a group from
+ * here on: its place, its size and its opacity are those of all of them, and `fill`, `stroke` and what else is done to
+ * a picture are what each of them has. Without anything said of a single one they look as the one layer would.
+ */
+export function cutText(whole: Layer, fill: Paint, stroke: Stroke | null, layout: TextLayout, cuts: readonly LetterRun[]): Layer[] {
+  return cuts.map((cut, i) => {
+    const letters = layout.letters.slice(cut.from, cut.to);
+    const [first, last] = [letters[0]!, letters.at(-1)!];
+    const bounds = letters.map((letter) => boundsOf(layout, letter)).reduce(around);
+    const shape = { ...glyphsOf(letters, layout.sizes[first.run]!, bounds), at: { x: r(bounds.x0), y: r(bounds.y0) } };
+    return {
+      ...whole,
+      // An author's name cannot have a colon in it.
+      id: `${whole.id}:${i + 1}`, kind: "text", parent: whole.id, of: whole.id, words: layout.text.slice(first.at, last.at + last.text.length), shape,
+      fill: cut.fill ?? fill, stroke: cut.stroke === undefined ? stroke : cut.stroke,
+      paintBox: cut.fill === undefined ? { x: r(-bounds.x0), y: r(-bounds.y0), w: layout.width, h: layout.height } : null,
+      tracks: {}, anchorX: 0.5, anchorY: 0.5,
+      slot: { x: tidy(bounds.x0 + shape.w / 2 - whole.anchorX * layout.width), y: tidy(bounds.y0 + shape.h / 2 - whole.anchorY * layout.height), z: 0, rotate: 0 },
+    };
+  });
+}
+
+/** What has a direction of its own, and it is from the right to the left: Hebrew, Arabic and the scripts related to them. */
+const FROM_THE_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+export const readsFromTheRight = (words: string): boolean => FROM_THE_RIGHT.test(words);
+
+/** What stands in a string for a break or a space and is no character of a font. */
+const LAYOUT = /^[\n\r\t]$/;
+/** What a reader could see: anything else is named by its number. */
+const SHOWS = /^[\p{L}\p{N}\p{P}\p{S}]/u;
+/** Cuts a string into what a reader calls letters. Made when it is needed, which is hardly ever. */
+let reader: Intl.Segmenter | undefined;
+
+/** What of a text its fonts do not have, by the font: each once, as a reader would name it. */
+export function missingFrom(text: Text, fonts: FontBook): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const run of runsOf(text.words, text.em !== null)) {
+    const { family, weight, size } = run.marked ? { ...text.look, ...(text.em ?? {}) } : text.look;
+    // The face that the letters are drawn with, as text.ts finds it.
+    const face = fonts.face(family, weight, size) ?? fonts.face(fonts.families[0]!, weight, size)!;
+    const lacking = (part: string): string[] => [...part].filter((char) => !LAYOUT.test(char) && !face.has(char));
+    const chars = run.text.normalize("NFC");
+    if (lacking(chars).length === 0) continue;
+    for (const { segment } of (reader ??= new Intl.Segmenter("en", { granularity: "grapheme" })).segment(chars)) {
+      const lacks = lacking(segment);
+      if (lacks.length === 0) continue;
+      const name = SHOWS.test(segment) ? `"${segment}"` : lacks.map((char) => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`).join(" ");
+      const names = out.get(face.family);
+      if (names === undefined) out.set(face.family, [name]);
+      else if (!names.includes(name)) names.push(name);
+    }
+  }
+  return out;
+}
