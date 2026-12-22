@@ -199,7 +199,12 @@ class Expansion {
     if (!this.body.some((s) => s.kind === "scene")) return;
     this.findings.back(null);
     const used = new Set<string>();
-    for (const s of everyStatement(this.body)) if (s.kind === "use") used.add(s.name);
+    for (const s of everyStatement(this.body)) {
+      if (s.kind === "use") used.add(s.name);
+      // One can also be handed on by its name, from a loop or to another part.
+      const given = s.kind === "each" ? s.items.flat() : s.kind === "use" ? s.args.map((a) => a.value) : s.kind === "def" ? s.params.flatMap((p) => p.default ?? []) : [];
+      for (const v of given) if (v.kind === "ident") used.add(v.name);
+    }
     for (const s of this.body) {
       if (s.kind !== "def" || used.has(s.name)) continue;
       if (s.span.file === undefined) this.report("W401", s.nameSpan, `"${s.name}" is never used`);
@@ -266,14 +271,15 @@ class Expansion {
           break;
         case "use": {
           changed = true;
-          const def = this.found(s, place);
+          const use = this.meant(s, place);
+          const def = this.found(use, place);
           if (def === null) break;
           if (this.defs.draws(def)) {
-            out.push(...this.part(s, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place, elements++)));
+            out.push(...this.part(use, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place, elements++)));
             break;
           }
           const from = out.length;
-          out.push(...this.style(s, def, place, `${place.path} use ${s.name} ${nth(`use ${s.name}`)}`));
+          out.push(...this.style(use, def, place, `${place.path} use ${def.name} ${nth(`use ${def.name}`)}`));
           styles.push([from, out.length]);
           break;
         }
@@ -322,7 +328,7 @@ class Expansion {
     let n = 0;
     for (const s of body) {
       if (s.kind === "use") {
-        const def = this.defs.find(s, quiet);
+        const def = this.defs.find(this.meant(s, place), quiet);
         if (def === null || !this.defs.draws(def)) continue;
         elements++;
         if (!this.defs.pins(s.body) && !this.defs.pins(def.body)) n++;
@@ -391,6 +397,12 @@ class Expansion {
   }
 
   // ---- parts ----
+
+  /** A `use` with the name of the part itself, where it has one that a loop or a part around it hands on. */
+  private meant(s: UseStmt, { scope }: Place): UseStmt {
+    const given = scope.given(s.name);
+    return given?.kind !== "ident" || (this.defs.has(s.name) && !this.defs.has(given.name)) ? s : { ...s, name: given.name, nameSpan: given.span };
+  }
 
   /** The part or the style a `use` names; null, with a report, when it cannot be used here. */
   private found(s: UseStmt, place: Place): DefStmt | null {

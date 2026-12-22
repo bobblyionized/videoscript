@@ -159,6 +159,62 @@ describe("parts", () => {
     expect(compile({ ...input(piece(named, "rect 1 1")), sources: {} }).diagnostics.map((d) => d.code)).toEqual(["W405", "W401"]);
   });
 
+  describe("by a name that is handed on", () => {
+    const things = "def dot(c = white):\n  ellipse 4 4:\n    fill c\ndef bar:\n  rect 9 2\n";
+    const kinds = (body: string, top = things): string[] => compileOk(piece(top, body)).layers.flatMap((l) => (l.kind === "shape" ? [l.shape!.kind] : []));
+
+    it("is the part that the loop has for that copy", () => {
+      const said = compileOk(piece(things, "each thing, x in dot 1px, bar 2px, dot 3px:  #t\n  pos x 0px\n  use thing  #it"));
+      const written = compileOk(piece(things, "each x in 1px:  #t\n  pos x 0px\n  use dot  #it"));
+      expect(said.layers.map((l) => l.id)).toEqual(["t.1", "t.1.it", "a/t.1.it/1", "t.2", "t.2.it", "a/t.2.it/1", "t.3", "t.3.it", "a/t.3.it/1"]);
+      expect(said.layers.flatMap((l) => (l.kind === "shape" ? [l.shape!.kind] : []))).toEqual(["ellipse", "rect", "ellipse"]);
+      expect(written.layers.map(({ id: _, ...l }) => ({ ...l, parent: null }))).toEqual(said.layers.slice(0, 3).map(({ id: _, ...l }) => ({ ...l, parent: null })));
+    });
+
+    it("takes values, and goes from part to part", () => {
+      const red = compileOk(piece(things, "each thing in dot:\n  use thing(red)")).layers.at(-1)!;
+      expect(red.fill).toMatchObject({ color: [1, 0, 0, 1] });
+      const top = `${things}def twice(what):\n  use what\n  use what\ndef framed(inner):\n  rect 1 1\n  use twice(inner)\n`;
+      expect(kinds("each thing in dot, bar:\n  use framed(thing)", top)).toEqual(["rect", "ellipse", "ellipse", "rect", "rect", "rect"]);
+    });
+
+    it("has a slot of its own in a layout", () => {
+      const top = `${things}def pair(a, b):\n  row gap 2px stagger 1f:\n    use a\n    use b\n`;
+      expect(compileOk(piece(top, "use pair(dot, bar)")).layers.filter((l) => l.slot !== null).map((l) => l.start)).toEqual([0, 1]);
+    });
+
+    it("can be a style", () => {
+      const top = "def calm:\n  opacity 40%\ndef loud:\n  opacity 90%\n";
+      expect(compileOk(piece(top, "each look in calm, loud:\n  rect 4 4:\n    use look")).layers.filter((l) => l.kind === "shape").map((l) => rest(l).opacity)).toEqual([0.4, 0.9]);
+    });
+
+    it("is said to be missing where it was named", () => {
+      const source = piece(things, "each thing in dot, baar:\n  use thing");
+      expect(errorsOf(source)).toMatchObject([{ code: "E201", line: 8, col: 22, message: expect.stringContaining('there is no part "baar"'), suggestion: "bar" }]);
+      expect(applyFixes(source, compile(input(source)).diagnostics)).toBe(piece(things, "each thing in dot, bar:\n  use thing"));
+      // What is not the name of anything is no name that was handed on.
+      expect(errorsOf(piece(things, "each thing in 1px, 2px:\n  use thing"))).toMatchObject([{ code: "E201", line: 9, message: expect.stringContaining('there is no part "thing"') }]);
+    });
+
+    it("leaves a part its own name", () => {
+      expect(kinds("each dot in red, blue:\n  use bar\n  use dot(dot)")).toEqual(["rect", "ellipse", "rect", "ellipse"]);
+      expect(kinds("each dot in bar:\n  use dot")).toEqual(["rect"]);
+    });
+
+    it("cannot be itself", () => {
+      const round = (def: string, use: string): string[] => errorsOf(piece(def, use)).map((e) => `${e.code} ${e.message}`);
+      expect(round("def a(x = a):\n  rect 1 1\n  use x\n", "use a")).toEqual(['E306 "a" uses itself, and so would never end']);
+      expect(round("def a(x, y):\n  use x(y, x)\ndef b(x, y):\n  use y(x, y)\n", "use a(b, a)")).toEqual(['E306 "b" uses itself, and so would never end']);
+    });
+
+    it("counts as used, and so does a font that it is given", () => {
+      const { diagnostics } = compile(input(piece(things, "each thing in dot, bar:\n  use thing")));
+      expect(diagnostics).toEqual([]);
+      const top = 'def word(face):\n  text "a":\n    font face\ndef both(what):\n  use what("Anton")\n';
+      expect(collectRefs(parse(piece(top, "use both(word)"), "t.vs").ast).fonts).toContain("Anton");
+    });
+  });
+
   it("can stand outside every scene", () => {
     expect(compileOk(piece(`${chip}use chip("a") for 3f  #top\n`, "rect 1 1")).layers.map((l) => [l.id, l.scene])).toEqual([["top", null], ["top.plate", null], ["top/top/2", null], ["a/1", "a"]]);
   });

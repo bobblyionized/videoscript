@@ -231,9 +231,22 @@ describe("a colour that moves", () => {
     expect(codesOf(scene("rect 10 10:\n    stroke none\n    stroke red 2px at 5f"))).toEqual(["E212 4:12"]);
     expect(codesOf(scene("rect 10 10:\n    fill red -> blue over 5f\n    fill blue -> white over 5f at 3f"))).toEqual(["E305 5:5"]);
   });
+  it("changes a background at once, too, on the frame that the time is nearest to", () => {
+    const seenAt = (tl: Timeline, f: number): RGBA | undefined => {
+      const top = frameRecipe(tl, f).picture.layers.filter((l) => l.kind === "backdrop").at(-1);
+      return top?.fill?.kind === "solid" ? top.fill.color : undefined;
+    };
+    const tl = compileOk(scene("bg red\n  bg blue at 2.4f\n  bg linear(red, blue) at >+3f\n  bg white at end-1f"));
+    expect([0, 1, 2, 4].map((f) => seenAt(tl, f))).toEqual([RED, RED, BLUE, BLUE]);
+    expect(frameRecipe(tl, 5).picture.layers.at(-1)!.fill).toMatchObject({ kind: "linear" });
+    expect(seenAt(tl, 9)).toEqual(WHITE);
+    // Before the first there is none, as there is without any.
+    expect(frameRecipe(compileOk(scene("bg red at 5f")), 4).picture.layers).toEqual([]);
+    expect(codesOf(scene("bg red at 10f"))).toEqual(["E302 3:13"]);
+    expect(messagesOf(scene("bg red at 10f"))).toEqual(['a background starts when the scene "a" is over (on frame 10, and it ends on frame 10)']);
+    expect(codesOf(`${head}scene a for 1s:\n  bg red\nscene b for 1s:\n  bg red at a.start\n`)).toEqual(["E304 5:13"]);
+  });
   it("says what a background cannot do", () => {
-    expect(codesOf(scene("bg red at 5f"))).toEqual(["E110 3:10"]);
-    expect(messagesOf(scene("bg red at 5f"))).toEqual(['a background is there from the start, and "at" is when it begins to change: write what it changes to, as in: bg white -> red over 6f at 1s']);
     expect(codesOf(scene("bg none -> red"))).toEqual(["E212 3:6"]);
     expect(codesOf(scene("bg red -> linear(red, blue)"))).toEqual(["E215 3:6"]);
     expect(codesOf(scene("bg red -> blue white"))).toEqual(["E110 3:18"]);

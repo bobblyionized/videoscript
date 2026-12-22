@@ -47,7 +47,7 @@ scene pour for 3s intent "the cup arrives":
 | `seed N` | A whole number that every random number of the piece comes from; `1` without it. Another seed, another draw. |
 | `def NAME(…):`, `include "PATH"` | A part to draw many times, and a file of them (see [Parts and copies](#parts-and-copies)). |
 | `lens N` | The camera's lens in millimetres. 50 by default; 24 to 35 gives more depth, 85 less. |
-| `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change: `bg paper -> ink over 1s`. |
+| `bg PAINT` | The background. In a scene, it is that scene's. It ignores the camera, and can change, over a time or at once: `bg paper -> ink over 1s`, `bg ink at hit`. |
 | `scene NAME for D [origin X Y Z] [intent "…"] [transition …]:` | A scene. `origin` puts its elements elsewhere in the world, and the camera with them, unless a `look` at the top level moves (see [Camera](#camera)). With a `transition` it begins while the scene before it is still there (see [From scene to scene](#from-scene-to-scene)); without one there is a hard cut. |
 | `note "…" [at T]` | In a scene: what moves, in words. It is printed on the storyboard. With a time it is about that moment, and the board has a panel of it |
 | `expect …` | What the piece, or in a scene that scene, has to keep to (see [Expectations](#expectations)). |
@@ -487,7 +487,7 @@ scene list for 3s:
 | Statement | Meaning |
 |---|---|
 | `def NAME(VALUE, VALUE = DEFAULT, …):` | At the top level. With an element under it, it is a **part**; with properties only, a **style**. The brackets can be left out. Its lines see the names of the file and its own values |
-| `use NAME(A, NAME=B, …) [at T] [for D][:]` | Of a part: a group with the part in it. Properties under it are the group's, and win over the part's own. Of a style, in an element: writes its lines there. The element's own lines win, then the style used last |
+| `use NAME(A, NAME=B, …) [at T] [for D][:]` | Of a part: a group with the part in it. Properties under it are the group's, and win over the part's own. Of a style, in an element: writes its lines there. The element's own lines win, then the style used last. NAME can also be one that a loop hands on, `each THING in radio, bell:`, or a value of the part it stands in |
 | `repeat N [as NAME] [stagger D] [at T] [for D]:` | N copies of its lines, each a group of its own that starts at `at`. `repeat 4x3:` makes 4 columns and 3 rows |
 | `each NAME, … in ITEM, … [stagger D] [at T] [for D]:` | The same, one copy for each item. An item has one value for each name, with a space between: `each word, tint in "a" red, "b" blue:` |
 | `include "PATH"` | At the top level: everything in another file, as if it stood here. All paths, those in that file too, go from the folder of the script that is compiled |

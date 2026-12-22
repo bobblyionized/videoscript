@@ -7,7 +7,7 @@
  * an element without an ID its name.
  */
 import { MAX_LAYERS } from "../expand/expand.js";
-import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue, type Value } from "../syntax/ast.js";
+import { holdsOthers, isLayout, type BgStmt, type ElementStmt, type IdentValue, type PropStmt, type Scalar, type Span, type StmtBase, type StrValue, type TimeExpr, type Value } from "../syntax/ast.js";
 import type { Layer } from "../timeline/ir.js";
 import { goesWith } from "../timeline/echo.js";
 import { around, isPanel, masksOf, pictureKind } from "../timeline/picture.js";
@@ -81,9 +81,14 @@ export class Elements extends Drawings {
     };
   }
 
-  /** `bg PAINT`: a layer that fills the frame for as long as its block lasts, and may change in that time. */
-  protected backdrop(stmt: BgStmt, block: Block): void {
+  /**
+   * `bg PAINT`: a layer that fills the frame for as long as its block lasts, and may change in that time. One that does
+   * not change and has an `at` comes then, over those before it.
+   */
+  protected backdrop(stmt: BgStmt, whole: Block): void {
     this.findings.at(stmt.span, stmt.copy);
+    const block = stmt.chain.at !== undefined && stmt.chain.steps.length === 0 ? this.from(stmt.chain.at, stmt.span, whole) : whole;
+    if (block === undefined) return;
     const counter = block.scene?.counter ?? this.counter;
     // Counted whether or not it has an ID of its own, so that naming one backdrop does not rename the others.
     const number = ++counter.backdrops;
@@ -104,6 +109,18 @@ export class Elements extends Drawings {
     this.seeded(layer, id);
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
     this.tree.add(layer);
+  }
+
+  /** What is left of a block when a background comes in it. Undefined, with a report, when that is not in it. */
+  private from(at: TimeExpr, line: Span, block: Block): Block | undefined {
+    const t = this.time(at, block, '"at"', nearOf(block, "animation", line));
+    noted(block, "animation", { t0: t ?? 0, t1: t ?? 0, line, sound: t !== undefined && block.sound, open: undefined, before: undefined });
+    if (t === undefined) return undefined;
+    if (block.sound && t <= block.t0 - SLACK) {
+      this.report("E304", at.span, `a background cannot come before ${this.where(block)} starts`);
+      return undefined;
+    }
+    return this.startsTooLate("a background", t, block, at.span) ? undefined : { ...block, start: Math.max(block.start, round(t)) };
   }
 
   private add(layer: Layer): void {

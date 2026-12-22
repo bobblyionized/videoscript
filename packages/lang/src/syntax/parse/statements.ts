@@ -362,10 +362,6 @@ export class Statements extends Moves {
       if (paint!.kind !== "color" && paint!.kind !== "ident" && paint!.kind !== "paint" && paint!.kind !== "expr") this.fail(paint!.span, "expected a colour, a gradient or a pattern");
       if (more !== undefined) this.fail(more.span, "a background is one colour, one gradient or one pattern: this value is one too many");
     }
-    const t = this.tok;
-    if (isWord(t, "at") && chain.steps.length === 0) {
-      this.fail(t.span, 'a background is there from the start, and "at" is when it begins to change: write what it changes to, as in: bg white -> red over 6f at 1s');
-    }
     this.startsAt(chain);
     return this.finish({ kind: "bg", chain, span: first.span }, first);
   }

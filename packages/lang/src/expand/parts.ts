@@ -31,6 +31,11 @@ export class Defs {
     }
   }
 
+  /** Whether there is a part of that name, or one that has a mistake in its head. */
+  has(name: string): boolean {
+    return this.defs.has(name);
+  }
+
   /** The part that a `use` names; null, with a report, when nothing can be made of it. */
   find(use: UseStmt, report: Report): DefStmt | null {
     const def = this.defs.get(use.name);
@@ -52,7 +57,8 @@ export class Defs {
       if (s.kind === "prop") return !PROPERTIES.has(s.name) && ELEMENTS.has(suggest(s.name, [...PROPERTIES, ...ELEMENTS.keys()])?.suggestion ?? "");
       if (s.kind !== "use") return s.kind === "element" || s.kind === "repeat" || s.kind === "each";
       const used = this.defs.get(s.name);
-      return used != null && this.draws(used);
+      // What it is given under one of its own names is not known here. It is taken to draw something, as parts do.
+      return used === undefined ? def.params.some((p) => p.name === s.name) : used !== null && this.draws(used);
     });
     this.drawing.set(def.name, draws);
     return draws;

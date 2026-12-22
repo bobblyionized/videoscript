@@ -91,8 +91,9 @@ export function collectRefs(ast: File): Refs {
   for (const s of everyStatement(ast.body)) {
     if (s.kind === "let") give(s.name, s.value);
     else if (s.kind === "def") for (const p of s.params) give(p.name, p.default);
-    else if (s.kind === "use") s.args.forEach((a, i) => give(a.name ?? defs.get(s.name)?.params[i]?.name, a.value));
     else if (s.kind === "each") for (const item of s.items) s.names.forEach((name, i) => give(name, item[i]));
+    // Which part a name stands for that is handed on is not known here either, so it may be any.
+    else if (s.kind === "use") for (const def of defs.has(s.name) ? [defs.get(s.name)!] : defs.values()) s.args.forEach((a, i) => give(a.name ?? def.params[i]?.name, a.value));
   }
   const add = (list: string[], item: string): void => {
     if (!list.includes(item)) list.push(item);

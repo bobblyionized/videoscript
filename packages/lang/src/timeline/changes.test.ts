@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../compile/compile.js";
 import { compileOk, inputOf } from "../testing.js";
@@ -141,10 +141,14 @@ function exactly(before: Timeline, after: Timeline): { from: number; to: number 
 }
 
 const ROOT = join(import.meta.dirname, "../../../..");
-const EXAMPLES = readdirSync(join(ROOT, "examples"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".vs"));
+const SCRIPTS = new Map(readdirSync(join(ROOT, "examples"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".vs")).map((file) => [file, readFileSync(join(ROOT, "examples", file), "utf8")]));
+/** The pieces among them. The others are parts that these include. */
+const EXAMPLES = [...SCRIPTS].filter(([, text]) => /^project /m.test(text)).map(([file]) => file);
+/** What a piece can include: the scripts of its folder. */
+const includesOf = (piece: string): Record<string, string> => Object.fromEntries([...SCRIPTS].filter(([file]) => dirname(file) === dirname(piece)).map(([file, text]) => [basename(file), text]));
 
 /** Some edits of a script that still compile, spread over it: a number that is another, a line that has gone. */
-function editsOf(text: string, count: number): Timeline[] {
+function editsOf(text: string, count: number, includes: Record<string, string>): Timeline[] {
   const lines = text.split("\n");
   const out: Timeline[] = [];
   for (let k = 0; k < count; k++) {
@@ -153,7 +157,7 @@ function editsOf(text: string, count: number): Timeline[] {
       const line = lines[i]!;
       const number = /(?<![#\w.])\d+(?=\D*$)/.exec(line);
       const put = k % 3 === 0 || number === null ? [] : [`${line.slice(0, number.index)}${Number(number[0]) + 3}${line.slice(number.index + number[0].length)}`];
-      const { timeline } = compile(inputOf([...lines.slice(0, i), ...put, ...lines.slice(i + 1)].join("\n")));
+      const { timeline } = compile(inputOf([...lines.slice(0, i), ...put, ...lines.slice(i + 1)].join("\n"), { includes }));
       if (timeline === null) continue;
       out.push(timeline);
       break;
@@ -164,9 +168,10 @@ function editsOf(text: string, count: number): Timeline[] {
 
 describe("the frames that changed are those that one by one are found to have", () => {
   it.each(EXAMPLES)("%s", (file) => {
-    const text = readFileSync(join(ROOT, "examples", file), "utf8");
-    const before = compileOk(text);
-    const edits = editsOf(text, 8);
+    const text = SCRIPTS.get(file)!;
+    const includes = includesOf(file);
+    const before = compileOk(text, { includes });
+    const edits = editsOf(text, 8, includes);
     expect(edits.length).toBeGreaterThan(5);
     edits.forEach((after, i) => {
       const [a, b] = i % 2 === 0 ? [before, after] : [after, before];
