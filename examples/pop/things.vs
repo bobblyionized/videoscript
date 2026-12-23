@@ -129,6 +129,19 @@ def facing:
     fill black
     pos 0px 68px
 
+# The same while there is nothing to be seen of it but where it stands and what looks at you.
+def looming:
+  group:
+    tint night 100%
+    use facing
+  each side in -1, 1:
+    ellipse 108 108:
+      fill tone
+      pos (side * 138px) -42px
+    ellipse 54 60:
+      fill night
+      pos (side * 146px) -38px
+
 # A carton of milk, 330 wide.
 def carton:
   path "M 120 -150 L 226 -208 L 226 270 L 120 330 Z":
@@ -150,11 +163,16 @@ def carton:
   path "M -190 150 C -150 110 -110 190 -60 150 C -10 110 40 190 120 140 L 120 330 L -190 330 Z":
     anchor origin
     fill linear(#4c4c4c, #0e0e0e, 90deg)
-  text "MILK":
-    font "Anton"
-    size 172px
-    color black
-    pos -35px 10px
+  path "M 0 -124 C 44 -52 78 -4 78 42 C 78 90 44 120 0 120 C -44 120 -78 90 -78 42 C -78 -4 -44 -52 0 -124 Z":
+    anchor origin
+    fill black
+    pos -35px 2px
+  path "M -44 40 C -44 72 -26 88 -2 90":
+    anchor origin
+    fill none
+    stroke white 13px
+    cap round
+    pos -35px 2px
   path "M -190 -150 L 120 -150 L 226 -208 M 120 -150 L 120 330 M -190 -150 L -190 330 L 120 330 L 226 270 L 226 -208 L 196 -326 M -190 -150 L -132 -300 M 120 -150 L 130 -300 L 196 -330":
     anchor origin
     fill none
@@ -163,14 +181,14 @@ def carton:
 
 # A ball of wool on two needles.
 def wool:
-  each side in -1, 1:
+  each turn in -25deg, 52deg:
     group:
-      rotate (side * 52deg)
-      rect 22 1000 radius 11:
+      rotate turn
+      rect 22 880 radius 11:
         fill linear(#0c0c0c, #dadada, #2a2a2a, 0deg)
       ellipse 58 58:
         fill radial(white, #3a3a3a, x=35%, y=30%)
-        pos 0px -500px
+        pos 0px -440px
   path "M 60 200 C 180 300 300 180 420 250 C 520 310 560 250 620 270":
     anchor origin
     fill none
@@ -197,29 +215,72 @@ def wool:
             stroke black 9px
             pos 0px ($i * 27px - 66px)
 
-# A bowl from above, 760 across, and as much food in it as anybody could want. But in the middle one can see the bottom.
+# What comes out of the bag, some 70 across: a ring, a cross and a small fish. `light` is how much light falls on it.
+let ringlet = "M -34 0 C -34 -20 -20 -34 0 -34 C 20 -34 34 -20 34 0 C 34 20 20 34 0 34 C -20 34 -34 20 -34 0 Z M -10 0 C -10 6 -6 10 0 10 C 6 10 10 6 10 0 C 10 -6 6 -10 0 -10 C -6 -10 -10 -6 -10 0 Z"
+let cross = "M -12 -28 C -12 -38 12 -38 12 -28 L 12 -12 L 28 -12 C 38 -12 38 12 28 12 L 12 12 L 12 28 C 12 38 -12 38 -12 28 L -12 12 L -28 12 C -38 12 -38 -12 -28 -12 L -12 -12 Z"
+let minnow = "M -40 0 C -26 -24 8 -28 20 -7 L 40 -22 L 40 22 L 20 7 C 8 28 -26 24 -40 0 Z"
+
+def kibble(kind = 0, light = 0.6):
+  path pick(kind, ringlet, cross, minnow):
+    anchor origin
+    fill linear(mix(#4a4a4a, white, light), mix(#161616, #8c8c8c, light), 70deg)
+    stroke black 7px
+    join round
+
+# A bowl from above, 760 across, heaped up to its rim, piece on piece. But in the middle one can see the bottom.
 def bowl:
   ellipse 760 760:
     fill linear(#ffffff, #6c6c6c, 50deg)
-    stroke black 8px
-  ellipse 660 660:
-    fill linear(#1a1a1a, #8c8c8c, 50deg)
-  ellipse 590 590:
-    fill linear(#bdbdbd, #ffffff, 50deg)
-  path "M -46 0 C -26 -24 14 -26 34 -4 L 54 -20 L 54 20 L 34 4 C 14 26 -26 24 -46 0 Z":
+    stroke black 9px
+  ellipse 664 664:
+    fill #161616
+  ellipse 260 260:
+    fill radial(white, white 62%, #5a5a5a)
+  path minnow:
     anchor origin
-    fill #3c3c3c
-    rotate -18deg
-  each r, many in 262px 27, 218px 22, 172px 17, 128px 12:
+    fill #242424
+    scale 170%
+    rotate -10deg
+  each r, many, light in 290 34 0.1, 254 31 0.3, 214 26 0.5, 174 21 0.72, 136 16 0.95:
     repeat many as bit:
       group:
-        pos (r * cos($bit * 360deg / many)) (r * sin($bit * 360deg / many))
-        rotate rand(0deg, 90deg)
-        scale rand(88%, 112%)
-        star 4 24 13:
-          fill mix(#0c0c0c, #8a8a8a, rand(0, 1))
-          stroke black 5px
-          join round
+        pos ((r + rand(-8, 8)) * cos(($bit + r * 0.013) * 360deg / many) * 1px) ((r + rand(-8, 8)) * sin(($bit + r * 0.013) * 360deg / many) * 1px)
+        rotate rand(0deg, 360deg)
+        scale rand(86%, 108%)
+        use kibble(mod($bit + floor(rand(0, 2)), 3), light + rand(-0.1, 0.05))
+
+# The same from the side, 940 across at its foot, and heaped far over its rim. Its 0 0 is the middle of the rim.
+def dish:
+  path "M -390 0 L -470 250 C -470 322 -262 376 0 376 C 262 376 470 322 470 250 L 390 0 Z":
+    anchor origin
+    fill linear(#8a8a8a 0%, #ffffff 24%, #e2e2e2 46%, #3a3a3a 100%, 0deg)
+    stroke black 9px
+    join round
+  path minnow:
+    anchor origin
+    fill #101010
+    scale 330% 300%
+    pos -20px 232px
+  ellipse 780 214:
+    fill #141414
+    stroke black 9px
+  each y, half, many, light in -204 40 2 1, -172 128 5 0.95, -138 196 8 0.88, -102 246 10 0.78, -66 286 12 0.66, -30 320 13 0.52, 6 338 14 0.38, 42 306 13 0.24, 74 226 10 0.12:
+    repeat many as bit:
+      group:
+        pos (((($bit + 0.5) / many * 2 - 1) * half + rand(-8, 8)) * 1px) ((y + rand(-7, 7)) * 1px)
+        rotate rand(0deg, 360deg)
+        scale rand(88%, 108%)
+        use kibble(mod($bit + floor(rand(0, 2)), 3), light + rand(-0.12, 0.05))
+  path "M -390 0 C -390 58 -215 107 0 107 C 215 107 390 58 390 0":
+    anchor origin
+    fill none
+    stroke black 36px
+    cap round
+  path "M -390 0 C -390 58 -215 107 0 107 C 215 107 390 58 390 0":
+    anchor origin
+    fill none
+    stroke #f4f4f4 20px
+    cap round
 
 # A dry brush, drawn once to the right from 0 0: every bristle leaves a line of its own.
 def brush(tint = rim, long = 1500, wide = 230, bristles = 26):

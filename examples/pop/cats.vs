@@ -3,10 +3,11 @@
 
 # Sitting, from the front, 890 high. Its 0 0 is the middle of its neck. It looks `look` px to the side, and from `when` on
 # `then` px, with its head a little after its eyes. A cat that is cut off by the frame has no use for a `tail`.
-def sitting(fur = cat, look = 0, then = look, pupil = 16, wide = pupil, when = 0f, tail = 100%, wag = 7deg):
+def sitting(fur = cat, look = 0, then = look, pupil = 16, wide = pupil, when = 0f, tail = 100%, wag = 7deg, swing = 0deg, iris = eye):
   group:
     pos 130px 420px
     scale tail
+    rotate swing -> 0deg ease bezier(0.4, 0, 0.8, 0.5) over 6f
     sway rotate wag every 2b
     path "M 0 0 C 120 40 236 -20 220 -140 C 208 -214 134 -214 124 -158":
       anchor origin
@@ -20,8 +21,8 @@ def sitting(fur = cat, look = 0, then = look, pupil = 16, wide = pupil, when = 0
     pos 0px -150px
     rotate (look * 0.25deg) -> (then * 0.25deg) ease pro over 6f at (when + 2f)
     use head(fur)
-    use eyes(fur, look, then, pupil, wide, when)
-    use nose(fur)
+    use eyes(fur, look, then, pupil, wide, when, iris)
+    use nose(fur, iris=iris)
 
 # A head from the front, about 380 wide, its 0 0 between the eyes.
 def head(fur = cat):
@@ -29,23 +30,23 @@ def head(fur = cat):
     anchor origin
     fill fur
 
-def eyes(fur = cat, look = 0, then = look, pupil = 16, wide = pupil, when = 0f):
+def eyes(fur = cat, look = 0, then = look, pupil = 16, wide = pupil, when = 0f, iris = eye):
   each side in -1, 1:
     group:
       pos (side * 78px) 0px
       scale (side * 100%) 100%
       path "M -54 14 C -34 -28 22 -42 54 -14 C 40 32 -18 44 -54 14 Z":
         anchor origin
-        fill eye
+        fill iris
       ellipse pupil 58:
         fill fur
         size (pupil * 1px) 58px -> (wide * 1px) 58px ease pop over 6f at when
         pos (side * look * 1px) 0px -> (side * then * 1px) 0px ease pro over 4f at when
 
-def nose(fur = cat, down = 52px):
+def nose(fur = cat, down = 52px, iris = eye):
   path "M -20 0 L 20 0 C 17 16 7 24 0 26 C -7 24 -17 16 -20 0 Z":
     anchor origin
-    fill eye
+    fill iris
     pos 0px down
   each side in -1, 1:
     each y, turn in 0px -8deg, 20px 3deg, 40px 14deg:
@@ -93,10 +94,10 @@ def crying(fur = cat):
     stroke eye 11px
     cap round
 
-# An arm that reaches up, its paw at 0 0, and is lost in the dark `long` below. `mark` is the colour of its stripes.
+# An arm that reaches up, its paw at 0 0, and `long`: its end is for something else to hide. `mark` is the colour of its stripes.
 def paw(fur = cat, mark = eye, long = 420):
   rect 108 long:
-    fill linear(fur, fur 62%, alpha(fur, 0%), 90deg)
+    fill fur
     pos 0px (long * 0.5px)
   repeat 3:
     path "M -54 0 C -30 -22 30 -22 54 0 L 54 24 C 30 4 -30 4 -54 24 Z":
@@ -116,3 +117,106 @@ def paw(fur = cat, mark = eye, long = 420):
       fill fur
       pos (x * 1px) (y * 1px)
       rotate (x * 0.3deg)
+
+# From the side, leaning over something. Its 0 0 is the middle of the skull. At `when` it looks down into it, for long
+# enough to be sure, and comes up again.
+def leaning(fur = cat, when = 0f):
+  path "M -130 -70 C -230 -60 -340 20 -430 160 C -530 320 -570 520 -570 960 L 70 960 C 60 720 24 560 -6 450 C -34 350 -20 250 70 110 Z":
+    anchor origin
+    fill fur
+  group:
+    rotate 14deg -> 29deg ease pro over 9f -> hold 7f -> 12deg ease pro over 7f at when
+    path "M 24 -130 L 66 -276 C 104 -236 122 -180 118 -90 Z":
+      anchor origin
+      fill fur
+    path "M 4 -150 C 56 -150 104 -122 126 -76 C 134 -60 146 -46 166 -34 C 182 -25 190 -12 185 3 C 196 11 199 28 190 42 C 184 51 174 55 163 57 C 167 74 158 92 136 102 C 106 116 70 124 40 132 C -20 148 -84 148 -130 122 C -178 80 -184 -36 -128 -104 L -112 -296 C -56 -260 -12 -208 4 -150 Z":
+      anchor origin
+      fill fur
+    path "M -96 -246 L -106 -134 L -30 -150 C -46 -188 -68 -222 -96 -246 Z":
+      anchor origin
+      fill eye
+    path "M 44 -46 C 74 -54 102 -52 130 -40 C 112 -10 68 -8 44 -46 Z":
+      anchor origin
+      fill eye
+    ellipse 18 32:
+      fill fur
+      pos 98px -34px
+    path "M 160 -37 C 182 -28 192 -14 185 3 C 172 1 160 -12 160 -37 Z":
+      anchor origin
+      fill eye
+    path "M 163 57 C 144 60 122 54 106 40":
+      anchor origin
+      fill none
+      stroke eye 7px
+      cap round
+    each y, turn in 0px 30deg, 14px 48deg, 26px 68deg:
+      line 0 0 190 0:
+        anchor 0% 50%
+        stroke fur 5px
+        cap round
+        taper 0% 70%
+        pos 128px (34px + y)
+        rotate turn
+
+# A leg that has given up: it stands, and its paw hangs from it. Its 0 0 is where it begins.
+def limp(fur = cat, long = 170):
+  path "M -10 30 C -22 -40 -20 -100 0 -160":
+    scale 100% (long / 170 * 100%)
+    anchor origin
+    fill none
+    stroke fur 66px
+    cap round
+  group:
+    pos 26px (0px - long)
+    rotate 38deg
+    ellipse 118 78:
+      fill fur
+    each y in -16, 2, 20:
+      line 34 y 54 (y * 1.1):
+        stroke eye 6px
+        cap round
+
+# On its back and at the end of its strength. Its 0 0 is on the ground under the middle of it; the head lies at the left and
+# looks up.
+def starved(fur = cat, when = 0f):
+  path "M 372 -34 C 440 -4 520 0 546 -56 C 562 -96 528 -128 494 -108":
+    anchor origin
+    fill none
+    stroke fur 44px
+    cap round
+  each x, turn, long in 356px 26deg 150, 286px 4deg 180:
+    group:
+      pos x -92px
+      rotate turn
+      sway rotate 3deg every 2b
+      use limp(fur, long)
+  path "M -346 -24 C -350 -116 -262 -180 -158 -182 C -66 -184 4 -138 66 -94 C 116 -62 166 -58 206 -84 C 256 -122 336 -136 388 -92 C 432 -52 430 0 380 8 L -300 8 C -330 6 -346 0 -346 -24 Z":
+    anchor origin
+    fill fur
+  # Its ribs can be counted.
+  repeat 5:
+    path "M 0 0 C 26 34 24 84 -6 124":
+      anchor origin
+      fill none
+      stroke eye 9px
+      cap round
+      taper 30% 50%
+      pos (-258px + $i * 48px) (-134px - 16px * sin($i * 40deg) + 6px * $i)
+  group:
+    pos -78px -160px
+    rotate 14deg
+    sway rotate 4deg every 2b
+    use limp(fur, 130)
+  group:
+    pos -452px -118px
+    rotate -84deg
+    scale 84%
+    use head(fur)
+    use eyes(fur, 14, 14, 20, 34, when)
+    path "M -26 84 C -10 74 30 74 44 88 C 46 116 26 132 6 130 C -16 128 -28 108 -26 84 Z":
+      anchor origin
+      fill eye
+    path "M 14 100 C -20 92 -76 90 -112 104 C -140 116 -136 150 -106 152 C -66 154 -10 146 16 128 Z":
+      anchor origin
+      fill rose
+    use nose(fur)
