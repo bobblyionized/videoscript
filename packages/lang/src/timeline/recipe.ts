@@ -357,6 +357,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     };
     const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, look, draw), depth, order: order++, z, fixed, of: of && of + mark };
     if (pictureKind(layer, index.masks) === "seen" && moment.places.passed(layer)) item.passed = true;
+    if (!(shown > 0)) item.unseen = true;
     const echoes = index.echoes.around(layer);
     if (echoes.length > 0) item.copies = echoes.map((one) => ({ of: one.id, back: copyIn(moment, one)?.back ?? 0 }));
     const [px, py] = isPicture ? pointOf(layer) : [ax * width, ay * height];

@@ -369,7 +369,7 @@ text "Slowly":
   out fade 6f
 ```
 
-**What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, a layer that is behind another's plane is drawn before it, and one that stands on another's plane, with its `pos` in that plane, goes by the order they are written. A layer is never cut: where two go through each other, the one whose `pos` is farther away is drawn first, whole. What is `fixed on` comes after what is not, and a `zindex` goes before all of this.
+**What is drawn over what.** Layers in one plane are drawn in the order they are written, however the camera turns. In space, what is behind is drawn first: a layer that is behind another's plane, and where each reaches through the plane of the other, the one that is farther away where the two overlap in the picture. One that stands on another's plane, with its `pos` in that plane, goes by the order they are written, also while it turns there. A layer is never cut: of two that go through each other, the one is drawn first, whole, that is farther away in the middle of what they share. What is `fixed on` comes after what is not, and a `zindex` goes before all of this.
 
 ## Coming and going
 
@@ -632,7 +632,7 @@ In a scene or at the top level. What a scene sets holds for that scene, whatever
 
 A `look` in a scene counts from that scene's `origin`, and so does a still one at the top level. A `look` at the top level that changes over time is one move through the world, in the world's own coordinates: the camera no longer follows the origins, and a scene with an `origin` is out of view unless the `look` goes there or the scene has a `look` of its own. A `look` by a name needs none of this: it is where the thing is. At the top level it can only name what stands there too.
 
-With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. That is also where the camera stands: F divided by the zoom, in front of the point it looks at. What comes nearer than that has gone past it. So to put a layer 900 px back and keep its size, give it `scale 160%`.
+With the default camera, a layer at depth 0 is drawn exactly as written. One at depth Z is drawn at `F / (F + Z)` of its size, where F is the lens times the frame's width over 36: 1500 for a frame 1080 wide. That is also where the camera stands: F divided by the zoom, in front of the point it looks at. What comes nearer than that has gone past it, and the last hundredth of the way is not seen either, so a sheet that all but touches the camera does not cover the frame. To put a layer 900 px back and keep its size, give it `scale 160%`.
 
 ## Finish
 
