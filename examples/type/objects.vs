@@ -3,7 +3,7 @@
 def radio(cell = 9):
   pixels cell:
     fill ink
-    key r signal, s #c3c8d0, k #4a4e57, o #ff7d63, j #26282e, c #eadfc6, m #8d939e, w #fffdf6, y sun, d #b3200f
+    key r ice, s #c3c8d0, k #4a4e57, o #b9ecff, j #26282e, c #eadfc6, m #8d939e, w #fffdf6, y sun, d #1767d8
     row ".......................#......"
     row "......................#r#....."
     row "......................#s#....."
@@ -65,40 +65,43 @@ def clock(cell = 9):
     row "..#kk#..............#kk#.."
     row "...##................##..."
 
-def megaphone(cell = 9):
+# Its three strokes have a colour of their own, for the time when it has none left.
+def megaphone(cell = 9, blare = ink):
   pixels cell:
     fill ink
-    key r signal, w #fffdf6, o #ff7d63, c #eadfc6, d #b3200f, k #4a4e57, m #8d939e
+    key b blare, r signal, w #fffdf6, o #ff7d63, c #eadfc6, d #b3200f, k #4a4e57, m #8d939e, j #26282e
     row ".....................###......"
     row "....................#rrr#....."
-    row "..................##wror#....."
-    row "................##wwwror#....."
-    row ".............###wwwwwror#..##."
-    row "...........##wrwwwwwwror#.##.."
-    row ".........##wrrrwwwwwwror#.#..."
-    row ".########wwrrrrwwwwwwrrr#....."
-    row "#rrrrrrwwwwrrrrwwwwwwrrr#....."
-    row "#rooorrwwwwrrrrwwwwwwrrr#....."
-    row "#rrrrrrwwwwrrrrwwwwwwrrr#....."
-    row "#rrrrrrwwwwrrrrwwwwwwrrr#.####"
-    row "#rrrrrrccccddddccccccrrr#....."
-    row "#ddddddccccddddccccccrrr#....."
-    row "#ddddddccccddddccccccddd#....."
-    row "#ddddddccccddddccccccddd#....."
-    row ".#####kk##cddddccccccddd#.#..."
-    row ".....#kkkk##dddccccccddd#..#.."
-    row ".....#kkmk#.###ccccccddd#...#."
-    row ".....#kkmk#....##ccccddd#....."
-    row "......#kmk#......###cddd#....."
+    row "..................##jror#....."
+    row "................##wwjror#....."
+    row ".............###wwwwjror#..bb."
+    row "...........##wrwwwwwjror#.bb.."
+    row ".........##wrrrwwwwwjror#.b..."
+    row ".########wwrrrrwwwwwjrrr#....."
+    row "#rrrrrrwwwwrrrrwwwwwjrrr#....."
+    row "#rooorrwwwwrrrrwwwwwjrrr#....."
+    row "#rrrrrrwwwwrrrrwwwwwjrrr#....."
+    row "#rrrrrrwwwwrrrrwwwwwjrrr#.bbbb"
+    row "#rrrrrrccccddddcccccjrrr#....."
+    row "#ddddddccccddddcccccjrrr#....."
+    row "#ddddddccccddddcccccjddd#....."
+    row "#ddddddccccddddcccccjddd#....."
+    row ".#####kk##cddddcccccjddd#.b..."
+    row ".....#kkkk##dddcccccjddd#..b.."
+    row ".....#kkmk#.###cccccjddd#...b."
+    row ".....#kkmk#....##cccjddd#....."
+    row "......#kmk#......###jddd#....."
     row "......#kmkk#........#ddd#....."
     row "......#kmkk#.........###......"
     row "......#kkkk#.................."
     row ".......####..................."
 
-def bell(cell = 9):
+# `soft` is whether a move blurs it.
+def bell(cell = 9, soft = on):
   pixels cell:
+    motionblur soft
     fill ink
-    key y sun, n #c98200, w #fffdf6, k #4a4e57, m #8d939e
+    key y sun, n #c98200, w #fffdf6, k #4a4e57, m #8d939e, j #26282e
     row "............##............"
     row "...........#yy#..........."
     row "..........#yyyy#.........."
@@ -119,7 +122,7 @@ def bell(cell = 9):
     row "....#yywyyyyyyyyynnnn#...."
     row "....#yyyyyyyyyyyynnnn#...."
     row "...#yyyyyyyyyyyyynnnnn#..."
-    row ".##yyyyyyyyyyyyyynnnnnn##."
+    row ".##yjjjjjjjjjjjjjjjjjjn##."
     row "#ywwwwwwwwwwwwwwwwwwwnnnn#"
     row "#yyyyyyyyyyyyyyyyyyyynnnn#"
     row "#nnyyyyyyyynnnnnnnnnnnnnn#"
@@ -133,7 +136,7 @@ def bell(cell = 9):
 def drum(cell = 9):
   pixels cell:
     fill ink
-    key u #8d939e, c #eadfc6, y sun, w #fffdf6, r signal, d #b3200f
+    key u #8d939e, c #eadfc6, y sun, w #fffdf6, r #1767d8, d #0f479b, j #26282e
     row "..#.......................###.."
     row ".#u#.....................#uuu#."
     row "#uuu#...................##uuuu#"
@@ -148,10 +151,10 @@ def drum(cell = 9):
     row "...#ywwwwwwwwwwwwwwwwwwwwy#...."
     row "..#ywwwwwwwwccccccccwwwwwwy#..."
     row "..#yywwwwccccccccccccccwwyy#..."
-    row "..#ryyywwwwccccccccccwwyyyd#..."
-    row "..#rrryyyyyyyyyyyyyyyyyyddd#..."
-    row "..#rrrrrryyyyyyyyyyyydddddd#..."
-    row "..#rwrrrrrwrrrrrwrrrrdwdddd#..."
+    row "..#jyyywwwwccccccccccwwyyyj#..."
+    row "..#rjjyyyyyyyyyyyyyyyyyyjjd#..."
+    row "..#rrrjjjyyyyyyyyyyyjjjjddd#..."
+    row "..#rwrrrrjjjjjjjjjjjrdwdddd#..."
     row "..#rwrrrwwwrrrwrwrrwwdwddwd#..."
     row "..#rwwrrwrwrrwwrwrrwrdwddwd#..."
     row "..#rrwrwwrrwrwrrwrwwrdwdwdd#..."
@@ -195,7 +198,7 @@ def phone(cell = 9):
 def kettle(cell = 9):
   pixels cell:
     fill ink
-    key s #c3c8d0, k #4a4e57, r signal, e #1767d8, b ice, w #fffdf6, i #b9ecff
+    key s #c3c8d0, k #4a4e57, r signal, e #1767d8, b ice, w #fffdf6, i #b9ecff, j #26282e
     row ".........######........ss...."
     row "......###kkkkkk###.....s..ss."
     row ".....#kkkkkkkkkkkk#....s..s.."
@@ -207,7 +210,7 @@ def kettle(cell = 9):
     row "..#kk######rr######kk#.#bbb#."
     row "...###eeeeeeeeeeee###.#bbbbb#"
     row ".....#eeeeeeeeeeee#..#bbbbb#."
-    row "....##bbbbbbbbbbbb###bbbbbb#."
+    row "....##jjjjjjjjjjjj###bbbbbb#."
     row "...#bbbbbbbbbbbbbbbbbbbbbb#.."
     row "..#bbbbwwbbbbbbbbbbbbbbbbb#.."
     row ".#bbiibbbbbbbbbbbbbbbbbbb#..."
@@ -291,37 +294,37 @@ def trumpet(cell = 9):
 def speaker(cell = 9):
   pixels cell:
     fill ink
-    key k #4a4e57, m #8d939e, j #26282e, s #c3c8d0, w #fffdf6, y sun, n #c98200
+    key k #4a4e57, p #33363e, m #8d939e, j #26282e, s #c3c8d0, w #fffdf6, y sun, n #c98200
     row "..##################.."
     row ".#kkkkkkkkkkkkkkkkkk#."
-    row "#kkmmmmmmmmmmmmmmkjjj#"
-    row "#kkkkkkkkkkkkkkkkkjjj#"
-    row "#kkkkkkkkjjjjkkkkkjjj#"
-    row "#kkkkkkkjssssjkkkkjjj#"
-    row "#kkkkkkjswssssjkkkjjj#"
-    row "#kkkkkkjssmmssjkkkjjj#"
-    row "#kkkkkkjssmmssjkkkjjj#"
-    row "#kkkkkkjssssssjkkkjjj#"
-    row "#kkkkkkkjssssjkkkkjjj#"
-    row "#kkkkkkkkjjjjkkkkkjjj#"
-    row "#kkkkkkkkkkkkkkkkkjjj#"
-    row "#kkkkkkkkjjjjkkkkkjjj#"
-    row "#kkkkkkjjjjjjjjkkkjjj#"
-    row "#kkkkkjjyyyyyyjjkkjjj#"
-    row "#kkkkjjwwyyyyyyjjkjjj#"
-    row "#kkkjjyyyyyyyyyyjjjjj#"
-    row "#kkkjyyyyjjjjyyyyjjjj#"
-    row "#kkkjyyyymjjjyyynjjjj#"
-    row "#kkkjyyyjjjjjjynnjjjj#"
-    row "#kkkjyyyyjjjjynnnjjjj#"
-    row "#kkkjyyyyjjjjnnnnjjjj#"
-    row "#kkkjjyyyyyynnnnjjjjj#"
-    row "#kkkkjjyyyynnnnjjkjjj#"
-    row "#kkkkkjjyynnnnjjkkjjj#"
-    row "#kkkkkkjjjjjjjjkkkjjj#"
-    row "#kkkkkkkkjjjjkkkkkjjj#"
-    row "#kkkkkkkkkkkkkkkkkjjj#"
-    row "#kkkkkkkkkkkkkkkkkjjj#"
+    row "#kkmmmmmmmmmmmmmmkppp#"
+    row "#kkkkkkkkkkkkkkkkkppp#"
+    row "#kkkkkkkkjjjjkkkkkppp#"
+    row "#kkkkkkkjssssjkkkkppp#"
+    row "#kkkkkkjswssssjkkkppp#"
+    row "#kkkkkkjssmmssjkkkppp#"
+    row "#kkkkkkjssmmssjkkkppp#"
+    row "#kkkkkkjssssssjkkkppp#"
+    row "#kkkkkkkjssssjkkkkppp#"
+    row "#kkkkkkkkjjjjkkkkkppp#"
+    row "#kkkkkkkkkkkkkkkkkppp#"
+    row "#kkkkkkkkjjjjkkkkkppp#"
+    row "#kkkkkkjjjjjjjjkkkppp#"
+    row "#kkkkkjjyyyyyyjjkkppp#"
+    row "#kkkkjjwwyyyyyyjjkppp#"
+    row "#kkkjjyyyyyyyyyyjjppp#"
+    row "#kkkjyyyyjjjjyyyyjppp#"
+    row "#kkkjyyyymjjjyyynjppp#"
+    row "#kkkjyyyjjjjjjynnjppp#"
+    row "#kkkjyyyyjjjjynnnjppp#"
+    row "#kkkjyyyyjjjjnnnnjppp#"
+    row "#kkkjjyyyyyynnnnjjppp#"
+    row "#kkkkjjyyyynnnnjjkppp#"
+    row "#kkkkkjjyynnnnjjkkppp#"
+    row "#kkkkkkjjjjjjjjkkkppp#"
+    row "#kkkkkkkkjjjjkkkkkppp#"
+    row "#kkkkkkkkkkkkkkkkkppp#"
+    row "#kkkkkkkkkkkkkkkkkppp#"
     row ".#kkkkkkkkkkkkkkkkkk#."
     row "..##################.."
 
@@ -349,8 +352,8 @@ def rooster(cell = 9):
     row ".#tttwwccccccccccwwwwww#......"
     row "..###wwccccccccccwwwwww#......"
     row "....#wwccccccccccwwwwww#......"
-    row "....#wwccccccccccwwwwww#......"
-    row "....#wwwssssssccwwwwwww#......"
+    row "....#wwjccccccjccwwwwww#......"
+    row "....#wwwjjjjjjccwwwwwww#......"
     row ".....#wwwccccccwwwwwww#......."
     row "......#wwssssssswwwww#........"
     row ".......#wwwwwwwwwwww#........."
@@ -364,7 +367,7 @@ def rooster(cell = 9):
 def siren(cell = 9):
   pixels cell:
     fill ink
-    key r signal, w #fffdf6, d #b3200f, y sun, s #c3c8d0, m #8d939e
+    key r signal, w #fffdf6, d #b3200f, y sun, s #c3c8d0, m #8d939e, j #26282e
     row "................#................"
     row "...#............#...........##..."
     row "...##...........#...........#...."
@@ -382,7 +385,7 @@ def siren(cell = 9):
     row ".......#rrwwrrryyyyrrddd#........"
     row ".......#rrwwrrryyyyrrddd#........"
     row ".......#rrwwrrrryyrrrddd#........"
-    row ".....###rrrrrrrrrrrrrddd###......"
+    row ".....###jjjjjjjjjjjjjjjj###......"
     row "....#ssssssssssssssssssssss#....."
     row "....#sswwwwwwwwwwwwssssssss#....."
     row "....#ssssssssssssssssssssss#....."
@@ -390,6 +393,30 @@ def siren(cell = 9):
     row "....#mmmmmmmmmmmmmmmmmmmmmm#....."
     row "....#mmmmmmmmmmmmmmmmmmmmmm#....."
     row ".....######################......"
+
+# What comes out of the kettle when it is hit, and bursts.
+def puff(cell = 9):
+  pixels cell:
+    fill ink
+    key b ice, v #1767d8, w #fffdf6
+    row ".......#####......."
+    row ".....##bbbbb##....."
+    row "....#bbwwbbbbb#...."
+    row "...#bbwwbbbbbbb#..."
+    row "..#bbwwbbbbbbbbb#.."
+    row "..#bbwbbbbbbbbbb#.."
+    row ".#bbbbbbbbbbbbbbb#."
+    row ".#bbbbbbbbbbbbbbv#."
+    row ".#bbbbbbbbbbbbbbv#."
+    row ".#bbbbbbbbbbbbbvv#."
+    row "..#bbbbbbbbbbbvv#.."
+    row "..#bbbbbbbbbbvvv#.."
+    row "...#bbbbbbbvvvv#..."
+    row "....#bbvvvvvv##...."
+    row "....###vvvv##......"
+    row "...#bb#####........"
+    row "...#bb#............"
+    row "....##............."
 
 # Ink where the ball has hit, in the same cells.
 
