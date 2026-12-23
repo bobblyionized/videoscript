@@ -57,14 +57,32 @@ image pic = "pic.png"
 svg logo = "logo.svg"
 mark hit at 1s
 `;
-const inScene = (code: string): string => `${HEAD}\nscene s for 4s:\n${code.split("\n").map((line) => (line === "" ? line : `  ${line}`)).join("\n")}`;
-const atTop = (code: string): string => `${HEAD}\n${code}\nscene s for 4s\nscene t for 4s\n`;
+/**
+ * The pages about one family of pieces begin with a whole script, and what follows goes on in it: with its frame, its
+ * colours, its parts and its styles, which are all there is before its first scene. A picture and a drawing are there too.
+ */
+const OWN_HEAD = new Set(["product.md", "type.md", "collage.md", "pop.md"]);
+function headOf(page: string): string {
+  if (!OWN_HEAD.has(page)) return HEAD;
+  const whole = blocks(page, "vs")[0]!.code;
+  return `${whole.slice(0, whole.search(/^scene /m)).trimEnd()}\n\nimage pic = "pic.png"\nsvg logo = "logo.svg"\n`;
+}
+const inScene = (code: string, head: string): string => `${head}\nscene s for 4s:\n${code.split("\n").map((line) => (line === "" ? line : `  ${line}`)).join("\n")}`;
+const atTop = (code: string, head: string): string => `${head}\n${code}\nscene s for 4s\nscene t for 4s\n`;
 const unused = (problem: string): boolean => problem.startsWith("W401 ");
 
 describe("the examples", () => {
   test("there are some of every kind", () => {
     expect(blocks("SKILL.md", "vs").length).toBeGreaterThanOrEqual(1);
     expect(pages.flatMap((page) => blocks(page, "vs-scene")).length).toBeGreaterThanOrEqual(8);
+  });
+
+  test("each family of pieces has a page that the skill sends its reader to, with one whole piece on it", () => {
+    for (const page of OWN_HEAD) {
+      expect(skill, page).toContain(`](${page})`);
+      expect(blocks(page, "vs").length, page).toBe(1);
+      expect(blocks(page, "vs-scene").length, page).toBeGreaterThanOrEqual(2);
+    }
   });
 
   for (const page of pages) {
@@ -77,8 +95,9 @@ describe("the examples", () => {
     for (const [kind, wrap] of [["vs-scene", inScene], ["vs-top", atTop]] as const) {
       for (const { at, code } of blocks(page, kind)) {
         test(`${at} (${kind}) compiles where it says it goes, in canonical form`, () => {
-          expect(problems(wrap(code)).filter((p) => !unused(p))).toEqual([]);
-          expect(format(wrap(code), "example.vs")).toBe(wrap(code));
+          const whole = wrap(code, headOf(page));
+          expect(problems(whole).filter((p) => !unused(p))).toEqual([]);
+          expect(format(whole, "example.vs")).toBe(whole);
         });
       }
     }
@@ -100,7 +119,7 @@ describe("the examples", () => {
 });
 
 describe("a line in the middle of a sentence", () => {
-  const TOP = `project "example" 1080x1920 @60
+  const NAMES = `project "example" 1080x1920 @60
 palette ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73, tint #ff5b2e
 tempo 120
 image pic = "pic.png"
@@ -128,7 +147,7 @@ let size = 48px
     (line) => ['text "Two words":', `  in rise ${line}`],
   ];
   /** The files there are to try: with it at the top level, in the first scene, which has things with the names that the guides use, or in the second. */
-  function* files(line: string, under: readonly string[]): Generator<string> {
+  function* files(TOP: string, line: string, under: readonly string[]): Generator<string> {
     const lines = (all: readonly string[]): string => all.map((l) => `  ${l}\n`).join("");
     if (line.startsWith("transition ")) yield `${TOP}scene pour for 3s:\n  rect 9 9\nscene offer for 3s ${line}\n`;
     yield `${TOP}${line}\n${lines(under)}scene pour for 3s:\n  rect 9 9\nscene offer for 3s\n`;
@@ -146,17 +165,18 @@ let size = 48px
   /** Whole lines and parts of lines, of at least two words. What stands for something to be filled in is no line: `NAME`, `[at T]`, `…`. */
   const lines = pages.flatMap((page) => {
     const text = read(page).replace(/^```[\s\S]*?^```/gm, (block) => block.replace(/[^\n]/g, ""));
-    return text.split("\n").flatMap((l, i) => [...l.matchAll(/(?<!`)`([^`]+)`(?!`)/g)].map(([, span]) => ({ at: `${page}:${i + 1}`, line: span!.replaceAll("\\|", "|") })));
+    const tops = OWN_HEAD.has(page) ? [NAMES, headOf(page)] : [NAMES];
+    return text.split("\n").flatMap((l, i) => [...l.matchAll(/(?<!`)`([^`]+)`(?!`)/g)].map(([, span]) => ({ at: `${page}:${i + 1}`, line: span!.replaceAll("\\|", "|"), tops })));
   }).filter(({ line }) => words.has(/^\w+/.exec(line)?.[0] ?? "") && /\s/.test(line) && !/…|\[|(?<![#\w])[A-Z][A-Z\d]*(?!\w)/.test(line.replace(/"[^"]*[a-z][^"]*"/g, '""')));
 
   test("there are many", () => expect(lines.length).toBeGreaterThan(70));
 
   test("is one that the language has, somewhere", () => {
     const compiles = (code: string): boolean => compile({ file: "t.vs", text: code, sources: sources(code), drawings: { "logo.svg": LOGO }, fonts }).timeline !== null;
-    const wrong = lines.filter(({ line }) => {
+    const wrong = lines.filter(({ line, tops }) => {
       const whole = /^repeat [^:]*$/.test(line) ? `${line}:` : line;
       const under = whole.endsWith(":") ? [["opacity 50%"], ["rect 9 9"]] : [[]];
-      return !under.some((block) => [...files(whole, block)].some(compiles));
+      return !tops.some((top) => under.some((block) => [...files(top, whole, block)].some(compiles)));
     });
     expect(wrong).toEqual([]);
   });

@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in Milestone 1, plus `fontkit` 3.1.1 (MIT) and `clipper-lib` 6.4.2 (BSL-1.0), both used at compile time only.
 
-**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). The four studies in `m2-studies/` use its language for what the references do; they are the acceptance test of the milestone, so a task that adds syntax makes sure that their lines with it parse. It extends `2026-12-20-videoscript-design.md`. The numbers behind the defaults are in `docs/research/references/timings.md`.
+**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). The four studies (now finished, as `examples/{cards,type,scramble,pop}`) use its language for what the references do; they are the acceptance test of the milestone, so a task that adds syntax makes sure that their lines with it parse. It extends `2026-12-20-videoscript-design.md`. The numbers behind the defaults are in `docs/research/references/timings.md`.
 
 ## Global Constraints
 

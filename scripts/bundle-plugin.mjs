@@ -78,13 +78,14 @@ function sourcesHash() {
   for (const folder of ["packages/engine/assets/fonts", "packages/editor/assets/fonts"]) for (const file of filesIn(at(folder))) add(`${folder}/${file}`);
   for (const name of ["mediabunny", ...IN_PROGRAMS.keys()]) hash.update(`${name}@${packageOf(name).version}\0`);
   for (const file of filesIn(at("scripts", "licences"))) add(`scripts/licences/${file}`);
-  add(EXAMPLE);
+  for (const file of scriptsOf(EXAMPLES)) add(`examples/${file}`);
   add("scripts/bundle-plugin.mjs");
   return hash.digest("hex");
 }
 
-/** The piece the skill points at as something to learn from. */
-const EXAMPLE = "examples/m1-cards/cards.vs";
+/** The pieces the skill points at as something to learn from, one of each family, and the scripts of each: the piece and what it includes. */
+const EXAMPLES = ["cards", "type", "scramble", "pop"];
+const scriptsOf = (pieces) => pieces.flatMap((name) => readdirSync(at("examples", name)).filter((file) => file.endsWith(".vs")).sort().map((file) => `${name}/${file}`));
 
 /**
  * The packages from npm whose code ends up in the programs, and the name of the
@@ -240,7 +241,7 @@ async function main() {
   for (const file of filesIn(at("packages", "editor", "assets", "fonts"))) {
     if (file.endsWith("-OFL.txt")) cpSync(at("packages", "editor", "assets", "fonts", file), join(args.out, "editor", "assets", file));
   }
-  cpSync(at(...EXAMPLE.split("/")), join(args.out, "examples", "halo-one.vs"));
+  for (const file of scriptsOf(EXAMPLES)) cpSync(at("examples", ...file.split("/")), join(args.out, "examples", ...file.split("/")));
   writeFileSync(join(args.out, "THIRD-PARTY.md"), notices());
   lookForPaths(args.out);
   // Last: from here on it is a whole bundle.
