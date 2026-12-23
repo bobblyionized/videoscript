@@ -186,6 +186,10 @@ describe("where two versions of a piece may differ", () => {
   it("follows the element that is in focus, also after it has gone", () => {
     const focus = (z: number) => piece(`scene a for 1s:\n  dof 10px focus far\n  rect 4 4 for 4f:  #far\n    pos 10px 10px ${z}px\n  rect 4 4 at 6f\nscene b for 1s:\n  rect 4 4\n`);
     expect(missed(focus(100), focus(200), mayDiffer(focus(100), focus(200)))).toEqual([]);
+    // Of a group it is the middle of what is in it: here of something that has a colour and nothing else to see.
+    const inGroup = (z: number) => piece(`scene a for 1s:\n  dof 10px focus g\n  group:  #g\n    rect 4 4:\n      pos 0px 0px ${z}px\n      opacity 0%\n  rect 30 30`);
+    expect(missed(inGroup(100), inGroup(200), mayDiffer(inGroup(100), inGroup(200)))).toEqual([]);
+    expect(mayDiffer(inGroup(100), inGroup(200))).toEqual([{ from: 0, to: 10 }]);
     expect(mayDiffer(focus(100), focus(200))).toEqual([{ from: 0, to: 10 }]);
   });
 

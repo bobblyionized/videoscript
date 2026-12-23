@@ -34,7 +34,7 @@ export interface Goal {
 export interface Aim {
   layer: Layer;
   /** The middle of it, from the point that its layer is placed by. Null when its size changes: then it is the middle of the box it has at the time. */
-  middle: readonly [x: number, y: number] | null;
+  middle: Vec3 | null;
 }
 
 /** What there is to know of the piece. */
@@ -155,12 +155,8 @@ export function goalOf({ layer, middle }: Aim, led: Layer | null, setting: Setti
   const pointAt = (t: number, frame: number): Vec3 => {
     const there = layersOn(clamp(frame, start, end - 1));
     const when = clamp(t, start, end);
-    let [x, y] = middle ?? [0, 0];
-    if (middle === null) {
-      const { width, height } = there.box(aim, when);
-      [x, y] = [(0.5 - aim.anchorX) * width, (0.5 - aim.anchorY) * height];
-    }
-    return transformPoint(there.world(aim, when), [x, y, 0]);
+    const { width, height } = middle === null ? there.box(aim, when) : { width: 0, height: 0 };
+    return transformPoint(there.world(aim, when), middle ?? [(0.5 - aim.anchorX) * width, (0.5 - aim.anchorY) * height, 0]);
   };
   // Where it is on a whole frame is the same for all that go there from groups that it is in as well, or from none of them.
   const key = JSON.stringify([layer.id, middle, theirs.filter((one) => shared.has(one)).map(({ id }) => id), turned, scene, led === null]);
@@ -191,7 +187,7 @@ export function goalOf({ layer, middle }: Aim, led: Layer | null, setting: Setti
     for (const [a, b] of Object.values(tracks).flatMap(changes)) if (b + late > from && a < to) all.push([Math.max(from, a), Math.min(to, b + late)]);
   };
   // What turns about its own middle, or grows from there, has it where it was.
-  const isAboutIt = middle !== null && middle[0] === 0 && middle[1] === 0;
+  const isAboutIt = middle !== null && middle.every((v) => v === 0);
   const moving = (one: Layer): Tracks => only(one.tracks, one === aim && isAboutIt ? GOING : [...HOLDING, ...GOING, ...TURNING]);
   for (const one of alone.values()) {
     if (theirs.some(({ id }) => id === one.id)) add(moving(one), start, end);

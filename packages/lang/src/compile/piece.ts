@@ -437,7 +437,7 @@ export class Piece extends Followers {
     };
     const { camera: own, focus: ownFocus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...weights.keys()], block, atRest, added, under), things);
     // With a `dof` of its own a scene has its own things in focus, and those of the piece when all it does is add to the piece's.
-    const inFocus = motions.some((m) => m.name === "dof") || own.dof === undefined ? ownFocus : focus.map(({ of, weight }) => ({ of, weight: copyTrack(weight) }));
+    const inFocus = motions.some((m) => m.name === "dof") || own.dof === undefined ? ownFocus : focus.map(({ weight, ...thing }) => ({ ...thing, weight: copyTrack(weight) }));
     if (inFocus.length > 0) info.focus = inFocus;
     info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest, added, under);
 

@@ -71,6 +71,61 @@ group:  #none
   });
 });
 
+describe("the middle of a group in depth", () => {
+  const deep = (src: string, ...ids: readonly string[]): number[] => {
+    const tl = compileOk(scene(src));
+    const tree = treeOf(tl);
+    return ids.map((id) => tree.depth(layer(tl, id)));
+  };
+
+  it("is half way between the nearest and the farthest that is in it", () => {
+    expect(deep(`group:  #g
+  pos 0px 0px 500px
+  rect 10 10:  #a
+    pos 0px 0px -40px
+  rect 10 10:
+    pos 20px 0px 100px
+  rect 10 10
+group  #none`, "g", "a", "none")).toEqual([30, 0, 0]);
+  });
+
+  it("counts what is in groups in it as deep as those have it", () => {
+    // The right edge of the card is 110 px to the right in a group that is turned away by 60 degrees on that side.
+    const far = 100 + 110 * Math.sin(Math.PI / 3) + 30 * Math.cos(Math.PI / 3);
+    expect(deep(`group:  #g
+  group:  #in
+    pos 0px 0px 100px
+    scale 200%
+    tilt 0deg 60deg
+    rect 10 10:
+      pos 50px 0px 30px
+  rect 10 10:
+    pos 0px 0px 90px`, "in", "g")).toEqual([30, expect.closeTo((90 + far) / 2, 2)]);
+  });
+
+  it("is its own plane for what lies in one: a text in pieces, and whatever is drawn as one flat picture", () => {
+    expect(deep(`text "ab *cd*":  #t
+  em:
+    color red
+panel 60 60:  #p
+  fill white
+  rect 10 10:
+    pos 0px 0px 50px
+group:  #f
+  flat on
+  rect 10 10:
+    pos 0px 0px 50px`, "t", "p", "f")).toEqual([0, 0, 0]);
+  });
+
+  it("does not come from what goes elsewhere", () => {
+    const tl = compileOk(scene("group:  #g\n  rect 10 10:\n    pos 0px 0px 40px\n  rect 10 10:  #away\n    pos 0px 0px 900px"));
+    const tree = treeOf(tl);
+    expect(tree.depth(layer(tl, "g"))).toBe(470);
+    tree.away.add(layer(tl, "away"));
+    expect(tree.depth(layer(tl, "g"))).toBe(40);
+  });
+});
+
 describe("what is in a group counts", () => {
   const card = (tracks: Layer["tracks"], over: Partial<Layer> = {}): Layer => layerOf("card", { parent: "g", shape: { kind: "rect", w: 40, h: 20, radius: 0 }, tracks, ...over });
   const group = (over: Partial<Layer> = {}): Layer => layerOf("g", { kind: "group", shape: null, fill: null, ...over });

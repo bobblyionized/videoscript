@@ -409,6 +409,8 @@ export interface MoveInfo {
 export interface Focus {
   /** ID of an element; null for the point the camera looks at. */
   of: string | null;
+  /** For a group: the middle of what is in it, from the group's own point. Left out when it is that point. */
+  middle?: [x: number, y: number, z: number];
   weight: Track;
 }
 

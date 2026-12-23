@@ -53,7 +53,9 @@ describe("around", () => {
   });
 
   it("goes round the letters in a group, and not round their lines", () => {
-    const tl = compileOk(scene(lines("group:  #g", '  text "ab":', "    size 100px", "rect around g 0px  #r")));
+    const tl = compileOk(scene(lines("group:  #g", '  text "ab":', "    size 100px", "    pos 0px 0px 70px", "rect around g 0px  #r", "line under g  #u")));
+    // It is as far away as that is, and so is a line under it.
+    expect([positionOf(tl, "r", 0)[2], positionOf(tl, "u", 0)[2]]).toEqual([70, 70]);
     expect(boxOf(tl, "r", 0)).toEqual({ x: -5, y: 10, w: 110, h: 70 });
   });
 

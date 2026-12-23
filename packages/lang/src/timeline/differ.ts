@@ -193,8 +193,8 @@ class Version {
         parts.push(this.part(names, names.map((name) => tracks[name]!)));
       }
       // What the camera is focused on counts with everything around it, also when it is not there.
-      for (const { of, weight } of focusOf(tl, scene)) {
-        parts.push(this.part(null, [weight]));
+      for (const { of, middle, weight } of focusOf(tl, scene)) {
+        parts.push(this.part(middle ?? null, [weight]));
         let cur = of === null ? undefined : this.byId.get(of);
         for (let depth = 0; cur !== undefined && depth < MAX_PARENT_DEPTH; depth++) {
           parts.push(this.layer(cur).part);

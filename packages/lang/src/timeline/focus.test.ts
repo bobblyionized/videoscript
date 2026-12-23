@@ -70,6 +70,12 @@ describe("focus on an element", () => {
     expect(defocus).toEqual({ strength: 40, focus: FOCAL + 900 });
   });
 
+  test("is that of the middle of a group which is not at the group's own point", () => {
+    const group = layerOf("g", { kind: "group", shape: null, fill: null, tracks: { posZ: at(200), tiltY: at(90) } });
+    const tl = piece([group, near], { tracks: { dof: at(40) }, focus: [{ of: "g", middle: [30, 0, 0], weight: at(1) }] });
+    expect(drawn(tl)[0]!.defocus!.focus).toBeCloseTo(FOCAL + 230, 6);
+  });
+
   test("moves from one to the other as its steps say", () => {
     const tl = piece([near, far], { tracks: { dof: at(40) }, focus: [{ of: "near", weight: ramp(1, 0, 0, 10) }, { of: "far", weight: ramp(0, 1, 0, 10) }] });
     expect([0, 5, 10].map((f) => drawn(tl, f)[0]!.defocus!.focus)).toEqual([FOCAL - 300, FOCAL + 300, FOCAL + 900]);

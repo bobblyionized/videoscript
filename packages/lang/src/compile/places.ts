@@ -11,6 +11,7 @@
  */
 import type { IdentValue, StmtBase } from "../syntax/ast.js";
 import type { Layer, Track, Tracks } from "../timeline/ir.js";
+import type { Vec3 } from "../timeline/mat.js";
 import type { Box } from "../timeline/path.js";
 import { Elements, type Beside } from "./elements.js";
 import { fullId } from "./ids.js";
@@ -26,6 +27,8 @@ export interface Place {
   box: Box;
   /** The same with letters as they are drawn. */
   ink: Box;
+  /** How much farther away its middle is than that point: nothing but for a group with something in it that is. */
+  deep: number;
   /** What its letters stand on, for a text, a word, or a group with nothing else in it: how far down that is, from where to where the last line of them goes, and the size of the font. */
   line: { baseline: number; x: number; w: number; size: number } | null;
   /** The number of the word, for one. */
@@ -71,6 +74,12 @@ function reckoned(track: Track, by: number, plus: number, least = -Infinity): Tr
   };
 }
 
+/** The middle between two sides of a box. One that is off the point that a thing turns about by no more than the box may be is that point. */
+const middleOf = (from: number, size: number): number => {
+  const middle = tidy(from + size / 2);
+  return Math.abs(middle) < 2e-3 ? 0 : middle;
+};
+
 export class Places extends Elements {
   // ---- from a name to a place ----
 
@@ -104,9 +113,9 @@ export class Places extends Elements {
       return undefined;
     }
     const [box, ink] = [this.tree.measure(layer), this.tree.measure(layer, true)];
-    if (box !== null && ink !== null) return { layer, box, ink, line: this.lineOf(layer) };
+    if (box !== null && ink !== null) return { layer, box, ink, deep: this.tree.depth(layer), line: this.lineOf(layer) };
     const point: Box = { x: 0, y: 0, w: 0, h: 0 };
-    if (orPoint) return { layer, box: point, ink: point, line: null };
+    if (orPoint) return { layer, box: point, ink: point, deep: 0, line: null };
     this.report("E209", span, `"${name}" has nothing in it that takes up room, so there is no place that "${use}" could go by`);
     return undefined;
   }
@@ -119,7 +128,7 @@ export class Places extends Elements {
       const at = (box: Box): Box => boxAround([{ ...box, x: box.x - layer.anchorX * text.width, y: box.y - layer.anchorY * text.height }])!;
       const letter = text.letters[word.from]!;
       const [box, ink] = [at(word.box), at(word.ink)];
-      return { layer, box, ink, line: { baseline: tidy(text.lines[letter.line]!.baseline - layer.anchorY * text.height), x: ink.x, w: ink.w, size: text.sizes[letter.run]! }, word: number };
+      return { layer, box, ink, deep: 0, line: { baseline: tidy(text.lines[letter.line]!.baseline - layer.anchorY * text.height), x: ink.x, w: ink.w, size: text.sizes[letter.run]! }, word: number };
     }
     this.report("E201", span, text === undefined
       ? `there is no "${name}.${number}": "${name}" has no words, and no copies either`
@@ -133,10 +142,16 @@ export class Places extends Elements {
     const own = part && this.tree.measure(part);
     if (part !== undefined && own) {
       const box = this.tree.settled(part, layer, own);
-      return { layer, box, ink: box, line: null };
+      return { layer, box, ink: box, deep: 0, line: null };
     }
     this.report("E201", span, `there is no part ${number} in "${name}": the drawing has ${parts.length === 1 ? "one part" : `${parts.length} parts`}`);
     return undefined;
+  }
+
+  /** The middle of what a name stands for, from the point that its layer is placed by. Null when its size changes, and with it its middle. */
+  protected middleOf(place: Place): Vec3 | null {
+    const { box: { x, y, w, h }, deep } = place;
+    return this.changes(place) ? null : [middleOf(x, w), middleOf(y, h), Math.abs(deep) < 2e-3 ? 0 : deep];
   }
 
   /** What the letters of an element stand on. */
@@ -248,7 +263,7 @@ export class Places extends Elements {
       const { layer: of } = place;
       this.follow(layer, "w", "pinX", of, [layer.anchorX - of.anchorX, (2 * layer.anchorX - 1) * margins[0]], 2 * margins[0]);
       this.follow(layer, "h", "pinY", of, [layer.anchorY - of.anchorY, (2 * layer.anchorY - 1) * margins[1]], 2 * margins[1]);
-    } else layer.slot = { x: tidy(x + w / 2 + (layer.anchorX - 0.5) * width), y: tidy(y + h / 2 + (layer.anchorY - 0.5) * height), z: 0, rotate: 0 };
+    } else layer.slot = { x: tidy(x + w / 2 + (layer.anchorX - 0.5) * width), y: tidy(y + h / 2 + (layer.anchorY - 0.5) * height), z: place.deep, rotate: 0 };
   }
 
   private runUnder(one: Beside, place: Place): void {
@@ -262,7 +277,7 @@ export class Places extends Elements {
       const { layer: of } = place;
       this.follow(layer, "w", "pinX", of, [layer.anchorX - of.anchorX, 0], 0);
       this.follow(layer, null, "pinY", of, [1 - of.anchorY, gap], 0);
-    } else layer.slot = { x: tidy(x + layer.anchorX * w), y: tidy(y + gap), z: 0, rotate: 0 };
+    } else layer.slot = { x: tidy(x + layer.anchorX * w), y: tidy(y + gap), z: place.deep, rotate: 0 };
   }
 
   /** Whether the size of something can be another at another time. */
