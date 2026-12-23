@@ -544,6 +544,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fit` | the width that the longest line is made to have; it decides the size, in place of `size` | none | no |
 | `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
+| `decorative` | `on` or `off`; text: on, nobody has to read it: the number of a page that flicks past, the small print on a thing, letters as a texture. No expectation asks for its time, its contrast or its margin, and the storyboard does not list it | `off` | no |
 
 A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `fixed`, `zindex`, `step`, `echo` and every effect. A drawing made of several parts belongs in one: what moves together in a group is blurred as one, by its motion and by `dof`, and nothing shows through where two parts meet.
 
@@ -686,7 +687,7 @@ What you want to be true of the finished piece. `vs check` measures it and warns
 
 | Line | Asks | Warns |
 |---|---|---|
-| `expect text readable` | that a text stays 0.25 s for each word, and at least 0.6 s, from its last letter in to its first one out | `W501` |
+| `expect text readable` | that a text stays 0.25 s for each word, and at least 0.6 s, from its last letter in to its first one out. A text with `decorative on` is left out, here and in the lines about contrast and margin | `W501` |
 | `expect palette <= 5` | for no more colours than that. Shadows do not count, a `mix` or `alpha` of a colour is that colour, and where a `duotone`, `gradientmap`, `threshold` or `halftone` gives all under it new colours, only those count | `W502` |
 | `expect fonts <= 2` | for no more families than that | `W503` |
 | `expect contrast >= 4.5` | that a text at rest stands out from what is behind it, from 1 to 21. Nothing is said over an image or a pattern, nor where an effect or a blend changes the colours | `W504` |

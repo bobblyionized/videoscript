@@ -140,6 +140,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
+  element("decorative", ["text"], "on or off", ["word"], { words: ["on", "off"] }),
   element("count", ["text"], "NUMBER", ["number"], { tracks: ["count"], pace: { seconds: 0.8, ease: "arrive" } }),
   piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
   piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE }),

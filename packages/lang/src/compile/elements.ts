@@ -668,6 +668,11 @@ export class Elements extends Drawings {
           if (on !== undefined) layer[spec.name] = on === "on";
           break;
         }
+        case "decorative": {
+          const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "decorative") : undefined;
+          if (on === "on" && Object.hasOwn(this.statements, layer.id)) this.statements[layer.id]!.decorative = true;
+          break;
+        }
         case "fixed": {
           const on = this.count(spec, values) ? this.word(values[0]!, ["on", "off"] as const, "fixed") : undefined;
           // What is in a group that ignores the camera ignores it, whatever is said of it.

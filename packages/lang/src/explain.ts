@@ -18,7 +18,7 @@ import type { Color, ColorTrack, Effect, GradientStop, Layer, Paint, RGBA, Scene
 import { finishAt } from "./timeline/finish.js";
 import { pathBounds } from "./timeline/path.js";
 import { isPanel, type EffectDraw, type Picture } from "./timeline/picture.js";
-import { isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
+import { isDecorative, isGiven, isOver, layerIndex, layersAt, restPosition, shapeBox, type Share } from "./timeline/placement.js";
 import { frameRecipe, type DrawLayer } from "./timeline/recipe.js";
 import { focusOf } from "./timeline/soft.js";
 import { evalTrack, nextKey } from "./timeline/tracks.js";
@@ -202,7 +202,7 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W501", "a text that is gone before it can be read",
-        '"expect text readable" asks that every text stays for as long as it takes to read it: a quarter of a second for each word, and 0.6 s at least. The time counts from when the last of its letters or words has arrived until the first of them leaves, so a long stagger is taken off it. The message names the text, the time it can be read for and the time it needs. Keep it on screen for longer, let it come in faster, or say it in fewer words.',
+        '"expect text readable" asks that every text stays for as long as it takes to read it: a quarter of a second for each word, and 0.6 s at least. The time counts from when the last of its letters or words has arrived until the first of them leaves, so a long stagger is taken off it. The message names the text, the time it can be read for and the time it needs. Keep it on screen for longer, let it come in faster, or say it in fewer words. A text that nobody has to read, such as the number of a page or the small print on a thing, says "decorative on", and no expectation asks for its time, its contrast or its margin.',
       ],
       [
         "W502", "more colours than expected",
@@ -214,11 +214,11 @@ const EXPLANATIONS: ReadonlyMap<string, string> = new Map(
       ],
       [
         "W504", "a text too close in colour to what is behind it",
-        '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter, and neither is one whose colours are changed by an effect or a blend mode. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them.',
+        '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter, and neither is one whose colours are changed by an effect or a blend mode. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them. A text with "decorative on" is not judged.',
       ],
       [
         "W505", "a text too close to the edge",
-        '"expect margin >= P" asks that every text keeps its distance from the edges of the frame, as a share of the frame\'s shorter side. It is measured from the ink of the letters, where the text has come to rest. A text that is larger than the frame is meant to be cut and does not count. Phones and the apps on them lay buttons and captions over the edges of a video, so 4% is little, and an upright one needs more at the bottom. Move the text in, or make it smaller.',
+        '"expect margin >= P" asks that every text keeps its distance from the edges of the frame, as a share of the frame\'s shorter side. It is measured from the ink of the letters, where the text has come to rest. A text that is larger than the frame is meant to be cut and does not count. Phones and the apps on them lay buttons and captions over the edges of a video, so 4% is little, and an upright one needs more at the bottom. Move the text in, or make it smaller. A text with "decorative on" can stand anywhere.',
       ],
       [
         "W506", "a longer standstill than expected",
@@ -905,6 +905,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
     const shares = drawn.flatMap(({ piece, draw }) => (faded(piece) > 0 ? [draw.opacity / faded(piece)] : []));
     return shares.length === 0 ? null : (whole?.opacity ?? 1) * Math.max(...shares);
   };
+  const decorative = (text: Layer): string[] => (isDecorative(tl, text) ? ["decorative on"] : []);
   /**
    * A text in pieces is one text to whoever wrote it: it is told of once, where its first piece is, and then how its
    * words look, if they do not all look the same. `whole` is its picture, when it is drawn as one.
@@ -931,6 +932,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
       ...placement(tl, text, frame, now, seenOf(whole, drawn), panel(text, frame)),
       ...(looks.size === 1 ? looks.keys() : []),
       ...appearance(text, { ...(whole ?? one), ax: text.anchorX, ay: text.anchorY }, frame, now, paints(text)),
+      ...decorative(text),
     ], [
       ...(looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look, words]) => `${words.join(", ")}: ${look}`)),
       ...(looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : []),
@@ -1013,7 +1015,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
       }
       const [now, painted] = [clock(layer, frame), paints(layer)];
       const placed = draw.kind === "backdrop" ? [] : placement(tl, layer, frame, now, draw.opacity, panel(layer, frame));
-      describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, now, painted)], layer.film === null ? [] : reading(layer, [layer], new Set([layer]), now));
+      describe(layer, what(tl, layer, draw), [...placed, ...(draw.kind === "text" ? lettering(layer, draw, painted) : []), ...appearance(layer, draw, frame, now, painted), ...decorative(layer)], layer.film === null ? [] : reading(layer, [layer], new Set([layer]), now));
       // The first may be the fill of the group itself, which has been named.
       if (draw.picture !== null) tell(draw.picture.layers.filter((child) => child.id !== draw.id));
     }

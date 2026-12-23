@@ -21,8 +21,8 @@ describe("while one scene goes over into the next", () => {
   it("a text counts until that begins, and from when it is over", () => {
     // Five words take 1.25 s, and each scene has a second to itself.
     expect(said(cut("expect text readable", [`text ${FIVE}`], [`text ${FIVE}`]))).toEqual([
-      'W501 4:3 "one two three four five" can be read for 1.00 s (from 0.00s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words',
-      'W501 6:3 "one two three four five" can be read for 1.00 s (from 1.50s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words',
+      'W501 4:3 "one two three four five" can be read for 1.00 s (from 0.00s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on"',
+      'W501 6:3 "one two three four five" can be read for 1.00 s (from 1.50s) and needs 1.25 s: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on"',
     ]);
     expect(said(cut("expect text readable", ['text "one two three"'], ['text "one two three"']))).toEqual([]);
   });
@@ -59,7 +59,7 @@ describe("expect text readable", () => {
   it("wants 0.6 s for one or two words", () => {
     expect(said(piece(TEXT, 'text "Field Toys" for 0.6s'))).toEqual([]);
     expect(said(piece(TEXT, 'text "Field Toys" at 0.3s for 0.5s:', "  in fade 0.1s"))).toEqual([
-      'W501 4:3 "Field Toys" can be read for 0.40 s (from 0.40s) and needs 0.60 s: keep it for longer, let it come in faster, or say it in fewer words',
+      'W501 4:3 "Field Toys" can be read for 0.40 s (from 0.40s) and needs 0.60 s: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on"',
     ]);
   });
 
@@ -126,7 +126,7 @@ describe("expect text readable", () => {
 
   it("says it once for a line in a loop, and for which copy", () => {
     expect(said(piece(TEXT, 'each w in "one", "two":', '  text w for (0.3s + $i * 0.6s)'))).toEqual([
-      'W501 5:5 "one" can be read for 0.30 s (from 0.00s) and needs 0.60 s: keep it for longer, let it come in faster, or say it in fewer words (in copy 1 of 2)',
+      'W501 5:5 "one" can be read for 0.30 s (from 0.00s) and needs 0.60 s: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on" (in copy 1 of 2)',
     ]);
   });
 });
@@ -395,6 +395,34 @@ describe("expect still", () => {
   it("names the others that are too long as well", () => {
     const text = `${piece(STILL, "rect 10 10")}scene b for 0.2s:\n  rect 30 30\nscene c for 1.5s:\n  rect 50 50\n`;
     expect(said(text)[0]).toContain("nothing moves for 2.00 s, from 0.00s to 2.00s, and no more than 1.00 s is expected; too long as well: 2.20s to 3.70s. Keep");
+  });
+});
+
+describe("a decorative text", () => {
+  /** A page number: grey on grey, at the very edge, and gone after three frames. */
+  const number = (...lines: string[]): string[] => ["bg #777777", 'text "481" for 0.3s:', "  pos 30px 500px", "  size 40px", "  color #808080", ...lines.map((line) => `  ${line}`)];
+  const ASKED = ["expect text readable", "expect contrast >= 4.5", "expect margin >= 5%"];
+
+  it("is not asked for the time, the contrast or the margin that reading takes", () => {
+    expect(codes(piece(ASKED, ...number()))).toEqual(["W501 7", "W504 7", "W505 7"]);
+    expect(codes(piece(ASKED, ...number("decorative off")))).toEqual(["W501 7", "W504 7", "W505 7"]);
+    expect(said(piece(ASKED, ...number("decorative on")))).toEqual([]);
+    expect(said(piece([], ...ASKED, ...number("decorative on")))).toEqual([]);
+  });
+
+  it("says nothing of the texts beside it, also when it is taken apart or stands in a loop", () => {
+    expect(codes(piece(ASKED, ...number("decorative on"), 'text "Hi" for 0.3s:', "  color black"))).toEqual(["W501 12"]);
+    expect(said(piece(ASKED, ...number("decorative on", "in rise 1f by letter stagger 1f")))).toEqual([]);
+    expect(said(piece(ASKED, "bg #777777", "repeat 3:", '  text "48" for 0.3s:', "    pos ($i * 10px) 500px", "    decorative on"))).toEqual([]);
+  });
+
+  it("has a font like any other, and moves like any other", () => {
+    expect(codes(piece("expect fonts <= 1", 'text "Hello"', 'text "481":', '  font "Anton"', "  decorative on"))).toEqual(["W503 2"]);
+    expect(codes(piece("expect still <= 1s", 'text "481":', "  decorative on"))).toEqual(["W506 2"]);
+  });
+
+  it("is what the warning names for a text that nobody has to read", () => {
+    expect(said(piece(ASKED[0]!, ...number()))[0]).toContain('one that nobody has to read says "decorative on"');
   });
 });
 

@@ -896,6 +896,11 @@ describe("panels and masks", () => {
     }
   });
 
+  test("words that nobody has to read are not listed", () => {
+    const listed = (...lines: string[]): string[] =>
+      boardPanels(compileOk(['project "t" 1080x1920 @30', "scene s for 2s:", '  text "Halo"', '  text "page 481":', "    pos 200px 200px", ...lines.map((line) => `    ${line}`), ""].join("\n")))[0]!.caption.texts;
+    expect([listed(), listed("decorative off"), listed("decorative on")]).toEqual([["Halo", "page 481"], ["Halo", "page 481"], ["Halo"]]);
+  });
   test("words that something is cut to, or that are cut out of something, are read", () => {
     const layers = (invert: boolean) => [rect("plate", { mask: { layer: "t", invert } }), text("t", "Halo")];
     for (const invert of [false, true]) expect(boardPanels(solo(layers(invert)))[0]!.caption.texts).toEqual(["Halo"]);

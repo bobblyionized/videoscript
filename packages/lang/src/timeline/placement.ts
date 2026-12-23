@@ -152,6 +152,9 @@ export const hasShares = ({ tracks: { posXShare, posYShare, wShare, hShare, pinX
 /** Whether a layer's ID is the one its author gave it. One that the compiler made has a slash in it (`logo/2`), or a colon for a piece of an element (`title:1`), and an author's can have neither. */
 export const isGiven = (id: string): boolean => !/[/:]/.test(id);
 
+/** Whether a text is there to be looked at and not to be read: the number of a page, the small print on a thing, letters as a texture. */
+export const isDecorative = ({ statements }: Timeline, { id }: Layer): boolean => Object.hasOwn(statements, id) && statements[id]!.decorative === true;
+
 /** Whether a layer only lies over another one for a while: the block or the outline of a move, or the cursor of a text that is typed. It is `of` what it lies over, and no piece of that. */
 export const isOver = (layer: Pick<Layer, "id" | "of">): boolean => coverOf(layer) !== null || (layer.of !== null && layer.id.endsWith("/cursor"));
 

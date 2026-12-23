@@ -22,7 +22,7 @@ import { VISIBLE, movesBetween, type Moves } from "./board/moves.js";
 import { areaOf, outlineOf, stageOf, wholeFrames, type Span, type Stage } from "./board/stage.js";
 import { isMove } from "./timeline/color.js";
 import type { ColorTrack, Layer, SceneInfo, Timeline, Track } from "./timeline/ir.js";
-import { isOver } from "./timeline/placement.js";
+import { isDecorative, isOver } from "./timeline/placement.js";
 import { tracksOfEffects, tracksOfLayer } from "./timeline/tracks.js";
 
 export interface Panel extends Moves {
@@ -67,15 +67,15 @@ function isSeen(stage: Stage, layer: Layer, pieces: Layer[], frame: number): boo
 }
 
 /**
- * The words that can be seen during the scene, in source order, each once, whether or not a panel shows them. A text is looked
- * for on the frames where something about it is decided: its first and last, where it, its groups or the camera
+ * The words that can be seen during the scene, in source order, each once, whether or not a panel shows them; not those that
+ * nobody has to read. A text is looked for on the frames where something about it is decided: its first and last, where it, its groups or the camera
  * arrive somewhere, and halfway between those.
  */
 function textsDuring(stage: Stage): string[] {
   const cameraKeys = keyFrames(Object.values(stage.cameraTracks));
   const seen = stage.tl.layers.filter((layer) => {
     // The words of a piece are in those of the text it is a piece of.
-    if (layer.of !== null || layer.words === null || layer.words.trim() === "") return false;
+    if (layer.of !== null || layer.words === null || layer.words.trim() === "" || isDecorative(stage.tl, layer)) return false;
     const pieces = layer.kind === "group" ? stage.tl.layers.filter((l) => l.of === layer.id && !isOver(l)) : [layer];
     const { first, last } = stage.life.get(layer.id)!;
     const keys = [first, last, ...cameraKeys];
