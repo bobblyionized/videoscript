@@ -10,12 +10,12 @@ def big(size):
   font "Anton"
   size size
 
-# What is only printed has black dots on paper. What is alive is in full colour.
-def print:
-  halftone 9px 32deg
-  gradientmap ink, paper
+# How a sticker comes: it turns in from edge on, by as much on every frame, and is a little too large when it is there.
+def turned(x, y):
+  tilt x y -> 0deg 0deg ease linear over 4f
+  scale 88% -> 107% ease linear over 4f -> 100% ease soft over 3f
 
-# It turns in from edge on, and turns on like a clock.
+# It turns on like a clock.
 def sticker(says, r = 100):
   star 20 r (r * 0.86):
     fill flame
@@ -36,7 +36,7 @@ def small(says, tint):
     type over 8f cursor block
 
 # One day on the wall. The sun goes over it in broad stripes.
-def day(back, fore, lean, tone = paper, noon = 1f, letter = 0f, nod = 0f, bow = 11deg):
+def day(back, fore, lean, tone = paper, noon = 1f, letter = 0f, nod = 0f, bow = 0deg):
   panel 1004 344 radius 34:
     fill back
     rect 1700 1100:
@@ -52,10 +52,10 @@ def day(back, fore, lean, tone = paper, noon = 1f, letter = 0f, nod = 0f, bow = 
         color fore
         each letter stagger letter:
           opacity 100%
-  # It stands on its foot, and nods from there.
+  # It stands on its foot, and rocks there: over, back past where it stood, and home.
   group:
     pos -211px 142px
-    rotate lean -> (lean + bow) ease arrive over 3f -> lean ease spring.wobbly over 12f at nod
+    rotate lean -> (lean + bow) ease arriveSoft over 3f -> (lean - bow * 0.35) ease soft over 5f -> (lean + bow * 0.12) ease soft over 4f -> lean ease soft over 4f at nod
     use pear(stem=#8a8a8a):
       halftone 9px 32deg
       gradientmap ink, tone
@@ -67,17 +67,17 @@ scene yet for 47f:
   note "close on one word of a poster" at 0f
   note "the wall says it three times, and the sun goes over it" at 19f
   bg ink
-  use day(lime, ink, -8deg, nod=20f):
+  use day(lime, ink, -8deg, nod=17f, bow=13deg):
     pos 540px 325px
-  use day(leaf, lime, 3deg, noon=2f, letter=1f, nod=23f):
+  use day(leaf, lime, 3deg, noon=2f, letter=1f, nod=20f, bow=-9deg):
     pos 540px 697px
-  use day(paper, leaf, 9deg, #ffe27a, noon=3f, letter=1f, nod=26f):
+  use day(paper, leaf, 9deg, #ffe27a, noon=3f, letter=1f, nod=24f, bow=-16deg):
     pos 540px 1069px
-  each left, y, lean in "72 H" 138px 9deg, "48 H" 510px -7deg, "24 H" 882px 14deg:
+  each left, y, lean in "72 H" 443px 9deg, "48 H" 806px -7deg, "24 H" 1164px 14deg:
     group at (3f + $i * 2f):
       pos 952px y
       rotate lean
-      in flip 4f
+      use turned(0deg, 84deg)
       zindex 1
       use sticker("RIPE IN")
       text left:
@@ -93,14 +93,14 @@ scene yet for 47f:
   zoom 330% -> 100% ease pro over 6f -> 103% ease linear over 40f at 1f
   blur 0px -> 16px over 1f -> hold 4f -> 0px over 1f at 1f
 
-scene now for 78f transition scramble 14f rows 9 bars sun, ink, leaf:
+scene now for 64f transition scramble 14f rows 9 bars sun, ink, leaf:
   expect text readable
   note "only the pear, in colour at last" at 14f
-  note "the word comes behind it, and the ten minutes run" at 34f
-  note "time is up: a brown spot" at 56f
+  note "the word comes behind it, and the ten minutes run" at 30f
+  note "time is up: a brown spot" at 43f
   bg paper
   blur 14px -> 0px ease soft over 3f at 13f
-  zoom 100% -> 104% ease linear over 50f
+  zoom 100% -> 104% ease linear
   repeat 7 at (21f + $i * 1f):
     line ($i * 180) 0 ($i * 180) 1350:
       stroke #d5d5c6 2px
@@ -114,7 +114,8 @@ scene now for 78f transition scramble 14f rows 9 bars sun, ink, leaf:
       use big(236px)
       color alpha(ink, 0%)
       stroke ink 3px
-      pos (540px + if($i > 2, 1, -1) * 40px) (118px + $i * 223px) -> (540px - if($i > 2, 1, -1) * 40px) (118px + $i * 223px) ease linear over (32f - $i * 1f)
+      # They stop with the clock, and take a moment for it.
+      pos (540px + if($i > 2, 1, -1) * 40px) (118px + $i * 223px) -> (540px - if($i > 2, 1, -1) * 40px) (118px + $i * 223px) ease linear over (18f - $i * 1f) -> (540px - if($i > 2, 1, -1) * 50px) (118px + $i * 223px) ease toss over 6f
   text "N" at 15f:
     use big(640px)
     color ink
@@ -123,76 +124,102 @@ scene now for 78f transition scramble 14f rows 9 bars sun, ink, leaf:
     use big(640px)
     color ink
     pos 806px 690px
+  # It fills out while its minutes run, and the window goes across its belly.
   group:  #fruit
     pos 520px 1094px
-    scale 100% -> 104% 95% ease arrive over 2f -> 100% ease spring.stiff over 12f at 50f
-    use pear(ripe, dots=88%, print=26f):
+    rotate -2deg -> 2deg ease linear over 36f -> -1deg ease arrive over 2f -> 0deg ease spring.stiff over 14f
+    scale 96% -> 101% ease linear over 36f -> 105% 94% ease arrive over 2f -> 100% ease spring.stiff over 14f
+    group:
       pos 0px -394px
       scale 158%
-      gradientmap #2a1200, #c06000 24%, #ffb800 52%, #ffe26a 80%, #fffdf0 -> #1f0d02, #8a4a10 24%, #d2902a 52%, #e6bd62 80%, #f3e2b0 ease soft over 8f at 51f
-    each x, y, r, wait in 48 -178 236 0f, -118 -96 104 3f, 150 -300 74 5f:
-      ellipse r (r * 0.78) at (50f + wait):
-        fill radial(#4a1e09, #5c2a0d 58%, #8a4a18 82%, alpha(#8a4a18, 0%))
-        wobble (r * 0.09 * 1px) (r * 0.7 * 1px)
-        pos (x * 1px) (y * 1px)
-        rotate rand(-30deg, 10deg)
-        in pop 6f
+      gradientmap #2a1200, #c06000 24%, #ffb800 52%, #ffe26a 80%, #fffdf0 -> #1f0d02, #8a4a10 24%, #d2902a 52%, #e6bd62 80%, #f3e2b0 ease soft over 8f at 37f
+      use pear(ripe, glide=18px)
+      use printed(ripe, 74%, 15px, 22f, soft=1, burst=36f)
+  # The knock at zero goes through the sticker as well.
   group at 18f:
     pos 812px 330px
-    rotate 9deg
-    in flip 4f
+    rotate 9deg -> 16deg ease arrive over 1f -> 9deg ease spring.stiff over 9f at 18f
     zindex 1
-    use sticker("RIPE FOR", r=150)
-    text "{:}":
-      use big(108px)
-      color paper
-      pos 0px 14px
-      count 600 -> 0 ease linear over 32f
+    group:
+      use turned(84deg, 0deg)
+      scale 100% -> 107% ease arrive over 1f -> 100% ease spring.stiff over 9f at 18f
+      use sticker("RIPE FOR", r=150)
+      text "{:}":
+        use big(108px)
+        color paper
+        pos 0px 14px
+        count 600 -> 0 ease linear over 18f
 
-# One of two that have waited too long: it stands there for a moment, and then it does not.
-def slump(when, own):
-  # Both drawings stand on the same foot and sink with the same group. The second is stretched by as much as that has sunk when it comes, so one goes over into the other and nothing jumps.
+# A stem that goes limp: four pieces, each hanging on the one before it, so it bends and does not tip over like a stick. It falls a little too far. Each is bent by 12 degrees itself, half way between how it stands and how it hangs, so that no corners show in either.
+def bend(when):
+  rotate 5deg -> 30deg ease pro over 6f -> 15deg ease soft over 5f -> 19deg ease soft over 5f at when
+
+def piece(tint, wide, aside):
+  path "M 0 0 Q 0 -13 2.7 -25.8":
+    fill none
+    stroke tint wide
+    cap round
+    anchor origin
+    pos aside 0px
+
+def limp(when, tint, wide, aside = 0px):
   group:
-    scale 100% -> 107% 74% ease arriveSoft over 7f -> 111% 69% ease linear over 24f at when
-    group until (when + 5f):
+    use bend(when)
+    use piece(tint, wide, aside)
+    group:
+      pos 2.7px -25.8px
+      use bend(when + 1f)
+      use piece(tint, wide * 0.92, aside)
+      group:
+        pos 2.7px -25.8px
+        use bend(when + 2f)
+        use piece(tint, wide * 0.84, aside)
+        group:
+          pos 2.7px -25.8px
+          use bend(when + 3f)
+          use piece(tint, wide * 0.76, aside)
+
+# One of two that have waited too long: it stands there for a moment, and then it gives way. Both drawings of it stand on the same foot and sink with the same group. They change places on the last frame of the fall, when that goes the fastest.
+def slump(when, own):
+  group:
+    pos 6px -512px -> 14px -352px ease depart over 5f -> 14px -386px ease soft over 5f -> 14px -354px ease linear over 24f at when
+    use limp(when + 2f, #96502f, 21px)
+    use limp(when + 2f, #c08a5c, 5px, -4px)
+  group:
+    scale 100% -> 110% 68% ease depart over 5f -> 106% 75% ease soft over 5f -> 111% 69% ease linear over 24f at when
+    group until (when + 4f):
       pos 0px -262px
       scale 104%
-      use pear(ripe, shine=0%, bruises=3, old=3, stem=#8a8a8a, own=own):
-        gradientmap #1b0718, #5b2440 30%, #b0622d 62%, #f7c27a -> #1b0718, #552040 30%, #a5562d 62%, #f2b67a over 5f at when
-    group at (when + 2f):
-      in fade 3f
+      use pear(ripe, shine=0%, bruises=3, old=3, stalks=0, own=own):
+        gradientmap #1b0718, #5b2440 30%, #b0622d 62%, #f7c27a -> #1b0718, #552040 30%, #a5562d 62%, #f2b67a over 4f at when
+    group at (when + 4f):
       pos 0px -262px
       scale 88% 127%
-      use pear(gone, shine=0%, specks=40, bruises=8, old=3, tips=64deg, lift=38px, stem=#8a8a8a, own=own):
-        gradientmap #1b0718, #552040 30%, #a5562d 62%, #f2b67a -> #1b0718, #471a38 30%, #8a4428 62%, #dc9c68 ease linear over 20f
+      gradientmap #1b0718, #552040 30%, #a5562d 62%, #f2b67a -> #1b0718, #471a38 30%, #8a4428 62%, #dc9c68 ease linear over 20f
+      use pear(gone, shine=0%, specks=40, bruises=8, old=3, stalks=0, own=own)
+      use printed(gone, 82%, 21px, 5f)
 
-# A fly goes round in a lying eight, and leaves dots behind it.
-def fly(wide, high, round):
-  ellipse 8 8:
+# A fly comes in a wide bow and goes on in a narrow one, as something at the end of an arm that turns: so it always looks where it goes. What it leaves behind are dots.
+def flight(wide, narrow, first, last, lands, home):
+  ellipse 7 7:
     fill blush
-    sway pos wide 0px every round
-    sway pos 0px high every (round / 2)
-    echo 14 every 1f fade 70%
+    pos tail
+    motionblur off
+    echo 12 every 1f fade 100%
   group:
-    scale 20% -> 100% ease arrive over 9f
-    sway pos wide 0px every round
-    sway pos 0px high every (round / 2)
-    wiggle rotate 14deg every 5f
-    each side in -1, 1:
-      ellipse 24 52:
-        fill alpha(white, 72%)
-        pos (side * 19px) -26px
-        rotate (side * 36deg)
-        wiggle rotate 20deg every 1f
-    ellipse 40 46:
-      fill ink
-      stroke blush 4px
-    each side in -1, 1:
-      ellipse 17 19:
-        fill flame
-        pos (side * 10px) 9px
+    rotate first -> last ease linear over 6f
+    group:
+      pos (wide + narrow) 0px
+      rotate 0deg -> lands ease toss over home at 6f
+      group:
+        pos (narrow * -1) 0px
+        rotate 180deg
+        scale 76%
+        group:  #tail
+          pos 0px 36px
+        use fly(6f + home)
 
-scene late for 63f transition scramble 17f rows 8 bars plum, plum, plum, plum, plum, plum, flame:
+scene late for 63f transition scramble 17f rows 8 bars plum, plum, plum, plum, plum, plum, plum, blush:
   expect text readable
   note "two of them, still standing" at 18f
   note "too late, both of them" at 42f
@@ -202,100 +229,93 @@ scene late for 63f transition scramble 17f rows 8 bars plum, plum, plum, plum, p
   text "T":
     use big(724px)
     color blush
-    pos 194px 356px
+    pos 200px 356px
   text "LATE":
     use big(590px)
     color blush
-    pos 540px 976px
+    pos 536px 976px
   use slump(20f, 0):
     pos 488px 667px
-  use slump(25f, 5000):
+  use slump(25f, 3000):
     pos 850px 667px
   use small("YOU JUST MISSED IT", blush) at 15f:
     pin bottom left 64px 50px
   group at 17f:
-    pos 690px 126px
+    pos 694px 138px
     rotate -8deg
-    in flip 4f
+    use turned(0deg, -84deg)
     zindex 1
-    use sticker("OVER BY", r=120)
+    use sticker("OVER BY", r=116)
     text "{} MIN":
       use big(72px)
       color paper
       pos 0px 12px
       count 0 -> 14 ease linear over 46f
-  use fly(100px, 38px, 34f) at 28f:
-    pos 446px 214px
+  # One comes down, walks a few steps and stops. The other cannot make up its mind.
+  use flight(300px, 80px, -20deg, 40deg, -120deg, 6f) at 27f:
+    pos 268px -41px -> 277px -39px ease soft over 2f -> hold 2f -> 289px -37px ease soft over 3f at 15f
     zindex 1
-  use fly(90px, 52px, 26f) at 33f:
-    pos 916px 226px
+  use flight(260px, 75px, 40deg, 100deg, -560deg, 28f) at 31f:
+    pos 1003px -180px
     zindex 1
 
-def green:
-  gradientmap #0e2a17, #3f8f3a 40%, #cfe86a 85%, #f4ffd0
+# What a pip and its leaves are coloured with. In print they stay as they are drawn.
+def fresh:
+  gradientmap #0b2413, #1d6233 45%, #37913f 82%, #6fbf55
 
-scene soon for 64f transition scramble 14f rows 9 bars flame, leaf, lime:
+def brown:
+  gradientmap #0d0705, #3b2114 26%, #8a5a33 60%, #f3d9b0
+
+# How a letter comes: stamped, too large for a moment.
+def stamped(full = 100%):
+  scale (full * 1.24) -> full ease arrive over 4f
+
+# It falls like something out of a tree. First come the four colours, and then the word is set, one letter after the other, before anything else happens: a pip is an O only for somebody who reads it as one.
+scene soon for 62f transition scramble 90deg 14f rows 8 bars sun, leaf, lime:
   expect text readable
-  note "what is left of it is the next one" at 20f
-  note "it needs a little more room, and the years run" at 46f
+  note "what is left of it is the next one" at 22f
+  note "it needs a little more room, and the years run" at 44f
   bg earth
   blur 14px -> 0px ease soft over 3f at 13f
   zoom 100% -> 104% ease linear
   each word, back, fore, x, y, lean, jump in "S" lime ink 283px 350px -7deg -42px, " " paper ink 797px 350px 2deg -8px, " " sun ink 283px 1000px 0deg 0px, "N" leaf lime 797px 1000px 0deg 0px:
     panel 490 626 radius 34:
       fill back
-      pos x y -> x (y + jump) ease spring.stiff over 14f -> x (y + jump * 1.5) ease linear over 25f at 25f
-      rotate 0deg -> lean ease spring.stiff over 14f -> (lean * 1.3) ease linear over 25f at 25f
-      text word:
+      pos x y -> x (y + jump) ease spring.stiff over 14f -> x (y + jump * 1.5) ease linear over 20f at 30f
+      rotate 0deg -> lean ease spring.stiff over 14f -> (lean * 1.3) ease linear over 20f at 30f
+      text word at (13f + $i * 2f):
         use big(590px)
         color fore
-  use pip:
-    pos 797px 350px -> 797px 342px ease spring.stiff over 14f -> 797px 338px ease linear over 25f at 25f
-    scale 132%
-    use print
-  group:
-    pos 283px 1256px
-    use pip:
-      pos 0px -256px
-      scale 138%
-      gradientmap #0d0705, #3b2114 26%, #8a5a33 60%, #f3d9b0
-    # It lifts the S off its panel, and opens its leaves in the gap.
-    group at 19f:
-      pos 0px 0px -> 0px -20px ease linear over 25f at 20f
-      path "M 0 130 C -10 90 14 40 2 0":
-        fill none
-        stroke #4f9f3a 22px
-        cap round
-        pos 3px -560px
-        in draw 7f
-      each open, big, wait in -9deg 118% 0f, -169deg 104% 2f:
-        group at (6f + wait):
-          pos 3px -622px
-          rotate -90deg -> open ease spring.wobbly over 24f
-          scale 0% -> big ease arriveSoft over 9f -> (big * 1.25) ease linear over 28f
-          use leaf:
-            pos 98px if(open < -90deg, 14px, -14px)
-            scale 100% if(open < -90deg, -100%, 100%)
-            use green
+        use stamped
+  # The second O. It is slower to come up.
   group at 15f:
-    pos 540px 675px
+    pos 797px 356px -> 797px 348px ease spring.stiff over 14f -> 797px 344px ease linear over 20f at 15f
+    use stamped(134%)
+    use sprout(brown, fresh, split=20f, tall=50%)
+  # The third letter lifts the first one off its panel, and opens its leaves in the gap.
+  group at 17f:
+    pos 283px 1006px
+    use stamped(134%)
+    use sprout(brown, fresh, split=6f)
+  group at 22f:
+    pos 934px 672px
     rotate 9deg
-    in flip 4f
+    use turned(-84deg, 0deg)
     zindex 1
-    use sticker("BACK IN", r=130)
-    text "{} YEARS":
-      use big(62px)
+    use sticker("YEARS TO GO", r=122)
+    text "{}":
+      use big(104px)
       color paper
       figures tabular
-      pos 0px 12px
-      count 7 -> 2 ease linear over 18f at 18f
+      pos 0px 22px
+      count 7 -> 0 ease linear over 19f at 4f
 
 # The last frame is the first one.
-scene again for 15f transition scramble 0deg 14f rows 9 bars lime, paper, leaf:
+scene again for 15f transition scramble 0deg 14f rows 9 bars paper, ink, leaf:
   bg ink
-  use day(lime, ink, -8deg, noon=14f, bow=0deg):
+  use day(lime, ink, -8deg, noon=14f):
     pos 540px 325px
-  use day(leaf, lime, 3deg, noon=14f, bow=0deg):
+  use day(leaf, lime, 3deg, noon=14f):
     pos 540px 697px
   look 330px 330px
   zoom 330%
