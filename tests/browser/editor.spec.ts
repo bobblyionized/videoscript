@@ -27,6 +27,8 @@ const FRAMES = 180;
 let editorDir: string;
 let project: { dir: string; entry: string };
 let server: ServerHandle | null = null;
+/** The one that the server serves. */
+let session: Session;
 /** What went wrong in the page that no test asked for. Looked at after every test. */
 let faults: string[] = [];
 
@@ -53,7 +55,7 @@ test.afterEach(async ({ page }) => {
 /** Serves the project the way `vs serve` does, watching its folder. */
 async function serve(port = 0, dir = editorDir): Promise<ServerHandle> {
   const dataDir = process.env.VIDEOSCRIPT_DATA || process.env.CLAUDE_PLUGIN_DATA || join(ROOT, ".vsdata");
-  const session = await Session.open(project.entry, findToolchain(dataDir));
+  session = await Session.open(project.entry, findToolchain(dataDir));
   server = await startServer({ session, port, editorDir: dir, fontsDir: FONTS });
   return server;
 }
@@ -318,6 +320,33 @@ test("on the storyboard, where there is no playhead to see, space and the arrows
 // ---------------------------------------------------------------------------
 // Saves
 // ---------------------------------------------------------------------------
+
+test("a save is drawn before its frames are hashed, and what it changed is lit once they are", async ({ page }) => {
+  await open(page);
+  await expect.poll(() => orange(page)).toBeGreaterThan(100);
+  // The light stays on, so that there is time to look at it.
+  await page.addStyleTag({ content: ".washes i { animation-play-state: paused !important; }" });
+  // The server hears that the frames are hashed when this test says so.
+  let hashed = (): void => undefined;
+  const held = new Promise<void>((resolve) => (hashed = resolve));
+  session.refresh = async (...asked) => {
+    const state = await Session.prototype.refresh.apply(session, asked);
+    await held;
+    return state;
+  };
+  await save((text) => text.replace('intent "a square slides in":\n', 'intent "a square slides in":\n  saturation 0%\n'));
+  await expect(vs(page, "status")).toContainText("Revision 2");
+  await expect.poll(() => orange(page)).toBe(0);
+  const wash = page.locator(".washes i");
+  await expect(wash).toHaveCount(0);
+
+  hashed();
+  await expect(wash).toHaveCount(1);
+  // The first two of the six seconds.
+  const [lit, lanes] = [(await wash.boundingBox())!, (await vs(page, "timeline").boundingBox())!];
+  expect(Math.abs(lit.x - lanes.x)).toBeLessThan(1.5);
+  expect(lit.width / lanes.width).toBeCloseTo(1 / 3, 2);
+});
 
 test("saving the file hot-reloads the picture", async ({ page }) => {
   await open(page);

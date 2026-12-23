@@ -14,7 +14,7 @@ import type { Diagnostic } from "@videoscript/lang";
 import { tempProject } from "../../../tests/helpers/project.js";
 import { main } from "./cli.js";
 import * as api from "./index.js";
-import { DEFAULT_PORT, segmentFile, startServer, type ServerHandle, type ServerOptions, type StatePayload } from "./server.js";
+import { DEFAULT_PORT, segmentFile, startServer, type SegmentsMessage, type ServerHandle, type ServerOptions, type StatePayload } from "./server.js";
 import { Session } from "./session.js";
 import { VsError, findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
@@ -139,20 +139,31 @@ function rawExchange(port: number, bytes: string): Promise<string> {
   });
 }
 
-const getState = async (url: string): Promise<StatePayload> => (await (await fetch(`${url}/api/state`)).json()) as StatePayload;
+/** A state with its segments, which is what a client has as soon as a save has been dealt with. */
+type Whole = StatePayload & { segments: NonNullable<StatePayload["segments"]> };
+const getState = async (url: string): Promise<Whole> => (await (await fetch(`${url}/api/state`)).json()) as Whole;
 
-type StateMessage = StatePayload & { type: string };
+type StateMessage = Whole & { type: string };
+type Said = (StatePayload & { type: "state" }) | SegmentsMessage;
 
 /** A client of the live socket that keeps what it is sent, in order. */
 class Live {
+  /** The states, each once it is whole: when its segments came in a message of their own, they are put into it. */
   readonly seen: StateMessage[] = [];
+  /** Everything as it was sent. */
+  readonly said: Said[] = [];
   readonly closed: Promise<{ code: number; reason: string }>;
   private cursor = 0;
   private waiting: (() => void)[] = [];
+  private last: (StatePayload & { type: "state" }) | null = null;
 
   private constructor(readonly socket: WebSocket) {
     socket.on("message", (data) => {
-      this.seen.push(JSON.parse(String(data)) as StateMessage);
+      const message = JSON.parse(String(data)) as Said;
+      this.said.push(message);
+      if (message.type === "state") this.last = message;
+      else if (message.type === "segments" && this.last?.revision === message.revision) this.last = { ...this.last, ...message, type: "state" };
+      if (this.last !== null && this.last.segments !== null) this.seen.push(this.last as StateMessage);
       for (const wake of this.waiting.splice(0)) wake();
     });
     this.closed = new Promise((resolve) => socket.on("close", (code, reason) => resolve({ code, reason: String(reason) })));
@@ -168,7 +179,17 @@ class Live {
     });
   }
 
-  /** The next message not yet taken that passes `wanted`; the ones before it are skipped. Rejects after `ms`. */
+  /** The first of all messages that passes `wanted`, as it was sent, as soon as it is there. */
+  async hear(wanted: (message: Said) => boolean, ms = 20_000): Promise<Said> {
+    for (const deadline = Date.now() + ms; ; ) {
+      const found = this.said.find(wanted);
+      if (found !== undefined) return found;
+      if (Date.now() > deadline) throw new Error(`no such message within ${ms} ms among ${JSON.stringify(this.said.map(({ type, revision }) => [type, revision]))}`);
+      await Promise.race([new Promise<void>((wake) => this.waiting.push(wake)), sleep(100)]);
+    }
+  }
+
+  /** The next state not yet taken that passes `wanted`; the ones before it are skipped. Rejects after `ms`. */
   async take(wanted: (message: StateMessage) => boolean = () => true, ms = 2000): Promise<StateMessage> {
     const deadline = Date.now() + ms;
     for (;;) {
@@ -280,7 +301,7 @@ describe("the plan's tests", () => {
     const { url } = await start();
     const response = await fetch(`${url}/api/state`);
     expect(response.status).toBe(200);
-    const state = (await response.json()) as StatePayload;
+    const state = (await response.json()) as Whole;
     expect(state.timeline!.duration).toBe(180); // 180 frames
     expect(state.segments).toHaveLength(3); // 3 segments
     expect(state.segments.map((s) => s.cached)).toEqual([false, false, false]); // none cached
@@ -1333,14 +1354,65 @@ test("a server at work on a long piece still answers", async () => {
   });
   let answers = 0;
   while (!done) {
-    const { revision } = (await (await fetch(`${url}/api/state`)).json()) as { revision: number };
-    if (!done) {
-      expect(revision).toBe(1); // the piece as it was, until the new one is ready
-      answers++;
-    }
+    const { revision, segments } = (await (await fetch(`${url}/api/state`)).json()) as StatePayload;
+    if (done) break;
+    // The piece as it was until the new one has compiled, and then that, without its segments until they are ready.
+    expect([[1, false], [2, true]]).toContainEqual([revision, segments === null]);
+    if (revision === 2) answers++;
   }
   expect(answers).toBeGreaterThan(3);
   expect(await update).toMatchObject({ revision: 2, diagnostics: [] });
+});
+
+describe("a save of a long piece", () => {
+  /** Twenty minutes, half of them of one colour and half of another. */
+  const long = (one: string, two: string): string =>
+    `project "long" 64x64 @30\n${[one, two].map((color, i) => `scene s${i} for 18000f:\n  rect 10 10:\n    fill ${color}\n`).join("")}`;
+  const hashes = (segments: readonly { hash: string }[]): string[] => segments.map(({ hash }) => hash);
+
+  /** A server with that piece, a client that has it, and what follows. */
+  async function opened(): Promise<Running & { client: Live; first: Whole }> {
+    const running = await start();
+    const client = await Live.open(running.url);
+    await writeFile(running.entry, long("#ff0000", "#0000ff"));
+    const first = await client.take((m) => m.timeline?.duration === 36_000, 20_000);
+    return { ...running, client, first };
+  }
+
+  test("is shown as soon as it has compiled, and its segments follow by themselves", async () => {
+    const { url, entry, session, client, first } = await opened();
+    await writeFile(entry, long("#ff0000", "#ffff00"));
+    const early = await client.hear((m) => m.revision > first.revision);
+    expect(early).toMatchObject({ type: "state", revision: first.revision + 1, diagnostics: [], segments: null, dirtyRanges: [] });
+    expect(session.state().revision).toBe(first.revision);
+    expect(await getState(url)).toEqual({ ...early, type: undefined });
+
+    const late = await client.hear((m) => m.type === "segments" && m.revision > first.revision);
+    expect(Object.keys(late).sort()).toEqual(["dirtyRanges", "revision", "segments", "type"]);
+    expect(late).toMatchObject({ revision: first.revision + 1, dirtyRanges: [[18_000, 36_000]] });
+    expect(hashes(late.segments!)).toEqual(hashes((await Session.open(entry, tc)).state().segments));
+    expect(await getState(url)).toEqual({ ...early, ...late, type: undefined });
+  });
+
+  test("does not wait for the segments of the save before it", async () => {
+    const { entry, client, first } = await opened();
+    await writeFile(entry, long("#00ff00", "#0000ff"));
+    await client.hear((m) => m.revision === first.revision + 1);
+    await writeFile(entry, long("#00ff00", "#ffff00"));
+    const late = await client.hear((m) => m.type === "segments" && m.revision > first.revision);
+    // Those of the first of them are never told of, since nobody shows it any more, and what it has changed is not forgotten.
+    expect(late).toMatchObject({ revision: first.revision + 2, dirtyRanges: [[0, 36_000]] });
+    expect(client.said.filter((m) => m.revision > first.revision).map((m) => [m.type, m.revision - first.revision])).toEqual([["state", 1], ["state", 2], ["segments", 2]]);
+  });
+
+  test("does not keep the server from closing", async () => {
+    const { entry, session, handle, client, first } = await opened();
+    await writeFile(entry, long("#00ff00", "#ffff00"));
+    await client.hear((m) => m.revision > first.revision);
+    await handle.close();
+    expect(session.state().revision).toBe(first.revision);
+    expect(session.shown().revision).toBe(first.revision + 1);
+  });
 });
 
 describe("the editor's files", () => {

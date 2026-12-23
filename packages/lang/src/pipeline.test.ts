@@ -3,7 +3,7 @@ import { compile, compileExpanded, expandParsed, type CompileInput, type SourceM
 import { boxFonts } from "./fonts/boxes.js";
 import type { FontBook } from "./fonts/types.js";
 import { sha256 } from "./node/hash.js";
-import { Project, type ProjectState } from "./pipeline.js";
+import { Project, holdsSame, type ProjectState } from "./pipeline.js";
 import { parse } from "./syntax/parser.js";
 import { inputOf } from "./testing.js";
 import { BUNDLED_FONTS } from "./timeline/fonts.js";
@@ -471,8 +471,8 @@ describe("an attempt", () => {
       vi.mocked(frameRecipe).mockClear();
       const { state, keep } = await project.attempt(input(text), async () => void pauses++);
       expect(keep()).toBe(true);
-      // Only what is worked out again is paused in: nothing is for the same text, and nothing for a broken one.
-      expect([runs().frames, pauses]).toEqual([frames, frames / 30]);
+      // Only what is worked out again is paused in, and once before it: nothing is for the same text, and nothing for a broken one.
+      expect([runs().frames, pauses]).toEqual([frames, frames === 0 ? 0 : 1 + frames / 5]);
       expect(state).toEqual(other.update(input(text)));
       expectConsistent(state);
     }
@@ -520,6 +520,90 @@ describe("an attempt", () => {
     const { state } = await project.attempt(input(`${SRC}wibble\n`));
     expect(codes(state)).toEqual(["E111"]);
     expect(state.timeline).toBe(good.timeline);
+  });
+});
+
+describe("an update in two steps", () => {
+  test("shows what update shows before it works out a frame, and ends as update does", async () => {
+    const other = new Project(SETTINGS, sha256);
+    const wide = edit(SRC, "#00ff00", "#00ffff");
+    for (const text of [SRC, SRC, wide, "", `${wide}wibble\n`, `# a line more\n${wide}`, edit(SRC, "for 2s", "for 1s")]) {
+      vi.mocked(frameRecipe).mockClear();
+      const shown = project.take(input(text));
+      expect(runs().frames).toBe(0);
+      const state = await project.finish();
+      expect(state).toEqual(other.update(input(text)));
+      expect(shown).toEqual({ revision: state!.revision, timeline: state!.timeline, diagnostics: state!.diagnostics });
+      expect(shown.timeline).toBe(state!.timeline);
+      expectConsistent(state!);
+    }
+  });
+
+  test("whoever waits gets a turn before the first frame, and then after every few", async () => {
+    project.take(input(SRC));
+    const worked: number[] = [];
+    await project.finish(async () => void worked.push(runs().frames));
+    expect(worked.slice(0, 4)).toEqual([0, 5, 10, 15]);
+  });
+
+  test("called off, it leaves the frames to whoever is next", async () => {
+    const before = project.update(input(SRC));
+    const [longer, other] = [`${SRC}scene four for 2s:\n  rect 10 10\n`, `${edit(SRC, "#ff0000", "#ff00ff")}scene four for 2s:\n  rect 10 10\n`];
+    const calledOff = (): Promise<void> => Promise.reject(new Error("called off"));
+    expect(project.take(input(longer))).toMatchObject({ revision: before.revision + 1, timeline: { duration: 240 } });
+    await expect(project.finish(calledOff)).rejects.toThrow("called off");
+    // Another timeline has another number, also when nobody has worked out the one before.
+    project.take(input(other));
+    const next = await project.finish();
+    expect(next).toMatchObject({ revision: before.revision + 2, dirty: [0, 3], dirtyRanges: [[0, 60], [180, 240]] });
+    expect(next!.frames).toEqual(new Project(SETTINGS, sha256).update(input(other)).frames);
+    expectConsistent(next!);
+
+    // The same text again is no new timeline, but there is still something to do.
+    const { timeline } = project.take(input(SRC));
+    await expect(project.finish(calledOff)).rejects.toThrow("called off");
+    const same = project.update(input(SRC));
+    expect(same).toMatchObject({ revision: before.revision + 3, dirty: [0] });
+    expect(same.timeline).toBe(timeline);
+    expect(same.segments).toEqual(before.segments);
+    expect(project.update(input(SRC)).dirty).toEqual([]);
+  });
+
+  test("overtaken by an update, it does not put its own in the place of that", async () => {
+    project.update(input(SRC));
+    project.take(input(edit(SRC, "#00ff00", "#00ffff")));
+    let now: ProjectState | undefined;
+    const late = await project.finish(() => {
+      now ??= project.update(input(edit(SRC, "#0000ff", "#ffff00")));
+      return undefined;
+    });
+    expect(late).toBeNull();
+    expect(now).toMatchObject({ revision: 3 });
+    expect(project.update(input(edit(SRC, "#0000ff", "#ffff00")))).toEqual({ ...now, dirty: [], dirtyRanges: [] });
+  });
+
+  test("there is nothing to finish before anything was taken", async () => {
+    await expect(project.finish()).rejects.toThrow("nothing to finish");
+  });
+});
+
+describe("two pieces of data hold the same", () => {
+  test("in whatever order they were built, and a key without a value is as good as none", () => {
+    const pairs: [unknown, unknown, boolean][] = [
+      [{ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 }, true], [{ a: 1 }, { a: 1, b: undefined }, true], [{ b: undefined, a: 1 }, { a: 1 }, true], [{ a: undefined, b: 1 }, { b: 1, c: undefined }, true],
+      [{ a: 1 }, { a: 1, b: null }, false], [{ a: 1, b: 2 }, { a: 1 }, false], [{ a: 1 }, { b: 1 }, false], [{ a: undefined }, { a: 1 }, false], [{ a: 1, c: 2 }, { a: 1, b: 2 }, false],
+      [[1, 2], [1, 2, 3], false], [[], {}, false], [null, {}, false], [[undefined], [null], false], ["1", 1, false],
+      // Nearly the same is not the same: it is what the file says that counts, and not what can be seen of it.
+      [0.1 + 0.2, 0.3, false], [0, -0, false], [Number.NaN, Number.NaN, true],
+    ];
+    for (const [a, b, same] of pairs) expect([holdsSame(a, b), holdsSame(b, a)], `${JSON.stringify(a)} and ${JSON.stringify(b)}`).toEqual([same, same]);
+  });
+
+  test("a key is a key, whatever its name", () => {
+    const strange = JSON.parse('{"__proto__": {"a": 1}, "toString": 2}') as unknown;
+    expect(holdsSame(strange, JSON.parse('{"toString": 2, "__proto__": {"a": 1}}'))).toBe(true);
+    expect(holdsSame(strange, JSON.parse('{"__proto__": {"a": 2}, "toString": 2}'))).toBe(false);
+    for (const plain of [{}, { a: 1 }, { toString: 2 }]) expect([holdsSame(strange, plain), holdsSame(plain, strange)]).toEqual([false, false]);
   });
 });
 
@@ -876,6 +960,13 @@ describe("each stage runs only when what it reads has changed", () => {
     expect(runs()).toEqual({ parse: 1, compile: 1, frames: 180 });
   });
 
+  test("what was given may be changed by whoever gave it, and given again", () => {
+    const given = media({ "a.png": { ...PIC }, "bed.wav": BED });
+    project.update(given);
+    (given.sources["a.png"] as SourceMeta).id = "cccccccccccccccc";
+    expect(project.update(given)).toMatchObject({ revision: 2, dirty: [1] });
+  });
+
   test("a broken save cuts nothing into segments, and neither does the good file that follows it", () => {
     project.update(input(SRC));
     project.update(input(SRC + "wibble\n"));
@@ -923,17 +1014,14 @@ describe("each stage runs only when what it reads has changed", () => {
     const askedForKeys = () => asked.filter((text) => keys.includes(text)).length;
     expect(askedForKeys()).toBe(3);
 
+    // Nothing is seen that was not there before, and so nothing is hashed.
     const before = asked.length;
     counted.update(input(SRC));
-    expect(asked.length - before).toBe(2);        // nothing changed: the text, then the sources and fonts, and that is all
     counted.update(input(SRC + "# just a note\n"));
     counted.update(input(edit(SRC, "scene two", "# the middle part\nscene two")));
     counted.update(input(SRC + "wibble\n"));
     counted.update(input(SRC));
-    expect(askedForKeys()).toBe(3);
-    // What was hashed in those five updates is small: texts, trees and timelines, never a frame.
-    expect(asked.length - before).toBeLessThanOrEqual(5 * 5);
-    expect(asked.slice(before).every((text) => !text.includes('"viewProj"'))).toBe(true);
+    expect(asked.length).toBe(before);
   });
 });
 
@@ -1018,6 +1106,16 @@ describe("failure and repeatability", () => {
       expect(shaky.update(input(edited)), `failed at ${failAt}`).toEqual(expected);
     }
     expect(tried).toBeGreaterThanOrEqual(5);
+  });
+
+  test("and so does one that throws before there is a timeline", () => {
+    const [good, edited] = [project.update(input(SRC)), edit(SRC, "#0000ff", "#ffff00")];
+    for (const stage of [parse, expandParsed, compileExpanded]) {
+      vi.mocked(stage as () => unknown).mockImplementationOnce(() => { throw new Error("a stage failed"); });
+      expect(() => project.update(input(edited))).toThrow("a stage failed");
+      expect(project.update(input(SRC))).toEqual({ ...good, dirty: [], dirtyRanges: [] });
+    }
+    expect(project.update(input(edited))).toMatchObject({ revision: good.revision + 1, dirty: [2] });
   });
 
   test("two projects fed the same saves give the same states", () => {

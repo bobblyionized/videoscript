@@ -13,7 +13,7 @@
  * and its right edge the end of the piece.
  */
 import { sceneAt, type Timeline } from "@videoscript/lang";
-import type { StatePayload } from "../api.js";
+import type { Cached } from "../api.js";
 import { alive, barTicks, layerRows, rulerTicks, timecode, type Row, type Tick } from "../state.js";
 import { el, say, tone } from "./dom.js";
 import { grip, icon } from "./icons.js";
@@ -33,8 +33,9 @@ export interface TimelineView {
   root: HTMLElement;
   /** The handle of the playhead, to give the keyboard to. */
   playhead: HTMLElement;
-  setTimeline(tl: Timeline, changed: readonly [number, number][], file: string): void;
-  setSegments(segments: StatePayload["segments"]): void;
+  setTimeline(tl: Timeline, file: string): void;
+  /** `changed` are the frames that look different from before, when that is news. */
+  setSegments(segments: readonly Cached[], changed?: readonly [number, number][]): void;
   /** Moves the playhead. `settled` is false while the piece plays: then nobody is told where it is. */
   setFrame(frame: number, settled: boolean): void;
 }
@@ -66,7 +67,7 @@ export function createTimeline(on: Scrubbing): TimelineView {
   let tl: Timeline | null = null;
   let rows: Row[] = [];
   let labels: HTMLElement[] = [];
-  let segments: StatePayload["segments"] = [];
+  let segments: readonly Cached[] = [];
   let frame = 0;
   let width = 0;
   let height = 0;
@@ -341,7 +342,7 @@ export function createTimeline(on: Scrubbing): TimelineView {
   return {
     root,
     playhead,
-    setTimeline(next, changed, file) {
+    setTimeline(next, file) {
       tl = next;
       rows = layerRows(next, file);
       labels = rows.map(name);
@@ -352,19 +353,21 @@ export function createTimeline(on: Scrubbing): TimelineView {
       frame = Math.min(frame, Math.max(0, next.duration - 1));
       light();
       measure();
-      // What this save changed is lit for a moment.
-      washes.replaceChildren(...changed.slice(0, 200).map(([from, to]) => {
-        const wash = el("i");
-        wash.style.left = `${(from / next.duration) * 100}%`;
-        wash.style.width = `${((to - from) / next.duration) * 100}%`;
-        wash.addEventListener("animationend", () => wash.remove());
-        return wash;
-      }));
     },
-    setSegments(next) {
+    setSegments(next, changed) {
       segments = next;
       say(cached, next.length === 0 ? "" : `${next.filter((segment) => segment.cached).length} of ${next.length}`);
       redraw();
+      if (!changed || !tl) return;
+      // What this save changed is lit for a moment.
+      const { duration } = tl;
+      washes.replaceChildren(...changed.slice(0, 200).map(([from, to]) => {
+        const wash = el("i");
+        wash.style.left = `${(from / duration) * 100}%`;
+        wash.style.width = `${((to - from) / duration) * 100}%`;
+        wash.addEventListener("animationend", () => wash.remove());
+        return wash;
+      }));
     },
     setFrame(next, settled) {
       const before = frame;

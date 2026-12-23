@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Diagnostic, Layer, Timeline, Track } from "@videoscript/lang";
 import { layerOf, sceneOf as scene, timelineOf } from "@videoscript/lang/testing";
 import type { StatePayload } from "./api.js";
-import { alive, barTicks, clock, counts, layerRows, rulerTicks, seconds, takeState, timecode, type Project } from "./state.js";
+import { alive, barTicks, clock, counts, layerRows, rulerTicks, seconds, takeSegments, takeState, timecode, type Project } from "./state.js";
 
 const layer = (id: string, over: Partial<Layer> = {}): Layer => layerOf(id, { end: 180, fill: null, ...over });
 const timeline = (over: Partial<Timeline> = {}): Timeline => timelineOf([], { duration: 180, ...over });
@@ -57,6 +57,31 @@ describe("takeState", () => {
     const another = takeState(before, payload({ revision: 0, file: "other.vs", timeline: null }), true);
     expect(another.picture).toBe(true);
     expect(another.project.timeline).toBeNull();
+  });
+});
+
+describe("a state whose segments are still being worked out", () => {
+  const segment = (hash: string) => ({ index: 0, start: 0, end: 60, hash, cached: false });
+  const held = takeState(null, payload({ segments: [segment("a")] }), true).project;
+  const early = takeState(held, payload({ revision: 2, timeline: timeline({ name: "u" }), segments: null }), false);
+
+  test("is a new picture at once, with the segments there were until its own are known", () => {
+    expect(early).toMatchObject({ picture: true, changed: [], project: { revision: 2, timeline: { name: "u" }, segments: [segment("a")] } });
+    const late = takeSegments(early.project, { type: "segments", revision: 2, segments: [segment("b")], dirtyRanges: [[0, 60]] });
+    expect(late).toEqual({ ...early.project, segments: [segment("b")] });
+    expect(late!.timeline).toBe(early.project.timeline);
+  });
+
+  test("has none when it is the first of its file", () => {
+    expect(takeState(null, payload({ segments: null }), true).project.segments).toEqual([]);
+    expect(takeState(held, payload({ file: "other.vs", segments: null }), true).project.segments).toEqual([]);
+  });
+
+  test("segments of another revision are not taken", () => {
+    const message = { type: "segments" as const, segments: [segment("b")], dirtyRanges: [] };
+    expect(takeSegments(early.project, { ...message, revision: 1 })).toBeNull();
+    expect(takeSegments(null, { ...message, revision: 2 })).toBeNull();
+    expect(takeSegments(takeState(null, payload({ revision: 0, timeline: null }), true).project, { ...message, revision: 0 })).toBeNull();
   });
 });
 

@@ -89,6 +89,61 @@ describe("an attempt", () => {
   });
 });
 
+describe("a refresh", () => {
+  const always = (): boolean => true;
+  const GREEN = PIECE.replace("#ff0000", "#00ff00");
+
+  test("has something to show before its frames are hashed", async () => {
+    const session = await Session.open(await save("piece.vs", PIECE), tc);
+    const before = session.state();
+    expect(session.shown()).toBe(before);
+    await save("piece.vs", GREEN);
+    let early: unknown[] = [];
+    const after = await session.refresh(() => {
+      early = [session.shown(), session.state(), session.text()];
+    });
+    expect(after).toMatchObject({ revision: 2, dirty: [0] });
+    expect(early).toEqual([{ revision: 2, timeline: after.timeline, diagnostics: [] }, before, GREEN]);
+    expect([session.state(), session.shown()]).toEqual([after, after]);
+  });
+
+  test("that is overtaken leaves the state as it was, and the next one does what is left", async () => {
+    const session = await Session.open(await save("piece.vs", PIECE), tc);
+    const before = session.state();
+    await save("piece.vs", GREEN);
+    expect(await session.refresh(undefined, always)).toBe(before);
+    expect(session.shown()).toMatchObject({ revision: 2, diagnostics: [] });
+    expect(session.state()).toBe(before);
+    const next = await session.refresh();
+    expect(next).toMatchObject({ revision: 2, dirty: [0], dirtyRanges: [[0, 20]] });
+    expect(session.shown()).toBe(next);
+    expect((await session.refresh()).dirty).toEqual([]);
+  });
+
+  test("does it too when it finds that the script has gone, or that it cannot probe", async () => {
+    const lame: Toolchain = { ...tc, ffprobe: join(dir, "no-such-ffprobe.exe") };
+    const entry = await save("piece.vs", PIECE);
+    const session = await Session.open(entry, lame);
+    const [red] = session.state().segments;
+
+    await save("piece.vs", GREEN);
+    await session.refresh(undefined, always);
+    await rm(entry);
+    expect(await session.refresh()).toMatchObject({ revision: 2, dirty: [0] });
+    expect(session.problem()).toBe("the file does not exist");
+    expect(session.shown()).toBe(session.state());
+    expect(session.state().segments[0]).not.toEqual(red);
+
+    await save("piece.vs", PIECE);
+    await session.refresh(undefined, always);
+    await save("still.png", "a picture, if one could look");
+    await save("piece.vs", PIECE.replace("scene one", 'image still = "still.png"\nscene one').replace("bg #ff0000", "image still"));
+    await expect(session.refresh()).rejects.toThrow(/X001/);
+    expect(session.state()).toMatchObject({ revision: 3, dirty: [0], segments: [red] });
+    expect(session.shown()).toBe(session.state());
+  });
+});
+
 describe("a session of which nothing is exported", () => {
   test("has the timeline and the problems, and none of the hashes", async () => {
     const entry = await save("piece.vs", PIECE);

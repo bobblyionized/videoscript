@@ -43,7 +43,7 @@ export { format } from "./fmt.js";
 export { applyFixes } from "./fix.js";
 export { explainAt, explainCode } from "./explain.js";
 export { explainElement, unknownElement } from "./explain-element.js";
-export { Project, type Attempt, type ProjectOptions, type ProjectState } from "./pipeline.js";
+export { Project, type Attempt, type ProjectOptions, type ProjectState, type Shown } from "./pipeline.js";
 export { boardPanels, hasMotion, type Panel } from "./board.js";
 export { evenFrames, tellingFrames } from "./board/telling.js";
 export { tile, type Room, type Tiling } from "./board/tiles.js";

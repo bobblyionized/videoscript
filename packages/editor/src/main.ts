@@ -10,7 +10,7 @@ import { Player } from "@videoscript/engine";
 import workerUrl from "@videoscript/engine/worker?worker&url";
 import { hasMotion, sceneAt } from "@videoscript/lang";
 import { FONTS, MEDIA, connect, type Link, type StatePayload } from "./api.js";
-import { counts, hasPicture, takeState, type Project } from "./state.js";
+import { counts, hasPicture, takeSegments, takeState, type Project } from "./state.js";
 import { createBoard } from "./ui/board.js";
 import { createProblems } from "./ui/diagnostics.js";
 import { el } from "./ui/dom.js";
@@ -110,13 +110,13 @@ function take(state: StatePayload, first: boolean): void {
     if (next.timeline) {
       canvas.style.setProperty("--shape", String(next.timeline.width / next.timeline.height));
       player?.setTimeline(next.timeline);
-      timeline.setTimeline(next.timeline, changed, next.file);
+      timeline.setTimeline(next.timeline, next.file);
     }
     // After the player has it: the panels are drawn from the player's.
     board.setTimeline(next.timeline);
     if (held !== null) shell.ping();
   }
-  timeline.setSegments(next.segments);
+  timeline.setSegments(next.segments, picture ? changed : undefined);
   show();
   showFrame();
 }
@@ -126,6 +126,12 @@ connect(take, {
     if (link === now) return;
     link = now;
     show();
+  },
+  onSegments(message) {
+    const next = takeSegments(project, message);
+    if (next === null) return;
+    project = next;
+    timeline.setSegments(next.segments, message.dirtyRanges);
   },
   onExport({ hash }) {
     // A part of an export was stored, by this page or another: its place on the timeline turns green at once.

@@ -11,16 +11,18 @@
  *   timeline → frames     `frameKeys`, a hash of how each frame looks
  *   frames → segments     `segmentKey` of each two-second range, hashed
  *
- * Each stage remembers the hash of what it was last given and what it made of
- * it, and does no work when it is given the same again. A stage that does run,
- * and makes something that hashes the same as what it made before, hands on
- * the object it made before; the stage after it is then given the same again
- * and stops there. So a comment added at the end of a file is parsed and
- * compiled, the timeline comes out the same, and nothing after that runs: the
- * state holds the very timeline object it held before.
+ * Each stage remembers what it was last given and what it made of it, and does
+ * no work when it is given the same again. A stage that does run, and makes the
+ * same as it made before, hands on the object it made before; the stage after
+ * it is then given that again and stops there. So a comment added at the end of
+ * a file is parsed and compiled, the timeline comes out the same, and nothing
+ * after that runs: the state holds the very timeline object it held before.
  *
  * Frames are what takes long: a minute has 3,600 of them. After an edit only
  * those are worked out of which `mayDiffer` cannot say that they are as before.
+ * And whoever shows the piece need not wait for them, since the timeline is all
+ * that a picture is drawn from: an update can be made in two steps, `take`,
+ * which ends with the timeline, and `finish`.
  *
  * Two things follow from what the stages read:
  *   - A timeline records the line of each statement, and a frame does not. An
@@ -49,8 +51,8 @@ import { mayDiffer } from "./timeline/differ.js";
 import type { ShapeSpec, Timeline } from "./timeline/ir.js";
 import { dirtySegments, frameKeys, segmentKey, segmentRanges, type ExportSettings, type Segment } from "./timeline/segments.js";
 
-/** How many frames are worked out between two pauses: a few hundredths of a second for a full piece. */
-const FRAMES_AT_ONCE = 30;
+/** How many frames are worked out between two pauses: a few hundredths of a second for the fullest piece. */
+const FRAMES_AT_ONCE = 5;
 
 /**
  * What a project is after an update. The timeline, the diagnostics, the frames
@@ -84,6 +86,9 @@ export interface ProjectState {
   dirtyRanges: [number, number][];
 }
 
+/** What there is to show of a project as soon as its text has compiled, before a frame of it has been worked out. */
+export type Shown = Pick<ProjectState, "revision" | "timeline" | "diagnostics">;
+
 /** What an update makes of a project. The project is as it was before until this is kept. */
 export interface Attempt {
   state: ProjectState;
@@ -96,24 +101,15 @@ export interface ProjectOptions {
   hashes?: boolean;
 }
 
-/**
- * The two hashes of a timeline. A frame is drawn from everything in a timeline
- * but `statements`, which only says where in the file each statement is; so
- * `picture` decides whether the segments can have changed, and both together
- * decide whether the timeline has.
- */
-interface Print {
-  picture: string;
-  lines: string;
-}
+/** Called between frames, for whoever else is waiting: the work goes on when what it returns has resolved. */
+type Pause = () => Promise<void> | undefined;
 
 /** What the parse stage last did. */
 interface ParseMemo {
-  /** Hash of the file name and the text. */
-  key: string;
+  file: string;
+  text: string;
+  /** The same object for as long as the tree and the problems are the same. */
   out: ParsedFile;
-  /** Hash of `out`. */
-  hash: string;
 }
 
 /** The files of a project as they were last parsed: the script, and those it includes by their paths. */
@@ -124,59 +120,93 @@ interface ParsedFiles {
 
 /** What the expansion last did. */
 interface ExpandMemo {
-  /** The file name and the hashes of all the trees. */
-  key: string;
+  file: string;
+  main: ParsedFile;
+  includes: Record<string, ParsedFile>;
   out: Expanded;
 }
 
 /** What the compile stage last did. */
 interface CompileMemo {
-  /** Hash of the expansion's key, the sources and what is in the font files. */
-  key: string;
+  expanded: Expanded;
+  /** What was known of the files, as a copy: the caller may change its own. */
+  sources: CompileInput["sources"];
+  drawings: CompileInput["drawings"] | null;
+  /** Stands for what is in the font files. */
+  fonts: string;
   out: CompileResult;
-  /** The hashes of `out.timeline`; null when there is none. */
-  print: Print | null;
 }
 
-/** The last timeline that compiled, and what was made of it. */
-interface Good {
+/** What the stages up to the timeline last did. */
+interface Compiled {
+  files: ParsedFiles;
+  expanded: ExpandMemo;
+  memo: CompileMemo;
+  /** The last timeline that compiled, which may be that of an earlier text. */
+  timeline: Timeline | null;
+  revision: number;
+}
+
+/** The last timeline whose frames have all been worked out, and what came of it. */
+interface Drawn {
   timeline: Timeline;
-  print: Print;
   frames: string[];
   segments: Segment[];
 }
 
 /**
- * A value as text, for hashing and nothing else. Object keys are sorted, so
- * the text depends on what a value holds and not on the order it was built in;
- * a key is read as a property of its own, so `__proto__` is a key like any
- * other. Numbers are written exactly. That is the difference from
- * `canonicalJson`, which rounds so that float noise cannot change a frame's
- * key: this text decides whether a stage's input or output has changed, and
- * taking "nearly the same" for "the same" there would show the author a stale
- * result.
+ * Whether two pieces of plain data hold the same, to the last bit of every
+ * number, in whatever order they were built; a key without a value is as good
+ * as none. That is the difference from `looksSame`, which lets float noise pass
+ * between two frames: this decides whether a stage's input or output has
+ * changed, and taking "nearly the same" for "the same" there would show the
+ * author a stale result.
  */
-function exactText(value: unknown): string {
-  switch (typeof value) {
-    case "string":
-      return JSON.stringify(value);
-    case "number":
-      return Object.is(value, -0) ? "-0" : String(value);
-    case "boolean":
-      return value ? "true" : "false";
-    case "object": {
-      if (value === null) return "null";
-      if (Array.isArray(value)) return "[" + value.map((v) => exactText(v)).join(",") + "]";
-      const record = value as Record<string, unknown>;
-      const parts: string[] = [];
-      for (const key of Object.keys(record).sort()) {
-        const v = record[key];
-        if (v !== undefined) parts.push(JSON.stringify(key) + ":" + exactText(v));
-      }
-      return "{" + parts.join(",") + "}";
-    }
-    default:
-      return "null"; // undefined; plain data holds no function, symbol or bigint
+export function holdsSame(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!holdsSame(a[i], b[i])) return false;
+    return true;
+  }
+  const [one, other] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const [keys, others] = [Object.keys(one), Object.keys(other)];
+  // Nearly always both were built by the same line, and have the same keys in the same order.
+  let i = 0;
+  for (; i < keys.length && keys[i] === others[i]; i++) if (!holdsSame(one[keys[i]!], other[keys[i]!])) return false;
+  for (let k = i; k < keys.length; k++) {
+    const key = keys[k]!;
+    if (!holdsSame(one[key], Object.hasOwn(other, key) ? other[key] : undefined)) return false;
+  }
+  for (let k = i; k < others.length; k++) if (other[others[k]!] !== undefined && !Object.hasOwn(one, others[k]!)) return false;
+  return true;
+}
+
+/** Whether two timelines are drawn the same. All of a timeline is for that but `statements`, which only says where in the file each statement is. */
+const drawsSame = (a: Timeline, b: Timeline): boolean => a === b || holdsSame({ ...a, statements: undefined }, { ...b, statements: undefined });
+
+/** What a project is with these, where `before` is what was worked out last. */
+function stateOf({ timeline, revision, memo }: Compiled, drawn: Drawn | null, before: Drawn | null): ProjectState {
+  const { frames, segments }: Pick<Drawn, "frames" | "segments"> = drawn ?? { frames: [], segments: [] };
+  const dirty = dirtySegments(before?.segments ?? [], segments);
+  return { revision, timeline, diagnostics: memo.out.diagnostics, frames, segments, dirty, dirtyRanges: frameRanges(dirty, segments) };
+}
+
+/** Runs work that pauses to its end, with whatever `pause` does in between. */
+async function inTurns<T>(steps: Generator<undefined, T>, pause?: Pause): Promise<T> {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+    await pause?.();
+  }
+}
+
+/** The same without a pause. */
+function atOnce<T>(steps: Generator<undefined, T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
   }
 }
 
@@ -198,21 +228,18 @@ function frameRanges(dirty: number[], segments: Segment[]): [number, number][] {
 /**
  * One open project. Make one for each file and each set of export settings,
  * and call `update` with the file's text, sources and fonts every time any of
- * them may have changed; calling it when nothing has changed costs two hashes
- * (of the text, and of the sources and fonts) and no other work.
+ * them may have changed; calling it when nothing has changed costs next to
+ * nothing.
  */
 export class Project {
   private readonly settings: ExportSettings;
   private readonly hash: (text: string) => string;
   private readonly hashes: boolean;
-  private parsed: ParsedFiles | null = null;
-  private expanded: ExpandMemo | null = null;
-  private compiled: CompileMemo | null = null;
-  private good: Good | null = null;
+  private compiled: Compiled | null = null;
+  private drawn: Drawn | null = null;
   /** The hashes of the letters of texts. A compile hands on those of the scenes that it takes over from the one before. */
   private readonly letters = new WeakMap<ShapeSpec, string>();
-  private revision = 0;
-  /** How many states have been stored. */
+  /** How many times something new was stored. */
   private taken = 0;
 
   /**
@@ -239,110 +266,127 @@ export class Project {
    * left exactly as it was before the call, and can be updated again.
    */
   update(input: CompileInput): ProjectState {
-    const steps = this.steps(input);
-    for (;;) {
-      const step = steps.next();
-      if (step.done !== true) continue;
-      step.value.keep();
-      return step.value.state;
-    }
+    const before = this.drawn;
+    const compiled = this.compile(input);
+    const drawn = atOnce(this.draw(compiled.timeline, before));
+    // Everything has been worked out, and is stored in one go.
+    this.store(compiled, drawn);
+    return stateOf(compiled, drawn, before);
   }
 
   /**
    * Says what `update` would make of an input, for a caller that wants to see
-   * it first, or that has others waiting: `pause` is called after every few
-   * frames that are worked out, which is where the time goes in a long piece,
-   * and the work goes on when what it returns has resolved.
+   * it first. `pause` is for one that has others waiting: it is called after
+   * every few frames that are worked out, which is where the time goes in a
+   * long piece.
    */
-  async attempt(input: CompileInput, pause?: () => Promise<void> | undefined): Promise<Attempt> {
-    const steps = this.steps(input);
-    for (;;) {
-      const step = steps.next();
-      if (step.done === true) return step.value;
-      await pause?.();
-    }
-  }
-
-  private *steps(input: CompileInput): Generator<undefined, Attempt> {
-    const { taken } = this;
-    const parsed: ParsedFiles = {
-      main: this.parseStage(input.text, input.file, false, this.parsed?.main),
-      includes: eachInclude(input.includes, (text, path) => this.parseStage(text, path, true, own(this.parsed?.includes, path))),
-    };
-    const expanded = this.expandStage(parsed, input.file);
-    const compiled = this.compileStage(expanded, input);
-    const before = this.good;
-    const timeline = compiled.out.timeline;
-
-    let good = before;
-    let revision = this.revision;
-    let dirty: number[] = [];
-    if (timeline !== null && compiled.print !== null && (before === null || timeline !== before.timeline)) {
-      const frames = !this.hashes ? [] : before !== null && before.print.picture === compiled.print.picture ? before.frames : yield* this.draw(timeline, before);
-      // Another picture hash, the same frames: music, a mark, a scene's notes.
-      const segments = !this.hashes ? [] : before !== null && frames === before.frames ? before.segments : this.cut(timeline, frames);
-      dirty = dirtySegments(before === null ? [] : before.segments, segments);
-      good = { timeline, print: compiled.print, frames, segments };
-      revision++;
-    }
-    const { timeline: shown, frames, segments }: Pick<ProjectState, "timeline" | "frames" | "segments"> = good ?? { timeline: null, frames: [], segments: [] };
-    const dirtyRanges = frameRanges(dirty, segments);
-
+  async attempt(input: CompileInput, pause?: Pause): Promise<Attempt> {
+    const { taken, drawn: before } = this;
+    const compiled = this.compile(input);
+    const drawn = await inTurns(this.draw(compiled.timeline, before), pause);
     return {
-      state: { revision, timeline: shown, diagnostics: compiled.out.diagnostics, frames, segments, dirty, dirtyRanges },
-      // Everything has been worked out, and is stored in one go.
+      state: stateOf(compiled, drawn, before),
       keep: () => {
         if (this.taken !== taken) return false;
-        this.taken++;
-        this.parsed = parsed;
-        this.expanded = expanded;
-        this.compiled = compiled;
-        this.good = good;
-        this.revision = revision;
+        this.store(compiled, drawn);
         return true;
       },
     };
   }
 
+  /**
+   * The first half of an update, for a caller that shows the piece: takes the
+   * file as it is now and returns what there is to show of it. Its frames are
+   * left to `finish`, or to the next update.
+   */
+  take(input: CompileInput): Shown {
+    const compiled = this.compile(input);
+    this.store(compiled, this.drawn);
+    const { revision, timeline, memo } = compiled;
+    return { revision, timeline, diagnostics: memo.out.diagnostics };
+  }
+
+  /**
+   * The other half: works out the frames of what was taken, and returns the
+   * state that `update` would have. `pause` is called before the first of them
+   * and after every few. When it fails so does this, and as much is left to do
+   * as there was.
+   *
+   * Null when the project has taken another update meanwhile, whose frames are
+   * not these.
+   */
+  async finish(pause?: Pause): Promise<ProjectState | null> {
+    const { compiled, drawn: before, taken } = this;
+    if (compiled === null) throw new Error("there is nothing to finish: the project has not taken anything yet");
+    const drawn = await inTurns(this.draw(compiled.timeline, before), pause);
+    if (this.taken !== taken) return null;
+    this.store(compiled, drawn);
+    return stateOf(compiled, drawn, before);
+  }
+
+  private store(compiled: Compiled, drawn: Drawn | null): void {
+    this.taken++;
+    this.compiled = compiled;
+    this.drawn = drawn;
+  }
+
+  /** Text → timeline: the stages that every save goes through, none of which stores anything. */
+  private compile(input: CompileInput): Compiled {
+    const last = this.compiled;
+    const files: ParsedFiles = {
+      main: this.parseStage(input.text, input.file, false, last?.files.main),
+      includes: eachInclude(input.includes, (text, path) => this.parseStage(text, path, true, own(last?.files.includes, path))),
+    };
+    const expanded = this.expandStage(files, input.file, last?.expanded);
+    const memo = this.compileStage(expanded, input, last);
+    const { timeline } = memo.out;
+    const [was, revision] = [last?.timeline ?? null, last?.revision ?? 0];
+    return { files, expanded, memo, timeline: timeline ?? was, revision: timeline === null || timeline === was ? revision : revision + 1 };
+  }
+
   /** Text → tree. */
   private parseStage(text: string, file: string, included: boolean, last: ParseMemo | undefined): ParseMemo {
-    const key = this.hash(exactText([file, text]));
-    if (last !== undefined && last.key === key) return last;
+    if (last !== undefined && last.file === file && last.text === text) return last;
     const out = parse(text, file, included);
-    const hash = this.hash(exactText([out.ast, out.diagnostics]));
     // Other text, the same tree: spaces at the end of a line, another kind of line end.
-    return last !== undefined && last.hash === hash ? { key, out: last.out, hash } : { key, out, hash };
+    return { file, text, out: last !== undefined && holdsSame(last.out, out) ? last.out : out };
   }
 
   /** Tree → plain tree. */
-  private expandStage({ main, includes }: ParsedFiles, file: string): ExpandMemo {
-    const last = this.expanded;
-    const key = exactText([file, main.hash, Object.entries(includes).map(([path, memo]) => [path, memo.hash])]);
-    if (last !== null && last.key === key) return last;
+  private expandStage({ main, includes }: ParsedFiles, file: string, last: ExpandMemo | undefined): ExpandMemo {
     const trees: Record<string, ParsedFile> = {};
     for (const [path, memo] of Object.entries(includes)) put(trees, path, memo.out);
-    return { key, out: expandParsed(main.out, file, trees) };
+    const paths = Object.keys(trees);
+    if (last !== undefined && last.file === file && last.main === main.out && holdsSame(Object.keys(last.includes), paths) && paths.every((path) => last.includes[path] === trees[path])) return last;
+    return { file, main: main.out, includes: trees, out: expandParsed(main.out, file, trees) };
   }
 
   /** Plain tree → timeline. */
-  private compileStage(expanded: ExpandMemo, input: CompileInput): CompileMemo {
-    const last = this.compiled;
-    const key = this.hash(exactText([expanded.key, input.sources, input.drawings ?? null, input.fonts.key]));
-    if (last !== null && last.key === key) return last;
+  private compileStage(expanded: ExpandMemo, input: CompileInput, before: Compiled | null): CompileMemo {
+    const last = before?.memo;
+    const { sources, drawings = null, fonts: { key: fonts } } = input;
+    if (last !== undefined && last.expanded === expanded.out && last.fonts === fonts && holdsSame(last.sources, sources) && holdsSame(last.drawings, drawings)) return last;
     const out = compileExpanded(expanded.out, input);
-    if (out.timeline === null) return { key, out, print: null };
-    const { statements, ...picture } = out.timeline;
-    const print: Print = { picture: this.hash(exactText(picture)), lines: this.hash(exactText(statements)) };
-    const good = this.good;
-    // Another tree, the same timeline: a comment, a colour written another way, a file that is named and not used.
-    if (good !== null && good.print.picture === print.picture && good.print.lines === print.lines) {
-      return { key, out: { timeline: good.timeline, diagnostics: out.diagnostics }, print: good.print };
-    }
-    return { key, out, print };
+    const { timeline } = out;
+    const was = before?.timeline ?? null;
+    const memo = { expanded: expanded.out, ...(JSON.parse(JSON.stringify({ sources, drawings })) as Pick<CompileMemo, "sources" | "drawings">), fonts };
+    if (timeline === null || was === null || !drawsSame(was, timeline)) return { ...memo, out };
+    // Another tree, the same timeline: a comment, a colour written another way, a file that is named and not used. Or only the lines are others.
+    return { ...memo, out: { timeline: holdsSame(was.statements, timeline.statements) ? was : { ...was, statements: timeline.statements }, diagnostics: out.diagnostics } };
   }
 
-  /** Timeline → frames. Run only when the picture's hash has changed; `before` is what it was last. */
-  private *draw(timeline: Timeline, before: Good | null): Generator<undefined, string[]> {
+  /** Timeline → frames and segments; `before` is what they were last. Null when there is no timeline, or nobody wants them. */
+  private *draw(timeline: Timeline | null, before: Drawn | null): Generator<undefined, Drawn | null> {
+    if (!this.hashes || timeline === null) return null;
+    if (before !== null && drawsSame(before.timeline, timeline)) return { ...before, timeline };
+    yield;
+    const frames = yield* this.keys(timeline, before);
+    // Another timeline, the same frames: music, a mark, a scene's notes.
+    return { timeline, frames, segments: before !== null && frames === before.frames ? before.segments : this.cut(timeline, frames) };
+  }
+
+  /** Timeline → frames. */
+  private *keys(timeline: Timeline, before: Drawn | null): Generator<undefined, string[]> {
     const keyOf = frameKeys(timeline, this.hash, this.letters);
     const was = before === null || before.timeline.fps !== timeline.fps ? [] : before.frames;
     const frames = was.slice(0, timeline.duration);
