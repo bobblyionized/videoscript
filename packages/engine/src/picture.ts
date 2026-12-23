@@ -35,7 +35,7 @@ import { createTexture, deleteTexture, makeLevels, type Target } from "./gl/targ
 import type { Outlines } from "./letters.js";
 import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
-  MAX_BLUR_TAPS, MOST_SPREAD, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, spreadOf, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, MOST_SPREAD, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, nearEdge, onScreenScale, reachedBy, shiftHomography, shownPart, spreadOf, tapBounds, tapHomographies,
   tapsOver,
   type Rect,
 } from "./math.js";
@@ -312,6 +312,8 @@ export class Painter {
     const drawn: Rect = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
     const seen = tapHomographies(view.picture, layer, this.taps, view.full, { holds: () => this.holds(layer), drawn });
     if (!seen) return null;
+    const near = layer.kind === "backdrop" ? null : nearEdge(cameraOf(view.picture, layer).viewProj, layer.model, layer.width, layer.height);
+    if (near === "nothing") return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
     // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
     const { blur } = layer;
@@ -319,7 +321,7 @@ export class Painter {
     const treatment: Treatment = view.calm > 0 ? { filling, effects: sketched(layer.effects), blur: 0 } : { filling, effects: layer.effects, blur };
 
     let texture: LayerTexture | null;
-    let { edges } = layer;
+    let edges = near === null ? layer.edges : [...(layer.edges ?? []), near];
     /** Where the layer's box begins, in the pixels that the homographies count. */
     let [x, y] = [0, 0];
     /** What is drawn in the layer's place begins at another point of it. */

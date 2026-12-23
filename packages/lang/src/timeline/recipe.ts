@@ -1,6 +1,6 @@
 import { halfOf, reachOfEffects, type Sides } from "../compile/effects.js";
 import { bendsAt, type Bends } from "./bend.js";
-import { SHUTTER, cameraAtRest, cameraPose, finishTracks, sceneAt, scenesAt } from "./camera.js";
+import { SHUTTER, cameraAtRest, cameraPose, finishTracks, sceneAt, scenesAt, type Sight } from "./camera.js";
 import { meaningAt, type Meaning } from "./color.js";
 import { apart, coversOf } from "./echo.js";
 import { edgesAt, edgesOn, type Edge } from "./edges.js";
@@ -11,7 +11,7 @@ import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
-import { THIN, around, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
+import { THIN, around, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, sightBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "./placement.js";
 import { sharedBy } from "./shared.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, frameBlurAt, type Defocus } from "./soft.js";
@@ -316,7 +316,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     const { z, of } = layer;
     // Inside a picture there is one camera, and nothing that could ignore it.
     const fixed = layer.fixed && home === null;
-    const view = home === null ? (fixed ? rest.view : cam.view) : viewBefore(before(home, frame));
+    const { view } = home === null ? (fixed ? rest : cam) : sightBefore(before(home, frame));
     const depth = transformPoint(multiply(view, inPicture(layer, frame)), [0, 0, 0])[2];
     // Time that stands still between two steps has nothing to blur.
     const blurred = layer.motionBlur && !stepped(layer);
@@ -434,7 +434,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
       if (!finished.has(placed)) {
         finished.add(placed);
         const here = moment.places.before(layer, moment.frame);
-        picture.layers.push(...inOrder(layer, moment, viewBefore(here)));
+        picture.layers.push(...inOrder(layer, moment, sightBefore(here)));
         if (picture.clip === null) {
           const whole = { x: 0, y: 0, w: draw.width, h: draw.height, radius: 0 };
           const items = (moment.inside.get(layer) ?? []).map((p) => p.item);
@@ -472,10 +472,10 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     return draw.opacity > 0;
   };
   /** The layers of one picture in the order they are drawn, without those of which nothing is seen. */
-  const inOrder = (picture: Layer | null, moment: Moment, view: Mat4, still = view): DrawLayer[] => {
+  const inOrder = (picture: Layer | null, moment: Moment, sight: Sight, still = sight): DrawLayer[] => {
     const placed = (moment.inside.get(picture) ?? []).filter((p) => finish(p) && trails(p));
     const things = new Map<string, number>();
-    return drawOrder(placed.map(({ item }) => item), view, still).map((i) => {
+    return drawOrder(placed.map(({ item }) => item), sight, still).map((i) => {
       const { layer, draw } = placed[i]!;
       const thing = picture === null ? thingOf(layer, index.byId) : picture.id;
       if (!things.has(thing)) things.set(thing, things.size);
@@ -488,7 +488,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
   const picture: Picture = {
     width: tl.width,
     height: tl.height,
-    layers: [...backdrops, ...inOrder(null, present, cam.view, rest.view)],
+    layers: [...backdrops, ...inOrder(null, present, cam, rest)],
     camera: {
       viewProj: cam.viewProj,
       open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,

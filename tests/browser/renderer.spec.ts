@@ -482,6 +482,53 @@ test("a layer that passes the camera plane is cut at it", async ({ page }) => {
   expect(count(bytes, (r, g, b, a) => (r === 255 && g === 255 && b === 255 && a === 255) || (r === 0 && g === 0 && b === 128 && a === 255))).toBe(SIZE * (SIZE - 1));
 });
 
+test("what all but touches the eye is not seen", async ({ page }) => {
+  const navy = await render(page, scene([], {}, NAVY), 0);
+  // A strip that runs from far behind the camera to far ahead of it, five thousandths of a pixel beside the eye. It is
+  // seen from its edge, and right before the eye it would cover all of the frame to that side of it.
+  const strip = (beside: number, tracks: Record<string, number> = {}): Layer => rect("strip", 4000, 14, WHITE, { posX: 100 + beside, tiltY: 90, ...tracks });
+  for (const [beside, column] of [[0.005, 100], [-0.005, 99]] as const) {
+    const bytes = await render(page, scene([strip(beside)], {}, NAVY), 0);
+    const down = Array.from({ length: SIZE }, (_, y) => at(bytes, column, y)[0]!);
+    // Where it is it covers half of a column at the most, and nothing beside it.
+    expect(Math.max(...down)).toBeLessThan(140);
+    expect(differing(bytes, navy)).toBe(down.filter((r) => r > 0).length);
+  }
+  // The same turned with the camera.
+  const turned = await render(page, scene([strip(0.005)], camera({ roll: 30 }), NAVY), 0);
+  // One pixel or two in the middle of the frame, where all of its length is behind one another.
+  expect(count(turned, (r) => r > 140)).toBeLessThan(3);
+  expect(count(turned, (r) => r > 0)).toBeLessThan(2 * SIZE);
+
+  // A hundredth of the way to what the camera looks at is as near as something can be, however near that is.
+  const facing = (posZ: number, zoom: number) => render(page, scene([rect("sq", 100, 100, WHITE, { posZ })], camera({ zoom }), NAVY), 0);
+  for (const zoom of [1, 20]) {
+    const eye = -FOCAL / zoom;
+    expect(differing(await facing(eye * 0.991, zoom), navy), `zoom ${zoom}, nearer`).toBe(0);
+    expect(at(await facing(eye * 0.989, zoom), 100, 100), `zoom ${zoom}, farther`).toEqual(OPAQUE_WHITE);
+  }
+});
+
+test("a layer that comes by one edge, goes by another and passes the camera is cut by all three", async ({ page }) => {
+  const cut = (layer: Layer, edges: { x: number; y: number; d: number }[]): Promise<number[]> => {
+    const recipe = frameRecipe(scene([layer], {}, NAVY), 0);
+    recipe.picture.layers[1]!.edges = edges;
+    return renderRecipe(page, recipe);
+  };
+  // The floor of the test above, and of its width the 100 px to the left of its middle.
+  const floor = await cut(rect("floor", 4000, 4000, WHITE, { posY: 150, tiltX: 90 }), [{ x: 1, y: 0, d: 2000 }, { x: -1, y: 0, d: -1900 }]);
+  const white = (bytes: number[], x: number, y: number): boolean => at(bytes, x, y)[0]! > 127;
+  // Row 120 sees it 677 px away, where that is 41 px of the frame.
+  expect([57, 61, 98, 102].map((x) => white(floor, x, 120))).toEqual([false, true, true, false]);
+  expect([0, 98, 102, 199].map((x) => white(floor, x, 199))).toEqual([true, true, false, false]);
+  expect([0, 98, 199].map((x) => white(floor, x, 90))).toEqual([false, false, false]);
+
+  // The upper half of the strip of the test before, but for its far end: it is still the eye that it does not cover.
+  const strip = await cut(rect("strip", 4000, 14, WHITE, { posX: 100.005, tiltY: 90 }), [{ x: 0, y: 1, d: 7 }, { x: 1, y: 0, d: 3900 }]);
+  expect(count(strip, (r) => r > 0)).toBeGreaterThan(20);
+  expect(count(strip, (r) => r > 0)).toBeLessThanOrEqual(SIZE);
+});
+
 test("quality.scale sizes the output", async ({ page }) => {
   const tl = scene([rect("sq", 100, 100, WHITE, { posX: 60, posY: 140 })]);
   const half = await render(page, tl, 0, { scale: 0.5 });

@@ -51,8 +51,9 @@ import { DITHER, OPENED } from "./pass.glsl.js";
  * inside it, and clamping would carry that colour outwards for ever. So a read
  * counts for as much as it overlaps the texture, and for nothing beyond it.
  *
- * A layer can be cut by straight edges (`uEdge`): of an output pixel that one of
- * them runs through, as much is seen as lies on its near side.
+ * A layer can be cut by straight edges (`uEdge`): the two that it comes and goes
+ * by, and the one where it is too near to the camera. Of an output pixel that one
+ * of them runs through, as much is seen as lies on its near side.
  *
  * The texture holds premultiplied alpha, so the average is of premultiplied
  * colours and opacity multiplies all four channels. Every test is written so
@@ -71,7 +72,7 @@ uniform float uOpacity;
 uniform bool uEverywhere;
 uniform int uEdges;
 /** Of a point p of the layer, dot(xy, p) <= z is seen. */
-uniform vec3 uEdge[2];
+uniform vec3 uEdge[3];
 out vec4 outColor;
 
 const float PLAIN = ${PLAIN_READ.toFixed(9)};

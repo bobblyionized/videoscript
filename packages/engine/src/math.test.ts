@@ -5,7 +5,7 @@ import {
 import { timelineOf } from "@videoscript/lang/testing";
 import { describe, expect, test } from "vitest";
 import {
-  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, onScreenScale, quadBounds, reachedBy, shiftHomography, shownPart, stretchAt,
+  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, layerHomography, nearEdge, onScreenScale, quadBounds, reachedBy, shiftHomography, shownPart, stretchAt,
   tapBounds, tapHomographies, type Rect,
 } from "./math.js";
 
@@ -106,6 +106,47 @@ describe("layerHomography", () => {
     expect(layerHomography(nanCamera, translation(100, 810, 0), 1080, 1920)).toBeNull();
     expect(layerHomography(vp, translation(100, 810, 0), 0, 1920)).toBeNull();
     expect(layerHomography(vp, translation(100, 810, 0), 1080, Number.NaN)).toBeNull();
+  });
+});
+
+describe("nearEdge", () => {
+  // The eye is at (540, 960, -1500) and looks at what is 1500 px away: nothing is seen that is nearer than 15 px.
+  const facing = (ahead: number): Mat4 => translation(540, 960, ahead - 1500);
+  /** A sheet 4000 px long that the camera looks along: its left end is `behind` px behind the eye, or before it. */
+  const along = (behind: number, beside = 40): Mat4 => multiply(translation(540 + beside, 960, -1500 - behind), rotationY(90));
+
+  test("is null for what is far enough away everywhere", () => {
+    expect(nearEdge(vp, facing(1500), 400, 300)).toBeNull();
+    expect(nearEdge(vp, facing(15.01), 400, 300)).toBeNull();
+    expect(nearEdge(vp, along(-15.01), 4000, 300)).toBeNull();
+  });
+
+  test("is \"nothing\" for what is nearer, or behind the camera, everywhere", () => {
+    for (const ahead of [14.99, 0, -900]) expect(nearEdge(vp, facing(ahead), 400, 300)).toBe("nothing");
+    expect(nearEdge(vp, along(4000 - 14.9), 4000, 300)).toBe("nothing");
+  });
+
+  test("runs through where a sheet is just far enough, in the sheet's own pixels", () => {
+    // 1000 px of it are behind the eye, and 15 more too near.
+    const edge = nearEdge(vp, along(1000), 4000, 300) as { x: number; y: number; d: number };
+    expect([edge.x, edge.y, edge.d]).toEqual([expect.closeTo(-1, 6), expect.closeTo(0, 6), expect.closeTo(-1015, 3)]);
+    // However large the sheet's pixels are, and however it is turned in its plane, it is as long as 1 and at the same place.
+    const half = nearEdge(vp, multiply(along(1000), scaling(0.5, 0.5, 1)), 8000, 600) as { x: number; y: number; d: number };
+    expect([half.x, half.d]).toEqual([expect.closeTo(-1, 6), expect.closeTo(-2030, 3)]);
+    const slanted = nearEdge(vp, multiply(along(1000), rotationZ(30)), 4000, 300) as { x: number; y: number; d: number };
+    expect([slanted.x, slanted.y, slanted.d]).toEqual([expect.closeTo(-Math.cos(Math.PI / 6), 6), expect.closeTo(0.5, 6), expect.closeTo(-1015, 3)]);
+  });
+
+  test("follows how far away the camera looks", () => {
+    const zoomed = frameRecipe(timelineOf([], { width: W, height: H, camera: { lens: 50, tracks: { zoom: { keys: [{ f: 0, v: 10 }] } } } }), 0).picture.camera.viewProj;
+    // 150 px away from what it looks at, so that 1.5 px are far enough.
+    expect(nearEdge(zoomed, translation(540, 960, -150 + 1.51), 400, 300)).toBeNull();
+    expect(nearEdge(zoomed, translation(540, 960, -150 + 1.49), 400, 300)).toBe("nothing");
+  });
+
+  test("a plain projection, as a sheet of parts is seen with, has none", () => {
+    const flat: Mat4 = [2 / 400, 0, 0, 0, 0, -2 / 300, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1];
+    expect(nearEdge(flat, identity(), 400, 300)).toBeNull();
   });
 });
 

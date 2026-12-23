@@ -142,6 +142,26 @@ export function layerHomography(viewProj: Mat4, model: Mat4, frameW: number, fra
 }
 
 /**
+ * The line that cuts a layer where it comes nearer to the camera than can be
+ * seen: what is seen of it has `x * px + y * py <= d`, in its own pixels. Null
+ * for a layer whose box is nowhere so near, and "nothing" for one that is
+ * everywhere nearer.
+ *
+ * How near that is the camera's matrix says, as it would to the graphics card
+ * if it cut layers itself: a point is before the near plane where its z in
+ * clip space is less than -w, and both change evenly over a plane.
+ */
+export function nearEdge(viewProj: Mat4, model: Mat4, w: number, hgt: number): { x: number; y: number; d: number } | "nothing" | null {
+  const m = multiply(viewProj, model);
+  const [x, y, d] = [m[2]! + m[3]!, m[6]! + m[7]!, m[14]! + m[15]!];
+  const corners = [d, x * w + d, y * hgt + d, x * w + y * hgt + d];
+  if (corners.every((past) => past >= 0)) return null;
+  if (corners.every((past) => past < 0)) return "nothing";
+  const steep = Math.hypot(x, y);
+  return { x: -x / steep, y: -y / steep, d: d / steep };
+}
+
+/**
  * The homography of a layer whose content is moved by (`dx`, `dy`) layer
  * pixels within its own plane: `h` applied after that shift.
  *

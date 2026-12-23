@@ -1,3 +1,4 @@
+import type { Sight } from "./camera.js";
 import { olderOf, type Copy } from "./echo.js";
 import type { Mat4 } from "./ir.js";
 import { multiply, scaling, transformPoint, type Vec3 } from "./mat.js";
@@ -14,8 +15,11 @@ import { multiply, scaling, transformPoint, type Vec3 } from "./mat.js";
  * So the order is decided pair by pair, from the planes:
  *   - a layer whose corners are all on the far side of another's plane is behind it;
  *   - layers in one plane, and a layer that sits on another's plane, keep source order;
- *   - pairs that never overlap on screen put no order on each other.
- * Whatever the planes leave open is far to near, as before.
+ *   - pairs that never overlap on screen put no order on each other, and what the
+ *     camera has passed overlaps nothing.
+ * Whatever the planes leave open is far to near, as before. Sheets can also go round
+ * in a circle, each of them before the next: then the farthest of them begins, and
+ * what only waits for the circle still waits for it.
  *
  * The planes only decide between layers on one level: a `z` comes first, and on
  * the same one what ignores the camera is over what does not. The layers
@@ -54,13 +58,14 @@ export interface OrderItem {
 const ON = 1e-4;
 /** Depths this close count as equal, so source order decides. */
 const SAME_DEPTH = 1e-6;
-/** A corner nearer the camera than this cannot be projected, so the layer may be anywhere on screen. */
-const NEAR = 1;
-
 const FRONT = 1;
 const BEHIND = 2;
 const ON_PLANE = 3;
 const ACROSS = 4;
+
+type Bounds = [left: number, top: number, right: number, bottom: number];
+/** Of what is nowhere before the camera: they overlap nothing. */
+const NOWHERE: Bounds = [Infinity, Infinity, -Infinity, -Infinity];
 
 /** What the planes are asked about: one layer, or several that lie in one plane and are one thing. */
 interface Flat {
@@ -70,8 +75,8 @@ interface Flat {
   pos: Vec3;
   /** Unit normal of the plane, turned toward the camera; null when the layer has no plane or is seen edge-on. */
   normal: Vec3 | null;
-  /** Bounds on screen as [left, top, right, bottom] in view-ray units; null when they cannot be known. */
-  bounds: [number, number, number, number] | null;
+  /** Bounds on screen as [left, top, right, bottom] in view-ray units, of what is far enough before the camera to be seen; null when they cannot be known. */
+  bounds: Bounds | null;
   depth: number;
   /** Place in the source: of the first, for several. */
   order: number;
@@ -79,10 +84,29 @@ interface Flat {
 }
 const NO_COPY: readonly Copy[] = [];
 
-function describe(item: OrderItem, view: Mat4): Flat {
+/** What a flat shape covers on screen: of one that goes past the camera, the part that is still before it, no nearer than `near`. */
+function covered(outline: readonly Vec3[], near: number): Bounds {
+  let [left, top, right, bottom] = NOWHERE;
+  const see = (x: number, y: number, z: number): void => {
+    left = Math.min(left, x / z);
+    right = Math.max(right, x / z);
+    top = Math.min(top, y / z);
+    bottom = Math.max(bottom, y / z);
+  };
+  for (const [i, a] of outline.entries()) {
+    const b = outline[(i + 1) % outline.length]!;
+    if (a[2] >= near) see(...a);
+    if (a[2] >= near === b[2] >= near) continue;
+    const t = (near - a[2]) / (b[2] - a[2]);
+    see(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, near);
+  }
+  return [left, top, right, bottom];
+}
+
+function describe(item: OrderItem, { view, near }: Sight): Flat {
   const { width: w, height: h, order, copies = NO_COPY } = item;
   // What has been passed goes by a plane right before the camera, on which it looks the same.
-  const nearer = item.passed === true ? (2 * NEAR) / item.depth : 1;
+  const nearer = item.passed === true ? (2 * near) / item.depth : 1;
   const seen = multiply(view, item.model);
   const vm = nearer === 1 ? seen : multiply(scaling(nearer, nearer, nearer), seen);
   const depth = item.depth * nearer;
@@ -108,24 +132,7 @@ function describe(item: OrderItem, view: Mat4): Flat {
     const reach: Vec3[] = r > 0
       ? [transformPoint(vm, [-r, -r, 0]), transformPoint(vm, [w + r, -r, 0]), transformPoint(vm, [w + r, h + r, 0]), transformPoint(vm, [-r, h + r, 0])]
       : corners;
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    let ahead = true;
-    for (const c of reach) {
-      if (!(c[2] >= NEAR)) {
-        ahead = false;
-        break;
-      }
-      const u = c[0] / c[2];
-      const v = c[1] / c[2];
-      if (u < left) left = u;
-      if (u > right) right = u;
-      if (v < top) top = v;
-      if (v > bottom) bottom = v;
-    }
-    if (ahead && Number.isFinite(left + top + right + bottom)) bounds = [left, top, right, bottom];
+    if (reach.every((c) => c.every(Number.isFinite))) bounds = covered(reach, near);
   }
   return { corners, pos, normal, bounds, depth, order, copies };
 }
@@ -163,9 +170,12 @@ function overlap(a: Flat, b: Flat): boolean {
   return a.bounds[0] < b.bounds[2] && b.bounds[0] < a.bounds[2] && a.bounds[1] < b.bounds[3] && b.bounds[1] < a.bounds[3];
 }
 
+/** What `relation` says of a layer and one that lies on its plane, like a word on a card. */
+const LIES_ON = 2;
+
 /**
- * What the planes say about a pair, `a` being the earlier in the source:
- * 1 when `a` must be drawn first, -1 when `b` must, 0 when they leave it open.
+ * What the planes say about a pair, `a` being the earlier in the source: more than 0
+ * when `a` must be drawn first, less when `b` must, 0 when they leave it open.
  */
 function relation(a: Flat, b: Flat): number {
   const bFromA = classify(a, b);
@@ -175,8 +185,8 @@ function relation(a: Flat, b: Flat): number {
   if (aFirst && !bFirst) return 1;
   if (bFirst && !aFirst) return -1;
   // One plane, or one layer sitting on the other's plane: the order they were written in.
-  if (bFromA === ON_PLANE || aFromB === ON_PLANE) return 1;
-  if (onPlane(a, b.pos) || onPlane(b, a.pos)) return 1;
+  if (bFromA === ON_PLANE || aFromB === ON_PLANE) return LIES_ON;
+  if (onPlane(a, b.pos) || onPlane(b, a.pos)) return LIES_ON;
   return 0;
 }
 
@@ -206,6 +216,56 @@ function asOne(flats: Flat[]): Flat {
   };
 }
 
+/**
+ * Of what is not `done`, where everything waits for something: the ones that go round in a circle, each before the next
+ * (`after`), and wait for nothing outside of it. It is Tarjan's walk, without the recursion, since a circle may be long.
+ */
+function firstCircles(after: readonly (readonly number[])[], done: Uint8Array): Set<number> {
+  const n = after.length;
+  const met = new Int32Array(n).fill(-1);
+  const low = new Int32Array(n);
+  /** Which circle each of them is in, by the number of the one it was found from. */
+  const circle = new Int32Array(n).fill(-1);
+  const open: number[] = [];
+  let count = 0;
+  for (let root = 0; root < n; root++) {
+    if (done[root] || met[root]! >= 0) continue;
+    const walk: { at: number; next: number }[] = [{ at: root, next: 0 }];
+    while (walk.length > 0) {
+      const step = walk[walk.length - 1]!;
+      const { at } = step;
+      if (step.next === 0) {
+        met[at] = low[at] = count++;
+        open.push(at);
+      }
+      const to = after[at]![step.next++];
+      if (to !== undefined) {
+        if (done[to]) continue;
+        if (met[to]! < 0) walk.push({ at: to, next: 0 });
+        else if (circle[to]! < 0) low[at] = Math.min(low[at]!, met[to]!);
+        continue;
+      }
+      walk.pop();
+      const before = walk[walk.length - 1];
+      if (before !== undefined) low[before.at] = Math.min(low[before.at]!, low[at]!);
+      if (low[at] !== met[at]) continue;
+      let last: number;
+      do {
+        last = open.pop()!;
+        circle[last] = at;
+      } while (last !== at);
+    }
+  }
+  const waits = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    if (done[i]) continue;
+    for (const j of after[i]!) if (!done[j] && circle[j] !== circle[i]) waits.add(circle[j]!);
+  }
+  const first = new Set<number>();
+  for (let i = 0; i < n; i++) if (!done[i] && !waits.has(circle[i]!)) first.add(i);
+  return first;
+}
+
 /** The indices of `flats` in the order they should be drawn. */
 function byPlanes(flats: Flat[]): number[] {
   const n = flats.length;
@@ -218,7 +278,11 @@ function byPlanes(flats: Flat[]): number[] {
 
   const base = flats.map((_, i) => i).sort((i, j) => farToNear(flats[i]!, flats[j]!));
   const after: number[][] = Array.from({ length: n }, () => []);
+  /** For how many others each of them waits, and how many of these it lies on. */
   const waiting = new Int32Array(n);
+  const lying = new Int32Array(n);
+  /** Which of the ones after it lie on it. */
+  const carried = new Map<number, Set<number>>();
   for (let x = 0; x < n; x++) {
     for (let y = x + 1; y < n; y++) {
       const i = bySource[x]!;
@@ -228,6 +292,11 @@ function byPlanes(flats: Flat[]): number[] {
       if (rel > 0) {
         after[i]!.push(j);
         waiting[j] = waiting[j]! + 1;
+        if (rel !== LIES_ON) continue;
+        lying[j] = lying[j]! + 1;
+        const on = carried.get(i);
+        if (on === undefined) carried.set(i, new Set([j]));
+        else on.add(j);
       } else if (rel < 0) {
         after[j]!.push(i);
         waiting[i] = waiting[i]! + 1;
@@ -235,8 +304,10 @@ function byPlanes(flats: Flat[]): number[] {
     }
   }
 
-  // Take the farthest layer that nothing still has to be drawn before. Planes that cross can ask
-  // for the impossible (a before b before c before a); then the farthest layer left goes next.
+  // Take the farthest layer that nothing still has to be drawn before. Planes can ask for the
+  // impossible (a before b before c before a). Then it is the farthest of those that go round in
+  // a circle and wait for nothing else, but none that lies on another: a card may come too early,
+  // though never after the word that is on it. There always is one, the first in the source.
   const out: number[] = [];
   const done = new Uint8Array(n);
   let from = 0;
@@ -250,17 +321,21 @@ function byPlanes(flats: Flat[]): number[] {
         break;
       }
     }
-    if (pick < 0) pick = base[from]!;
+    if (pick < 0) {
+      const round = firstCircles(after, done);
+      pick = base.find((i) => round.has(i) && lying[i] === 0)!;
+    }
     done[pick] = 1;
     out.push(pick);
     for (const j of after[pick]!) waiting[j] = waiting[j]! - 1;
+    for (const j of carried.get(pick) ?? []) lying[j] = lying[j]! - 1;
   }
   return out;
 }
 
 /** The indices of `items` in the order they should be drawn, among layers of one level that one camera sees. */
-function onOneLevel(items: OrderItem[], indices: number[], view: Mat4): number[] {
-  const flats = new Map(indices.map((i) => [i, describe(items[i]!, view)] as const));
+function onOneLevel(items: OrderItem[], indices: number[], sight: Sight): number[] {
+  const flats = new Map(indices.map((i) => [i, describe(items[i]!, sight)] as const));
   const things = new Map<string, number[]>();
   for (const i of indices) {
     const { of } = items[i]!;
@@ -296,10 +371,10 @@ function higher(a: readonly number[], b: readonly number[]): number {
 export const byLevel = (a: Pick<OrderItem, "z" | "fixed">, b: Pick<OrderItem, "z" | "fixed">): number => higher(a.z, b.z) || Number(a.fixed) - Number(b.fixed);
 
 /**
- * The indices of `items` in the order they should be drawn. `view` is the camera's view matrix, and `rest` the one that
- * what ignores the camera is seen with.
+ * The indices of `items` in the order they should be drawn. `sight` is what the camera has before it, and `rest` what the
+ * camera at rest has, with which is seen what ignores the camera.
  */
-export function drawOrder(items: OrderItem[], view: Mat4, rest: Mat4 = view): number[] {
+export function drawOrder(items: OrderItem[], sight: Sight, rest: Sight = sight): number[] {
   const bySource = items.map((_, i) => i).sort((i, j) => items[i]!.order - items[j]!.order);
   const level = (i: number, j: number): number => byLevel(items[i]!, items[j]!);
   const out: number[] = [];
@@ -307,7 +382,7 @@ export function drawOrder(items: OrderItem[], view: Mat4, rest: Mat4 = view): nu
   for (let from = 0; from < all.length; ) {
     let to = from + 1;
     while (to < all.length && level(all[from]!, all[to]!) === 0) to++;
-    out.push(...onOneLevel(items, all.slice(from, to), items[all[from]!]!.fixed ? rest : view));
+    out.push(...onOneLevel(items, all.slice(from, to), items[all[from]!]!.fixed ? rest : sight));
     from = to;
   }
   return out;
