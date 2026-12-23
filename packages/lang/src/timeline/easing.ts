@@ -11,7 +11,7 @@ export const EASE_FUNCTIONS: Readonly<Record<"spring" | "bezier" | "steps", stri
   spring: "spring(DAMPING)", bezier: "bezier(X1, Y1, X2, Y2)", steps: "steps(N)",
 };
 
-/** The 22 named easings. Values come from docs/research/round2/06-easing-keyframing-masking.md. */
+/** The named easings. Values come from docs/research/round2/06-easing-keyframing-masking.md; those of `toss` and `fall` are what weight does. */
 export const EASINGS: Record<string, EaseSpec> = {
   linear: bezier(0, 0, 1, 1),
   soft: bezier(0.37, 0, 0.63, 1),
@@ -29,6 +29,8 @@ export const EASINGS: Record<string, EaseSpec> = {
   m3Emph: bezier(0.05, 0.7, 0.1, 1),
   m3Exit: bezier(0.3, 0, 0.8, 0.15),
   velRamp: bezier(0.9, 0, 0.1, 1),
+  toss: bezier(1 / 3, 2 / 3, 2 / 3, 1),
+  fall: bezier(1 / 3, 0, 2 / 3, 1 / 3),
   "spring.default": spring(1, 170, 26),
   "spring.wobbly": spring(1, 180, 12),
   "spring.stiff": spring(1, 210, 20),

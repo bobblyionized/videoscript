@@ -124,7 +124,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE }),
   element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
   ...EFFECT_KINDS.map(effect),
-  element("echo", ELEMENT_KINDS, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
+  element("echo", ELEMENT_KINDS, "N every D [fade P] [taper P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
   element("fixed", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),

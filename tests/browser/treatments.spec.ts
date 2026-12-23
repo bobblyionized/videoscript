@@ -205,6 +205,25 @@ test("turns a soft edge to grain and keeps its light", async ({ page }) => {
   expect((await treated(page, RAMP, [fx("grit", [1])])).bytes).toEqual((await treated(page, RAMP, [])).bytes);
 });
 
+test("makes grains as wide as it is told, and wider ones where the layer is larger", async ({ page }) => {
+  /** How often one is there and its neighbour in the row is not, for every hundred texels where about half of them are. */
+  const edges = async (size: number, scale: number): Promise<number> => {
+    const [before, after] = [await treated(page, FADE, [], { scale }), await treated(page, FADE, [fx("grit", [1, size])], { scale })].map((p) => channel(p, 3)) as [number[], number[]];
+    expect(mean(after) / mean(before), `${size} ${scale}`).toBeCloseTo(1, size > 4 ? 0.9 : 1.3);
+    const w = Math.ceil(200 * scale), half = [...after.keys()].filter((i) => before[i]! > 90 && before[i]! < 165 && i % w < w - 1);
+    return (100 * half.filter((i) => Math.abs(after[i]! - after[i + 1]!) > 127).length) / half.length;
+  };
+  const [fine, three, six, twice] = [await edges(0, 1), await edges(3, 1), await edges(6, 1), await edges(3, 2)];
+  expect(three / fine).toBeLessThan(0.65);
+  expect(six / three).toBeGreaterThan(0.38);
+  expect(six / three).toBeLessThan(0.65);
+  expect(twice / six).toBeGreaterThan(0.75);
+  expect(twice / six).toBeLessThan(1.33);
+  // Never finer than can be seen, however small it is told or shown.
+  expect((await edges(0.4, 1)) / fine).toBeGreaterThan(0.75);
+  expect((await edges(0.4, 1)) / fine).toBeLessThan(1.33);
+});
+
 test("does one after the other, in the order they are written", async ({ page }) => {
   const [red, blue] = [hex("#ff0000"), hex("#0000ff")];
   const dots = fx("halftone", [24, 45]), two = fx("duotone", [], [red, blue]);
@@ -214,7 +233,7 @@ test("does one after the other, in the order they are written", async ({ page })
 
 const EVERY: Effect[] = [
   fx("gradientmap", [0, 0.3, 1], [hex("#102030"), hex("#ff8040"), hex("#ffffff")]), fx("duotone", [], [hex("#102030"), hex("#ff8040")]), fx("threshold", [0.45]), fx("posterize", [5]), fx("invert", [0.7]), fx("tint", [0.4], [hex("#2f4bd6")]),
-  fx("halftone", [9, 32]), fx("pixelate", [13.5]), fx("scramble", [7, 24, 100, 200]), fx("rgbsplit", [5, 3]), fx("zoomblur", [0.4]), fx("displace", [6, 25]), fx("grit", [0.8]), fx("reflect", [0, 0.7, 1, 80, 160]), fx("reflect", [16, 0.7, 0.5, 20, 100]),
+  fx("halftone", [9, 32]), fx("pixelate", [13.5]), fx("scramble", [7, 24, 100, 200]), fx("rgbsplit", [5, 3]), fx("zoomblur", [0.4]), fx("displace", [6, 25]), fx("grit", [0.8]), fx("grit", [0.8, 5]), fx("reflect", [0, 0.7, 1, 80, 160]), fx("reflect", [16, 0.7, 0.5, 20, 100]),
 ];
 for (const [i, effect] of EVERY.entries()) {
   const again = EVERY.findIndex(({ kind }) => kind === effect.kind) < i ? ", again" : "";

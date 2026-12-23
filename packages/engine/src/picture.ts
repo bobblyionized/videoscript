@@ -13,6 +13,9 @@
  * but its place, nothing in it is even looked at: a card that flies through the
  * picture costs one draw.
  *
+ * The parts of a group that is no picture get one too for as long as they move as
+ * one or are out of focus, so that they are blurred as one (together.ts).
+ *
  * What is done to a finished picture, of a group or of anything else, comes
  * between the two: a shadow, a glow, a blur is drawn into a target of its own
  * (effects.ts), which is kept in the same way. Only what the camera has out of
@@ -24,7 +27,7 @@
  * decides how sharp the group is, for a texture that is read between its texels
  * loses some of its finest detail: see `gridOf`.
  */
-import { MAX_BLUR, type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
+import { type BlendMode, type Defocus, type DrawLayer, type MovingBox, type Picture, type RoundBox } from "@videoscript/lang";
 import { common, isEmpty } from "./blur.js";
 import { isSound, isUntouched, planEffects, runEffects, sketched, treatmentNeeds, treatmentReach, type Plan, type Subject, type Treatment } from "./effects.js";
 import { createProgram, deleteProgram, uniform, type Program } from "./gl/program.js";
@@ -32,7 +35,8 @@ import { createTexture, deleteTexture, makeLevels, type Target } from "./gl/targ
 import type { Outlines } from "./letters.js";
 import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
-  MAX_BLUR_TAPS, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, tapBounds, tapHomographies, tapsOver,
+  MAX_BLUR_TAPS, MOST_SPREAD, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, spreadOf, tapBounds, tapHomographies,
+  tapsOver,
   type Rect,
 } from "./math.js";
 import { Passes } from "./passes.js";
@@ -44,6 +48,7 @@ import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
 import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
+import { together } from "./together.js";
 
 type BlendFactor = "ZERO" | "ONE" | "DST_COLOR" | "SRC_ALPHA" | "ONE_MINUS_SRC_ALPHA" | "ONE_MINUS_SRC_COLOR" | "ONE_MINUS_DST_ALPHA";
 type Factors = readonly [source: BlendFactor, destination: BlendFactor];
@@ -110,10 +115,6 @@ const SNAP = 1e-6;
 const PHASES = 256;
 /** What is spread by less than this many pixels is in focus. */
 const IN_FOCUS = 0.25;
-/** Nothing is spread farther than this by the camera's focus, in the pixels of the picture it is in. */
-const MOST_SPREAD = MAX_BLUR;
-/** This near to the camera a distance says nothing any more. */
-const TOO_NEAR = 1e-3;
 
 interface Size {
   width: number;
@@ -292,7 +293,7 @@ export class Painter {
   }
 
   private placeOn(view: View, layers: readonly DrawLayer[]): Placed[] {
-    return layers.flatMap((layer) => {
+    return together(view.picture, layers, { motion: this.taps > 1, focus: view.calm === 0 }).flatMap((layer) => {
       const found = this.find(layer, view);
       return (found && this.put(found, view)) ?? [];
     });
@@ -890,13 +891,6 @@ function spotOf(h: number[], x: number, y: number, scale: number): [number, numb
 
 /** What a texture covers of its layer, in the layer's pixels, with its margin. */
 const boxOf = ({ width, height, pad, scale }: LayerTexture): Rect => ({ x0: -pad / scale, y0: -pad / scale, x1: (width - pad) / scale, y1: (height - pad) / scale });
-
-/** The most that a part of a layer's plane is spread by, in pixels of what the camera sees. `h` puts it before the camera. */
-function spreadOf({ strength, focus }: Defocus, h: number[], { x0, y0, x1, y1 }: Rect): number {
-  // One over the distance is nowhere on a plane more or less than at the corners, unless it reaches to the camera.
-  const spreads = ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const).map(([x, y]) => strength * Math.abs(1 - focus / Math.max(TOO_NEAR, h[6]! * x + h[7]! * y + h[8]!)));
-  return Math.min(MOST_SPREAD, Math.max(...spreads));
-}
 
 /** How soft a layer is on a view that it is put on by `homographies`; null where that would not show. */
 function softOn(defocus: Defocus | null, homographies: number[][], box: Rect, { scale, calm }: View): Soft | null {

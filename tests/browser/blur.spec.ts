@@ -380,6 +380,28 @@ test("blur keeps the light of a layer: what leaves its edges lands in the smear"
   expect(Math.abs(coverage(await render(page, slant, FRAME, BLURRED)) - 1600) / 1600).toBeLessThan(0.01);
 });
 
+test("a drawing in several parts that goes fast is one thing: nothing shows through its seams, and no edge is fatter for them", async ({ page }) => {
+  // Black before white, 20 px on while the shutter is open: where two parts meet half of each has gone.
+  const drawing = (parts: Layer[], tracks: Record<string, number | Track>, over: Partial<Layer> = {}): Timeline =>
+    scene([rect("g", 0, 0, BLACK, tracks, { kind: "group", shape: null, fill: null, ...over }), ...parts.map((part): Layer => ({ ...part, parent: "g" }))], {}, WHITE);
+  const whole = [rect("all", 80, 60, BLACK, { posX: 0, posY: 0 }, BLUR)];
+  const parts = [
+    rect("left", 40, 60, BLACK, { posX: -20, posY: 0 }, BLUR), rect("right", 40, 60, BLACK, { posX: 20, posY: 0 }, BLUR),
+    // Their edges lie on those of the whole, and would be drawn twice.
+    rect("top", 80, 10, BLACK, { posX: 0, posY: -25 }, BLUR), rect("below", 80, 10, BLACK, { posX: 0, posY: 25 }, BLUR),
+  ];
+  const slides = { posX: through(100, 40), posY: 100 };
+  const turns = { posX: 100, posY: 100, rotate: through(30, 40) };
+  // One that is a picture has its motion drawn into it when a group around it turns.
+  const tinted: Partial<Layer> = { effects: [{ kind: "tint", values: [1], tracks: {}, colors: [BLACK], colorTracks: {}, every: 0, seed: 0, from: 0 }] };
+  for (const [tracks, over] of [[slides, {}], [turns, {}], [slides, tinted], [turns, tinted]] as const) {
+    const [one, other] = [await render(page, drawing(whole, tracks, over), FRAME, BLURRED), await render(page, drawing(parts, tracks, over), FRAME, BLURRED)];
+    expect(at(other, 100, 100)).toEqual(OPAQUE_BLACK);
+    const far = one.reduce((most, value, i) => Math.max(most, Math.abs(value - other[i]!)), 0);
+    expect(far).toBeLessThanOrEqual(3);
+  }
+});
+
 test("blur respects opacity", async ({ page }) => {
   const full = row(await render(page, scene([slider()]), FRAME, BLURRED), 100);
   const half = row(await render(page, scene([slider(WHITE, { opacity: 0.5 })]), FRAME, BLURRED), 100);

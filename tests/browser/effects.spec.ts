@@ -486,6 +486,23 @@ test.describe("focus", () => {
     rows.plain!.forEach((v, x) => expect(Math.abs(rows.mask![x]! - v), `mask ${x}`).toBeLessThanOrEqual(8));
   });
 
+  test("the parts of one drawing are out of focus as one: nothing shows through its seams", async () => {
+    // Black before white, in one piece and in four that lie edge to edge.
+    const drawing = (parts: Layer[], over: Partial<Layer> = {}): Timeline => tlOf(400, 400, [backdrop(WHITE), group("g", { posX: 200, posY: 200, posZ: 400, tiltY: 30, rotate: 20 }, over), ...parts], focused(40));
+    const part = (id: string, w: number, h: number, posX: number, posY: number): Layer => rect(id, w, h, BLACK, { posX, posY }, { parent: "g" });
+    const parts = [part("a", 100, 100, -50, -50), part("b", 100, 100, 50, -50), part("c", 100, 100, -50, 50), part("d", 100, 100, 50, 50)];
+    const tinted: Partial<Layer> = { effects: [{ kind: "tint", values: [0.5], tracks: {}, colors: [BLACK], colorTracks: {}, every: 0, seed: 0, from: 0 }] };
+    for (const over of [{}, tinted]) {
+      const [one, other] = [await render(page, drawing([part("all", 200, 200, 0, 0)], over), 0), await render(page, drawing(parts, over), 0)];
+      // On the sheet the edges lie between its texels, so there is a hair of light left in each. Without it, this is 81.
+      expect(at(other, 200, 200, 400)[0]).toBeLessThanOrEqual(4);
+      expect(most(one, other)).toBeLessThanOrEqual(12);
+      // The preview has it too, which knows no motion blur.
+      const [fast, slow] = [await render(page, drawing(parts, over), 0, { blurTaps: 1, scale: 0.5 }), await render(page, drawing([part("all", 200, 200, 0, 0)], over), 0, { blurTaps: 1, scale: 0.5 })];
+      expect(most(fast, slow)).toBeLessThanOrEqual(12);
+    }
+  });
+
   test("a group that is a picture only for its shadow keeps the focus of each thing in it", async () => {
     const tl = (effects: Layer["effects"]): Timeline => tlOf(600, 200, [
       backdrop(BLACK), group("g", { posX: 300, posY: 100 }, { effects }),

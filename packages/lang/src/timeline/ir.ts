@@ -281,12 +281,13 @@ export interface Layer {
 /**
  * Copies of a layer, or of a group with all that is in it, that are drawn behind it: `count` of them, the first as it was
  * `every` frames ago, the next twice as long ago and so on. They are evenly fainter, and the last has lost the share `fade`
- * of its opacity.
+ * of its opacity; and evenly smaller, the last by the share `taper` of its size.
  */
 export interface Echo {
   count: number;
   every: number;
   fade: number;
+  taper: number;
 }
 
 export interface AudioClip {

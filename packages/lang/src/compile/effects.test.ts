@@ -204,7 +204,8 @@ describe("treatments and displacements", () => {
     expect(one("rgbsplit -10px 4px")).toEqual(like({ kind: "rgbsplit", values: [-10, 4] }));
     expect(one("zoomblur 30%")).toEqual(like({ kind: "zoomblur", values: [0.3] }));
     expect(one("displace 8px 40px")).toEqual(like({ kind: "displace", values: [8, 40] }));
-    expect(one("grit 100%")).toEqual(like({ kind: "grit", values: [1] }));
+    expect(one("grit 100%")).toEqual(like({ kind: "grit", values: [1, 0] }));
+    expect(one("grit 60% 4px")).toEqual(like({ kind: "grit", values: [0.6, 4] }));
     // Two frames, and drawn again.
     expect(one("scramble 6 40px")).toEqual(like({ kind: "scramble", values: [6, 40], every: 2 }));
   });
@@ -248,6 +249,7 @@ describe("treatments and displacements", () => {
     expect(wrong("invert 120%").code).toBe("E209");
     expect(wrong("tint 30% red").code).toBe("E204");
     expect(wrong("grit 4px").code).toBe("E204");
+    expect(wrong("grit 60% -4px")).toMatchObject({ code: "E209", message: "the size of the grains of a grit cannot be negative" });
     expect(wrong("duotone red").code).toBe("E110");
     expect(wrong("duotone none -> red blue")).toMatchObject({ code: "E212", message: expect.stringContaining('give the line that has it an "at"') });
     expect(wrong("gradientmap red").code).toBe("E110");
@@ -572,6 +574,7 @@ describe("vs fmt", () => {
       ["zoomblur .3", "zoomblur 30%"],
       ["displace 8 40 every 6f", "displace 8px 40px every 6f"],
       ["grit 1", "grit 100%"],
+      ["grit .6  4", "grit 60% 4px"],
     ];
     for (const [loose, tidy] of pairs) {
       expect(formatUnchecked(lines(loose), "main.vs"), loose).toBe(lines(tidy));

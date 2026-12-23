@@ -202,7 +202,7 @@ export function pictureWith(group: Layer, { fill, stroke }: Look, size: { width:
     shape: group.clip ? null : { kind: "rect", w: at.w, h: at.h, radius: at.radius }, fill,
     paintBox: null, stroke: null, trim: null, wobble: null, edges: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
     width: at.w, height: at.h, ax: group.anchorX, ay: group.anchorY,
-    model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9,
+    model: stretched(at), open: stretched(box.open), close: stretched(box.close), fixed: false, depth: 1e9, thing: null,
   });
   return picture;
 }

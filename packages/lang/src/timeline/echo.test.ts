@@ -220,13 +220,61 @@ describe("what lies over what", () => {
   });
 });
 
+describe("a tail that tapers", () => {
+  /** How wide a layer is drawn, with every size around it. */
+  const wide = (l: DrawLayer): number => round(l.width * Math.hypot(l.model[0]!, l.model[1]!, l.model[2]!));
+
+  it("has copies that are evenly smaller, each where the thing was", () => {
+    expect(drawn(moving("echo 4 every 1f fade 0% taper 80%"), 8).map((l) => [xOf(l), wide(l), round(l.opacity)])).toEqual([[40, 0.8, 1], [50, 1.6, 1], [60, 2.4, 1], [70, 3.2, 1], [80, 4, 1]]);
+    // One that has nothing left is not drawn.
+    expect(drawn(moving("echo 4 every 1f fade 0% taper 100%"), 8).map((l) => [xOf(l), wide(l)])).toEqual([[50, 1], [60, 2], [70, 3], [80, 4]]);
+    // It fades as well when it says so, and by 80% when it does not.
+    expect(drawn(moving("echo 2 every 1f taper 50%"), 8).map((l) => [wide(l), round(l.opacity)])).toEqual([[2, 0.2], [3, 0.6], [4, 1]]);
+  });
+
+  it("shrinks about the point that the thing is placed by, in whatever that is", () => {
+    const corner = compileOk(scene("rect 40 40:  #r\n  anchor 0% 0%\n  pos 0px 50px -> 100px 50px ease linear over 10f\n  echo 2 every 2f fade 0% taper 50%"));
+    expect(drawn(corner, 8).map((l) => [...transformPoint(l.model, [0, 0, 0]).slice(0, 2).map(round), wide(l)])).toEqual([[40, 50, 20], [60, 50, 30], [80, 50, 40]]);
+    const ring = compileOk(scene("ring 30 face camera:\n  tilt 60deg 0deg\n  turn 0deg -> 90deg ease linear\n  rect 10 10:  #r\n    scale 200%\n    echo 1 every 5f fade 0% taper 50%"));
+    const [copy, thing] = drawn(ring, 8) as [DrawLayer, DrawLayer];
+    expect([copy, thing].map(wide)).toEqual([10, 20]);
+    const plain = drawn(compileOk(scene("ring 30 face camera:\n  tilt 60deg 0deg\n  turn 0deg -> 90deg ease linear\n  rect 10 10:  #r\n    scale 200%\n    echo 1 every 5f fade 0%")), 8);
+    expect([copy, thing].map(placeOf)).toEqual(plain.map(placeOf));
+  });
+
+  it("makes a group smaller as a whole, and its picture when it is one", () => {
+    const group = (line = ""): DrawLayer[] => drawn(compileOk(scene(`group:  #g\n  pos 0px 50px -> 100px 50px ease linear over 10f${line}\n  echo 1 every 2f fade 0% taper 50%\n  rect 10 10:\n    pos 20px 0px`)), 8);
+    expect(group().map((l) => [xOf(l), wide(l)])).toEqual([[70, 5], [100, 10]]);
+    expect(group("\n  glow 9px").map((l) => round(Math.hypot(l.model[0]!, l.model[1]!)))).toEqual([0.5, 1]);
+  });
+
+  it("takes the block that covers a thing with it", () => {
+    const tl = compileOk(scene("rect 40 40:  #r\n  anchor 0% 50%\n  pos 0px 50px -> 100px 50px ease linear over 10f\n  in cover red 8f\n  echo 1 every 1f fade 0% taper 50%"));
+    const sizes = Object.fromEntries(drawn(tl, 7).map((l) => [l.id, [xOf(l), wide(l) / wide(drawn(tl, 7).find(({ id }) => id === l.id.split("~")[0])!)]]));
+    expect(sizes).toEqual({ "r~1": [60, 0.5], "r/in~1": [60, 0.5], r: [70, 1], "r/in": [70, 1] });
+  });
+
+  it("is not there behind a thing at rest either", () => {
+    const line = "rect 4 4:  #r\n  pos 0px 50px -> 40px 50px ease linear over 4f\n  echo 2 every 1f fade 0% taper 50%";
+    const tl = compileOk(scene(line));
+    expect([4, 5, 6].map((f) => drawn(tl, f).length)).toEqual([3, 2, 1]);
+    // Nor in a picture, nor in a group that has come to rest.
+    const inside = compileOk(scene(`group:\n  glow 3px\n  ${line.replaceAll("\n", "\n  ")}`));
+    expect([4, 5, 6].map((f) => drawn(inside, f)[0]!.picture!.layers.length)).toEqual([3, 2, 1]);
+    const whole = compileOk(scene("group:\n  pos 0px 50px -> 40px 50px ease linear over 4f\n  echo 2 every 1f fade 0% taper 50%\n  rect 4 4:\n    pos 9px 0px"));
+    expect([4, 5, 6].map((f) => drawn(whole, f).length)).toEqual([3, 2, 1]);
+  });
+});
+
 describe("the line of an echo", () => {
   it("is a number of copies, how far apart they are, and how much the last one has lost", () => {
     const of = (line: string) => compileOk(scene(`rect 4 4:  #r\n  ${line}`)).layers[0]!.echo;
-    expect(of("echo 6 every 2f fade 80%")).toEqual({ count: 6, every: 2, fade: 0.8 });
-    expect(of("echo 1 every 300ms")).toEqual({ count: 1, every: 3, fade: 0.8 });
-    expect(of("echo 30 fade 0% every 0.5f")).toEqual({ count: 30, every: 0.5, fade: 0 });
-    expect(of("echo (2 * 3) every (1f + 1f) fade (100% / 4)")).toEqual({ count: 6, every: 2, fade: 0.25 });
+    expect(of("echo 6 every 2f fade 80%")).toEqual({ count: 6, every: 2, fade: 0.8, taper: 0 });
+    expect(of("echo 1 every 300ms")).toEqual({ count: 1, every: 3, fade: 0.8, taper: 0 });
+    expect(of("echo 30 fade 0% every 0.5f")).toEqual({ count: 30, every: 0.5, fade: 0, taper: 0 });
+    expect(of("echo (2 * 3) every (1f + 1f) fade (100% / 4)")).toEqual({ count: 6, every: 2, fade: 0.25, taper: 0 });
+    expect(of("echo 12 every 0.25f taper 100% fade 0%")).toEqual({ count: 12, every: 0.25, fade: 0, taper: 1 });
+    expect(of("echo 12 every 0.25f taper (100% / 2)")).toEqual({ count: 12, every: 0.25, fade: 0.8, taper: 0.5 });
     expect(of("opacity 50%")).toBeNull();
     for (const what of ["group", "panel 4 4", 'text "a"', "ellipse 4 4", "line 0 0 4 4", "star 5 4 2"]) expect(codesOf(scene(`${what}:\n  echo 2 every 1f`)), what).toEqual([]);
   });
@@ -241,6 +289,11 @@ describe("the line of an echo", () => {
     expect(only("echo 5 every 2px")).toMatch(/^E204 /);
     for (const fade of ["120%", "-5%"]) expect(only(`echo 5 every 2f fade ${fade}`)).toBe('E209 the "fade" of an echo, which is how much of it the last copy has lost, is between 0% and 100%');
     expect(only("echo 5 every 2f fade 3px")).toMatch(/^E204 /);
+    for (const taper of ["120%", "-5%"]) expect(only(`echo 5 every 2f taper ${taper}`)).toBe('E209 the "taper" of an echo, which is how much smaller the last copy is, is between 0% and 100%');
+    expect(only("echo 5 every 2f taper 3px")).toMatch(/^E204 /);
+    expect(only("echo 5 every 2f taper")).toMatch(/^E110 .*taper 100%/);
+    expect(only("echo 5 every 2f taper 50% taper 50%")).toMatch(/^E110 /);
+    expect(only("scramble 5 9px taper 50%")).toMatch(/^E/);
     expect(only("echo 5 every 2f fade")).toMatch(/^E110 .*fade 80%/);
     expect(only("echo 5 every 2f every 3f")).toMatch(/^E110 /);
     expect(only("echo 5 every 2f seed 3")).toMatch(/^E110 .*seed/);
@@ -276,6 +329,7 @@ describe("the line of an echo", () => {
     const line = (text: string): string => formatUnchecked(scene(`rect 4px 4px:\n  ${text}`), "main.vs").split("\n").find((l) => l.includes("echo"))!.trim();
     expect(line("echo  6   fade .8  every 2f")).toBe("echo 6 every 2f fade 80%");
     expect(line("echo 6 every (1f+1f)")).toBe("echo 6 every (1f + 1f)");
+    expect(line("echo 6 taper 1  every 2f fade  0")).toBe("echo 6 every 2f fade 0% taper 100%");
     const right = scene("rect 4px 4px:\n  echo 6 every 2f fade 80%");
     expect(format(right, "main.vs")).toBe(right);
   });

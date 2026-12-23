@@ -4,7 +4,7 @@ import type { EaseSpec } from "./ir.js";
 
 describe("easings", () => {
   test("there are 22 presets and the default is pro", () => {
-    expect(Object.keys(EASINGS)).toHaveLength(22);
+    expect(Object.keys(EASINGS)).toHaveLength(24);
     expect(DEFAULT_EASE).toBe("pro");
     expect(EASINGS.pro).toEqual({ kind: "bezier", p: [0.76, 0, 0.24, 1] });
   });
@@ -31,6 +31,13 @@ describe("easings", () => {
     expect(peak(EASINGS.pop!)).toBeLessThan(1.15);
     expect(peak(EASINGS["spring.wobbly"]!)).toBeGreaterThan(1.1);
     expect(peak(EASINGS["spring.default"]!)).toBeLessThan(1.02);
+  });
+
+  test("what is thrown up slows down evenly, and what falls gets faster in the same way", () => {
+    for (const t of [0, 0.1, 0.25, 0.5, 0.8, 1]) {
+      expect(evalEase(EASINGS.fall!, t)).toBeCloseTo(t * t, 6);
+      expect(evalEase(EASINGS.toss!, t)).toBeCloseTo(1 - (1 - t) ** 2, 6);
+    }
   });
 
   test("anticipate dips below zero before it moves", () => {

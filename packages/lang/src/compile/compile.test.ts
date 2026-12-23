@@ -895,7 +895,7 @@ describe("animation", () => {
   });
 
   test("every easing name is known", () => {
-    expect(Object.keys(EASINGS)).toHaveLength(22);
+    expect(Object.keys(EASINGS)).toHaveLength(24);
     for (const [name, spec] of Object.entries(EASINGS)) {
       expect(keys(element("rect 1 1", `rotate 0 -> 90 ease ${name} over 10f`), "rotate"), name).toEqual([{ f: 0, v: 0 }, { f: 10, v: 90, ease: spec }]);
     }

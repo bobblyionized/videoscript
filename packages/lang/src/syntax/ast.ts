@@ -553,12 +553,13 @@ export interface PropStmt extends StmtBase {
   chain: Chain;
   /**
    * What belongs to the line and not to its steps: for how long each drawing of a `wobble` is there, how often a `scramble`
-   * or a `displace` is drawn again, and how far apart the copies of an `echo` are; the seed of a `scramble`; and how much
-   * of it the last copy of an echo has lost.
+   * or a `displace` is drawn again, and how far apart the copies of an `echo` are; the seed of a `scramble`; how much
+   * of it the last copy of an echo has lost, and how much smaller that is.
    */
   every?: Scalar;
   seed?: Scalar;
   fade?: Scalar;
+  taper?: Scalar;
 }
 
 /**

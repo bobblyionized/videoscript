@@ -11,7 +11,7 @@ import { lookOf, type Look } from "./look.js";
 import { identity, multiply, scaling, transformPoint, translation } from "./mat.js";
 import { drawOrder, type OrderItem } from "./order.js";
 import type { Box } from "./path.js";
-import { THIN, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
+import { THIN, around, coveredBy, isPanel, isThin, pictureKind, pictureWith, settle, viewBefore, type EffectDraw, type Picture, type RoundBox } from "./picture.js";
 import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "./placement.js";
 import { sharedBy } from "./shared.js";
 import { BLUR_REACH, blurAt, defocusAt, defocusInside, effectsAt, frameBlurAt, type Defocus } from "./soft.js";
@@ -65,6 +65,11 @@ export interface DrawLayer {
   fixed: boolean;
   /** Distance of the layer's position in front of the camera that sees it. */
   depth: number;
+  /**
+   * The thing that it is a part of, by its number in the picture: the outermost group around it there, or what it lies
+   * over. Parts of one thing that move as one are blurred as one. Null for a backdrop, and for a mask.
+   */
+  thing: number | null;
 }
 
 export interface FrameRecipe {
@@ -92,6 +97,8 @@ interface Placed {
   draw: DrawLayer;
   item: OrderItem;
   moment: Moment;
+  /** Where the box of one that is smaller in a copy, or is in such a thing, would be if it were not: what is measured from the thing is how far it has gone. */
+  whole: Mat4 | null;
 }
 
 /** Layers as they are at one time: all of them on the frame, or those of one copy of an echo at some time before it. */
@@ -109,6 +116,8 @@ interface Moment {
     layers: ReadonlySet<Layer>;
     /** How much of it the copy has, for its age. */
     share: number;
+    /** Its layers as large as they were; null when that is what they are. */
+    whole: LayersAt | null;
     /** The time from which it is seen as a copy: the frame, or that of the copy of a group that the thing is in. */
     from: Moment;
   } | null;
@@ -174,6 +183,12 @@ function holderOf(home: Layer | null, moment: Moment): { holder: Moment; left: n
   let [holder, left] = [moment, 1];
   while (holder.copy !== null && (home === null || !holder.copy.layers.has(home))) [holder, left] = [holder.copy.from, left * holder.copy.share];
   return { holder, left };
+}
+
+/** The ID of the thing that a layer is a part of: the outermost group around it, or what it lies over; for one that stands by itself its own. */
+function thingOf(layer: Layer, byId: ReadonlyMap<string, Layer>): string {
+  const top = around(layer, byId, ({ parent }) => parent === null) ?? layer;
+  return top.of ?? top.id;
 }
 
 /** Everything that is drawn on a frame. For many frames of one piece, `index` need only be made once. */
@@ -263,7 +278,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
       backdrops.push({
         id: layer.id, kind: "backdrop", opacity: opacity(layer, true), blend: layer.blend,
         shape: null, fill: look.fill, paintBox: null, stroke: null, trim: null, wobble: null, edges: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null,
-        width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH,
+        width: tl.width, height: tl.height, ax: 0, ay: 0, model: m, open: m, close: m, fixed: false, depth: BACKDROP_DEPTH, thing: null,
       });
       return;
     }
@@ -297,6 +312,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     const edges = layer.wipe === null ? null : cutBy(layer, now, { width, height, ax, ay, effects, blur }, Math.abs(look.stroke?.width ?? 0) / 2, moment);
     if (edges === "nothing") return;
     const model = withAnchor(frame);
+    const large = moment.copy?.whole?.inPicture(layer, frame);
     const { z, of } = layer;
     // Inside a picture there is one camera, and nothing that could ignore it.
     const fixed = layer.fixed && home === null;
@@ -337,11 +353,13 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
       close: blurred ? withAnchor(frame + SHUTTER) : model,
       fixed,
       depth,
+      thing: null,
     };
     const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, look, draw), depth, order: order++, z, fixed, of: of && of + mark };
     const echoes = index.echoes.around(layer);
     if (echoes.length > 0) item.copies = echoes.map((one) => ({ of: one.id, back: copyIn(moment, one)?.back ?? 0 }));
-    const placed: Placed = { layer, item, draw, moment };
+    const [px, py] = isPicture ? pointOf(layer) : [ax * width, ay * height];
+    const placed: Placed = { layer, item, draw, moment, whole: large === undefined ? null : multiply(large, translation(-px, -py, 0)) };
     if (isPicture) {
       const over = <T>(of: (t: number) => T): { at: T; open: T; close: T } => {
         const at = of(frame);
@@ -358,18 +376,21 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
   };
 
   /** A copy of what has an echo, seen from a moment; null when there is nothing to be seen of it. */
-  const copyOf = (layer: Layer, { count, every, fade }: Echo, back: number, from: Moment): Moment | null => {
+  const copyOf = (layer: Layer, { count, every, fade, taper }: Echo, back: number, from: Moment): Moment | null => {
     const late = back * every;
     const time = from.frame - late;
-    if (time < layer.start || !from.places.alive(layer)) return null;
+    const size = 1 - (taper * back) / count;
+    if (time < layer.start || !from.places.alive(layer) || !(size > 0)) return null;
     const layers = index.echoes.cast(layer);
-    const at = layersAt(tl, time, index, scene, { late, now: from.places, layers });
     // Of what is covered while it comes or goes there may be nothing to be seen but that.
     const there = [layer, ...coversOf(layer, index.byId)];
+    const past = { late, now: from.places, layers };
+    const whole = layersAt(tl, time, index, scene, past);
+    const at = size === 1 ? whole : layersAt(tl, time, index, scene, { ...past, smaller: { size, layers: new Set(there) } });
     const [then, still] = [at, from.places].map((places) => Math.max(...there.map((one) => (places.alive(one) ? places.opacity(one, true) : 0)))) as [number, number];
     // It is never more there than the thing: that would fade out, and at its end its copies would be gone from one frame to the next.
     const share = then > 0 ? (1 - (fade * back) / count) * Math.min(1, still / then) : 0;
-    return share > 0 ? momentAt(time, at, { of: layer, back, layers, share, from }) : null;
+    return share > 0 ? momentAt(time, at, { of: layer, back, layers, share, whole: at === whole ? null : whole, from }) : null;
   };
   /** Puts layers into their pictures as they are at a moment, and before one with an echo all its copies, the oldest first. */
   const placeAll = (layers: Iterable<Layer>, moment: Moment): void => {
@@ -437,20 +458,27 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     return true;
   };
   /** Leaves of a copy what is to be seen of it for how far it is from the thing. False when that is nothing. */
-  const trails = ({ layer, draw, moment: { copy } }: Placed): boolean => {
+  const trails = ({ layer, draw, whole, moment: { copy } }: Placed): boolean => {
     const home = index.home(layer);
     // What is in a picture that is copied has nothing beside it that it could be far from.
     const thing = home !== null && copy?.layers.has(home) ? undefined : copy?.from.byId.get(layer.id);
     if (thing === undefined) return true;
     // Whatever is drawn from what is in it has to be there, to be compared.
     finish(thing);
-    draw.opacity *= apart(draw, thing.draw);
+    draw.opacity *= apart(whole === null ? draw : { ...draw, model: whole }, thing.draw);
     return draw.opacity > 0;
   };
   /** The layers of one picture in the order they are drawn, without those of which nothing is seen. */
   const inOrder = (picture: Layer | null, moment: Moment, view: Mat4, still = view): DrawLayer[] => {
     const placed = (moment.inside.get(picture) ?? []).filter((p) => finish(p) && trails(p));
-    return drawOrder(placed.map(({ item }) => item), view, still).map((i) => placed[i]!.draw);
+    const things = new Map<string, number>();
+    return drawOrder(placed.map(({ item }) => item), view, still).map((i) => {
+      const { layer, draw } = placed[i]!;
+      const thing = picture === null ? thingOf(layer, index.byId) : picture.id;
+      if (!things.has(thing)) things.set(thing, things.size);
+      draw.thing = things.get(thing)!;
+      return draw;
+    });
   };
 
   const f = finishTracks(tl, scene);

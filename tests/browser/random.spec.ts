@@ -16,8 +16,7 @@ const fonts = boxFonts();
 
 /** Pieces of the first 800 of each kind that are known to be off by more than the others may, each looked into. A run of the usual length does not come to them. */
 const KNOWN = {
-  // A block goes over an ellipse and both cross the same edge while they move: blurred one by one they let through less of what is behind than when they are blurred as one.
-  group: [104],
+  group: [] as number[],
   // Blown up nine times and seen almost from the side: the one sheet for all of it has too few texels for the end that is near.
   plane: [199],
   // A letter seen almost from the side: the part of it under the mask is read a few times fewer than all of it, which shows on 19 pixels of its edges.

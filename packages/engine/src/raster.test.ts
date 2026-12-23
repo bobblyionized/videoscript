@@ -17,7 +17,7 @@ function layerOf(over: Partial<DrawLayer> = {}): DrawLayer {
   return {
     id: "a", kind: "shape", opacity: 1, blend: "normal",
     shape: { kind: "rect", w: 100, h: 100, radius: 0 }, fill: { kind: "solid", color: WHITE }, stroke: null, trim: null, wobble: null, edges: null,
-    paintBox: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0,
+    paintBox: null, source: null, picture: null, effects: [], blur: 0, defocus: null, mask: null, width: 100, height: 100, ax: 0.5, ay: 0.5, model: m, open: m, close: m, fixed: false, depth: 0, thing: null,
     ...over,
   };
 }

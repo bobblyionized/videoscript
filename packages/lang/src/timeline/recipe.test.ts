@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { layerOf, sceneOf, textOf, timelineOf } from "../testing.js";
+import { compileOk, layerOf, scene, sceneOf, textOf, timelineOf } from "../testing.js";
 import { SHUTTER, cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
@@ -537,5 +537,29 @@ describe("the draw order of a text", () => {
       const order = ids(timeline([layer("card", { tracks: { tiltY: key(20) } }), words(text, size, 540, 960)]));
       expect(order.sort()).toEqual(["card", "text"]);
     }
+  });
+});
+
+describe("the thing that a layer is a part of", () => {
+  const numbers = (body: string, frame = 5): (number | null)[] => frameRecipe(compileOk(scene(body)), frame).picture.layers.map((l) => l.thing);
+
+  test("is the outermost group around it, by its number in the order in which they are drawn", () => {
+    expect(numbers("group:\n  rect 9 9\n  group:\n    rect 9 9\nrect 9 9\nrow:\n  rect 9 9\n  text \"a\"")).toEqual([0, 0, 1, 2, 2]);
+    // What is behind is drawn first, and the ground is no part of anything.
+    expect(numbers("bg red\nrect 9 9\ngroup:\n  pos 50px 50px 400px\n  rect 9 9\n  rect 9 9")).toEqual([null, 0, 0, 1]);
+  });
+
+  test("is in a picture the one that it is of", () => {
+    const { layers } = frameRecipe(compileOk(scene("rect 9 9\ngroup:\n  blur 2px\n  group:\n    rect 9 9\n  rect 9 9")), 5).picture;
+    expect(layers.map((l) => l.thing)).toEqual([0, 1]);
+    expect(layers[1]!.picture!.layers.map((l) => l.thing)).toEqual([0, 0]);
+  });
+
+  test("is for what lies over it while it comes that thing", () => {
+    expect(numbers("rect 9 9\nrect 9 9:\n  in cover red 1s\nrect 9 9", 2)).toEqual([0, 1, 1, 2]);
+  });
+
+  test("is the same for its copies", () => {
+    expect(numbers("rect 9 9\ngroup:\n  echo 2 every 1f\n  pos 10px 10px -> 90px 90px\n  rect 9 9\n  ellipse 9 9")).toEqual([0, 1, 1, 1, 1, 1, 1]);
   });
 });

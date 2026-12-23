@@ -59,17 +59,17 @@ const LAST_COLORS: ReadonlyMap<string, LastColors> = new Map([["glow", { from: 1
 
 /**
  * The properties with words behind their values that are about all of the line: how often a thing is drawn again, or how far
- * apart the copies of an echo are; the seed of its chance; how much the last copy has lost.
+ * apart the copies of an echo are; the seed of its chance; how much the last copy has lost, and how much smaller it is.
  */
 const OWN_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["wobble", new Set(["every"])], ["echo", new Set(["every", "fade"])],
+  ["scramble", new Set(["every", "seed"])], ["displace", new Set(["every"])], ["wobble", new Set(["every"])], ["echo", new Set(["every", "fade", "taper"])],
 ]);
 
 /** The words that can follow the values of a step. */
 const AFTER_VALUES: ReadonlySet<string> = new Set(["smooth", "every", "loop", "times", "hold"]);
 /** The same for an effect that has words of its own. */
 const AFTER_OWN: ReadonlySet<string> = new Set([...AFTER_VALUES, "seed"]);
-const AFTER_ECHO: ReadonlySet<string> = new Set([...AFTER_VALUES, "fade"]);
+const AFTER_ECHO: ReadonlySet<string> = new Set([...AFTER_VALUES, "fade", "taper"]);
 /** The same for a motion that is added to a property. */
 const MOVE_WORDS: ReadonlySet<string> = new Set(["every", "seed"]);
 /** The words that say something about a whole line, all of them before its `at`. */
@@ -236,6 +236,10 @@ export class Elements extends Values {
       this.once(t, stmt.fade);
       this.pos++;
       stmt.fade = this.scalar('after "fade" how much the last copy has lost, as in "fade 80%"');
+    } else if (words.has("taper") && isWord(t, "taper")) {
+      this.once(t, stmt.taper);
+      this.pos++;
+      stmt.taper = this.scalar('after "taper" how much smaller the last copy is, as in "taper 100%"');
     } else return false;
     return true;
   }

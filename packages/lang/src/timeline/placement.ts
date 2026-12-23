@@ -229,6 +229,8 @@ export interface Past {
   late: number;
   now: LayersAt;
   layers: ReadonlySet<Layer>;
+  /** What is drawn smaller than it was, about its own point, and how large that is of what it was: the thing itself, with what covers it, in a trail that tapers. */
+  smaller?: { size: number; layers: ReadonlySet<Layer> };
 }
 
 export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, masks, home }: LayerIndex = layerIndex(tl), scene: SceneInfo | null = sceneAt(tl, frame), past: Past | null = null): LayersAt {
@@ -271,7 +273,9 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     const [at, from] = [clock(layer, t), clock(layer, frame)];
     // Most layers have few of these tracks.
     const value = (track: Track | undefined, fallback: number): number => (track === undefined ? fallback : evalTrackFrom(track, at, from, fallback));
-    return placement(layer, restPosition(layer, tl.width, tl.height), value, panel(layer, t));
+    const m = placement(layer, restPosition(layer, tl.width, tl.height), value, panel(layer, t));
+    const { layers, size } = past?.smaller ?? {};
+    return layers?.has(layer) ? multiply(m, scaling(size!, size!, 1)) : m;
   };
 
   /** Where in its parent a slot is, and how far the layer in it is turned. */

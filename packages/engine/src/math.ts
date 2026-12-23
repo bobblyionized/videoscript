@@ -1,4 +1,4 @@
-import { multiply, type DrawLayer, type Mat4, type Picture } from "@videoscript/lang";
+import { MAX_BLUR, multiply, type Defocus, type DrawLayer, type Mat4, type Picture } from "@videoscript/lang";
 
 /**
  * Plane geometry for the compositor.
@@ -189,6 +189,18 @@ export function reachedBy(h: number[], { x0, y0, x1, y1 }: Rect): Rect {
     reached.y1 = Math.max(reached.y1, py);
   }
   return reached;
+}
+
+/** Nothing is spread farther than this by the camera's focus, in the pixels of the picture it is in. */
+export const MOST_SPREAD = MAX_BLUR;
+/** This near to the camera a distance says nothing any more. */
+const TOO_NEAR = 1e-3;
+
+/** The most that a part of a layer's plane is spread by, in pixels of what the camera sees. `h` puts it before the camera. */
+export function spreadOf({ strength, focus }: Defocus, h: number[], { x0, y0, x1, y1 }: Rect): number {
+  // One over the distance is nowhere on a plane more or less than at the corners, unless it reaches to the camera.
+  const spreads = ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const).map(([x, y]) => strength * Math.abs(1 - focus / Math.max(TOO_NEAR, h[6]! * x + h[7]! * y + h[8]!)));
+  return Math.min(MOST_SPREAD, Math.max(...spreads));
 }
 
 /**

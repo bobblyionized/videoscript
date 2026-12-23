@@ -501,7 +501,7 @@ function placement(tl: Timeline, layer: Layer, frame: number, now: number, drawn
   if (layer.fixed && group?.fixed !== true) out.push("fixed on");
   if (layer.z.length > (group?.z.length ?? 0)) out.push(`zindex ${show(layer.z.at(-1)!)}`);
   if (layer.step !== null) out.push(`step ${show(tl.fps / layer.step)}fps`);
-  if (layer.echo !== null) out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
+  if (layer.echo !== null) out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}${layer.echo.taper === 0 ? "" : ` taper ${percent(layer.echo.taper)}`}`);
   return out;
 }
 

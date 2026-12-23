@@ -109,22 +109,22 @@ describe("where two versions of a piece may differ", () => {
     const stepped = (v: number) => alone({ step: 7, tracks: { posX: track([10, 0], [20, v], [30, 0]) } });
     // Of the time 30, at which they meet again, the last frame is 7 later at most.
     expect(mayDiffer(stepped(1), stepped(2))).toEqual([{ from: 10, to: 38 }]);
-    const echoed = (v: number) => alone({ echo: { count: 3, every: 4, fade: 1 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } });
+    const echoed = (v: number) => alone({ echo: { count: 3, every: 4, fade: 1, taper: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } });
     expect(mayDiffer(echoed(1), echoed(2))).toEqual([{ from: 10, to: 43 }]);
   });
 
   it("goes on for as long as the copies of copies are behind", () => {
     const nested = (v: number) => timelineOf([
-      layerOf("g", { kind: "group", shape: null, fill: null, echo: { count: 2, every: 5, fade: 0 } }),
-      layerOf("a", { parent: "g", echo: { count: 3, every: 4, fade: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
+      layerOf("g", { kind: "group", shape: null, fill: null, echo: { count: 2, every: 5, fade: 0, taper: 0 } }),
+      layerOf("a", { parent: "g", echo: { count: 3, every: 4, fade: 0, taper: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
     ]);
     expect(missed(nested(1), nested(2), mayDiffer(nested(1), nested(2)))).toEqual([]);
     expect(mayDiffer(nested(1), nested(2))).toEqual([{ from: 10, to: 53 }]);
     // A mask shows as late as what it is the mask of.
     const masked = (v: number) => timelineOf([
-      layerOf("a", { mask: { layer: "m", invert: false }, echo: { count: 3, every: 4, fade: 0 }, tracks: { posX: track([0, 0], [80, 80]) } }),
+      layerOf("a", { mask: { layer: "m", invert: false }, echo: { count: 3, every: 4, fade: 0, taper: 0 }, tracks: { posX: track([0, 0], [80, 80]) } }),
       layerOf("m", { kind: "group", shape: null, fill: null }),
-      layerOf("in", { parent: "m", echo: { count: 1, every: 9, fade: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
+      layerOf("in", { parent: "m", echo: { count: 1, every: 9, fade: 0, taper: 0 }, tracks: { posX: track([10, 0], [20, v], [30, 0]) } }),
     ]);
     expect(missed(masked(1), masked(2), mayDiffer(masked(1), masked(2)))).toEqual([]);
     expect(mayDiffer(masked(1), masked(2))).toEqual([{ from: 10, to: 52 }]);

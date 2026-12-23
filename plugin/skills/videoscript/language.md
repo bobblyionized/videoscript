@@ -533,7 +533,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `size` | `W H` on a rect, an ellipse, an image or a panel; the font size on a text, in px or percent of the frame's height | from the header; the picture's own; `8%` | not on text |
 | `radius` | px; rect, panel and ring | from the header, else `0px` | yes |
 | `step` | pictures a second: `12fps` | every frame | no |
-| `echo` | `N every D [fade P]`: so many earlier copies of it behind it, 1 to 30, each `D` older than the one before. They are evenly fainter, and the last one has lost `P` of its opacity, `80%` when left out | none | no |
+| `echo` | `N every D [fade P] [taper P]`: so many earlier copies of it behind it, 1 to 30, each `D` older than the one before. They are evenly fainter, and the last one has lost `P` of its opacity, `80%` when left out; and evenly smaller, the last one by the `P` of `taper`, `0%` when left out | none | no |
 | `font` | `"Inter"`, `"Anton"`, `"Instrument Serif"` or `"JetBrains Mono"`, none of which has an italic; or a font file of your own by its path from the script, `"assets/MyFace.ttf"`: TTF, OTF, WOFF or WOFF2. A character that the font does not have is left out and named (`W406`) | `"Inter"` | no |
 | `weight` | 100 to 900. Anton and Instrument Serif have one weight | `700` | no |
 | `color` | paint; text | `white` | yes |
@@ -545,9 +545,9 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `count` | a number, for a text with `{}` in it (see [above](#elements)) | none | yes |
 | `figures` | `normal`, or `tabular`: all figures equally wide, in every font, so that numbers stand in columns and one that changes does not shake | `normal` | no |
 
-A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `fixed`, `zindex`, `step`, `echo` and every effect.
+A group or a layout takes `pos`, `pin`, `scale`, `rotate`, `tilt`, `opacity`, `blend`, `blur`, `mask`, `flat`, `fixed`, `zindex`, `step`, `echo` and every effect. A drawing made of several parts belongs in one: what moves together in a group is blurred as one, by its motion and by `dof`, and nothing shows through where two parts meet.
 
-`echo 6 every 2f fade 80%` is a trail. The copies stand where the thing was, with the size, the paint and the effects it had, and are seen by the camera of now: a camera that moves past something still leaves none. None is from before the thing's start, and behind what has come to rest there is nothing. A group is echoed as a whole. Every copy is drawn anew, with all that is in it: give a full-frame group only a few.
+`echo 6 every 2f fade 80%` is a trail, and `echo 30 every 0.1f fade 100% taper 80%` a tail that comes to a point: as a thing of its own under the one that flies, `pos` by its name and `motionblur off`, in a group with `opacity 50%` and `blur 6px`, which makes one even picture of all the copies. Fewer of them, or farther apart, are a string of beads as soon as it goes fast. The copies stand where the thing was, with the size, the paint and the effects it had, and are seen by the camera of now: a camera that moves past something still leaves none. None is from before the thing's start, and behind what has come to rest there is nothing. A group is echoed as a whole. Every copy is drawn anew, with all that is in it: give a full-frame group only a few.
 
 A Z that is left out of `pos` stays as it was, and is 0 until a statement sets it. The same goes for `look`.
 
@@ -603,7 +603,7 @@ What is done to the picture of an element, a text, a panel or a group; written a
 | `rgbsplit` | `X [Y]` in px | red moved that far one way and blue the other. In a scene it is the one of the finish, below, and takes one number |
 | `zoomblur` | percent, up to `90%` | drawn out from its middle, as by a zoom during the exposure |
 | `displace` | `AMOUNT SIZE [every D]` | its edges and all in it bent by waves `SIZE` px long, up to `AMOUNT` px. With an `every`, bent anew that often: a hand-drawn line that boils |
-| `grit` | percent | its soft and see-through parts turned into grains, there or not there |
+| `grit` | `SHARE [SIZE]` | its soft and see-through parts turned into grains, there or not there. They are `SIZE` wide, as fine as can be seen when left out |
 | `reflect` | `GAP [OPACITY] [LENGTH]` | its mirror image below it, `GAP` px under its lower edge: `OPACITY` of it at the top, `25%` when left out, and evenly less until it is gone at `LENGTH` of the thing's height, `60%` when left out. A group's lower edge is that of what is in it at rest, so the mirror stays where it is while the group tumbles over it |
 
 ```vs-scene
@@ -677,6 +677,8 @@ In a scene or at the top level. All of them move. They are done to the whole pic
 | `spring.stiff` | 5% past | buttons, tiles, landings. 24 to 40 frames |
 | `spring.remotion` | 16% past, swings | light things |
 | `spring.wobbly` | 21% past, swings more | jokes |
+| `toss` | slower evenly, as what is thrown up | a ball going up |
+| `fall` | faster evenly, as what comes down | the same ball coming back, in as many frames |
 | `bounce` | falls and bounces | something that drops on a floor |
 | `shakeDecay` | shakes and calms down | an impact |
 | `linear` | even | only what is mechanical: a turning wheel, a ticker |
@@ -702,4 +704,4 @@ At the top level they are about the whole piece, in a scene about that scene. Th
 
 ## Limits
 
-Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, also one that is worked out, a scale to 100000000%. One line runs up to 10,000 keys with `every` or `loop`, and all of them together with the curves of `smooth` make 500,000. Brackets nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 32 samples, so something thin that crosses more than about 200 px in a frame shows stripes: slow it down or make it longer.
+Groups nest 32 deep. A piece has at most 500,000 frames, more than two hours at 60 fps. A number goes up to 1000000000, also one that is worked out, a scale to 100000000%. One line runs up to 10,000 keys with `every` or `loop`, and all of them together with the curves of `smooth` make 500,000. Brackets nest 32 deep. A frame is 1 to 16384 pixels a side and at most 240 frames a second. Motion blur takes up to 64 samples, so something thin that crosses more than about 300 px in a frame shows stripes: slow it down, make it longer, or give it a `blur`.

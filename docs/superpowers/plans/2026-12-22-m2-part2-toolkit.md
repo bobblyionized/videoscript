@@ -409,6 +409,7 @@ test("one after the other, in the order they are written", async () => { /* half
 
 - An effect is an entry in `EFFECTS` (`compile/effects.ts`) and a function in the engine. `compile/effect-lines.ts` reads the lines, `effectsAt(effects, now, meaning, since, height)` in `timeline/soft.ts` has them at a frame, and in the engine `planEffects` says how large a picture each needs before `runEffects` draws them. `treatmentReach` and `treatmentNeeds` say how far a layer's effects reach and what of it they read, so only that is drawn.
 - `reflect` and `scramble` stand on the thing's foot: they are told how far below its middle its lower edge is, and how high it is (`onFoot`, `readFeet`). So the rows of a `scramble` on a group are those of the group and not of the frame.
+- `grit P [SIZE]` has got a size in Task 20: grains so many pixels wide, that grow with the element. Left out, they are 1.25 to 2.5 px on the screen, whatever the element does, as planned.
 - An effect in a scene is done to the whole picture before the finish. `shadow`, `grit` and `reflect` are `E212` there, since a whole picture has no edge for them, and any effect outside a scene is `E212` as well.
 - `blur R` in a scene, or at the top level for the whole piece, is a part of the finish, done after the scene's effects and before anything else. At the frame's edges it counts what there is and mixes in no black.
 - `halftone` and `pixelate` are off when their cells are under 1 px on the screen. The storyboard shows `halftone` as one grey and leaves out what is only glitter (`zoomblur`, `rgbsplit`, `grit`).
@@ -510,6 +511,7 @@ it.each([["echo 0 every 2f", "E209 4:10"], ["echo 31 every 2f", "E209 4:10"], ["
 **As built.** What later tasks use, and where it is other than planned:
 
 - A copy of an echo is made by the recipe and is nothing of its own in the timeline: `ID~N`, seen by the camera of now, with the place, size, paint and mask of its time (`timeline/echo.ts`). Copies lie behind the thing, whatever their depth, and are never more opaque than it is now. One that would look the same as the next within 1 px is not drawn, so a thing at rest has none.
+- `taper P` has come in Task 20: each older copy is a little smaller about the thing's own point, and at 100% there would be nothing left of the last. `echo 30 every 0.1f fade 100% taper 80%` behind a ball is a tail.
 - They end with the thing. A mask's own echo does nothing. With all copies a piece has at most 20,000 layers (`E209`).
 - Whoever asks since when something is there asks `LayerIndex.since(layer)`; whoever asks what may be seen of it later counts `Echoes.lag` with it.
 - `reflect` starts at the foot of what is measured at rest. Its mirror turns with a group's own `rotate` and stays where it is while the group tilts. It fades from the top of the image on, not from the line.
@@ -760,6 +762,13 @@ it.each(EXAMPLES)("finds the same frames as the exact way: %s", (file) => { for 
 - [ ] **Step 3:** A fresh agent that has not seen the project judges each piece beside a description of its reference, scene by scene: what looks cheap, empty, abrupt or alike. Every finding is acted on or answered. Repeat until a round finds nothing that matters.
 - [ ] **Step 4:** The skill is rewritten around what the studies taught: `SKILL.md` keeps the way of working and "What trips people up" and drops what can now be done from "What it cannot do yet"; `language.md` is complete and still short enough to be read whole (under 700 lines); `craft.md` has a recipe for each family with the lines that make it, each compiled by the test, and prefers the MCP tools where they are there.
 - [ ] **Step 5:** All suites pass, and two fresh agents with only the plugin make one piece each from a one-line request, with storyboards. What they stumble over goes into the skill, a message or a default. Commit.
+
+**As built so far.**
+
+- **Round one.** Four agents that had not seen the project judged a piece each, frame by frame, beside the written breakdown of its reference. Each verdict was "nearly", with 10 to 18 findings. Two things came up in all four: moments in which everything stands still, and a drawing or a word that is not recognised in the time it has.
+- **`cards` (R5), 15 findings, all acted on.** The ring turns edge on into the yo-yo, which has a thickness, a groove and a string, speeds up in the fall and sleeps at the end of it; the page's lines slide in from behind the card's edge; two facts stand where grey bars stood.
+- **`type` (R2, R3), 18 findings, all acted on.** The hopping ball has a soft tail and is one with what it lands on, the ring of twelve has air in it, so that black things in front of black things come apart, the light closes to a round pool with a coarse edge, and the last frames rush into the blot that is the first one.
+- **What a drawing is made of is blurred as one.** The judge saw light lines in fast things that are drawn in several parts. `DrawLayer.thing` says which of the outermost groups a layer belongs to, and `together()` in the engine puts neighbours of one thing that go the same way, or are equally out of focus, on one sheet before the blur. `random.spec.ts` had one piece excused for this very fault, and no longer has.
 
 ### Task 21: The two demos
 

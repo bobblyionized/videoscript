@@ -2,7 +2,7 @@
  * Videoscript language. Everything exported here is pure and runs in Node and in
  * a browser; Node-only helpers are in "@videoscript/lang/node".
  */
-export const LANG_VERSION = "0.0.11";
+export const LANG_VERSION = "0.0.12";
 
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";
@@ -10,7 +10,7 @@ export { evalTrack } from "./timeline/tracks.js";
 export { coloursOf, evalColor, isMove, mixColor, resolveColor } from "./timeline/color.js";
 export { BUNDLED_FONTS, FONT_FILES, type BundledFont } from "./timeline/fonts.js";
 export {
-  identity, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
+  identity, inverse, lookAt, multiply, perspective, project, rotationX, rotationY, rotationZ, scaling, transformPoint, translation,
   type Vec3,
 } from "./timeline/mat.js";
 export { flattenPath, parsePath, pathBounds, polylineLength, type Box, type PathSeg, type Polyline } from "./timeline/path.js";

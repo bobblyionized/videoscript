@@ -247,9 +247,13 @@ export const EFFECTS: Record<EffectKind, EffectSpec> = {
     once: true,
   },
   grit: {
-    usage: "SHARE",
+    usage: "SHARE [SIZE]",
     nothing: "0%",
-    slots: [{ kind: "percent", what: "the share of a grit", ...SHARE }],
+    slots: [
+      { kind: "percent", what: "the share of a grit", ...SHARE },
+      // As fine as can be seen, where none is said: that goes by how large the layer is shown, so it is no length that could be written.
+      { kind: "length", what: "the size of the grains of a grit", rest: 0, ...LENGTH },
+    ],
     reach: () => 0,
     idle: ([share = 0]) => !(share > 0),
     random: true,

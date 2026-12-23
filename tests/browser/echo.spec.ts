@@ -40,6 +40,9 @@ for (const [name, { head, own, around: [outer, by] = [[], ""], camera = [] }] of
       expect(differing(a, b, 1), `frame ${frame}`).toBe(0);
       if (frame === 14) expect(differing(a, await drawn(page, piece(...camera, ...outer, ...lines("")), frame), 8)).toBeGreaterThan(150);
     }
+    // And one that tapers is what one gets who writes them smaller.
+    const [tail, smaller] = [piece(...camera, ...outer, ...lines("", "echo 2 every 4f fade 0% taper 50%")), piece(...camera, ...outer, ...lines(" at 8f", "scale 50%"), ...lines(" at 4f", "scale 75%"), ...lines(""))];
+    for (const frame of [5, 14]) expect(differing(await drawn(page, tail, frame), await drawn(page, smaller, frame), 1), `tapered, frame ${frame}`).toBe(0);
   });
 }
 

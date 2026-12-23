@@ -768,8 +768,8 @@ export class Elements extends Drawings {
     return by === undefined || by.word === "hug" ? undefined : `what goes ${by.word} something has its place from that, and a "pos" says ${numbers}`;
   }
 
-  /** `echo N every D [fade P]`: so many copies of the element, each as it was that much earlier than the one before it. */
-  private echo({ every, fade }: PropStmt, spec: PropertySpec, values: readonly Value[]): Layer["echo"] {
+  /** `echo N every D [fade P] [taper P]`: so many copies of the element, each as it was that much earlier than the one before it. */
+  private echo({ every, fade, taper }: PropStmt, spec: PropertySpec, values: readonly Value[]): Layer["echo"] {
     const [count] = this.numbers(spec, values) ?? [];
     if (count === undefined || every === undefined) return null;
     if (!Number.isInteger(count)) {
@@ -778,10 +778,12 @@ export class Elements extends Drawings {
     }
     const apart = this.duration(every, '"every"');
     const lost = fade === undefined ? FADES : this.number(fade, "percent", '"fade"');
-    if (apart === undefined || lost === undefined) return null;
+    const smaller = taper === undefined ? 0 : this.number(taper, "percent", '"taper"');
+    if (apart === undefined || lost === undefined || smaller === undefined) return null;
     if (!(apart > 0)) this.report("E209", every.span, "each copy of an echo is some time behind the next one: more than zero");
     else if (lost < 0 || lost > 1) this.report("E209", fade!.span, 'the "fade" of an echo, which is how much of it the last copy has lost, is between 0% and 100%');
-    else return { count, every: tidy(apart), fade: lost };
+    else if (smaller < 0 || smaller > 1) this.report("E209", taper!.span, 'the "taper" of an echo, which is how much smaller the last copy is, is between 0% and 100%');
+    else return { count, every: tidy(apart), fade: lost, taper: smaller };
     return null;
   }
 

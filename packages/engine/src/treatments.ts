@@ -40,9 +40,9 @@ export interface Sheet {
 
 /** Colours are kept in rows of so many. */
 const ROW = 256;
-/** A grain is this wide, in the layer's pixels. */
+/** A grain is this wide, in the layer's pixels, when it is not said how wide. */
 const GRAIN = 1.5;
-/** In texels it is never less than this, and never twice as much: smaller ones would be single texels. */
+/** In texels it is never less than this: smaller ones would be single texels. */
 const LEAST_GRAIN = 1.25;
 /**
  * At least so many texels a cell is across on the picture that its mean is taken from. A larger one is taken from a picture
@@ -186,11 +186,14 @@ export const TREATMENTS: Record<TreatmentKind, (passes: Passes, asked: Asked, sh
   },
   displace: (passes, { values: [most = 0, side = 1], seed }, sheet) =>
     passes.draw("displace", DISPLACE_FRAG, sheet.onto, { Source: sheet.source }, { uCorner: cornerOf(sheet), uSeed: seed, uMiddle: middleOf(sheet), uSide: side * sheet.scale, uMost: most * sheet.scale, uFrame: frameOf(sheet) }),
-  grit: (passes, { values: [share = 1], seed }, sheet) =>
+  grit: (passes, { values: [share = 1, size = 0], seed }, sheet) => {
+    const side = (size > 0 ? size : GRAIN) * sheet.scale;
+    // A layer that is shown larger has more texels, and keeps its grain as fine as before when it is not said how wide that is: it is halved for every doubling.
+    const finest = side / 2 ** Math.floor(Math.log2(side / LEAST_GRAIN));
     passes.draw("grit", GRIT_FRAG, sheet.onto, { Source: sheet.source }, {
-      // A layer that is shown larger has more texels, and keeps its grain as fine as before: it is halved for every doubling.
-      uCorner: cornerOf(sheet), uSeed: seed, uMiddle: middleOf(sheet), uSide: (GRAIN * sheet.scale) / 2 ** Math.floor(Math.log2((GRAIN * sheet.scale) / LEAST_GRAIN)), uShare: share,
-    }),
+      uCorner: cornerOf(sheet), uSeed: seed, uMiddle: middleOf(sheet), uSide: size > 0 ? Math.max(side, LEAST_GRAIN) : finest, uShare: share,
+    });
+  },
   reflect: (passes, { values: [gap = 0, opacity = 0, length = 0, bottom = 0, height = 0] }, sheet) => {
     const { scale } = sheet;
     const foot = middleOf(sheet)[1] + bottom * scale;

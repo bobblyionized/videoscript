@@ -24,6 +24,8 @@ const COLORS = ["#e8432d", "#2d7be8", "#f2c230", "#33a35a", "#eceae4", "#16181d"
 /** What the `svg` in a random piece shows: a hole, two parts that touch, a dashed line and one that is half there. */
 export const DRAWING = `<svg viewBox="0 0 60 40"><path fill="#e8432d" fill-rule="evenodd" d="M0 0H30V40H0Z M8 8H22V32H8Z"/><path fill="#2d7be8" d="M30 0C50 0 60 10 60 20S50 40 30 40Z"/>
 <path fill="none" stroke="#16181d" stroke-width="3" stroke-dasharray="6 4" stroke-linecap="round" d="M4 20H56"/><circle cx="44" cy="20" r="9" fill="#ffffff" opacity=".6"/></svg>`;
+/** What a clause that can be left out adds, for a third of the numbers from 0 to 100. It takes the one that is there already: the pieces of all seeds stay what they were. */
+const also = (n: number, clause: (n: number) => string): string => (n % 3 === 0 ? ` ${clause((n * 37) % 101)}` : "");
 /** Any of the effects that change what is there already, with values from the whole of their range. */
 function randomEffect({ pick, int, some }: Dice): string {
   const chain = (value: () => string): string => (some(0.4) ? `${value()} -> ${value()}` : value());
@@ -40,7 +42,7 @@ function randomEffect({ pick, int, some }: Dice): string {
     () => `rgbsplit ${chain(() => `${int(-9, 9)}px ${int(-9, 9)}px`)}`,
     () => `zoomblur ${chain(() => `${int(0, 90)}%`)}`,
     () => `displace ${chain(() => `${int(0, 20)}px ${int(5, 80)}px`)}`,
-    () => `grit ${chain(() => `${int(0, 100)}%`)}`,
+    () => `grit ${chain(() => { const share = int(0, 100); return `${share}%${also(share, (n) => `${n / 8}px`)}`; })}`,
     () => `reflect ${chain(() => `${int(0, 40)}px ${int(0, 100)}% ${int(0, 100)}%`)}`,
   ])();
 }
@@ -173,7 +175,8 @@ export function randomPiece(seed: number, width: number, height: number): string
       const copies = some(0.15) ? int(1, 3) : 0;
       if (copies > 0 && copies <= trails) {
         trails -= copies;
-        own.push(`echo ${copies} every ${int(1, 5)}f fade ${int(0, 100)}%`);
+        const [apart, lost] = [int(1, 5), int(0, 100)];
+        own.push(`echo ${copies} every ${apart}f fade ${lost}%${also(lost, (n) => `taper ${n}%`)}`);
       }
       if (known.length > 0 && some(0.3)) own.push(`mask ${pick(known)}${some(0.4) ? " invert" : ""}`);
       // How much of an outline is drawn is said once.

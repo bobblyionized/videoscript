@@ -1115,6 +1115,7 @@ function generate(seed: number): string {
       ...(["scramble", "displace", "wobble"].includes(spec.name) && chance(0.4) || spec.name === "echo" ? [words("every", pick(["3f", "100ms", "(1f + 1f)"]))] : []),
       ...(spec.name === "scramble" && chance(0.4) ? [words("seed", pick(["7", "(1+ 2)"]))] : []),
       ...(spec.name === "echo" && chance(0.4) ? [words("fade", pick([".4", "80%", "(1 / 2)"]))] : []),
+      ...(spec.name === "echo" && chance(0.4) ? [words("taper", pick([".6", "100%", "(1 / 4)"]))] : []),
     ];
     const distances = (least: number): string[] => Array.from({ length: int(least, edges) }, (_, i) => value(spec, i === 0 ? "lengthX" : "lengthY", i + 1));
     const tuple = (): string => (pin ? words(...distances(1)) : words(...slots.map((k, i) => value(spec, k, i))));
@@ -1345,7 +1346,8 @@ function generate(seed: number): string {
     for (const spec of propertiesOf("scene").slice(0, 3)) emit(inner, property(spec) + tail());
     if (chance(0.15)) emit(inner, added("scene") + tail());
     for (const id of named.splice(0)) emit(inner, words("ellipse 10 10", `#${id}`));
-    if (chance(0.3)) emit(inner, words("flash", colour(), pick(["2f", "0.1s"]), ...(chance(0.5) ? ["at", pick(["5f", "end-10f"])] : [])) + tail());
+    // One at the end only in the last scene: the next one may begin with a flash, and that before this one ends.
+    if (chance(0.3)) emit(inner, words("flash", colour(), pick(["2f", "0.1s"]), ...(chance(0.5) ? ["at", pick(["5f", i === n ? "end-12f" : "9f"])] : [])) + tail());
   }
   if (chance(0.3)) out.push("", "   ", "# the end");
   return out.join(pick(["\n", "\n", "\r\n"])) + pick(["\n", "", "\n\n"]);
