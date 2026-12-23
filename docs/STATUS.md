@@ -126,3 +126,5 @@ Those of Milestones 0 and 1, with what the review and the two trials found, are 
 ## Blocked
 
 Nothing.
+- 2026-12-23: **A save is shown before its frames are hashed.** The compiler gives the timeline first (0.11 to 0.16 s after a save of the largest study) and the hashes of the frames after it, a few frames at a time, so that the server answers in between. What a save changed is a message of its own (`segments`), and the editor lights it up when it comes; until then the old segments stay. An export waits for the hashes, a picture does not. Whole stages are compared part by part instead of being hashed, which is what a save spent most of its time on.
+- 2026-12-23: **`expect still` goes by the beat of each thing.** A thing with a `step` stands still between two of its beats, and what is in it goes by the same beat; echoes and a palette that lag behind are counted with their lag. Frames are compared by their whole recipes only where the moves themselves leave it open, which happens in no study but two frames of one.

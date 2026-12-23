@@ -6,7 +6,7 @@ export { probe, type ProbeResult } from "./probe.js";
 export { HashCache, sourceId } from "./hashes.js";
 export { DEFAULT_EXPORT_SETTINGS, Session, unreadable, type SourceFile } from "./session.js";
 export { ExportStore, MAX_BITRATE, MIN_BITRATE, UnknownExport, exportFileName, segmentFile } from "./export.js";
-export { DEFAULT_PORT, startServer, type ExportMessage, type ServerHandle, type ServerOptions, type StatePayload } from "./server.js";
+export { DEFAULT_PORT, startServer, type ExportMessage, type SegmentsMessage, type ServerHandle, type ServerOptions, type StatePayload } from "./server.js";
 export { BROWSERS, openPage, pageDone, type BrowserName, type OpenOptions, type OpenedPage } from "./browser.js";
 export { boardFile, boardProject, type BoardOptions } from "./board.js";
 export { SHEET_SIDE, StillsPage, unless, type Picture, type Sheet, type SheetPlan, type StillsOptions } from "./stills.js";

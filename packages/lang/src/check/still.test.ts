@@ -48,6 +48,18 @@ const PIECES: Record<string, string[]> = {
   "grain and a finish": ["rect 10 10", "grain 20%", "vignette 0% -> 40% over 1s at 2s"],
   "a scene that comes into focus": ["rect 10 10", "blur 12px -> 0px over 1s at 1s"],
   "steps": ["rect 10 10:", "  step 4", "  rotate 0deg -> 90deg over 1.5s", "group:", "  step 5", "  rect 4 4:", "    pos 0px 0px -> 50px 0px over 1s at 2s"],
+  "steps in steps": ["group:", "  step 7", "  rotate 0deg -> 90deg over 3s", "  rect 10 10:", "    step 3", "    pos 0px 0px -> 50px 0px over 1.5s", "  rect 5 5 at 1.1s for 1s:", "    scale 100% -> 40% over 1s"],
+  "steps that are no whole frames": ["rect 10 10:", "  step 2.5", "  rotate 0deg -> 90deg over 1.5s", "  opacity 100% -> 0% over 1s at 2s"],
+  "steps that fade": ["rect 10 10:", "  step 4", "  opacity 0% -> 100% over 1s at 1s", "  opacity 100% -> 0% over 1s at 2.5s", "  rotate 0deg -> 90deg over 4s", "group:", "  step 6", "  opacity 0% -> 100% over 0.2s at 1.5s", "  rect 4 4:", "    sway pos 9px 0px every 1.3s"],
+  "steps and a jump": ["rect 10 10:", "  step 4", "  pos 0px 0px", "  pos 9px 0px at 1.5s", "  scale 100%", "  scale 150% at 2.6s"],
+  "steps under a camera": ["zoom 100% -> 120% over 1s at 1s", "rect 10 10 for 1.7s:", "  step 5", "  opacity 0% -> 100% over 0.4s at 0.8s"],
+  "colours, effects and lines in steps": ["group:", "  step 5", "  rect 10 10:", "    fill white -> black over 1s at 0.5s", "    shadow black 0px 4px 9px -> black 0px 9px 9px over 1s at 2s", "  ellipse 40 40 for 1s:", "    wobble 3px 30px every 2f", "  rect 40 40 at 2s for 1s:", "    scramble 3 5px every 2f"],
+  "steps, a wipe and letters": ["group:", "  step 3", "  rect 30 30:", "    in wipe 9f at 5f", '  text "Hello":', "    in rise 4f by letter stagger 2f at 1s", '  text "typed" at 2s:', "    type 2f"],
+  "steps and an echo": ["group:", "  step 4", "  rect 10 10:", "    pos 0px 0px -> 90px 0px over 1s", "    echo 2 every 5f"],
+  "a mask in steps": ["rect 90 90:", "  mask m", "ellipse 40 40:  #m", "  step 6", "  pos 50px 50px -> 90px 50px over 1.5s"],
+  "a focus on what goes in steps": ["dof 9px focus near", "rect 4 4 for 2s:  #near", "  step 5", "  pos 0px 0px 0px -> 0px 0px 90px over 3s", "rect 50 50"],
+  "a palette and steps": ["palette ink #0000ff over 0.5s at 1s", "rect 40 40:", "  fill ink", "  step 7", "  rotate 0deg -> 9deg over 1s at 2s"],
+  "one thing in steps, and one that is not": ["rect 10 10:", "  step 9", "  rotate 0deg -> 90deg over 3s", "ellipse 9 9:", "  pos 0px 0px -> 50px 0px over 1s at 1s"],
   "letters": ['text "Hello you":', "  size 20px", "  in rise 4f by letter stagger 2f", "  out fade 4f by letter"],
   "typed, found and counted": ['text "typed":', "  type 2f cursor bar", 'text "found" at 2s:', "  decode 5f", 'text "{}":', "  count 0 -> 3 over 1s"],
   "an echo": ["rect 10 10:", "  pos 0px 0px -> 90px 0px over 0.5s", "  echo 3 every 3f"],
@@ -85,6 +97,15 @@ describe("the runs in which nothing moves", () => {
     const tl = compileOk(['project "t" 200x200 @60', "scene a for 60s:", "  rect 9 9:", "    opacity 0%", "    rotate 0deg -> 90deg over 60s", ...Array.from({ length: 300 }, (_, i) => `  rect 10 ${i + 1}`), ""].join("\n"));
     const began = busy();
     expect(new Stills(tl).longer(60, { from: 0, to: tl.duration })).toEqual([{ from: 0, to: 3600 }]);
+    expect(busy() - began).toBeLessThan(500);
+  });
+
+  it("are looked for in little time where one thing goes in steps, and all the others move", () => {
+    const tl = compileOk(['project "t" 200x200 @60', "scene a for 60s:", "  rect 9 9:", "    step 8", "    rotate 0deg -> 90deg over 60s", "  group:", "    pos 0px 0px -> 90px 0px over 60s",
+      ...Array.from({ length: 300 }, (_, i) => `    rect 10 ${i + 1}`), ""].join("\n"));
+    const began = busy();
+    // Each pair of frames is asked about: with a recipe for each that would be some seconds.
+    expect(new Stills(tl).longer(1, { from: 0, to: tl.duration })).toEqual([]);
     expect(busy() - began).toBeLessThan(500);
   });
 });

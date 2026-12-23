@@ -13,7 +13,7 @@ import { tempProject } from "../../../tests/helpers/project.js";
 import { decodedLumas, encodeSegment, lumas, streamInfo } from "../test/segments.js";
 import { main } from "./cli.js";
 import { ExportStore, segmentFile } from "./export.js";
-import { startServer, type ExportMessage, type ServerHandle, type StatePayload } from "./server.js";
+import { startServer, type ExportMessage, type SegmentsMessage, type ServerHandle, type StatePayload } from "./server.js";
 import { Session } from "./session.js";
 import { findToolchain, resolveDataDir, type Toolchain } from "./toolchain.js";
 
@@ -147,9 +147,11 @@ async function drawn(r: Running, body: unknown = {}): Promise<Begun> {
   return begun;
 }
 
-const getState = async (r: Running) => JSON.parse((await ask(r.port, "GET", "/api/state")).text) as StatePayload;
+/** A state with its segments: no save is being dealt with where this is asked for. */
+type Whole = StatePayload & { segments: NonNullable<StatePayload["segments"]> };
+const getState = async (r: Running) => JSON.parse((await ask(r.port, "GET", "/api/state")).text) as Whole;
 
-type Message = (StatePayload & { type: "state" }) | ExportMessage;
+type Message = (StatePayload & { type: "state" }) | SegmentsMessage | ExportMessage;
 
 /** A client of the live socket, and everything it has been sent. */
 async function listen(r: Running): Promise<{ seen: Message[]; until(wanted: (m: Message) => boolean): Promise<Message> }> {
@@ -219,10 +221,11 @@ describe("an export over HTTP", () => {
       { type: "export", phase: "finishing", jobId },
       { type: "export", phase: "done", jobId, output: ".videoscript/out/mini.mp4", frames: 180, seconds: 6 },
     ]);
-    // Each stored segment is pushed as a state too, and says that no picture changed.
-    const pushed = live.seen.filter((m) => m.type === "state").slice(1);
+    // With each stored segment they are all pushed too, which says that no picture changed. The timeline is not sent again.
+    expect(live.seen.filter((m) => m.type === "state")).toHaveLength(1);
+    const pushed = live.seen.filter((m) => m.type === "segments");
     expect(pushed.map((m) => m.segments.filter((s) => s.cached).length)).toEqual([1, 2, 3]);
-    for (const m of pushed) expect(m).toMatchObject({ revision: 1, dirtyRanges: [] });
+    for (const m of pushed) expect(m).toEqual({ type: "segments", revision: 1, segments: expect.anything(), dirtyRanges: [] });
     expectNoPath(JSON.stringify(live.seen), r);
     expectNoPath(answer.text + done.text, r);
   });
@@ -277,6 +280,19 @@ describe("an export over HTTP", () => {
     const done = await post<object>(r, "/api/export/finish", { jobId: draft.jobId });
     expect(done.body).toEqual({ output: ".videoscript/out/small-draft.mp4", frames: 120, seconds: 4 });
     expect(streamInfo(tc, join(outDir(r), "small-draft.mp4"))[0]).toMatchObject({ width: 32, height: 32, nb_read_frames: "120" });
+  });
+
+  test("begun while the frames of a save are hashed, it is of what is shown, and waits for them", async () => {
+    const long = (color: string): string => `project "long" 64x64 @30\nscene s for 36000f:\n  rect 10 10:\n    fill ${color}\n`;
+    const r = await fixture();
+    const live = await listen(r);
+    await writeFile(r.entry, long("#ff0000"));
+    const early = (await live.until((m) => m.type === "state" && m.revision === 2)) as StatePayload;
+    expect(early.segments).toBeNull();
+    expect(r.session.state().revision).toBe(1);
+    const begun = await begin(r, { from: 0, to: 60 });
+    expect(begun).toMatchObject({ revision: 2, all: [{ start: 0, end: 60 }] });
+    expect(begun.timeline).toEqual(early.timeline);
   });
 
   test("a save while an export runs changes neither what it is of nor what it can fetch", async () => {
@@ -371,7 +387,7 @@ describe("what is refused, and how", () => {
     await writeFile(segmentFile(r.session.cacheDir, all[1]!.hash), "damaged");
     expect((await getState(r)).segments.map((s) => s.cached)).toEqual([true, true]);
     expect((await post<Refused>(r, "/api/export/finish", { jobId })).body.code).toBe("X101");
-    const state = (await live.until((m) => m.type === "state" && m.segments.some((s) => !s.cached))) as StatePayload;
+    const state = (await live.until((m) => m.type === "segments" && m.segments.some((s) => !s.cached))) as SegmentsMessage;
     expect(state.segments.map((s) => s.cached)).toEqual([true, false]);
     expect((await begin(r)).missing).toEqual([all[1]]);
   });

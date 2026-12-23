@@ -4,7 +4,9 @@
  *
  *   GET /api/state         the project's state as JSON (`StatePayload`)
  *   WS  /api/live          the same state as `{ type: "state", … }`: once on
- *                          connecting, and again whenever it changes
+ *                          connecting, and again whenever it changes. When only
+ *                          the export segments do, they come by themselves, as
+ *                          `{ type: "segments", … }` (`SegmentsMessage`)
  *   GET /media/source/ID   the bytes of a source file of the current timeline,
  *                          by its content id, with `Range`
  *   GET /fonts/NAME        a file of the fonts folder
@@ -25,6 +27,10 @@
  * that differs in anything a client shows is pushed to every socket. A save
  * that does not compile is such a state: the last good timeline with the new
  * diagnostics. Nothing a save can do stops the server.
+ *
+ * A save is seen as soon as it has compiled. What its segments are takes a hash
+ * of every frame that it may have changed, and that is pushed when it is known;
+ * the next save does not wait for it.
  *
  * Who is answered. Any page in the user's browser can send requests to
  * 127.0.0.1, so listening on that address alone keeps out other machines and
@@ -118,15 +124,22 @@ export interface StatePayload {
    * Like everything else in a state, it names no folder of this machine.
    */
   diagnostics: Diagnostic[];
-  /** The export segments of `timeline`, each with whether its encoded file is in the cache. */
-  segments: (Segment & { cached: boolean })[];
+  /** The export segments of `timeline`, each with whether its encoded file is in the cache. Null for as long as they are being worked out, which is a moment after a save; on the live socket they follow in a message of their own. */
+  segments: (Segment & { cached: boolean })[] | null;
   /**
-   * The frames whose picture changed, as [start, end) ranges. In a pushed
-   * state: since the state pushed before it. In an answer to `GET /api/state`
-   * and in the first message on a socket: in the last refresh, whenever that
-   * was. A reader with no earlier state to compare with should not lean on it.
+   * The frames whose picture changed, as [start, end) ranges; none while the
+   * segments are being worked out. In what is pushed: since segments were
+   * pushed before. In an answer to `GET /api/state` and in the first message on
+   * a socket: in the last refresh, whenever that was. A reader with no earlier
+   * state to compare with should not lean on it.
    */
   dirtyRanges: [number, number][];
+}
+
+/** What the live socket says when nothing but the segments of a revision has changed: they have been worked out, or one of them was stored. */
+export interface SegmentsMessage extends Pick<StatePayload, "revision" | "dirtyRanges"> {
+  type: "segments";
+  segments: NonNullable<StatePayload["segments"]>;
 }
 
 /** What the live socket says of exports, whoever drives them. */
@@ -443,8 +456,8 @@ function standing(file: string, code: string, message: string): Diagnostic {
   return { code, severity: "error", file, line: 1, col: 1, endLine: 1, endCol: 1, message };
 }
 
-/** What stands for a state when deciding whether clients have it already. The timeline is the same for as long as the revision is. */
-const fingerprint = (payload: StatePayload): string => JSON.stringify([payload.revision, payload.diagnostics, payload.segments]);
+/** What stands for a state when deciding whether clients have it already: for the piece, and for its segments. The timeline is the same for as long as the revision is. */
+const fingerprint = ({ revision, diagnostics, segments }: StatePayload): { piece: string; segments: string } => ({ piece: JSON.stringify([revision, diagnostics]), segments: JSON.stringify(segments) });
 
 /** Says goodbye to a socket and resolves when it is gone, cutting it if it does not answer in time. */
 function farewell(client: WebSocket): Promise<void> {
@@ -501,11 +514,13 @@ class LocalServer {
   private fault: Diagnostic | null = null;
   /** The refreshes, one after another. */
   private refreshing: Promise<void> = Promise.resolve();
+  /** How many of them have been asked for. */
+  private looks = 0;
   /** Everything sent to the sockets, one after another, so that states arrive in the order they came to be. */
   private sending: Promise<void> = Promise.resolve();
   /** The fingerprint of the state the sockets have. */
-  private pushed = "";
-  /** The session's state that push was made from: a refresh since then gives another object. */
+  private pushed = { piece: "", segments: "" };
+  /** The session's state that their segments are of: a refresh since then gives another object. */
   private pushedFrom: ProjectState | null = null;
   /** Set the moment `close` is called: from then on nothing new is started. */
   private closed = false;
@@ -850,6 +865,8 @@ class LocalServer {
     const isFrame = (frame: unknown): frame is number | undefined => frame === undefined || typeof frame === "number";
     if (!isFrame(from) || !isFrame(to)) throw new Refusal(400, "bad-request", '"from" and "to" are numbers of frames');
     if (scale !== 1 && scale !== 0.5) throw new Refusal(400, "bad-request", '"scale" is 1, or 0.5 for a draft');
+    // It is what is shown that is to be exported, and that may be newer than the state while its frames are hashed.
+    for (let last; last !== this.refreshing; ) await (last = this.refreshing);
     // One after the other with nothing awaited between them, so that both are of one refresh.
     const { jobId, all, missing } = this.exports.begin(bitrate, { from, to, scale });
     const { revision, timeline } = this.session.state();
@@ -933,7 +950,7 @@ class LocalServer {
   }
 
   /** Sends one message to every client of the live socket. */
-  private broadcast(message: { type: string }): void {
+  private broadcast(message: ({ type: "state" } & StatePayload) | SegmentsMessage | ExportMessage): void {
     const text = JSON.stringify(message);
     for (const client of this.live.clients) {
       if (client.readyState === WebSocket.OPEN) client.send(text);
@@ -954,40 +971,40 @@ class LocalServer {
   /** The session's state now, and what a client is told of it. */
   private async snapshot(): Promise<{ state: ProjectState; payload: StatePayload }> {
     // Everything of the session is read before the first wait, so that it is all of one refresh.
-    const state = this.session.state();
+    const [state, shown] = [this.session.state(), this.session.shown()];
     const unread = this.session.problem();
     const fault = this.fault;
-    const cached = await Promise.all(state.segments.map((segment) => isFile(segmentFile(this.session.cacheDir, segment.hash))));
-    const diagnostics = [...state.diagnostics];
+    // The segments of the state are those of what is shown when that is the same piece.
+    const isKnown = shown.revision === state.revision;
+    const segments = isKnown ? await Promise.all(state.segments.map(async (segment) => ({ ...segment, cached: await isFile(segmentFile(this.session.cacheDir, segment.hash)) }))) : null;
+    const diagnostics = [...shown.diagnostics];
     if (fault !== null) diagnostics.unshift(fault);
     if (unread !== null) diagnostics.unshift(standing(this.file, "X002", `cannot read "${this.file}": ${unread}`));
-    const payload: StatePayload = {
-      revision: state.revision,
-      file: this.file,
-      timeline: state.timeline,
-      diagnostics,
-      segments: state.segments.map((segment, i) => ({ ...segment, cached: cached[i]! })),
-      dirtyRanges: state.dirtyRanges,
-    };
-    return { state, payload };
+    const { revision, timeline } = shown;
+    return { state, payload: { revision, file: this.file, timeline, diagnostics, segments, dirtyRanges: isKnown ? state.dirtyRanges : [] } };
   }
 
   /**
    * Pushes the state to every socket if it differs, in anything a client
    * shows, from the one they were last sent: the revision (and so the
    * timeline), the diagnostics, or a segment's hash or whether it is cached.
-   * Call it after anything that may have changed one of those.
+   * When it is only the segments, only they are sent: they change with every
+   * one that is stored, and the timeline is long. Call it after anything that
+   * may have changed one of those.
    */
   private publish(): Promise<void> {
     return this.queue(async () => {
       const { state, payload } = await this.snapshot();
+      const { revision, segments } = payload;
       const print = fingerprint(payload);
-      if (print === this.pushed) return;
+      const isNew = print.piece !== this.pushed.piece;
+      // Segments that are being worked out are told of when they are there.
+      if (!isNew && (segments === null || print.segments === this.pushed.segments)) return;
       // With no refresh since the last push, no picture has changed since then, whatever else has.
       if (state === this.pushedFrom) payload.dirtyRanges = [];
+      if (segments !== null) this.pushedFrom = state;
       this.pushed = print;
-      this.pushedFrom = state;
-      this.broadcast({ type: "state", ...payload });
+      this.broadcast(isNew || segments === null ? { type: "state", ...payload } : { type: "segments", revision, segments, dirtyRanges: payload.dirtyRanges });
     });
   }
 
@@ -1059,15 +1076,21 @@ class LocalServer {
     this.timer = setTimeout(() => {
       this.timer = null;
       this.waitingSince = null;
-      this.refreshing = this.refreshing.then(() => this.refresh()).catch(() => undefined);
+      const look = ++this.looks;
+      this.refreshing = this.refreshing.then(() => this.refresh(look)).catch(() => undefined);
     }, ms);
   }
 
   /** Asks the session to look at the disk again, and tells the clients what came of it. Never rejects. */
-  private async refresh(): Promise<void> {
-    if (this.closed) return;
+  private async refresh(look: number): Promise<void> {
+    /** A later one sees all that this one would. */
+    const isOvertaken = (): boolean => this.closed || this.looks > look;
+    if (isOvertaken()) return;
     try {
-      await this.session.refresh();
+      await this.session.refresh(() => {
+        this.fault = null;
+        void this.publish();
+      }, isOvertaken);
       this.fault = null;
     } catch (error) {
       // The machinery failed and the state is as it was. The server goes on serving it, and says that it is not

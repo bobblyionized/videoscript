@@ -368,7 +368,9 @@ describe("a part, and a draft", () => {
 
 describe("the cache", () => {
   /** Exports the project from the editor, by its button, and says how many parts that drew. */
-  async function exportInEditor(): Promise<{ drawn: number; state: StatePayload }> {
+  /** A state with its segments: no save is being dealt with here. */
+  type Whole = StatePayload & { segments: NonNullable<StatePayload["segments"]> };
+  async function exportInEditor(): Promise<{ drawn: number; state: Whole }> {
     const session = await Session.open(entry, tc, { engine: ENGINE_VERSION });
     const server = await startServer({ session, port: 0, ...assetFolders() });
     servers.push(server);
@@ -379,7 +381,7 @@ describe("the cache", () => {
       await page.waitForFunction(() => /^(done|failed|blocked|cancelled)$/.test(document.querySelector<HTMLElement>('[data-vs="export-panel"]')?.dataset.state ?? ""), undefined, { timeout: 60_000 });
       const said = (await panel.textContent()) ?? "";
       expect(await panel.getAttribute("data-state"), said).toBe("done");
-      return { drawn: Number(/(\d+) parts? drawn/.exec(said)?.[1]), state: (await (await fetch(`${server.url}/api/state`)).json()) as StatePayload };
+      return { drawn: Number(/(\d+) parts? drawn/.exec(said)?.[1]), state: (await (await fetch(`${server.url}/api/state`)).json()) as Whole };
     } finally {
       await close();
     }
@@ -434,7 +436,7 @@ describe("the cache", () => {
       for (const one of both) expect(one).toMatchObject({ frames: 180, seconds: 6, output: join(outDir(), "mini.mp4") });
       expect(Number(streamInfo(tc, both[0].output)[0]!.nb_read_frames)).toBe(180);
       // Each segment is there once, whole, and the server that was open all along sees it.
-      const state = (await (await fetch(`${url}/api/state`)).json()) as StatePayload;
+      const state = (await (await fetch(`${url}/api/state`)).json()) as Whole;
       expect(state.segments.map((s) => s.cached)).toEqual([true, true, true]);
       expect(await names(segmentsDir())).toEqual(state.segments.map((s) => `${s.hash}.mp4`).sort());
       for (const name of await names(segmentsDir())) expect(Number(streamInfo(tc, join(segmentsDir(), name))[0]!.nb_read_frames), name).toBe(60);

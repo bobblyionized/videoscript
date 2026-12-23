@@ -27,7 +27,7 @@
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Project, formatDiagnostic, type Attempt, type ExportSettings, type FontBook, type ProjectOptions, type ProjectState, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
+import { Project, formatDiagnostic, type Attempt, type CompileInput, type ExportSettings, type FontBook, type ProjectOptions, type ProjectState, type Shown, type SourceMeta, type SourceProblem, type Timeline } from "@videoscript/lang";
 import { fontTools, loadProject, sha256, type FontRef, type LoaderIO } from "@videoscript/lang/node";
 import { assetFolders } from "./folders.js";
 import { HashCache, sourceId } from "./hashes.js";
@@ -42,8 +42,11 @@ import { VsError, type Toolchain } from "./toolchain.js";
  */
 export const DEFAULT_EXPORT_SETTINGS: Readonly<ExportSettings> = Object.freeze({ codec: "avc", bitrate: 12_000_000, engine: "unversioned", scale: 1 });
 
-/** How long the segments of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
+/** How long the frames of a long piece are hashed at a stretch, before anything else that is waiting is seen to. */
 const LONGEST_TURN_MS = 20;
+
+/** Why a refresh stops hashing frames: another one has been asked for, which has newer ones. */
+class Overtaken extends Error {}
 
 /** What a remembered probe is trusted on. */
 interface Stamp {
@@ -116,6 +119,23 @@ export function compiled(session: Session): Timeline {
   throw new VsError("X006", `the file has errors: ${errors[0] === undefined ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
 }
 
+/**
+ * A pause between frames that are hashed: whatever has come in meanwhile gets
+ * its turn at once, and then every `LONGEST_TURN_MS`: a request, a socket, a
+ * signal to stop. It fails when the work is not wanted any more.
+ */
+function turns(isOvertaken: () => boolean = () => false): () => Promise<void> | undefined {
+  let since = -Infinity;
+  return () => {
+    if (performance.now() - since < LONGEST_TURN_MS) return undefined;
+    return new Promise<void>((resume, stop) => setImmediate(() => {
+      since = performance.now();
+      if (isOvertaken()) stop(new Overtaken());
+      else resume();
+    }));
+  };
+}
+
 export class Session {
   /** Absolute path of the `.vs` file. */
   readonly entry: string;
@@ -136,6 +156,8 @@ export class Session {
   /** Source id to the absolute path of a file with that content. */
   private readonly paths = new Map<string, string>();
   private current!: ProjectState;
+  /** What there is to show, when that is newer than the state: its frames have yet to be hashed. */
+  private ahead: Shown | null = null;
   private source = "";
   private named: string[] = [];
   private unread: string | null = null;
@@ -172,7 +194,8 @@ export class Session {
     if (settings.scale !== undefined) full.scale = settings.scale;
     const session = new Session(resolve(entry), tc, full, options);
     try {
-      await session.load();
+      await session.look();
+      await session.finish();
     } catch (error) {
       throw error instanceof EntryUnreadable ? unreadable(entry, error.reason) : error;
     }
@@ -192,11 +215,17 @@ export class Session {
    * Refreshes asked for while one is running wait their turn, so the states
    * come back in the order the calls were made.
    *
+   * Two things are for whoever shows the piece while it is written. `early` is
+   * called as soon as the script has compiled: `shown` has the new timeline
+   * then, and the frames have yet to be hashed, which for a long piece is most
+   * of the work. And once `isOvertaken` answers true, that is given up: the
+   * refresh ends with the state as it was, and the next one does what is left.
+   *
    * Rejects, leaving the state as it was, only when the machinery fails:
    * `X001` when ffprobe cannot be started.
    */
-  refresh(): Promise<ProjectState> {
-    return this.inTurn(() => this.reload());
+  refresh(early?: () => void, isOvertaken?: () => boolean): Promise<ProjectState> {
+    return this.inTurn(() => this.reload(early, isOvertaken));
   }
 
   /**
@@ -224,6 +253,11 @@ export class Session {
     return this.current;
   }
 
+  /** What there is to show. It is the state's, or newer for as long as a refresh has yet to hash the frames of it. */
+  shown(): Shown {
+    return this.ahead ?? this.current;
+  }
+
   /** The entry's text as it was last read: the text the state's diagnostics are about. */
   text(): string {
     return this.source;
@@ -244,8 +278,8 @@ export class Session {
 
   /**
    * Where the file behind a source id is, as an absolute path; `null` for
-   * anything that is not the id of a real file in the current timeline. A
-   * placeholder (`missing:NAME`) has no file.
+   * anything that is not the id of a real file in the state's timeline or in
+   * the one that is shown. A placeholder (`missing:NAME`) has no file.
    */
   sourcePath(id: string): string | null {
     return this.sourceFile(id)?.path ?? null;
@@ -257,8 +291,7 @@ export class Session {
    * the bytes the id stands for.
    */
   sourceFile(id: string): SourceFile | null {
-    const timeline = this.current.timeline;
-    if (timeline === null || !Object.hasOwn(timeline.sources, id)) return null;
+    if (![this.shown(), this.current].some(({ timeline }) => timeline !== null && Object.hasOwn(timeline.sources, id))) return null;
     const path = this.paths.get(id);
     // The timeline may be older than the disk (a broken save keeps the last good one). A file that has since been
     // replaced no longer holds the bytes this id stands for, and an id must never answer with other bytes.
@@ -266,27 +299,67 @@ export class Session {
     return path !== undefined && known !== undefined && "id" in known.meta && known.meta.id === id ? { path, size: known.size, mtimeMs: known.mtimeMs } : null;
   }
 
-  private async reload(): Promise<ProjectState> {
+  private async reload(early?: () => void, isOvertaken?: () => boolean): Promise<ProjectState> {
+    let fault: unknown = null;
     try {
-      return await this.load();
+      await this.look();
+      early?.();
     } catch (error) {
-      if (!(error instanceof EntryUnreadable)) throw error;
-      this.unread = fileProblem(error.reason);
-      // What was dirty has been reported once, by the refresh that found it.
-      this.current = { ...this.current, dirty: [], dirtyRanges: [] };
-      return this.current;
+      if (error instanceof EntryUnreadable) {
+        this.unread = fileProblem(error.reason);
+        // What was dirty has been reported once, by the refresh that found it.
+        this.current = { ...this.current, dirty: [], dirtyRanges: [] };
+      } else fault = error;
     }
-  }
-
-  private async load(): Promise<ProjectState> {
-    const { keep } = await this.compile();
-    // Not kept when an attempt was, meanwhile: that is what is on the disk by now.
-    keep();
+    // Also when there was nothing new to be had: a refresh that this one has overtaken may have left something.
+    if (this.ahead !== null) await this.finish(isOvertaken);
+    if (fault !== null) throw fault;
     return this.current;
   }
 
-  /** What the project is with the script as it is on the disk, or with `text` in its place. */
-  private async compile(text?: string): Promise<Attempt> {
+  /** Reads the script and everything it names, and takes it over as far as it can be shown. */
+  private async look(): Promise<void> {
+    const input = await this.read();
+    this.ahead = this.project.take(input);
+    this.taken(input);
+  }
+
+  /** Hashes the frames of what is shown, which makes it the state; unless that is overtaken. */
+  private async finish(isOvertaken?: () => boolean): Promise<void> {
+    try {
+      const state = await this.project.finish(turns(isOvertaken));
+      // Nothing when an attempt was kept meanwhile: that is what is on the disk by now, and it has its frames.
+      if (state !== null) [this.current, this.ahead] = [state, null];
+    } catch (error) {
+      if (!(error instanceof Overtaken)) throw error;
+    }
+  }
+
+  /** What the project is with `text` in the place of the script on the disk. */
+  private async compile(text: string): Promise<Attempt> {
+    const input = await this.read(text);
+    const { state, keep } = await this.project.attempt(input, turns());
+    return {
+      state,
+      keep: () => {
+        if (!keep()) return false;
+        this.taken(input);
+        this.current = state;
+        this.ahead = null;
+        return true;
+      },
+    };
+  }
+
+  /** What the project has been told is what the session knows now. */
+  private taken(input: CompileInput): void {
+    this.source = input.text;
+    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
+    this.unread = null;
+  }
+
+  /** The script as it is on the disk, or `text` in its place, with everything it names. */
+  private read(text?: string): Promise<CompileInput> {
     const io: LoaderIO = {
       fonts: (files) => this.openFonts(files),
       readFile: async (path) => {
@@ -299,27 +372,7 @@ export class Session {
       },
       probe: (path) => this.probeSource(path),
     };
-    const input = await loadProject(this.entry, io);
-    let since = performance.now();
-    const attempt = await this.project.attempt(input, () => {
-      if (performance.now() - since < LONGEST_TURN_MS) return undefined;
-      // Whatever has come in meanwhile gets its turn: a request, a socket, a signal to stop.
-      return new Promise<void>((resume) => setImmediate(() => {
-        since = performance.now();
-        resume();
-      }));
-    });
-    return {
-      state: attempt.state,
-      keep: () => {
-        if (!attempt.keep()) return false;
-        this.source = input.text;
-        this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve(this.folder, path));
-        this.unread = null;
-        this.current = attempt.state;
-        return true;
-      },
-    };
+    return loadProject(this.entry, io);
   }
 
   /**

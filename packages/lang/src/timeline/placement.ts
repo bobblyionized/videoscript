@@ -154,6 +154,17 @@ export const isGiven = (id: string): boolean => !/[/:]/.test(id);
 
 /** Whether a text is there to be looked at and not to be read: the number of a page, the small print on a thing, letters as a texture. */
 export const isDecorative = ({ statements }: Timeline, { id }: Layer): boolean => Object.hasOwn(statements, id) && statements[id]!.decorative === true;
+/** What sets the beat for a layer: itself, or the nearest group around it that moves in steps. */
+export function beatOf(layer: Layer, byId: ReadonlyMap<string, Layer>): Layer | undefined {
+  let cur: Layer | undefined = layer;
+  for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
+    if (cur.step !== null && cur.step > 0) return cur;
+    cur = cur.parent === null ? undefined : byId.get(cur.parent);
+  }
+  return undefined;
+}
+/** When it is, on a frame, for what goes by a beat: the start of the step that the frame is in. A hair more, because a step need not be a whole number of frames: noise must not hold one for a frame too long. */
+export const stepAt = (beat: Layer, frame: number): number => beat.start + Math.floor((frame - beat.start) / beat.step! + 1e-9) * beat.step!;
 
 /** Whether a layer only lies over another one for a while: the block or the outline of a move, or the cursor of a text that is typed. It is `of` what it lies over, and no piece of that. */
 export const isOver = (layer: Pick<Layer, "id" | "of">): boolean => coverOf(layer) !== null || (layer.of !== null && layer.id.endsWith("/cursor"));
@@ -260,19 +271,10 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     return true;
   };
 
-  /** What sets the beat for a layer: itself, or the nearest group around it that moves in steps. */
-  const beatOf = (layer: Layer): Layer | undefined => {
-    let cur: Layer | undefined = steps ? layer : undefined;
-    for (let i = 0; cur && i < MAX_PARENT_DEPTH; i++) {
-      if (cur.step !== null && cur.step > 0) return cur;
-      cur = parentOf(cur);
-    }
-    return undefined;
-  };
+  const beat = (layer: Layer): Layer | undefined => (steps ? beatOf(layer, byId) : undefined);
   const clock = (layer: Layer, t: number): number => {
-    const beat = beatOf(layer);
-    // A hair more, because a step need not be a whole number of frames: noise must not hold one for a frame too long.
-    return beat === undefined ? t : beat.start + Math.floor((frame - beat.start) / beat.step! + 1e-9) * beat.step!;
+    const by = beat(layer);
+    return by === undefined ? t : stepAt(by, frame);
   };
 
   const box = (layer: Layer, t: number, depth = 0): Resolved => resolveBox(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t, depth));
@@ -451,7 +453,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
 
   return {
     alive, opacity, clock, panel, local, world, inPicture, pointOf, before, back, passed, sight: sceneSight,
-    stepped: (layer) => beatOf(layer) !== undefined,
+    stepped: (layer) => beat(layer) !== undefined,
     box: (layer, t = frame) => box(layer, t),
   };
 }

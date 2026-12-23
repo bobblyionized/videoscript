@@ -3,7 +3,7 @@
  * of it is plain functions of plain data: nothing here touches the page.
  */
 import { isMove, type Diagnostic, type Layer, type LayerKind, type Timeline } from "@videoscript/lang";
-import type { StatePayload } from "./api.js";
+import type { Cached, SegmentsMessage, StatePayload } from "./api.js";
 
 /** The project as it is shown. */
 export interface Project {
@@ -13,7 +13,8 @@ export interface Project {
   timeline: Timeline | null;
   /** What is wrong with the file as it is now, which may be newer than the timeline. */
   diagnostics: Diagnostic[];
-  segments: StatePayload["segments"];
+  /** Those of an earlier timeline for the moment that the server takes to work them out. */
+  segments: Cached[];
 }
 
 /**
@@ -33,18 +34,21 @@ export interface Project {
 export function takeState(held: Project | null, state: StatePayload, first: boolean): { project: Project; picture: boolean; changed: [number, number][] } {
   const { file, revision, diagnostics } = state;
   const known = held !== null && held.file === file ? held : null;
+  const segments = state.segments ?? known?.segments ?? [];
   if (known !== null && known.timeline !== null) {
     const same = state.timeline === null || (first ? JSON.stringify(state.timeline) === JSON.stringify(known.timeline) : state.revision === known.revision);
-    if (same) {
-      const segments = state.timeline === null ? known.segments : state.segments;
-      return { project: { file, revision, diagnostics, timeline: known.timeline, segments }, picture: false, changed: [] };
-    }
+    if (same) return { project: { file, revision, diagnostics, timeline: known.timeline, segments: state.timeline === null ? known.segments : segments }, picture: false, changed: [] };
   }
   return {
-    project: { file, revision, diagnostics, timeline: state.timeline, segments: state.segments },
+    project: { file, revision, diagnostics, timeline: state.timeline, segments },
     picture: held === null || state.timeline !== null || held.timeline !== null,
     changed: known !== null && known.timeline !== null && !first ? state.dirtyRanges : [],
   };
+}
+
+/** The project with the segments of its revision, once the server has them; null when they are of another. */
+export function takeSegments(held: Project | null, { revision, segments }: SegmentsMessage): Project | null {
+  return held === null || held.revision !== revision || held.timeline === null ? null : { ...held, segments };
 }
 
 /** How many problems there are, and the same in words: "2 errors, 1 warning", or nothing. */

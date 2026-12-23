@@ -21,7 +21,18 @@ export interface StatePayload {
   file: string;
   timeline: Timeline | null;
   diagnostics: Diagnostic[];
-  segments: (Segment & { cached: boolean })[];
+  segments: Cached[] | null;
+  dirtyRanges: [number, number][];
+}
+
+/** An export segment, and whether it is in the cache. */
+export type Cached = Segment & { cached: boolean };
+
+/** What the server says when nothing but the segments of a revision has changed. They follow every state that had none. */
+export interface SegmentsMessage {
+  type: "segments";
+  revision: number;
+  segments: Cached[];
   dirtyRanges: [number, number][];
 }
 
@@ -33,6 +44,7 @@ export type Link = "connecting" | "live" | "lost";
 
 export interface Listeners {
   onLink?(link: Link): void;
+  onSegments?(message: SegmentsMessage): void;
   onExport?(message: ExportMessage): void;
 }
 
@@ -50,7 +62,7 @@ const WAITS: readonly number[] = [250, 500, 1000, 2000, 4000, 8000];
  *
  * Returns a function that ends it.
  */
-export function connect(onState: (state: StatePayload, first: boolean) => void, { onLink, onExport }: Listeners = {}): () => void {
+export function connect(onState: (state: StatePayload, first: boolean) => void, { onLink, onSegments, onExport }: Listeners = {}): () => void {
   let socket: WebSocket | null = null;
   let timer = 0;
   let tries = 0;
@@ -70,7 +82,8 @@ export function connect(onState: (state: StatePayload, first: boolean) => void, 
         onLink?.("live");
         onState(message as unknown as StatePayload, first);
         first = false;
-      } else if (message?.type === "export") onExport?.(message as ExportMessage);
+      } else if (message?.type === "segments") onSegments?.(message as SegmentsMessage);
+      else if (message?.type === "export") onExport?.(message as ExportMessage);
     });
     // An error is always followed by a close.
     mine.addEventListener("close", () => {
