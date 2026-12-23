@@ -2,7 +2,7 @@
 
 This file fills in section 1's "Arriving in Milestone 2" of `2026-12-20-videoscript-design.md`: the exact syntax, what each construct means, and the data types the language and the engine share. Where the two differ, this file is newer and wins.
 
-It is argued from five things: the reference breakdown with its timings (`docs/research/references/`), the two research reports on techniques and primitives (`docs/research/round3/02` and `03`), the needs listed by the first real piece and two trials in which a fresh agent made a piece with only the plugin (`docs/decisions/milestone-0-1.md`), and four studies, one for each family of references, written in this language before it exists (`docs/superpowers/plans/m2-studies/`). The milestone is done when the studies compile, render and hold up beside what they study.
+It is argued from five things: the reference breakdown with its timings (`docs/research/references/`), the two research reports on techniques and primitives (`docs/research/round3/02` and `03`), the needs listed by the first real piece and two trials in which a fresh agent made a piece with only the plugin (`docs/decisions/milestone-0-1.md`), and four studies, one for each family of references, written in this language before it existed (they have become `examples/{cards,type,scramble,pop}`). The milestone is done when the studies compile, render and hold up beside what they study.
 
 ## What has to become possible
 
@@ -209,7 +209,7 @@ Written as properties on an element, a group or a scene, applied in the order th
 | Property | What it does |
 |---|---|
 | `blur R` | soft focus, up to 200 px. It comes after the other effects of the same thing. Of a scene it goes to the edges of the frame, and can stand at the top level too |
-| `glow R [STRENGTH] [COLOR]` | light around bright parts, three radii, added in linear light |
+| `glow R [STRENGTH] [COLOR]` | light around bright parts, three radii, added to what is behind them. Where that is more light than a screen can show, it keeps its hue: on light paper a glow is a tint |
 | `shadow COLOR BLUR X Y` | now of the whole picture for a panel or a group |
 | `reflect GAP [OPACITY] [LENGTH]` | a mirror image below, fading out |
 | `gradientmap C1, C2, …` | brightness to colour: the heat-map look |
@@ -257,7 +257,7 @@ Usable wherever a colour is: a fill, a text, a background. Their numbers have na
   | `wipe [ANGLE]` | an edge uncovers the new scene | 0deg, 12f, `pro` |
   | `zoom` | through the old scene into the new one | 16f, `pro` |
   | `glow COLOR` | a light in that colour grows from the middle and swallows the frame | 6f |
-  | `scramble` | one strip runs to the left, the old picture, bars of colour, the new picture, drawn again every 50 ms and cut into uneven rows that are each at another place on the way; `rows N` says how many, `bars C1, C2, …` the colours | 36f, 8 rows |
+  | `scramble` | one strip runs to the left, or as an angle in front of `D` says to the right, down or up, the old picture, bars of colour, the new picture, drawn again every 50 ms and cut into uneven rows that are each at another place on the way; `rows N` says how many, `bars C1, C2, …` the colours | 36f, 8 rows |
   | `blocks C1, C2, …` | only the bars, in steps, which hide the change | 14f |
 - Each scene has its own camera, finish and palette, so two scenes on screen keep theirs.
 - What stands outside the scenes and is drawn over everything in them (`fixed on`, or a higher `zindex`) takes no part in a transition, so a frame around the picture stays still. A transition needs a scene before it, and the time in both (`E310`).

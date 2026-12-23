@@ -339,8 +339,9 @@ describe("draw order", () => {
 
   test("what stands on a floor is in front of the floor, wherever the floor's centre is", () => {
     // The floor's centre is nearer the camera than the post, but every corner of the post is on the camera's side of the floor.
-    const post = layer("post", { shape: { kind: "rect", w: 200, h: 300, radius: 0 }, tracks: { posY: key(1200), posZ: key(800) } });
-    for (const tiltX of [80, -80]) {
+    // It is so high that it reaches over the part of the floor that is seen.
+    for (const [tiltX, high] of [[80, 300], [-80, 800]] as const) {
+      const post = layer("post", { shape: { kind: "rect", w: 200, h: high, radius: 0 }, tracks: { posY: key(1200), posZ: key(800) } });
       const floor = layer("floor", { shape: { kind: "rect", w: 4000, h: 4000, radius: 0 }, tracks: { posY: key(1500), tiltX: key(tiltX) } });
       expect(ids(timeline([post, floor])), `tilt ${tiltX}`).toEqual(["floor", "post"]);
       expect(ids(timeline([floor, post])), `tilt ${tiltX}`).toEqual(["floor", "post"]);

@@ -5,6 +5,7 @@ import { evalEase } from "../timeline/easing.js";
 import type { EaseSpec, Layer, Timeline, Tracks } from "../timeline/ir.js";
 import { inverse, transformPoint, type Vec3 } from "../timeline/mat.js";
 import { layersAt } from "../timeline/placement.js";
+import { frameRecipe } from "../timeline/recipe.js";
 import { evalTrack } from "../timeline/tracks.js";
 import { compile } from "./compile.js";
 import { PLACE_TRACKS } from "./properties.js";
@@ -200,6 +201,17 @@ describe("the camera", () => {
     const tl = compileOk(scene(lines(...DEEP, "look a", "dof 20px focus t")));
     expect(lookOf(tl, 3)).toEqual([10, 20, 30]);
   });
+
+  it("flies from copy to copy of a loop, each of which is a group with something in it that is far away", () => {
+    const words = ['each what, y in "a" 20px, "b" 80px, "c" 20px:  #word', "  text what:", "    size 10px", "    pos 50px y ($i * 600px)"];
+    const tl = compileOk(scene(lines(...words, "look word.1 -> word.2 ease linear over 4f", "look word.2 -> word.3 ease linear over 4f at 5f", "dof 10px focus word.3")));
+    expect([0, 2, 4, 7, 9].map((f) => lookOf(tl, f))).toEqual([[50, 20, 0], [50, 50, 300], [50, 80, 600], [50, 50, 900], [50, 20, 1200]]);
+    // What it is focused on is where the thing is that is seen, and not where the empty point of its group is.
+    const sharp = (f: number): number => frameRecipe(tl, f).picture.layers.find(({ id }) => id.includes("word.3"))!.defocus!.focus;
+    const { distance } = cameraPose(tl, 0);
+    expect(sharp(0)).toBeCloseTo(distance + 1200, 6);
+    expect(sharp(9)).toBeCloseTo(distance, 6);
+  });
 });
 
 describe("while one scene takes over from another", () => {
@@ -337,7 +349,7 @@ describe("pieces put together by chance", () => {
           const placed = places.map(({ id: name, by: [x, y] }): Vec3 => {
             const target = layer(tl, name);
             const box = tree.measure(target)!;
-            const p = transformPoint(back, transformPoint(at.world(target, f), [box.x + box.w / 2, box.y + box.h / 2, 0]));
+            const p = transformPoint(back, transformPoint(at.world(target, f), [box.x + box.w / 2, box.y + box.h / 2, tree.depth(target)]));
             return [p[0] + x, p[1] + y, p[2]];
           });
           let [i, since] = [0, 0];

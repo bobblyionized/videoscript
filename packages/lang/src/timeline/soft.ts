@@ -67,19 +67,19 @@ export function defocusAt(tl: Timeline, frame: number, scene: SceneInfo | null, 
   const strength = clamp(evalTrack(cameraTracks(tl, scene).dof, frame, 0), 0, MAX_BLUR);
   if (!(strength > 0)) return null;
   /** How far something is along the camera's axis: its middle, also after it has gone. */
-  const distance = (of: string | null): number => {
+  const distance = ({ of, middle }: Focus): number => {
     const layer = of === null ? undefined : byId.get(of);
     if (layer === undefined) return camera.distance;
     const { width, height } = box(layer);
-    const d = transformPoint(camera.view, transformPoint(world(layer, frame), [(0.5 - layer.anchorX) * width, (0.5 - layer.anchorY) * height, 0]))[2];
+    const d = transformPoint(camera.view, transformPoint(world(layer, frame), middle ?? [(0.5 - layer.anchorX) * width, (0.5 - layer.anchorY) * height, 0]))[2];
     return Number.isFinite(d) ? d : camera.distance;
   };
   let sum = 0;
   let total = 0;
-  for (const { of, weight } of focusOf(tl, scene)) {
-    const w = evalTrack(weight, frame, 0);
+  for (const thing of focusOf(tl, scene)) {
+    const w = evalTrack(thing.weight, frame, 0);
     if (w === 0) continue;
-    sum += w * distance(of);
+    sum += w * distance(thing);
     total += w;
   }
   // The weights add up to 1 all through a step, also of an easing that shoots past its end.

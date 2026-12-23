@@ -99,11 +99,12 @@ export class Crossings extends Palettes {
         this.report("E209", first!.span, `${what} is more than 0px and no more than ${MAX_BLUR}px`);
         return undefined;
       }
-      if (kind === "scramble" && read % 180 !== 0) {
-        this.report("E209", first!.span, `a "${kind}" runs to the left, 180deg, or to the right, 0deg: its rows lie across the frame`);
+      if (kind === "scramble" && read % 90 !== 0) {
+        this.report("E209", first!.span, `a "${kind}" runs to the left, 180deg, to the right, 0deg, down, 90deg, or up, 270deg: its rows lie along the way it runs, and the frame has no other`);
         return undefined;
       }
-      own = kind === "scramble" ? Math.abs(read % 360) : read;
+      // Always one of those four, and never a -0.
+      own = kind === "scramble" ? ((read % 360) + 360) % 360 : read;
     }
     if (args.length > 1) return this.oneTooMany(clause, args[isTime(args[0]) ? 1 : 0]![0]!);
     if (args[0] !== undefined && args[0].length > 1) return this.oneTooMany(clause, args[0][1]!);

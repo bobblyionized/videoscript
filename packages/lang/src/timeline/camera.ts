@@ -15,7 +15,11 @@ const RAD = Math.PI / 180;
 const MIN_ZOOM = 0.001;
 const MAX_ZOOM = 1000;
 const MAX_PITCH = 89;
-const NEAR = 1;
+/**
+ * Nothing is seen that is nearer to a camera than this part of the way to what it looks at. A sheet that all but touches
+ * the eye would cover half the frame, though it is seen from its edge.
+ */
+export const NEAREST = 1 / 100;
 const FAR = 1e6;
 
 /** Frames each side of the frame time that the shutter is open: a 180-degree shutter, centred. */
@@ -43,8 +47,16 @@ export const cameraTracks = (tl: Timeline, scene: SceneInfo | null): Tracks => (
 /** The tracks of the finish that hold in a scene. */
 export const finishTracks = (tl: Timeline, scene: SceneInfo | null): Tracks => (scene === null ? tl.finish : { ...tl.finish, ...scene.finish });
 
+/** What a camera has before it. */
+export interface Sight {
+  /** The world as the camera has it: X right, Y down, Z ahead. */
+  view: Mat4;
+  /** How far ahead of it something has to be to be seen. */
+  near: number;
+}
+
 /** The camera at one time. */
-export interface CameraPose {
+export interface CameraPose extends Sight {
   eye: Vec3;
   /** The point it looks at, and how far that is from its eye. */
   look: Vec3;
@@ -53,8 +65,6 @@ export interface CameraPose {
   yaw: number;
   pitch: number;
   roll: number;
-  /** The world as the camera has it: X right, Y down, Z ahead. */
-  view: Mat4;
   viewProj: Mat4;
 }
 
@@ -86,7 +96,8 @@ function poseOf(tl: Timeline, t: Tracks, at: number, from: number): CameraPose {
   const c = Math.cos(roll);
   const up: Vec3 = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
   const view = lookAt(eye, look, up);
-  return { eye, look, distance: d, yaw: yaw / RAD, pitch: pitch / RAD, roll: roll / RAD, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
+  const near = d * NEAREST;
+  return { eye, look, distance: d, yaw: yaw / RAD, pitch: pitch / RAD, roll: roll / RAD, view, near, viewProj: multiply(perspective(f, tl.width, tl.height, near, FAR), view) };
 }
 
 /**

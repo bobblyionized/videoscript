@@ -332,6 +332,13 @@ describe("a group that is one picture because of a blend or an effect", () => {
       near([bx - ax, by - ay], [0, 20]);
     });
 
+    test("has its picture straight before the camera as soon as it is too near to be seen itself", () => {
+      // That is a hundredth of the way to what the camera looks at, all through the shutter.
+      const depth = (ahead: number, values: Record<string, number> = {}): number => named(flown(shadow, ahead, values), "g").depth;
+      for (const ahead of [F / 100 - 0.1, 3, 0, -40]) expect(depth(-ahead), `${ahead}`).toBeCloseTo(F, 6);
+      expect(depth(-F / 100 - 0.1)).toBeCloseTo(F / 100 + 0.1, 6);
+    });
+
     test("is over what is before the camera, as it was when it came near", () => {
       const thing = layerOf("t", { ...small, tracks: keys({ posX: 540, posY: 960, posZ: 900 }) });
       for (const ahead of [-300, -2, 0, 5, 800]) expect(flown(shadow, ahead, {}, [thing]).layers.map((l) => l.id), `${ahead}`).toEqual(["t", "g"]);

@@ -244,6 +244,7 @@ export interface Layer {
   anchorX: number;
   anchorY: number;
   blend: BlendMode;
+  /** Off for a group is off for all in it, unless that says otherwise. */
   motionBlur: boolean;
   /** Frames: its time, and that of what is in it, moves in steps this long, counted from its start. Null for time that runs smoothly. */
   step: number | null;
@@ -360,6 +361,8 @@ export interface StatementInfo {
   slot?: { n: number; x: number; y: number } | { n: number; ring: number };
   /** For what is pinned: the point it is pinned by, as in "top left". */
   pin?: string;
+  /** For a text that nobody has to read, as its `decorative on` says. */
+  decorative?: true;
   /** For what is in a copy of a loop, but placed in the frame as if it were in none: where the frame's corner is from the point of the copy. Its script counts from there, and its layer from the copy. */
   corner?: [x: number, y: number];
   /** For what goes round or under something: the ID of that, or `ID.N` for a word of it. */
@@ -408,6 +411,8 @@ export interface MoveInfo {
 export interface Focus {
   /** ID of an element; null for the point the camera looks at. */
   of: string | null;
+  /** For a group: the middle of what is in it, from the group's own point. Left out when it is that point. */
+  middle?: [x: number, y: number, z: number];
   weight: Track;
 }
 

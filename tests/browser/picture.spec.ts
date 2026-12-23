@@ -312,9 +312,13 @@ test.describe("in motion", () => {
     // At frame 3 it is 100 px wide: from 50, and the edge runs from 52.5 to 47.5.
     expect(row[6]).toBe(0);
     expect(row[13]).toBe(255);
-    for (let i = 8; i < 13; i++) expect(row[i]! - row[i - 1]!, `${row.join(" ")}`).toBeGreaterThan(20);
-    for (let i = 7; i < 14; i++) expect(row[i]! - row[i - 1]!, `${row.join(" ")}`).toBeLessThan(60);
-    near([row[9]!], [255 * 0.4], 6);
+    // It goes up the fastest in the middle, where the shutter is open farthest, and begins and ends softly.
+    const up = row.slice(1).map((v, i) => v - row[i]!);
+    for (let i = 7; i < 12; i++) expect(up[i], `${row.join(" ")}`).toBeGreaterThan(10);
+    expect(Math.max(...up), `${row.join(" ")}`).toBeLessThan(100);
+    expect(up.indexOf(Math.max(...up)), `${row.join(" ")}`).toBe(9);
+    // It is drawn four times on its way, with its edge at 51.9, 50.6, 49.4 and 48.1. The last of them has an eighth of the light, and the one before three eighths, of which five eighths reach the pixel from 49 to 50.
+    near([row[9]!], [255 * (0.125 + 0.375 * 0.625)], 3);
   });
 
   test("one that grows leaves what is in it where it is, to the pixel", async () => {

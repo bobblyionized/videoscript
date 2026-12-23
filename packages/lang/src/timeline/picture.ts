@@ -20,6 +20,7 @@
  * begins.
  */
 import { EFFECTS } from "../compile/effects.js";
+import { NEAREST, type Sight } from "./camera.js";
 import type { EffectKind, Layer, Mat4, RGBA, Stroke } from "./ir.js";
 import type { Look } from "./look.js";
 import { multiply, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
@@ -103,7 +104,6 @@ export function around(layer: Layer, byId: ReadonlyMap<string, Layer>, is: (grou
 /** The IDs of the layers that serve as a mask. They are not drawn themselves, and neither is what is in them. */
 export const masksOf = (layers: readonly Layer[]): Set<string> => new Set(layers.flatMap((layer) => (layer.mask === null ? [] : [layer.mask.layer])));
 
-const NEAR = 1;
 const FAR = 1e6;
 
 /** The camera before the plane of a picture: the point of the plane it stands before, and how far from it. */
@@ -113,8 +113,8 @@ export interface Before {
   distance: number;
 }
 
-/** World to camera for a camera that stands straight before a plane: X right, Y down, Z ahead. */
-export const viewBefore = ({ x, y, distance }: Before): Mat4 => translation(-x, -y, distance);
+/** What a camera that stands straight before a plane has before it. */
+export const sightBefore = ({ x, y, distance }: Before): Sight => ({ view: translation(-x, -y, distance), near: distance * NEAREST });
 
 /**
  * The view-projection matrix of that camera. What it shows of the plane is always the part from (0, 0) to
@@ -122,15 +122,16 @@ export const viewBefore = ({ x, y, distance }: Before): Mat4 => translation(-x, 
  * while the plane stays where it is.
  */
 export function cameraBefore({ x, y, distance: f }: Before, width: number, height: number): Mat4 {
-  const a = (FAR + NEAR) / (FAR - NEAR);
-  const b = (-2 * FAR * NEAR) / (FAR - NEAR);
+  const near = f * NEAREST;
+  const a = (FAR + near) / (FAR - near);
+  const b = (-2 * FAR * near) / (FAR - near);
   return [(2 * f) / width, 0, 0, 0, 0, (-2 * f) / height, 0, 0, (2 * x) / width - 1, 1 - (2 * y) / height, a, 1, -f, f, a * f + b, f];
 }
 
 /** How far a point is ahead of a camera. */
 const aheadOf = (view: Mat4, [x, y, z]: Vec3): number => view[2]! * x + view[6]! * y + view[10]! * z + view[14]!;
 /** Whether a camera has gone past the point of a group, or has come so near that nothing on a plane there could be seen. */
-export const isPast = (world: Mat4, view: Mat4): boolean => !(aheadOf(view, [world[12]!, world[13]!, world[14]!]) > NEAR);
+export const isPast = (world: Mat4, { view, near }: Sight): boolean => !(aheadOf(view, [world[12]!, world[13]!, world[14]!]) > near);
 
 /** Far below what can be seen, and far above what rounding leaves behind. */
 const clean = (v: number): number => Math.round(v * 1e9) / 1e9 + 0;
@@ -161,7 +162,7 @@ export function planeSeen(world: Mat4, view: Mat4, turn: number, focal: number, 
   // A group without a size shows nothing, in whatever plane.
   const size = long > 0 && Number.isFinite(long) ? long : 1;
   const distance = aheadOf(view, at);
-  const deep = !passed && distance > NEAR && Number.isFinite(distance) ? distance / focal : 1;
+  const deep = !passed && distance > 0 && Number.isFinite(distance) ? distance / focal : 1;
   /** The camera's axes in the world: its view, turned round. */
   const axes: Mat4 = [view[0]!, view[4]!, view[8]!, 0, view[1]!, view[5]!, view[9]!, 0, view[2]!, view[6]!, view[10]!, 0, 0, 0, 0, 1];
   const facing = turn === 0 ? axes : multiply(axes, rotationZ(turn));
@@ -321,7 +322,7 @@ export function coveredBy(items: readonly OrderItem[], { x, y, distance }: Befor
       const near = distance / ahead;
       const px = x + (p[0] - x) * near;
       const py = y + (p[1] - y) * near;
-      if (!(ahead >= NEAR) || !Number.isFinite(px + py)) return whole;
+      if (!(ahead >= distance * NEAREST) || !Number.isFinite(px + py)) return whole;
       left = Math.min(left, px);
       right = Math.max(right, px);
       top = Math.min(top, py);

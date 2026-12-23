@@ -16,7 +16,7 @@ import { hexOf } from "../compile/units.js";
 import type { Expectation, ExpectStmt, Span } from "../syntax/ast.js";
 import { quoted, type Report } from "../syntax/lexer.js";
 import type { RGBA, SceneInfo, Timeline } from "../timeline/ir.js";
-import { layerIndex } from "../timeline/placement.js";
+import { isDecorative, layerIndex } from "../timeline/placement.js";
 import { frameRecipe, type FrameRecipe } from "../timeline/recipe.js";
 import { colourKey } from "../timeline/color.js";
 import { coloursSeen, opacityWith, shadeWith, standsOut, type Colours } from "./colour.js";
@@ -79,7 +79,7 @@ class Check implements Record<Expectation, (expected: Expected) => void> {
       // Rounded down: a time that is a little too short must not look long enough.
       const [has, since] = [`${two(Math.floor((frames / this.tl.fps) * 100 + 1e-6) / 100)} s`, this.when(from)];
       this.about("W501", text, frames > 0
-        ? `can be read for ${has} (from ${since}) and needs ${least}: keep it for longer, let it come in faster, or say it in fewer words`
+        ? `can be read for ${has} (from ${since}) and needs ${least}: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on"`
         : outside
           ? `cannot be read: its middle is outside the frame for all the time it is there, and it needs ${least} in it. Move it in, or let it stop on its way`
           : `is never all there to be read, and needs ${least}: some of it goes, or its time is over, before all of it has come (at ${since}). Let it come in faster, or go later`);
@@ -124,10 +124,10 @@ class Check implements Record<Expectation, (expected: Expected) => void> {
     }
   }
 
-  /** The texts that an expectation is about. */
+  /** The texts that an expectation is about: those that somebody has to read. */
   private texts({ stmt, scene }: Expected): TextOn[] {
     const own = new Set(scene === null ? this.all.flatMap((e) => (e.stmt.what === stmt.what && e.scene !== null ? [e.scene.name] : [])) : []);
-    return this.reading.texts.filter(({ layer }) => (scene === null ? layer.scene === null || !own.has(layer.scene) : layer.scene === scene.name));
+    return this.reading.texts.filter(({ layer }) => !isDecorative(this.tl, layer) && (scene === null ? layer.scene === null || !own.has(layer.scene) : layer.scene === scene.name));
   }
 
   /** Reports something of a text, where that is written. */

@@ -7,4 +7,4 @@
  * would draw differently, or its picture would be handed to the encoder
  * differently.
  */
-export const ENGINE_VERSION = "0.0.13";
+export const ENGINE_VERSION = "0.0.14";

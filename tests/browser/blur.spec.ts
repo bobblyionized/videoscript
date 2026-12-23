@@ -9,7 +9,9 @@ import {
 } from "./helpers.js";
 
 // Motion blur: a layer is sampled at several times while the shutter is open (a quarter of a
-// frame each side of the frame time) and the samples are averaged.
+// frame each side of the frame time) and the samples are averaged. The shutter lets in more and
+// more light until the frame time and then less and less, so the sample in the middle counts the
+// most and those at the ends for next to nothing.
 //
 // Unless a test says otherwise it draws frame 5 of a 200x200 timeline with a black backdrop and
 // the default camera (focal length 277.78 px, a layer at depth 0 drawn one to one), at up to 12 taps.
@@ -56,6 +58,18 @@ const through = (value: number, perFrame: number): Track => ({ keys: [{ f: FRAME
 /** A track that is `open` when the shutter opens and `close` when it closes, and halfway at the frame. */
 const across = (open: number, close: number): Track => ({ keys: [{ f: FRAME - SHUTTER, v: open }, { f: FRAME + SHUTTER, v: close }] });
 
+/** How much of the light has come in by a time of the shutter, from 0 to 1: the area under a line that rises until the middle and falls as fast. */
+const letIn = (time: number): number => {
+  const t = Math.min(1, Math.max(0, time));
+  return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+};
+/** How far the shutter is open at each of so many taps, as shares of all their light. */
+const openAt = (taps: number): number[] => {
+  const open = Array.from({ length: taps }, (_, i) => 1 - Math.abs((2 * i + 1) / taps - 1));
+  const all = open.reduce((a, b) => a + b);
+  return open.map((v) => v / all);
+};
+
 /** A 200x200 timeline: a backdrop (black unless given), then the layers. */
 const scene = (layers: Layer[], extra: Partial<Timeline> = {}, bg: RGBA = BLACK): Timeline => tlOf(SIZE, SIZE, [backdrop(bg), ...layers], extra);
 
@@ -77,17 +91,6 @@ function expectNear(actual: number[], expected: number[], tolerance = 2): void {
   actual.forEach((v, i) => {
     expect(Math.abs(v - expected[i]!), `channel ${i} of [${actual}] against [${expected}]`).toBeLessThanOrEqual(tolerance);
   });
-}
-
-/** How many runs of consecutive values at or above `level` a row holds. */
-function runs(values: number[], level: number): number {
-  let n = 0;
-  let inside = false;
-  for (const v of values) {
-    if (v >= level && !inside) n++;
-    inside = v >= level;
-  }
-  return n;
 }
 
 /** The world matrix of a `w` x `h` box whose centre is at (x, y), scaled about that centre. */
@@ -148,13 +151,13 @@ test("a moving edge becomes a ramp", async ({ page }) => {
   // 15 px outside: beyond where the square is at shutter open or close.
   for (const x of [134, 135, 65, 64]) expect(at(bytes, x, 100), `column ${x}`).toEqual(OPAQUE_BLACK);
 
-  // The edge is a straight ramp from where the edge is at open to where it is at close:
-  // a pixel's value is the share of the shutter time the square covers it, to within half a tap.
+  // The edge is a soft ramp from where the edge is at open to where it is at close: a pixel's value is
+  // the share of the light that comes in while the square covers it, to within half of the strongest tap.
   const values = row(bytes, 100);
-  const halfTap = 255 / 24 + 2;
+  const halfTap = (255 * Math.max(...openAt(12))) / 2 + 2;
   for (let x = 60; x < 140; x++) {
     const centre = x + 0.5;
-    const share = Math.min(1, Math.max(0, (centre - 70) / 20), Math.max(0, (130 - centre) / 20));
+    const share = Math.min(letIn((centre - 70) / 20), letIn((130 - centre) / 20));
     expect(Math.abs(values[x]! - 255 * share), `column ${x} is ${values[x]}`).toBeLessThanOrEqual(halfTap);
   }
   // It only ever rises towards the square and falls away from it.
@@ -176,13 +179,17 @@ test("a moving edge becomes a ramp", async ({ page }) => {
 });
 
 test("the edge of what goes fast is an even slope, not a row of ghosts, and what goes slowly takes few taps", async ({ page }) => {
-  // The square crosses 80 px while the shutter is open: twice its own width. So it is half there at the most.
+  // The square crosses 80 px while the shutter is open: twice its own width. So it is nowhere for the whole time, and for the longest where it is at the frame.
   const fast = row(await render(page, scene([slider(WHITE, { posX: through(100, 160) })]), FRAME), 100);
   for (let x = 40; x < 160; x++) {
     const centre = x + 0.5;
-    const share = Math.max(0, Math.min(0.5, (centre - 40) / 80, (160 - centre) / 80));
+    const share = letIn((centre - 40) / 80) - letIn((centre - 80) / 80);
     expect(Math.abs(fast[x]! - 255 * share), `column ${x} is ${fast[x]}`).toBeLessThanOrEqual(4);
   }
+  // It has no ends: the smear comes out of nothing and goes back into it, where a shutter that is open or shut would leave a step in its slope.
+  const slope = (x: number): number => fast[x + 1]! - fast[x]!;
+  expect([slope(40), slope(41), slope(157), slope(158)].every((v) => Math.abs(v) <= 1), `${fast.slice(38, 48)}`).toBe(true);
+  expect(slope(78)).toBeGreaterThanOrEqual(4);
   // At a pixel and a half there are two. The edge is between 79.25 and 80.75, so three parts in sixteen of column 79 are white, and thirteen of column 80.
   const slow = scene([slider(WHITE, { posX: through(100, 3) })]);
   const few = await render(page, slow, FRAME);
@@ -202,11 +209,11 @@ test("what is squeezed and goes fast is what it would be if it were drawn at eve
   ]);
   const recipe = frameRecipe(tl, FRAME);
   const between = (a: Mat4, b: Mat4, t: number): Mat4 => a.map((v, i) => v + (b[i]! - v) * t);
-  const times = 128;
+  const times = openAt(128);
   const sum = new Float64Array(SIZE * SIZE * 4);
-  for (let k = 0; k < times; k++) {
-    const layers = recipe.picture.layers.map((layer) => (layer.kind === "backdrop" ? layer : { ...layer, model: between(layer.open, layer.close, (k + 0.5) / times) }));
-    (await renderRecipe(page, { ...recipe, picture: { ...recipe.picture, layers } }, SHARP)).forEach((v, i) => (sum[i]! += v / times));
+  for (const [k, light] of times.entries()) {
+    const layers = recipe.picture.layers.map((layer) => (layer.kind === "backdrop" ? layer : { ...layer, model: between(layer.open, layer.close, (k + 0.5) / times.length) }));
+    (await renderRecipe(page, { ...recipe, picture: { ...recipe.picture, layers } }, SHARP)).forEach((v, i) => (sum[i]! += v * light));
   }
   const now = await renderRecipe(page, recipe);
   const off = now.map((v, i) => Math.abs(v - sum[i]!));
@@ -507,37 +514,39 @@ test("a backdrop is never blurred", async ({ page }) => {
 test("every tap count draws, and one past what the shader holds is clamped", async ({ page }) => {
   // A 2 px bar crossing 96 px during the shutter: far enough that every tap leaves its own ghost.
   const tl = scene([rect("bar", 2, 60, WHITE, { posX: through(100, 192) }, BLUR)]);
-  const ghosts = async (blurTaps: number): Promise<{ bytes: number[]; seen: number }> => {
-    const bytes = await render(page, tl, FRAME, { blurTaps });
-    const values = row(bytes, 100);
-    const strongest = Math.max(...values);
-    return { bytes, seen: runs(values, strongest * 0.75) };
+  const ghosts = (blurTaps: number): Promise<number[]> => render(page, tl, FRAME, { blurTaps });
+  /** Each ghost is the bar where it is at one tap, as strong as the shutter is open then. */
+  const wanted = (taps: number): number[] => {
+    const values = new Array<number>(SIZE).fill(0);
+    openAt(taps).forEach((light, i) => {
+      const middle = 52 + (96 * (i + 0.5)) / taps;
+      for (let x = 0; x < SIZE; x++) values[x]! += 255 * light * Math.max(0, Math.min(x + 1, middle + 1) - Math.max(x, middle - 1));
+    });
+    return values;
   };
 
-  for (const taps of [1, 2, 3, 12, 16, 32]) {
-    const { bytes, seen } = await ghosts(taps);
-    expect(seen, `${taps} taps`).toBe(taps);
-    // Each ghost is the bar at one tap's share of its strength, and together they hold its light.
-    expect(Math.abs(Math.max(...row(bytes, 100)) - 255 / taps), `${taps} taps`).toBeLessThanOrEqual(1);
-    expect(Math.abs(coverage(bytes) - 120) / 120, `${taps} taps`).toBeLessThan(0.03);
+  for (const taps of [1, 2, 3, 12, 16, 32, 64]) {
+    const bytes = await ghosts(taps), values = row(bytes, 100);
+    wanted(taps).forEach((v, x) => expect(Math.abs(values[x]! - v), `${taps} taps, column ${x} is ${values[x]}`).toBeLessThanOrEqual(1.5));
+    // Together they hold its light.    expect(Math.abs(coverage(bytes) - 120) / 120, `${taps} taps`).toBeLessThan(0.03);
     // All of them between where the bar is at open (x 52) and at close (x 148).
     expect(bounds(bytes, SIZE, lit)!.x0, `${taps} taps`).toBeGreaterThanOrEqual(51);
     expect(bounds(bytes, SIZE, lit)!.x1, `${taps} taps`).toBeLessThanOrEqual(149);
   }
 
-  // The shader holds 64 taps, and there they are one slope. More than that is 64, not a crash and not a different picture.
-  const most = await ghosts(64);
-  expect(most.seen).toBe(1);
-  expect(Math.abs(coverage(most.bytes) - 120) / 120).toBeLessThan(0.03);
-  for (const taps of [65, 1000, 1e9, Number.POSITIVE_INFINITY]) expect(differing((await ghosts(taps)).bytes, most.bytes), `${taps} taps`).toBe(0);
+  // The shader holds 64 taps, and there they are no ghosts any more but one slope up and one down, as if it were drawn at every moment.
+  // More than that is 64, not a crash and not a different picture.
+  const most = await ghosts(64), values = row(most, 100);
+  wanted(4000).forEach((v, x) => expect(Math.abs(values[x]! - v), `column ${x} is ${values[x]}`).toBeLessThanOrEqual(0.15 * v + 1.5));
+  for (const taps of [65, 1000, 1e9, Number.POSITIVE_INFINITY]) expect(differing(await ghosts(taps), most), `${taps} taps`).toBe(0);
 
   // A count that is no count draws the layer once, as 1 does; a fraction counts down.
   const one = await ghosts(1);
   for (const taps of [0, -3, 0.9, Number.NaN, Number.NEGATIVE_INFINITY]) {
-    expect(differing((await ghosts(taps)).bytes, one.bytes), `${taps} taps`).toBe(0);
+    expect(differing(await ghosts(taps), one), `${taps} taps`).toBe(0);
   }
-  expect(differing((await ghosts(2.9)).bytes, (await ghosts(2)).bytes)).toBe(0);
-  expect(differing((await ghosts(12.5)).bytes, (await ghosts(12)).bytes)).toBe(0);
+  expect(differing(await ghosts(2.9), await ghosts(2))).toBe(0);
+  expect(differing(await ghosts(12.5), await ghosts(12))).toBe(0);
 });
 
 test("open and close within 1e-4 of each other draw one tap, the layer at the frame", async ({ page }) => {
@@ -753,8 +762,8 @@ test("blur is measured in frame pixels: at half scale it is the same picture at 
   for (const x of [67, 68, 32, 31]) expect(values[x]!, `column ${x}`).toBe(0);
   for (let x = 30; x < 70; x++) {
     const centre = x + 0.5;
-    const share = Math.min(1, Math.max(0, (centre - 35) / 10), Math.max(0, (65 - centre) / 10));
-    expect(Math.abs(values[x]! - 255 * share), `column ${x} is ${values[x]}`).toBeLessThanOrEqual(255 / 12 + 2);
+    const share = Math.min(letIn((centre - 35) / 10), letIn((65 - centre) / 10));
+    expect(Math.abs(values[x]! - 255 * share), `column ${x} is ${values[x]}`).toBeLessThanOrEqual((255 * Math.max(...openAt(12))) / 2 + 2);
   }
   expect(Math.abs(coverage(bytes) - 400) / 400).toBeLessThan(0.01);
 });

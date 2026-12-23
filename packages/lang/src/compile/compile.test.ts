@@ -1216,7 +1216,7 @@ describe("diagnostics", () => {
       for (const prop of ["pos 1 2 3 4", "scale 1 2 3", "opacity 1 1", "tilt 1 2 3", "radius 1 2", "fill red blue", "stroke red 1 2", "shadow red 1 0 0 0", "blend add add", "anchor 0 0 0"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E110"]);
       }
-      for (const prop of ['font "Inter" "Anton"', "size 1 2", "weight 1 2", "color red blue", "align left right", "tracking 1 2", "leading 1 2", "wrap 1 2", "fit 1 2", "figures normal tabular"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E110"]);
+      for (const prop of ['font "Inter" "Anton"', "size 1 2", "weight 1 2", "color red blue", "align left right", "tracking 1 2", "leading 1 2", "wrap 1 2", "fit 1 2", "figures normal tabular", "decorative on off"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E110"]);
       for (const prop of ["zoom 1 2", "roll 1 2", "look 1 2 3 4", "exposure 1 2", "grain 1% 2%"]) expect(codes(scene(prop)), prop).toEqual(["E110"]);
     });
     test("a step with more or fewer parts than the start", () => {
@@ -1297,7 +1297,7 @@ describe("diagnostics", () => {
         "stroke red 2%", "dash 2% 2%", "shadow red 4% 0 0", "fill 12"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E204"]);
       }
-      for (const prop of ["size 10deg", "weight 400px", "tracking 2%", "color 5", 'font 12', "leading 100px", "wrap 10deg", "fit 1s", "figures 5"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E204"]);
+      for (const prop of ["size 10deg", "weight 400px", "tracking 2%", "color 5", 'font 12', "leading 100px", "wrap 10deg", "fit 1s", "figures 5", "decorative 1"]) expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E204"]);
       for (const prop of ["zoom 10px", "look 10deg 0", "orbit 10px 0", "roll 10%", "exposure 10%", "contrast 10px", "temperature 10%", "rgbsplit 10%", "blur 10%"]) {
         expect(codes(scene(prop)), prop).toEqual(["E204"]);
       }
@@ -1587,8 +1587,8 @@ describe("diagnostics", () => {
     test("to this kind of element", () => {
       expect(diag(scene("ellipse 1 1:", "  radius 4"), "E212")).toMatchObject({ line: 4, col: 5, endCol: 11 });
       const wrong: [string, string[]][] = [
-        ["group", ["anchor 0% 0%", "radius 2", "clip off", "motionblur off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
-        ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
+        ["group", ["anchor 0% 0%", "radius 2", "clip off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
+        ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular", "decorative on"]],
         ["ellipse 1 1", ["radius 2"]],
         ["poly 5 10", ["size 1 1", "radius 2", "count 5"]],
         ["star 5 10 4", ["size 1 1"]],
@@ -1608,7 +1608,7 @@ describe("diagnostics", () => {
     });
     test("element properties do not belong in a scene or at the top level", () => {
       for (const prop of ["pos 0 0", "scale 1", "rotate 0", "tilt 0 0", "opacity 1", "anchor 0 0", "blend add", "motionblur off", "fill red", "stroke red 1", "dash 1 1", "trim 0 1",
-        "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal"]) {
+        "size 1 1", "radius 1", "shadow red 1 0 0", 'font "Inter"', "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures normal", "decorative on"]) {
         expect(codes(scene(prop)), `scene: ${prop}`).toEqual(["E212"]);
         expect(codes(`${P30}\n${prop}\nscene s for 1s\n`), `top: ${prop}`).toEqual(["E212"]);
       }
@@ -1620,7 +1620,7 @@ describe("diagnostics", () => {
       for (const prop of ["anchor 0% 0% -> 100% 100%", "blend add -> screen", "motionblur on at 10f", "dash 1 1 -> 2 2"]) {
         expect(codes(scene("rect 1 1:", `  ${prop}`)), prop).toEqual(["E212"]);
       }
-      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "align left -> right", "tracking 0 -> 4 over 5f", "leading 1 -> 2", "wrap 1 -> 2", "fit 1 at 5f", "figures normal -> tabular"]) {
+      for (const prop of ['font "Inter" -> "Anton"', "size 10% -> 20%", "weight 400 -> 700", "align left -> right", "tracking 0 -> 4 over 5f", "leading 1 -> 2", "wrap 1 -> 2", "fit 1 at 5f", "figures normal -> tabular", "decorative off -> on"]) {
         expect(codes(scene('text "x":', `  ${prop}`)), prop).toEqual(["E212"]);
       }
     });

@@ -143,12 +143,6 @@ function legsOf({ keys, places, stmt }: Motion, goals: readonly Goal[], { from, 
   return legs;
 }
 
-/** The middle between two sides of a box. One that is off the point that a thing turns about by no more than the box may be is that point. */
-const middleOf = (from: number, size: number): number => {
-  const middle = tidy(from + size / 2);
-  return Math.abs(middle) < 2e-3 ? 0 : middle;
-};
-
 const isOneSpot = (a: Spot, b: Spot): boolean =>
   a.name?.name === b.name?.name && a.at.every((v, i) => (v ?? 0) === (b.at[i] ?? 0)) && a.share.every((v, i) => v === b.share[i]);
 
@@ -301,7 +295,7 @@ export class Followers extends Crossings {
   private aim(name: IdentValue, { stmt, name: what }: Motion, { led, scene }: Goer): Aim | undefined {
     const place = this.placeNamed(name, stmt, what, true);
     if (place === undefined) return undefined;
-    const { layer, box } = place;
+    const { layer } = place;
     const who = led === null ? "the camera" : "this element";
     let problem: string | undefined;
     if (layer.scene !== null && layer.scene !== scene) {
@@ -316,7 +310,7 @@ export class Followers extends Crossings {
       this.report("E309", name.span, problem);
       return undefined;
     }
-    return { layer, middle: this.changes(place) ? null : [middleOf(box.x, box.w), middleOf(box.y, box.h)] };
+    return { layer, middle: this.middleOf(place) };
   }
 
   private settle({ layer, block, added, atRest }: Led, motions: readonly Motion[], goer: Goer, aims: ReadonlyMap<Spot, Aim>): void {

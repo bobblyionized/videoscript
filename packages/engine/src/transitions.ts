@@ -168,7 +168,7 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
     const edges = edgesOf(colors.length, seed);
     const { rows: cut, pieces, torn } = stripAt(draw, rows, edges);
     passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
-      uSeed: seed >>> 0, uMirror: way === 0 ? 1 : 0, uRows: cut.length, uRow: cut.flatMap(({ to, at, gap }) => [to, at, gap]), uTorn: torn, uOpen: STEP_OPEN / steps, uSliver: SLIVER,
+      uSeed: seed >>> 0, uMirror: way === 0 || way === 90 ? 1 : 0, uDown: way % 180 === 90 ? 1 : 0, uRows: cut.length, uRow: cut.flatMap(({ to, at, gap }) => [to, at, gap]), uTorn: torn, uOpen: STEP_OPEN / steps, uSliver: SLIVER,
       uPieces: pieces.length, ...(pieces.length > 0 ? { uPiece: pieces.flatMap(({ x, y, w, h }) => [x, y, w, h]), uPieceAt: pieces.map(({ at }) => at) } : {}),
       uCount: colors.length, uEdge: edges, ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
     });

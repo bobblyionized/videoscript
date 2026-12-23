@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in Part 1, plus `@modelcontextprotocol/sdk` 1.32.3 (MIT), used only by `packages/mcp` and only its server over stdio.
 
-**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). The four studies in `m2-studies/` are the acceptance test. `docs/research/references/timings.md` holds the numbers behind every default.
+**Spec:** `docs/superpowers/specs/2026-12-21-motion-toolkit-design.md` ("the design"; section numbers below are its). The four studies (now finished, as `examples/{cards,type,scramble,pop}`) are the acceptance test. `docs/research/references/timings.md` holds the numbers behind every default.
 
 ## Global Constraints
 
@@ -757,7 +757,7 @@ it.each(EXAMPLES)("finds the same frames as the exact way: %s", (file) => { for 
 **Files:**
 - Create: `examples/{cards,type,scramble,pop}/` (the script, a `README.md` of ten lines, the storyboard's words)
 - Modify: `plugin/skills/videoscript/{SKILL.md,language.md,craft.md}`, `scripts/bundle-plugin.mjs` (the examples ship with the plugin), `README.md`
-- Delete: `docs/superpowers/plans/m2-studies/` once its scripts are examples
+- Delete: `docs/superpowers/plans/m2-studies/` once its scripts are examples (done)
 
 - [ ] **Step 1:** All four compile without a warning. `tests/skill.test.ts` compiles every example, and every code block in the three files of the skill.
 - [ ] **Step 2:** Each piece is boarded, drawn and looked at frame by frame beside its reference's table in `timings.md`. For each row of the table: is there something in the piece that does the same job at the same pace? Where not, the piece is changed; where the language makes it hard, the language is, in the task that owns it. What carries over, what never stops, how entrances overlap: the six points under "What all of them share" are checked for each piece as well.

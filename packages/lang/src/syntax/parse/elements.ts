@@ -49,7 +49,7 @@ export const PROPERTIES: ReadonlySet<string> = new Set([
   "pos", "pin", "scale", "rotate", "tilt", "opacity", "anchor", "blend", "blur", "motionblur", "fill", "stroke", "cap", "join", "dash", "taper", "wobble", "trim", "size", "radius", "shadow", "glow",
   "gradientmap", "duotone", "threshold", "posterize", "invert", "tint", "halftone", "pixelate", "scramble", "zoomblur", "displace", "grit", "reflect", "echo",
   "turn", "clip", "flat", "fixed", "zindex", "mask", "step",
-  "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures",
+  "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "decorative",
   "look", "zoom", "orbit", "roll", "dof",
   "exposure", "contrast", "saturation", "temperature", "vignette", "grain", "rgbsplit",
 ]);

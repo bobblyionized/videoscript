@@ -5,7 +5,7 @@
 import type { FinishDraw, FrameRecipe, Picture } from "@videoscript/lang";
 import { drawFinishOver, drawOwnFinish } from "./finish.js";
 import type { Lent } from "./passes.js";
-import type { Painter, Placed } from "./picture.js";
+import { glows, type Painter, type Placed } from "./picture.js";
 import type { Quality } from "./renderer.js";
 import { BEHIND, TRANSITIONS } from "./transitions.js";
 
@@ -29,17 +29,26 @@ export interface Shared {
 
 /** Draws all layers of a picture, on black, and does to it what is done to all of it. `behind` draws its ground once more, with something on that. */
 export function drawPicture(gl: WebGL2RenderingContext, painter: Painter, onto: Lent, { picture, ground, placed }: Laid, pxScale: number, behind: ((ground: Lent, onto: Lent) => void) | null = null): void {
-  const first = behind === null ? onto : painter.passes.frame(onto);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, first.target.framebuffer);
-  gl.clearColor(0, 0, 0, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  painter.draw(ground, first.target.framebuffer, first, true);
-  if (behind !== null) {
-    behind(first, onto);
-    painter.passes.giveBack(first);
-  }
-  painter.draw(placed, onto.target.framebuffer, onto, true);
+  painter.lit(glows(picture), onto, (on) => {
+    const first = behind === null ? on : painter.passes.frame(onto);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, first.target.framebuffer);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    painter.draw(ground, first.target.framebuffer, first, true);
+    if (behind !== null) {
+      behind(first, on);
+      painter.passes.giveBack(first);
+    }
+    painter.draw(placed, on.target.framebuffer, on, true);
+  });
   painter.treatFrame(onto.target, onto, pxScale, picture);
+}
+
+/** Puts a finished frame on another target of the same size. */
+function copy(gl: WebGL2RenderingContext, from: Lent, onto: Lent): void {
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.target.framebuffer);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, onto.target.framebuffer);
+  gl.blitFramebuffer(0, 0, from.width, from.height, 0, 0, onto.width, onto.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
 }
 
 /** Draws the frame, all but the finish that both have. */
@@ -64,13 +73,20 @@ export function drawShared(gl: WebGL2RenderingContext, painter: Painter, onto: L
   for (const one of [a, b]) if (one) passes.giveBack(one);
   if (over === null) return;
 
-  if (under === null) painter.draw(over.placed, onto.target.framebuffer, onto, true);
-  else {
+  const isBright = glows(over.picture);
+  if (under === null) {
+    painter.lit(isBright, onto, (on) => {
+      if (on !== onto) copy(gl, onto, on);
+      painter.draw(over.placed, on.target.framebuffer, on, true);
+    });
+  } else {
     const alone = passes.frame(onto);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, alone.target.framebuffer);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    painter.draw(over.placed, alone.target.framebuffer, alone, false);
+    painter.lit(isBright, alone, (on) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, on.target.framebuffer);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      painter.draw(over.placed, on.target.framebuffer, on, false);
+    });
     drawFinishOver(passes, alone, under, onto, apart!.over, quality, pxScale);
     passes.giveBack(alone, under);
   }

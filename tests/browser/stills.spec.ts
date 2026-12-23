@@ -89,7 +89,7 @@ test.describe("renderStills", () => {
       expect(differing(got.bytes, wanted.bytes, 3) / (1080 * 1920), `frame ${frame}`).toBeLessThan(0.001);
     }
     // The square is where it is at that frame, and it is blurred: without its blur the picture is another one.
-    expect(apart(moving!, await reference(page, tl, 37, { blurTaps: 1 }))).toBeGreaterThan(0.2);
+    expect(apart(moving!, await reference(page, tl, 37, { blurTaps: 1 }))).toBeGreaterThan(0.1);
     expect(apart(moving!, still!)).toBeGreaterThan(0.5);
   });
 

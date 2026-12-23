@@ -548,10 +548,20 @@ describe("motionblur", () => {
     const both = named(compileOk(scene("rect 1 1:  #a", "  blur off", "  blur 12px")), "a");
     expect([both.motionBlur, evalTrack(both.tracks.blur, 0, 0)]).toEqual([false, 12]);
     expect(only("rect 1 1:", "  motionblur of")).toMatchObject({ code: "E209", fix: "off" });
-    expect(only("group:", "  motionblur off", "  rect 1 1").code).toBe("E212");
+    expect(only("group:", "  blur off", "  rect 1 1").code).toBe("W408");
     // One line has one problem: that it does not apply here, and not also what it is called today.
-    expect(only("group:", "  blur off", "  rect 1 1").code).toBe("E212");
     expect(only("rect 1 1:", "  blur on at 5f").code).toBe("E212");
+  });
+
+  test("of a group is that of all in it, but for what has its own", () => {
+    const tl = compileOk(scene(
+      "group:  #g", "  rect 1 1  #before", "  motionblur off", "  group:  #inner", "    rect 1 1  #a", "    rect 1 1:  #own", "      motionblur on",
+      '  text "ab" for 20f:  #letters', "    in fade 4f by letter",
+      "panel 10 10:  #p", "  motionblur off", "  rect 1 1  #b", "row:  #r", "  motionblur off", "  rect 1 1  #c", "group:  #loud", "  rect 1 1  #d"));
+    const sharp = (id: string): boolean[] => tl.layers.filter((l) => l.id === id || l.of === id).map((l) => !l.motionBlur);
+    for (const id of ["g", "before", "inner", "a", "p", "b", "r", "c"]) expect(sharp(id), id).toEqual([true]);
+    for (const id of ["own", "loud", "d"]) expect(sharp(id), id).toEqual([false]);
+    expect(sharp("letters")).toEqual([true, true, true]);
   });
 });
 

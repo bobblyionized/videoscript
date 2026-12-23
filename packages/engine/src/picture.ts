@@ -35,11 +35,11 @@ import { createTexture, deleteTexture, makeLevels, type Target } from "./gl/targ
 import type { Outlines } from "./letters.js";
 import { cornerOf, type LayerTexture, type SeenIn, type TextureLookup } from "./layer-texture.js";
 import {
-  MAX_BLUR_TAPS, MOST_SPREAD, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, onScreenScale, reachedBy, shiftHomography, shownPart, spreadOf, tapBounds, tapHomographies,
+  MAX_BLUR_TAPS, MOST_SPREAD, aimHomography, cameraOf, filterReads, invert3, isStill, layerHomography, nearEdge, onScreenScale, reachedBy, shiftHomography, shownPart, spreadOf, tapBounds, tapHomographies,
   tapsOver,
   type Rect,
 } from "./math.js";
-import { Passes } from "./passes.js";
+import { Passes, type Lent } from "./passes.js";
 import type { Filling } from "./patterns.js";
 import { TargetPool } from "./pool.js";
 import { scaleSeen } from "./raster-cache.js";
@@ -47,6 +47,7 @@ import { MAX_TEXTURE_SIDE, contentBox, gridShift, paintedBox, rasterSize, scaleS
 import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
 import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
+import { HELD_FRAG } from "./shaders/effects.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 import { together } from "./together.js";
 
@@ -230,6 +231,10 @@ interface Treated {
   used: number;
 }
 
+/** Whether something on a picture glows. Its light is added to what is behind it, and that may be more than a screen can show. */
+export const glows = (picture: Picture): boolean => picture.layers.some(({ opacity, effects, picture: own }) =>
+  opacity > 0 && (effects.some(({ kind, values: [radius = 0, strength = 0] }) => kind === "glow" && radius > 0 && strength > 0) || (own !== null && glows(own))));
+
 export class Painter {
   private readonly pool: TargetPool;
   /** What is done to a texture or to a finished frame. Who draws a frame of several pictures needs them too. */
@@ -307,6 +312,8 @@ export class Painter {
     const drawn: Rect = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
     const seen = tapHomographies(view.picture, layer, this.taps, view.full, { holds: () => this.holds(layer), drawn });
     if (!seen) return null;
+    const near = layer.kind === "backdrop" ? null : nearEdge(cameraOf(view.picture, layer).viewProj, layer.model, layer.width, layer.height);
+    if (near === "nothing") return null;
     let homographies = view.x === 0 && view.y === 0 ? seen : seen.map((h) => aimHomography(h, view.x, view.y));
     // A storyboard shows what is in the picture and where, and its pencil draws a soft edge as two lines. So nothing is blurred there, nor out of focus.
     const { blur } = layer;
@@ -314,7 +321,7 @@ export class Painter {
     const treatment: Treatment = view.calm > 0 ? { filling, effects: sketched(layer.effects), blur: 0 } : { filling, effects: layer.effects, blur };
 
     let texture: LayerTexture | null;
-    let { edges } = layer;
+    let edges = near === null ? layer.edges : [...(layer.edges ?? []), near];
     /** Where the layer's box begins, in the pixels that the homographies count. */
     let [x, y] = [0, 0];
     /** What is drawn in the layer's place begins at another point of it. */
@@ -675,21 +682,25 @@ export class Painter {
         this.treatments++;
         continue;
       }
-      const { picture, view, target } = sheet;
-      this.into(target.framebuffer, view);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      const ground = picture.layers.find((layer) => layer.kind === "backdrop")?.fill;
-      const solid = picture.clip !== null && ground?.kind === "solid" ? ground.color : null;
-      if (solid) {
-        const [r, g, b, a] = solid;
-        gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(0, 0, view.width, view.height);
-        gl.clearColor(r * a, g * a, b * a, a);
+      const { picture, view, target, texture } = sheet;
+      const { width, height } = view;
+      this.lit(glows(picture), { target, tex: target.texture, x: 0, y: 0, width, height, step: 1, drawn: texture.drawn! }, (on) => {
+        this.into(on.target.framebuffer, view);
+        gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.disable(gl.SCISSOR_TEST);
-      }
-      this.draw(sheet.placed ?? [], target.framebuffer, view, solid !== null && solid[3] >= 1);
+        const ground = picture.layers.find((layer) => layer.kind === "backdrop")?.fill;
+        const solid = picture.clip !== null && ground?.kind === "solid" ? ground.color : null;
+        if (solid) {
+          const [r, g, b, a] = solid;
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(0, 0, width, height);
+          gl.clearColor(r * a, g * a, b * a, a);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.disable(gl.SCISSOR_TEST);
+        }
+        this.draw(sheet.placed ?? [], on.target.framebuffer, view, solid !== null && solid[3] >= 1);
+      });
+      this.into(target.framebuffer, view);
       if (picture.clip) this.drawBox(picture.clip, view, CUT, [1, 1, 1, 1], -1);
       if (picture.edge) {
         const { color: [r, g, b, a], width } = picture.edge.stroke;
@@ -699,6 +710,18 @@ export class Painter {
       this.pictures++;
     }
     this.due = [];
+  }
+
+  /**
+   * Has `draw` draw a picture onto `onto`. While something on that glows, the light on it is added up in half floats and only then
+   * brought back to what a screen can show, for channel by channel it would lose its hue.
+   */
+  lit(isBright: boolean, onto: Lent, draw: (on: Lent) => void): void {
+    if (!isBright) return draw(onto);
+    const all = this.passes.frame(onto, true);
+    draw(all);
+    this.passes.draw("held", HELD_FRAG, onto, { Source: all });
+    this.passes.giveBack(all);
   }
 
   /** Draws layers in order onto a target. `opaque` says that there is something behind them everywhere, and that it stays opaque. */

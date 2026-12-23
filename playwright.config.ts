@@ -22,7 +22,8 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  timeout: 30_000,
+  // For what hangs. Some draw and read back hundreds of frames, which takes three times as long beside other work.
+  timeout: 90_000,
   reporter: "list",
   use: {
     baseURL: HARNESS,

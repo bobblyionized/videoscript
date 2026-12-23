@@ -183,6 +183,11 @@ describe("explainCode", () => {
 const shown = (n: number): string => String(Math.round(n * 1000) / 1000);
 
 describe("explainAt", () => {
+  test("says of a text that nobody has to read it, whole or in pieces", () => {
+    const said = (...lines: string[]): boolean => explainAt(timeline(['project "t" 1000x1000 @10', "scene a for 2s:", '  text "481":', ...lines.map((line) => `    ${line}`), ""].join("\n")), 15).includes("color #ffffff, decorative on\n");
+    expect([said("size 40px"), said("decorative off"), said("decorative on"), said("decorative on", "in rise 2f by letter stagger 1f")]).toEqual([false, false, true, true]);
+  });
+
   test("the notes of a scene, and those of a moment with its frame", () => {
     const said = explainAt(timeline('project "t" 100x100 @10\nscene a for 2s:\n  note "a square grows"\n  note "it lands" at 1s\n  note "it starts" at 0f\n  rect 9 9\n'), 3).split("\n");
     expect(said.slice(1, 5)).toEqual(["scene a, frames 0 to 19", "  note: a square grows", "  note of frame 0: it starts", "  note of frame 10: it lands"]);

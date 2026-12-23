@@ -1,6 +1,6 @@
 # Craft
 
-Numbers and techniques for pieces that look designed. Frames are for 60 fps; halve them for 30. Sizes are for 1080x1920 where nothing else is said. Every script here has been rendered and looked at. They use the palette `ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73`; take the technique and bring your own colours, shapes and words.
+Numbers and techniques for pieces that look designed. Frames are for 60 fps; halve them for 30, and take four tenths of them for 24. Sizes are for 1080x1920 where nothing else is said. Every script here has been rendered and looked at. They use the palette `ink #16181d, paper #eceae4, sun #ffb52e, sea #1f4f73`; take the technique and bring your own colours, shapes and words.
 
 ## What makes it look made by a person
 
@@ -9,6 +9,8 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 - **Things overlap.** The next move begins before the last has ended. A row of moves that wait for each other looks like a slideshow.
 - **Speed has contrast.** Quick, then still. A piece in which everything drifts is as tiring as one in which everything jumps.
 - **The same kind of thing moves the same way.** All text enters on one curve, all cards on another.
+- **Nothing stops dead.** What has landed goes on by a degree, a percent, a few pixels, until the next thing happens.
+- **It has a surface.** Light from one side, paper, print, grain, a shadow that is right. Flat shapes in flat colours need very good shapes.
 - **It knows what to leave out.** Two or three moving things at a time, one of them the point. No decoration that has no job.
 
 ## Timing
@@ -24,9 +26,14 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 | Folds away to nothing | 14 to 20 | `m3Exit` |
 | The fade that goes with a move | 6 to 10 in, 5 to 8 out | `soft` |
 | Between siblings that follow each other | 2 to 5 apart, all on one curve | |
-| The camera's drift | the whole scene, 4% to 8% of zoom | `soft` |
+| The camera's drift | the whole scene, 4% to 8% of zoom | `soft`, or `linear` when it goes on through a cut |
+| What goes on after a landing | until the next thing happens: 3 to 10 degrees, or 2% to 4% | `linear` |
 
 **On the beat.** At 120 BPM and 60 fps a beat is 30 frames. What must hit the beat is the moment that is seen: a landing, a press, a frame full of colour. Where that moment lies depends on the easing. `depart` and `m3Exit` hit at their end. `pro` is fastest in its middle, which is where a cut belongs. `arrive` and `pop` have done most of the way after a third. A hit up to 3 frames early feels right; one that is late feels wrong.
+
+**A rest that is alive.** Put the slow step into the same chain: `scale 80% -> 100% ease arrive over 24f -> 103% ease linear`. A figure that only stands there is drawn eight times a second, each time a little elsewhere: `step 8fps` with `wiggle pos 8px 6px every 0.5s`. A clock that runs, light that crosses, a line that boils do the same for a whole picture.
+
+**One after the other.** Things that do the same follow each other by 2 to 5 frames, and one of them does it a little differently. Easings are read off a reference, and compared, in [reference.md](reference.md#reading-an-easing).
 
 **Reading.** Text stands completely still for 0.6 seconds a word, and never less than 0.8 seconds in all. Type that is cut to a beat is another thing: one big word at a time, 12 to 20 frames each, because a word that fills the frame is taken in at once. Let such a sentence end on a picture in which all of it can be read.
 
@@ -42,7 +49,8 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
   | 1920x1080 | 140 to 260 | 64 to 100 | 40 | 120 at the sides, 80 at the top. Nothing that matters in the lowest 110, where players draw their controls |
 - **Tracking:** big bold type wants less room, about -3% of its size: `tracking -4px` at 130 px, `-8px` at 260 px.
 - **Pairs:** Inter alone does most jobs. Instrument Serif is for warmth, Anton for a shout, JetBrains Mono for small technical labels.
-- **Margins** are the same in every scene.
+- **Margins** are the same in every scene. Small type keeps 30 px of air to everything: the edge of the frame, a panel, a letter. A lone letter beside a word is read with it.
+- **A word needs a ground of its own.** Over a picture that changes, leave it a gap to stand in, or give it the lightest colour there is and a hard dark shadow. A thin outline round a dark word on dark things cannot be read, however large it is.
 - **Hollow letters,** a clear `color` with a `stroke`, are for Anton and Instrument Serif. Inter and JetBrains Mono build their letters from strokes that overlap, and hollow they show it.
 - **Colour:** one colour takes most of the frame, a second a good part, and the accent a tenth or less. The accent goes to what matters.
 - **Scale:** let one thing be very big. A shape that is cut off by the frame looks bolder than one that fits politely inside.
@@ -59,6 +67,17 @@ Numbers and techniques for pieces that look designed. Frames are for 60 fps; hal
 | Time passing, a soft end | `fade` or `blur` | 12 to 24 |
 
 **Carry a shape.** Write it outside the scenes, and centre a `pro` move on the cut so that it is at its fastest there. The example in [SKILL.md](SKILL.md) does this.
+
+**One thing becomes another in its place.** No shape turns into another shape here, and nothing should dissolve into something else. The first turns until it is seen edge on, and on that frame the other goes on from there. What they stand on, their size and their light are the same.
+
+```vs-scene
+rect 520 520 radius 90 for 30f:
+  fill linear(#f2f2ee, #b9b9b0, 60deg)
+  tilt 0deg 0deg -> 0deg 88deg ease depart over 7f at 23f
+star 9 290 210 at 30f:
+  fill linear(mix(sun, white, 40%), sun, 60deg)
+  tilt 0deg -88deg -> 0deg 18deg ease arrive over 26f -> 0deg 30deg ease linear
+```
 
 **Flood the frame.** A point of the next scene's colour grows until it is the background: slowly at first, then all at once. The circle has to be wider than the frame's diagonal, 2203 px for 1080x1920.
 
@@ -147,62 +166,38 @@ group:  #speaker
     pos -126px 0px
 ```
 
-**On a polished floor,** put a faint copy under it and a plate over the copy that fades into the floor's colour. An object that is not the same upside down needs `scale 100% -100%` on the copy.
-
-```vs-scene
-rect 480 640 radius 60:
-  fill sea
-  pos 540px 1500px
-  opacity 28%
-rect 1080 660:
-  fill linear(#eceae400, #eceae4, #eceae4, 90deg)
-  pos 540px 1510px
-rect 480 640 radius 60:
-  fill sea
-  pos 540px 860px
-```
+**On a polished floor** it has a `reflect 8px 30%`. If it hangs above the floor, the gap is twice its height, and moves with it: see [product.md](product.md).
 
 ### A line that rises from behind an edge
 
-There are no masks yet, so a plate in the colour of the background hides where the words come from. It works on a flat background only. The plate comes after the text in the file, starts just under the letters, and covers the whole way they travel.
+What is in a `panel` is cut to its box. A panel without a `fill` is only that: a window, as high as the line. It works on every background.
 
 ```vs-scene
-group:  #headline
+panel 1000 290:
   pos 50% 45%
   text "Louder":
     size 240px
     color ink
     tracking -8px
-    pos 0px 260px -> 0px 0px ease arriveSoft over 30f at 4f
-    pos 0px 0px -> 0px 260px ease depart over 14f at 96f
-  rect 1080 270:
-    fill paper
-    pos 0px 262px
+    pos 0px 290px -> 0px 0px ease arriveSoft over 30f at 4f
+    pos 0px 0px -> 0px -290px ease depart over 14f at 96f
 ```
 
 ### A list that arrives as one gesture
 
-One curve, one length, four frames apart. The odd one out carries the accent.
+One curve, one length, four frames apart. The odd one out carries the accent. The `pos` of what is in a layout is an offset from its place.
 
 ```vs-scene
-group:  #list
-  pos 50% 50%
-  rect 760 150 radius 40:
-    fill sea
-    pos 0px -200px -> 0px -270px ease arriveSoft over 26f
-    opacity 0% -> 100% ease soft over 10f
-  rect 760 150 radius 40 at 4f:
-    fill sea
-    pos 0px -20px -> 0px -90px ease arriveSoft over 26f
-    opacity 0% -> 100% ease soft over 10f
-  rect 760 150 radius 40 at 8f:
-    fill sun
-    pos 0px 160px -> 0px 90px ease arriveSoft over 26f
-    opacity 0% -> 100% ease soft over 10f
-  rect 760 150 radius 40 at 12f:
-    fill sea
-    pos 0px 340px -> 0px 270px ease arriveSoft over 26f
-    opacity 0% -> 100% ease soft over 10f
+stack gap 30px stagger 4f:
+  each what, tone, letters in "Grind" sea white, "Pour" sea white, "Wait" sun ink, "Drink" sea white:
+    panel 760 150 radius 40:
+      fill tone
+      pos 0px 80px -> 0px 0px ease arriveSoft over 26f
+      opacity 0% -> 100% ease soft over 10f
+      text what:
+        size 64px
+        color letters
+        pin left 48px
 ```
 
 ### A swatch that becomes the card
@@ -233,48 +228,20 @@ ellipse 84 84:
 
 ### Dots that gather into a ring
 
-The group turns as a whole while each dot travels straight in: together that makes a spiral. The ring draws itself over the dots as they land. For other counts, the places on a circle of radius R are `R × sin a` and `-R × cos a`, with `a` going up by 360 over the count.
+The ring closes while it turns, and each dot comes two frames after the last: together that makes a spiral. The ring draws itself over the dots as they land.
 
 ```vs-scene
-group for 64f:  #orbit
-  pos 50% 50%
-  rotate -200deg -> 0deg ease arriveSoft over 62f
-  ellipse 44 44:
-    fill ink
-    pos 0px -420px -> 0px -170px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 2f:
-    fill ink
-    pos 297px -297px -> 120.2px -120.2px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 4f:
-    fill ink
-    pos 420px 0px -> 170px 0px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 6f:
-    fill ink
-    pos 297px 297px -> 120.2px 120.2px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 8f:
-    fill ink
-    pos 0px 420px -> 0px 170px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 10f:
-    fill ink
-    pos -297px 297px -> -120.2px 120.2px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 12f:
-    fill ink
-    pos -420px 0px -> -170px 0px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-  ellipse 44 44 at 14f:
-    fill ink
-    pos -297px -297px -> -120.2px -120.2px ease pro over 50f
-    scale 0% -> 100% ease pop over 14f
-ellipse 340 340 at 60f:
+ring 420 stagger 2f for 64f:
+  radius 420px -> 170px ease pro over 56f
+  turn -200deg -> 0deg ease arriveSoft over 62f
+  repeat 8:
+    ellipse 44 44:
+      fill ink
+      in pop 14f
+ellipse 340 340 at 58f:
   fill none
   stroke ink 44px
-  trim 0% 0% -> 0% 100% ease arrive over 18f
+  in draw 18f
   scale 106% -> 100% ease spring.stiff over 30f
 ```
 
@@ -283,16 +250,13 @@ ellipse 340 340 at 60f:
 Down fast, back on a spring. What the button does begins on the way up, a few frames after the lowest point.
 
 ```vs-scene
-group:  #button
-  pos 50% 50%
+panel hug 200px 50px radius 95:  #button
+  fill ink
+  shadow #16181d40 60px 0px 26px
   scale 100% -> 91% ease arrive over 6f -> 100% ease spring.stiff over 30f at 26f
-  rect 620 190 radius 95:
-    fill ink
-    shadow #16181d40 60px 0px 26px
   text "Start":
     size 84px
     color white
-    pos 0px -4px
 ellipse 2400 2400 at 34f:
   fill sun
   scale 0% -> 100% ease depart over 26f
@@ -307,6 +271,29 @@ path "M 0 260 C 0 90 120 0 260 0 C 400 0 520 90 520 260 C 520 430 400 520 260 52
   fill none
   stroke ink 26px
   trim 0% 0% -> 0% 100% ease pro over 60f
+```
+
+### A thing that flies
+
+A straight `pos` looks thrown by a machine. Put the thing at the end of an arm and turn the arm: it goes round in a curve and always looks where it goes. An arm at the end of an arm makes a path nobody can guess. One that is thrown has two moves at once, across at an even speed and up and down with `toss` and `fall`: give the one to a group and the other to what is in it.
+
+```vs-scene
+group:
+  pos 300px 1100px -> 820px 800px ease soft over 70f
+  rotate -20deg -> 250deg ease linear over 70f
+  group:
+    pos 330px 0px
+    rotate 0deg -> -320deg ease linear over 70f
+    ellipse 70 44:
+      fill ink
+      pos 150px 0px
+      rotate 90deg
+      echo 24 every 0.5f fade 100% taper 85%
+group:
+  pos 160px 0px -> 900px 0px ease linear over 60f
+  ellipse 90 90:
+    fill sun
+    pos 0px 1600px -> 0px 1000px ease toss over 30f -> 0px 1600px ease fall over 30f
 ```
 
 ### Depth from one camera move
@@ -335,24 +322,12 @@ text "NEAR":
 Half a beat apart, on one curve, with a little paper in the finish.
 
 ```vs-scene
-text "Less":
+text "Less\nbut\nbetter.":
   font "Instrument Serif"
   size 300px
   color ink
-  pos 540px 700px -> 540px 660px ease arriveSoft over 22f
-  opacity 0% -> 100% ease soft over 8f
-text "but" at 0.5b:
-  font "Instrument Serif"
-  size 300px
-  color ink
-  pos 540px 970px -> 540px 930px ease arriveSoft over 22f
-  opacity 0% -> 100% ease soft over 8f
-text "better." at 1b:
-  font "Instrument Serif"
-  size 300px
-  color ink
-  pos 540px 1240px -> 540px 1200px ease arriveSoft over 22f
-  opacity 0% -> 100% ease soft over 8f
+  leading 90%
+  in rise 22f by word stagger 0.5b
 vignette 8%
 grain 5%
 ```
@@ -362,27 +337,14 @@ grain 5%
 Flat discs, 14 px apart, make a wall, and a tilted group shows it. Small things need steps of 8 px. The light is a layer of its own on top: a gradient from see-through white to see-through black. The colour changes under it and the light stays where it is.
 
 ```vs-scene
+palette sea sun ease soft over 16f at 1s
 group:  #puck
-  pos 50% 50%
   tilt 58deg 0deg -> 34deg 0deg ease soft
-  ellipse 620 620:
-    fill #12344d -> #c07f12 ease soft over 16f at 1s
-    shadow #16181d59 90px 0px 70px
-  ellipse 620 620:
-    fill #12344d -> #c07f12 ease soft over 16f at 1s
-    pos 0px 0px -14px
-  ellipse 620 620:
-    fill #12344d -> #c07f12 ease soft over 16f at 1s
-    pos 0px 0px -28px
-  ellipse 620 620:
-    fill #12344d -> #c07f12 ease soft over 16f at 1s
-    pos 0px 0px -42px
-  ellipse 620 620:
-    fill #12344d -> #c07f12 ease soft over 16f at 1s
-    pos 0px 0px -56px
-  ellipse 620 620:
-    fill sea -> sun ease soft over 16f at 1s
-    pos 0px 0px -70px
+  shadow #16181d59 60px 0px 50px
+  repeat 6:
+    ellipse 620 620:
+      fill mix(sea, ink, if($i < 5, 45%, 0%))
+      pos 0px 0px ($i * -14px)
   ellipse 620 620:
     fill linear(#ffffff66, #ffffff00, #00000040, 55deg)
     pos 0px 0px -70px
@@ -390,7 +352,7 @@ group:  #puck
 
 ### Words that stand on a floor
 
-The floor is a rect laid flat with `tilt 90deg 0deg`. At its far edge it has the colour the sky has there, so the ground has no end. A word stands on it when its anchor is the line its letters stand on, 85.3% of the box in Anton, and its `pos` lies on the floor. Its shadow is the same word laid flat and turned over at the same point, so that the two always meet. The camera goes from word to word: `look` moves to the next one while `orbit` swings to the other side.
+The floor is a rect laid flat with `tilt 90deg 0deg`. At its far edge it has the colour the sky has there, so the ground has no end. A word stands on it when its anchor is the line its letters stand on, 85.3% of the box in Anton, and its `pos` lies on the floor. Its shadow is the same word laid flat and turned over at the same point, so that the two always meet. The camera goes from word to word while `orbit` swings to the other side.
 
 ```vs-scene
 bg linear(#c4d0d6, #dcdfdb, #dcdfdb, 90deg)
@@ -401,34 +363,21 @@ rect 16000 12000:  #floor
   anchor 50% 0%
   pos 540px 1200px 9000px
   tilt 90deg 0deg
-text "Walk":
-  font "Anton"
-  size 460px
-  color #16181d1f
-  anchor 50% 85.3%
-  pos 540px 1200px
-  tilt 90deg 0deg
-  scale 100% -85%
-text "on.":
-  font "Anton"
-  size 460px
-  color #16181d1f
-  anchor 50% 85.3%
-  pos 2050px 1200px 1500px
-  tilt 90deg 0deg
-  scale 100% -85%
-text "Walk":
-  font "Anton"
-  size 460px
-  color ink
-  anchor 50% 85.3%
-  pos 540px 1200px
-text "on.":
-  font "Anton"
-  size 460px
-  color ink
-  anchor 50% 85.3%
-  pos 2050px 1200px 1500px
+each word, x, z in "Walk" 540px 0px, "on." 2050px 1500px:
+  text word:
+    font "Anton"
+    size 460px
+    color #16181d1f
+    anchor 50% 85.3%
+    pos x 1200px z
+    tilt 90deg 0deg
+    scale 100% -85%
+  text word:
+    font "Anton"
+    size 460px
+    color ink
+    anchor 50% 85.3%
+    pos x 1200px z
 ```
 
 ### Flying through the words
@@ -436,24 +385,15 @@ text "on.":
 Each word is 1600 px behind the last one, and higher or lower, so that the camera passes it by and does not go through a letter. The next word is in sight while this one is read, half as large. The one after that fades in later, or it would show between the letters.
 
 ```vs-scene
-look 540px 800px 0px -> 540px 1500px 1600px ease pro over 44f at 24f
-look 540px 1500px 1600px -> 540px 800px 3200px ease pro over 44f at 92f
-text "Not":
-  font "Anton"
-  size 400px
-  color ink
-  pos 540px 800px
-text "one":
-  font "Anton"
-  size 400px
-  color ink
-  pos 540px 1500px 1600px
-text "more.":
-  font "Anton"
-  size 400px
-  color ink
-  pos 540px 800px 3200px
-  opacity 0% -> 100% ease soft over 14f at 50f
+look word.1 -> word.2 ease pro over 44f at 24f
+look word.2 -> word.3 ease pro over 44f at 92f
+each what, y, seen in "Not" 800px 0f, "one" 1500px 0f, "more." 800px 50f:  #word
+  text what at seen:
+    font "Anton"
+    size 400px
+    color ink
+    pos 540px y ($i * 1600px)
+    opacity if($i < 2, 100%, 0%) -> 100% ease soft over 14f
 ```
 
 ### A dark insert

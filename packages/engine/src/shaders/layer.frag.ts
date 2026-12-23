@@ -1,5 +1,5 @@
 import { MAX_BLUR_TAPS, PLAIN_READ } from "../math.js";
-import { DITHER } from "./pass.glsl.js";
+import { DITHER, OPENED } from "./pass.glsl.js";
 
 /**
  * Draws one layer, with its motion blur.
@@ -10,7 +10,8 @@ import { DITHER } from "./pass.glsl.js";
  * is sampled while the shutter is open. `uTaps` says how many of the array's
  * entries are in use; a layer that is not blurred has one.
  *
- * The pixel is the average of what the taps find there. A tap that finds
+ * The pixel is the average of what the taps find there, each counting for as
+ * much as the shutter is open then (see `OPENED`). A tap that finds
  * nothing counts as clear, so where the layer is at some taps only, it shows
  * in part: that is the smear. A pixel that comes out clear is left alone: it
  * would change nothing, and to blend it all the same takes a seventh of the time
@@ -50,8 +51,9 @@ import { DITHER } from "./pass.glsl.js";
  * inside it, and clamping would carry that colour outwards for ever. So a read
  * counts for as much as it overlaps the texture, and for nothing beyond it.
  *
- * A layer can be cut by straight edges (`uEdge`): of an output pixel that one of
- * them runs through, as much is seen as lies on its near side.
+ * A layer can be cut by straight edges (`uEdge`): the two that it comes and goes
+ * by, and the one where it is too near to the camera. Of an output pixel that one
+ * of them runs through, as much is seen as lies on its near side.
  *
  * The texture holds premultiplied alpha, so the average is of premultiplied
  * colours and opacity multiplies all four channels. Every test is written so
@@ -70,7 +72,7 @@ uniform float uOpacity;
 uniform bool uEverywhere;
 uniform int uEdges;
 /** Of a point p of the layer, dot(xy, p) <= z is seen. */
-uniform vec3 uEdge[2];
+uniform vec3 uEdge[3];
 out vec4 outColor;
 
 const float PLAIN = ${PLAIN_READ.toFixed(9)};
@@ -136,13 +138,18 @@ vec4 patchOf(mat3 m, vec3 pixel, vec3 q, int i, int taps) {
   return sum / reads;
 }
 
+${OPENED}
+
 /** What the taps find at a pixel. */
 vec4 sharp(vec3 pixel, int taps) {
   vec4 sum = vec4(0.0);
+  float light = 0.0;
   for (int i = 0; i < taps; i++) {
+    float lets = opened((float(i) + 0.5) / float(taps));
+    light += lets;
     vec3 q = uInverse[i] * pixel;
     if (q.z > 0.0) {
-      float on = uEdges > 0 ? within(uInverse[i], q) : 1.0;
+      float on = lets * (uEdges > 0 ? within(uInverse[i], q) : 1.0);
       if (!(on > 0.0)) continue;
       if (uReads > 0) {
         sum += on * patchOf(uInverse[i], pixel, q, i, taps);
@@ -152,7 +159,7 @@ vec4 sharp(vec3 pixel, int taps) {
       }
     }
   }
-  return sum / float(taps);
+  return sum / light;
 }
 
 ${more}void main() {
@@ -258,7 +265,8 @@ const MOST_READS = 48;
  * there would be a line in the picture.
  *
  * When the layer moves as well, every pair is taken at another time of the
- * shutter. Where a read lies in its row and when it is taken go on by a fixed
+ * shutter, and more of them near the moment of the frame, where that is open
+ * farthest. Where a read lies in its row and when it is taken go on by a fixed
  * part from one pair to the next, and start at another. Those four numbers are
  * the ones, of many thousands tried, with which the edge of a disc is nearest to
  * what it should be, whichever way it lies and moves.
@@ -269,7 +277,7 @@ uniform vec3 uFocus;
 ${DITHER}
 
 const float PI = 3.141592653589793;
-/** Which part of its row the first read lies at and how much farther along that of the next pair does; and the same for the part of the shutter it is taken at. */
+/** Which part of its row the first read lies at and how much farther along that of the next pair does; and the same for the part of the light that has come in when it is taken. */
 const vec2 ALONG = vec2(0.715, 0.599);
 const vec2 LATER = vec2(0.29, 0.16);
 
@@ -298,6 +306,9 @@ vec4 patchAt(mat3 m, vec3 q, vec2 scale) {
   vec2 way = lean >= 0.0 ? vec2(lean + most, xy) : vec2(xy, most - lean);
   return vec4(longest, abs(right.x * down.y - right.y * down.x) / longest, dot(way, way) > 0.0 ? normalize(way) : vec2(1.0, 0.0));
 }
+
+/** The time by which such a part of all the light has come in, from 0 to 1 (see \`opened\`). */
+float timeOf(float light) { return light < 0.5 ? sqrt(0.5 * light) : 1.0 - sqrt(0.5 * (1.0 - light)); }
 
 /** The inverse at a time of the shutter, from 0 to 1. */
 mat3 inverseAt(float time, int taps) {
@@ -363,7 +374,7 @@ vec4 disc(vec3 pixel, int taps, float radius) {
     total += 2.0 * left * chord;
     float along = chord * (2.0 * fract(ALONG.x + float(i) * ALONG.y) - 1.0);
     vec2 away = across * row * way + radius * along * vec2(-way.y, way.x);
-    mat3 m = inverseAt(fract(LATER.x + float(i) * LATER.y), taps);
+    mat3 m = inverseAt(timeOf(fract(LATER.x + float(i) * LATER.y)), taps);
     sum += left * chord * readAt(m, pixel.xy + away, size, scale, origin, share, across / pairs);
     sum += left * chord * readAt(m, pixel.xy - away, size, scale, origin, share, across / pairs);
   }

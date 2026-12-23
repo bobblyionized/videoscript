@@ -5,7 +5,7 @@
  * stand still while the element comes in, leaves or bobs. So an element is
  * measured as it is when it has settled.
  */
-import type { Layer, Source, Track } from "../timeline/ir.js";
+import type { Layer, Mat4, Source, Track } from "../timeline/ir.js";
 import { multiply, rotationZ, transformPoint, translation, type Vec3 } from "../timeline/mat.js";
 import type { Box } from "../timeline/path.js";
 import { around, isPanel } from "../timeline/picture.js";
@@ -113,12 +113,42 @@ export class LayerTree {
    * does not count, and nor does what is somewhere else, unless there is nothing but that.
    */
   contents(group: Layer, ink = false): Box | null {
-    const own = this.childrenOf(group).filter((child) => !isPinned(child));
-    const here = own.filter((child) => child.slot !== null || !this.away.has(child));
-    return boxAround((here.length === 0 ? own : here).flatMap((child) => {
+    return boxAround(this.counted(group).flatMap((child) => {
       const box = this.measure(child, ink);
       return box === null ? [] : [this.settled(child, group, box)];
     }));
+  }
+
+  /** What makes a group as large as it is. */
+  private counted(group: Layer): readonly Layer[] {
+    const own = this.childrenOf(group).filter((child) => !isPinned(child));
+    const here = own.filter((child) => child.slot !== null || !this.away.has(child));
+    return here.length === 0 ? own : here;
+  }
+
+  /**
+   * How much farther away than its own point the middle of an element is: for a group half way between the nearest and the
+   * farthest of what is in it. What has a box of its own lies in one plane, and so does what is in a flat picture.
+   */
+  depth(layer: Layer): number {
+    const [near, far] = this.reach(layer);
+    return tidy((near + far) / 2);
+  }
+
+  /** From where to where an element goes in depth, from its own point. */
+  private reach(layer: Layer): readonly [near: number, far: number] {
+    let [near, far] = [Infinity, -Infinity];
+    if (layer.flat || layer.mask !== null || this.sizeOf(layer) !== null) return [0, 0];
+    for (const child of this.counted(layer)) {
+      const box = this.measure(child);
+      if (box === null) continue;
+      const own = this.poseOf(child);
+      for (const z of this.reach(child)) for (const [x, y] of cornersOf(box)) {
+        const deep = transformPoint(own, [x, y, z])[2];
+        [near, far] = [Math.min(near, deep), Math.max(far, deep)];
+      }
+    }
+    return near > far ? [0, 0] : [near, far];
   }
 
   /** From the point an element is placed by down to the line that its first letters stand on; null for what has none. */
@@ -142,10 +172,15 @@ export class LayerTree {
     return { width: size?.w ?? 0, height: size?.h ?? 0 };
   }
 
+  /** How something stands in a group or in its slot when it has settled; for what goes to something else, how it would if it did not. */
+  private poseOf(child: Layer): Mat4 {
+    const here = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name]) => !PLACE_TRACKS.includes(name))) } : child;
+    return placement(here, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+  }
+
   /** Where the box of something in a group lies in that group; for what goes to something else, where it would be if it did not. */
   settled(child: Layer, group: Layer, box: Box): Box {
-    const here = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name]) => !PLACE_TRACKS.includes(name))) } : child;
-    const own = placement(here, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+    const own = this.poseOf(child);
     const { slot } = child;
     const [dx, dy] = slot !== null && "ring" in slot ? [slot.x ?? 0, slot.y ?? 0] : [0, 0];
     const corners = cornersOf(box).map((corner) => transformPoint(own, corner)).map(([x, y, z]): Vec3 => [x + dx, y + dy, z]);

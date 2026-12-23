@@ -15,6 +15,7 @@
  */
 import type { IdentValue, PropStmt } from "../syntax/ast.js";
 import type { Focus, Tracks } from "../timeline/ir.js";
+import type { Vec3 } from "../timeline/mat.js";
 import { evalTrack } from "../timeline/tracks.js";
 import type { Motion } from "./motion.js";
 import { Places } from "./places.js";
@@ -111,6 +112,15 @@ export class Focusing extends Places {
     };
   }
 
+  /** Where a group is in focus: in the middle of what is in it, if that is not where its own point is. Anything else has a box of its own. */
+  private middleIn(id: Thing): { middle?: Vec3 } {
+    const layer = id === null ? undefined : this.tree.byId.get(id);
+    if (layer === undefined || layer.kind !== "group" || layer.shape !== null) return {};
+    const box = this.tree.measure(layer);
+    const middle = box === null ? null : this.middleOf({ layer, box, ink: box, deep: this.tree.depth(layer), line: null });
+    return middle === null || middle.every((v) => v === 0) ? {} : { middle };
+  }
+
   /** Takes the added tracks out again: the camera's own, and what it is focused on. */
   protected splitFocus(tracks: Tracks, things: readonly Thing[]): { camera: Tracks; focus: Focus[] } {
     const camera: Tracks = {};
@@ -118,7 +128,7 @@ export class Focusing extends Places {
     const focus: Focus[] = [];
     things.forEach((of, i) => {
       const weight = tracks[`${PREFIX}${i}`];
-      if (weight !== undefined && (weight.curve?.v ?? weight.keys.map(({ v }) => v)).some((v) => v !== 0)) focus.push({ of, weight });
+      if (weight !== undefined && (weight.curve?.v ?? weight.keys.map(({ v }) => v)).some((v) => v !== 0)) focus.push({ of, ...this.middleIn(of), weight });
     });
     return { camera, focus };
   }

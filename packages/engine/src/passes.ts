@@ -65,8 +65,8 @@ export class Passes {
     return { target, tex: target.texture, x, y, width, height, step, drawn: { width: target.width, height: target.height } };
   }
   /** One for a whole frame. It ends where the frame does, so that who reads past its edge finds the edge. */
-  frame({ width, height }: { width: number; height: number }): Lent {
-    const target = this.pool.borrow(width, height, false, true);
+  frame({ width, height }: { width: number; height: number }, fine = false): Lent {
+    const target = this.pool.borrow(width, height, fine && this.fine, true);
     return { target, tex: target.texture, x: 0, y: 0, width, height, step: 1, drawn: { width, height } };
   }
   /** One with nothing on it. */

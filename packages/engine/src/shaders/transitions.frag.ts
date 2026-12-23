@@ -3,7 +3,7 @@
  * whole frame, the one before and the one after, and writes what is between.
  */
 import { HASH } from "./noise.glsl.js";
-import { DITHER, HERE, LIGHT, from, spread } from "./pass.glsl.js";
+import { DITHER, HERE, LIGHT, OPENED, from, spread } from "./pass.glsl.js";
 
 const BOTH = `#version 300 es
 precision highp float;
@@ -82,6 +82,9 @@ export const MOST_PIECES = 8;
  * of its way. Where the edges are at a moment is worked out here as `edgesAt`
  * does it in "../strip.ts", which says what the rows and the pieces are.
  *
+ * To the right it runs as in a mirror (`uMirror`), and up as to the left with the
+ * frame lying on its side (`uDown`): then what is called a row here is a column.
+ *
  *   uRow      down to where a row goes, its moment, and how far the new picture
  *             stays behind the last bar there
  *   uPiece    a piece of the frame that is out of place, and its moment
@@ -94,6 +97,7 @@ ${HASH}
 ${DITHER}
 uniform uint uSeed;
 uniform bool uMirror;
+uniform bool uDown;
 uniform int uRows;
 uniform vec3 uRow[${MOST_CUTS}];
 uniform int uPieces;
@@ -106,7 +110,9 @@ uniform int uCount;
 uniform float uEdge[${MOST_BARS + 1}];
 uniform vec3 uColors[${MOST_BARS}];
 
-const int TAPS = 24;
+/** Of a picture that rushes by, two samples are this many pixels apart: with a read between two pixels each of them counts. Only a smear that is longer than the most of them reach has wider gaps. */
+const float APART = 2.0;
+const int LEAST = 8, MOST = 96;
 
 float edge(int bar, float at) {
   float u = clamp((at - 0.03) / 0.92, 0.0, 1.0);
@@ -119,11 +125,17 @@ float ragged(float y, uint use) {
   return 2.0 * mix(chance(use + uint(from)), chance(use + uint(from) + 1u), on * on * (3.0 - 2.0 * on)) - 1.0;
 }
 
-/** What stands so far from the side that the strip comes from. */
-vec2 seenAt(float x) { return vec2(uMirror ? uSize.x - x : x, here().y); }
+${OPENED}
+
+/** What stands so far from the side that the strip runs to, on a frame that is so long that way. */
+vec2 seenAt(float x, float size) {
+  float along = uMirror ? size - x : x;
+  return uDown ? vec2(here().x, along) : vec2(along, here().y);
+}
 
 void main() {
-  vec2 p = here() / uSize;
+  vec2 p = uDown ? here().yx / uSize.yx : here() / uSize;
+  float size = uDown ? uSize.y : uSize.x;
   if (uMirror) p.x = 1.0 - p.x;
   int row = 0, last = uRows - 1;
   while (row < last) {
@@ -156,15 +168,19 @@ void main() {
   bool next = part == uCount && (x >= stays || stays - home <= uSliver);
   // The old picture leaves with the strip, and a picture is soft from its own speed. What is left of the old one behind the bars stands where it was.
   float gone = next ? -stays : part < 0 ? 1.0 - edge(0, at) : 0.0, open = 0.5 * uOpen;
-  float soft = next || part < 0 ? uSize.x * (edge(0, at - open) - edge(0, at + open)) : 0.0;
-  float from = x * uSize.x + round(uSize.x * gone);
-  if (soft < 1.0) { outColor = next ? readNew(seenAt(from)) : readOld(seenAt(from)); return; }
+  float soft = next || part < 0 ? size * (edge(0, at - open) - edge(0, at + open)) : 0.0;
+  float from = x * size + round(size * gone);
+  if (soft < 1.0) { outColor = next ? readNew(seenAt(from, size)) : readOld(seenAt(from, size)); return; }
+  int taps = clamp(int(ceil(soft / APART)), LEAST, MOST);
   vec4 sum = vec4(0.0);
-  for (int i = 0; i < TAPS; i++) {
-    float one = from + soft * ((float(i) + 0.5) / float(TAPS) - 0.5);
-    sum += next ? readNew(seenAt(one)) : readOld(seenAt(one));
+  float light = 0.0;
+  for (int i = 0; i < taps; i++) {
+    float time = (float(i) + 0.5) / float(taps), lets = opened(time);
+    vec2 one = seenAt(from + soft * (time - 0.5), size);
+    light += lets;
+    sum += lets * (next ? readNew(one) : readOld(one));
   }
-  outColor = dithered(vec4(sum.rgb / float(TAPS), 1.0), here());
+  outColor = dithered(vec4(sum.rgb / light, 1.0), here());
 }
 `;
 
