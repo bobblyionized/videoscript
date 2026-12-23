@@ -21,7 +21,7 @@ test("each copy is evenly fainter than the one before it", async ({ page }) => {
   for (const x of [35, 65, 95, 125, 155]) expect(greyAt(at, x, 100)).toBe(0);
 });
 
-/** What an echo of two is, written out: the thing three times, each starting a few frames after the one before it, and the older ones under it. */
+/** What an echo of two is, written out: the thing three times, each starting a few frames after the one before it, and the older ones under it. All three are one group, as the copies are parts of one thing: those that go the same way are blurred as one. */
 const THINGS: Record<string, { head: string; own: string[]; around?: [string[], string]; camera?: string[] }> = {
   "a card that turns": { head: "rect 60 40 radius 8", own: ["fill linear(#ff5b37, #7a4fd0, 90deg)", "pos 40px 60px -> 150px 140px ease arrive over 20f", "tilt 0deg 0deg -> 30deg 50deg over 20f"] },
   "a panel with a text in it and a shadow": { head: "panel 80 50 radius 10", own: ["fill #e5a83b", "shadow alpha(black, 60%) 12px 0px 6px", "pos 50px 50px -> 140px 150px ease linear over 20f", "rotate 0deg -> 40deg over 20f", 'text "Halo":', "  size 24px"] },
@@ -34,14 +34,15 @@ for (const [name, { head, own, around: [outer, by] = [[], ""], camera = [] }] of
   test(`is what one gets who writes the copies out: ${name}`, async ({ page }) => {
     const lines = (at: string, ...more: string[]): string[] => [`${by}${head}${at}:`, ...[...own.slice(0, 1), ...more, ...own.slice(1)].map((line) => `${by}  ${line}`)];
     const echo = piece(...camera, ...outer, ...lines("", "echo 2 every 4f fade 50%"));
-    const byHand = piece(...camera, ...outer, ...lines(" at 8f", "opacity 50%"), ...lines(" at 4f", "opacity 75%"), ...lines(""));
+    const together = (...copies: string[]): string => piece(...camera, ...outer, ...(by === "" ? ["group:", "  pos 0px 0px", ...copies.map((line) => `  ${line}`)] : copies));
+    const byHand = together(...lines(" at 8f", "opacity 50%"), ...lines(" at 4f", "opacity 75%"), ...lines(""));
     for (const frame of [2, 5, 9, 14, 19]) {
       const [a, b] = [await drawn(page, echo, frame), await drawn(page, byHand, frame)];
       expect(differing(a, b, 1), `frame ${frame}`).toBe(0);
       if (frame === 14) expect(differing(a, await drawn(page, piece(...camera, ...outer, ...lines("")), frame), 8)).toBeGreaterThan(150);
     }
     // And one that tapers is what one gets who writes them smaller.
-    const [tail, smaller] = [piece(...camera, ...outer, ...lines("", "echo 2 every 4f fade 0% taper 50%")), piece(...camera, ...outer, ...lines(" at 8f", "scale 50%"), ...lines(" at 4f", "scale 75%"), ...lines(""))];
+    const [tail, smaller] = [piece(...camera, ...outer, ...lines("", "echo 2 every 4f fade 0% taper 50%")), together(...lines(" at 8f", "scale 50%"), ...lines(" at 4f", "scale 75%"), ...lines(""))];
     for (const frame of [5, 14]) expect(differing(await drawn(page, tail, frame), await drawn(page, smaller, frame), 1), `tapered, frame ${frame}`).toBe(0);
   });
 }
