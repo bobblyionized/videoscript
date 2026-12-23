@@ -133,7 +133,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.once(signal, () => process.stdin.destroy());
 var { data } = parseArgs({ options: { data: { type: "string" } }, strict: false }).values;
 var work = null;
-var working = () => work ??= import("./work-7NFFLCOL.mjs").then(({ Work, prepareProgram }) => {
+var working = () => work ??= import("./work-2DUPVGRB.mjs").then(({ Work, prepareProgram }) => {
   prepareProgram();
   return new Work({
     data: typeof data === "string" ? data : void 0,

@@ -26,6 +26,7 @@ import {
   formatDiagnostic,
   frameAt,
   frameIn,
+  framesOf,
   madeBy,
   openEditor,
   parse,
@@ -43,14 +44,14 @@ import {
   unreadable,
   writePictures,
   writeText
-} from "./chunk-GVDJFVQU.mjs";
+} from "./chunk-ZRKKZV5N.mjs";
 import "./chunk-YA3WLFMC.mjs";
 import "./chunk-K43TCBV3.mjs";
 
 // packages/media/dist/cli.js
 import { existsSync, realpathSync } from "node:fs";
 import { readFile as readFile2, stat as stat2 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname2, extname as extname2, join as join2, resolve } from "node:path";
+import { basename as basename2, dirname as dirname2, extname as extname2, join as join2, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -64,6 +65,8 @@ var MAX_SIDE = 2e3;
 var GAP = 6;
 var GAP_COLOUR = "0x24262c";
 var MIN_TILE = 160;
+var MAX_COLUMNS = 24;
+var MIN_ROWS = 3;
 var PROBE_TIMEOUT_MS = 6e4;
 var DECODE_TIMEOUT_MS = 30 * 6e4;
 var none = (why) => new VsError("X301", `no video to take frames from: ${why}`);
@@ -99,6 +102,19 @@ async function lookAt(tc, path, signal) {
   return video;
 }
 var countOf = ({ from, to, every }) => Math.floor((to - from) / every) + 1;
+var HAIR = 1e-6;
+var startOf = (n, row) => Math.floor(n * row + 0.5 + HAIR);
+var rowStart = (n, row) => `floor((${n})*${row}+${0.5 + HAIR})`;
+var rowOf = (frame2, row) => `(ceil((${frame2}+${0.5 - HAIR})/${row})-1)`;
+function rowsOf({ from, to, every }, row) {
+  let rows = 0;
+  let columns = 1;
+  for (; startOf(rows, row) <= to - from; rows++) {
+    const end = Math.min(startOf(rows + 1, row), to - from + 1);
+    columns = Math.max(columns, Math.ceil((end - startOf(rows, row)) / every));
+  }
+  return { rows, columns };
+}
 var SIGNATURE_LENGTH = 8;
 function pictures(bytes) {
   const found = [];
@@ -168,12 +184,41 @@ function pictureFolder(video) {
   return basename(folder) === "out" && basename(dirname(folder)) === ".videoscript" ? folder : join(folder, ".videoscript", "out");
 }
 var stemOf = (path) => basename(path, extname(path));
+function planOf(video, shown) {
+  const largest = Math.max(1, MIN_TILE / video.width);
+  const { from, every, row } = shown;
+  if (row === void 0) {
+    const count2 = countOf(shown);
+    const sheets2 = Math.ceil(count2 / MAX_TILES);
+    return { sheets: sheets2, ...tile(Math.ceil(count2 / sheets2), video, { side: MAX_SIDE, gap: GAP, strip: 0, largest }), between: [] };
+  }
+  const { rows, columns } = rowsOf(shown, row);
+  const share = (n) => (MAX_SIDE - GAP * (n + 1)) / n;
+  const scale = Math.min(largest, share(columns) / video.width, share(Math.min(rows, MIN_ROWS)) / video.height);
+  const [width, height] = [video.width, video.height].map((side) => Math.max(1, Math.floor(side * scale + HAIR)));
+  const sheets = Math.ceil(rows / Math.floor((MAX_SIDE - GAP) / (height + GAP)));
+  const [line, place] = [`floor(t/${columns})`, `mod(t,${columns})`];
+  const frame2 = `(T-${from})`;
+  return {
+    sheets,
+    columns,
+    rows: Math.ceil(rows / sheets),
+    width,
+    height,
+    between: [
+      // A frame's time says from here on where it stands: the number of its place, one row after the other.
+      `setpts='(${rowOf(frame2, row)}*${columns}+(${frame2}-${rowStart(rowOf(frame2, row), row)})/${every})/TB'`,
+      // The places that a shorter row leaves free get the picture before them, and then no picture.
+      "fps=fps=1:start_time=0",
+      `drawbox=x=0:y=0:w=iw:h=ih:color=${GAP_COLOUR}:t=fill:enable='gte(${rowStart(line, row)}+${place}*${every},${rowStart(`${line}+1`, row)})'`
+    ]
+  };
+}
 async function drawSheets(tc, video, shown, out, signal) {
-  const { from, to, every } = shown;
-  const count2 = countOf(shown);
-  const sheets = Math.ceil(count2 / MAX_TILES);
-  const tiles = Math.ceil(count2 / sheets);
-  const { columns, rows, width, height } = tile(tiles, video, { side: MAX_SIDE, gap: GAP, strip: 0, largest: Math.max(1, MIN_TILE / video.width) });
+  const { from, to, every, row } = shown;
+  const { sheets, columns, rows, width, height, between } = planOf(video, shown);
+  const tiles = row === void 0 ? Math.ceil(countOf(shown) / sheets) : columns * rows;
+  const frame2 = `(n-${from})`;
   const target = out ?? join(pictureFolder(video.path), `${stemOf(video.path)}-sheet.png`);
   const stem = stemOf(target);
   const numbered = (sheet2) => join(dirname(target), `${stem}-${String(sheet2).padStart(2, "0")}${extname(target)}`);
@@ -183,11 +228,14 @@ async function drawSheets(tc, video, shown, out, signal) {
   await take(tc, video, [
     // Ends the video there, so that FFmpeg does not read the rest of it.
     `trim=end_frame=${to + 1}`,
-    `select='gte(n,${from})*not(mod(n-${from},${every}))'`,
+    // The time of every frame is its number, which it keeps when others are left out.
+    "setpts=N/TB",
+    `select='gte(n,${from})*not(mod(${row === void 0 ? frame2 : `${frame2}-${rowStart(rowOf(frame2, row), row)}`},${every}))'`,
     // The careful arithmetic: the quick one shifts every colour a little, and it is colours that are looked at.
     `scale=${width}:${height}:flags=bicubic+accurate_rnd+full_chroma_int`,
     "format=rgb24",
-    `drawtext=fontfile=${LABEL_FONT}:text='%{eif\\:${from}+n*${every}\\:d}':x=${edge}:y=${edge}:fontsize=${size}:fontcolor=white:box=1:boxborderw=${edge}:boxcolor=black@0.7`,
+    `drawtext=fontfile=${LABEL_FONT}:text='%{eif\\:round(t)\\:d}':x=${edge}:y=${edge}:fontsize=${size}:fontcolor=white:box=1:boxborderw=${edge}:boxcolor=black@0.7`,
+    ...between,
     `tile=${columns}x${rows}:nb_frames=${tiles}:margin=${GAP}:padding=${GAP}:color=${GAP_COLOUR}`
   ].join(), targets, signal);
   if (out === void 0) {
@@ -233,12 +281,14 @@ var USAGE = [
   "                                     its frames in the name; --draft makes it half as wide and high, in less time, as",
   "                                     NAME-draft.mp4. A CPU instead of a GPU is refused unless --allow-software; --raw has FFmpeg",
   "                                     encode in place of the browser; Ctrl+C stops it",
-  "  vs sheet FILE [--every N] [--from TIME] [--to TIME] [--at TIME] [-o PNG]",
+  "  vs sheet FILE [--every N] [--row DUR] [--from TIME] [--to TIME] [--at TIME] [--draft] [-o PNG]",
   "                                     look at a video: FILE is an .mp4, or a .vs file whose video was rendered to its usual",
   "                                     place. About 40 frames spread over all of it, each with its number, on one picture:",
   "                                     NAME-sheet.png in .videoscript/out beside the file, or PNG. --every N takes every Nth",
   "                                     frame, --from and --to a part, --at one frame at full size. More than 60 frames go on more",
-  "                                     sheets, -01, -02, \u2026; their paths are the last lines printed. A TIME is written as for",
+  "                                     sheets, -01, -02, \u2026; their paths are the last lines printed. --row 1b begins a new row with",
+  "                                     every beat, so that whatever is on the beat stands in the first column; a DUR is 1b, 1bar,",
+  "                                     0.5s or 12f. --draft is of the video that vs render --draft made. A TIME is written as for",
   "                                     vs explain, and for an .mp4 as 12f or 1.5s",
   "  vs serve FILE [--port N] [--no-watch]",
   "                                     keep the project open for the editor, on this machine only, and print the address:",
@@ -262,6 +312,7 @@ var OPTIONS = {
   raw: { type: "boolean" },
   draft: { type: "boolean" },
   every: { type: "string" },
+  row: { type: "string" },
   from: { type: "string" },
   to: { type: "string" },
   at: { type: "string" },
@@ -634,32 +685,40 @@ function aborted(signal) {
       signal.addEventListener("abort", () => done(), { once: true });
   });
 }
-async function videoOf(session, timeline, out) {
-  const path = join2(dirname2(session.cacheDir), "out", exportFileName(timeline.name));
+async function videoOf(session, timeline, draft, out) {
+  const path = join2(dirname2(session.cacheDir), "out", exportFileName(timeline.name, draft ? "-draft" : ""));
+  const render2 = `"vs render${draft ? " --draft" : ""}"`;
   const made = await stat2(path).catch(() => null);
   if (made === null)
-    throw new VsError("X301", `no video to take frames from: "${basename2(session.entry)}" has not been rendered to .videoscript/out/${basename2(path)}: run "vs render" first, or name the .mp4`);
-  const script = await stat2(session.entry).catch(() => null);
-  const newer = script !== null && script.mtimeMs > made.mtimeMs ? "the script" : Object.entries(timeline.sources).find(([id]) => (session.sourceFile(id)?.mtimeMs ?? 0) > made.mtimeMs)?.[1].path;
+    throw new VsError("X301", `no video to take frames from: "${basename2(session.entry)}" has not been rendered to .videoscript/out/${basename2(path)}: run ${render2} first, or name the .mp4`);
+  const isNewer = async (file) => ((await stat2(file).catch(() => null))?.mtimeMs ?? 0) > made.mtimeMs;
+  let newer = await isNewer(session.entry) ? "the script" : void 0;
+  for (const file of session.files())
+    if (newer === void 0 && await isNewer(file))
+      newer = relative(dirname2(session.entry), file).replaceAll("\\", "/");
   if (newer !== void 0)
-    out(`the video is older than ${newer}: "vs render" makes it anew`);
+    out(`the video is older than ${newer}: ${render2} makes it anew`);
   return path;
 }
 var ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 var USUAL_TILES = 40;
+var USUAL_COLUMNS = 12;
 async function sheet(args, flags, out, run2) {
-  const { every, from, to, at } = flags;
-  if (at !== void 0 && (every ?? from ?? to) !== void 0)
-    throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--from" or "--to"');
+  const { every, row, from, to, at } = flags;
+  if (at !== void 0 && (every ?? row ?? from ?? to) !== void 0)
+    throw new UsageError('"--at" is one frame: it cannot be used with "--every", "--row", "--from" or "--to"');
   if (every !== void 0 && !/^0*[1-9]\d{0,8}$/.test(every))
     throw new UsageError(`"--every" takes a whole number from 1, not "${every}"`);
   const target = pictureAt(flags, "a sheet");
   const file = args[0];
+  const isVideo = extname2(file).toLowerCase() === ".mp4";
+  if (isVideo && flags.draft === true)
+    throw new UsageError(`"--draft" is of a .vs file: "${basename2(file)}" is a video already`);
   const tc = toolchain(flags);
   return interruptible(run2.signal, async (signal) => {
     let path = resolve(file);
     let timeline = null;
-    if (extname2(file).toLowerCase() !== ".mp4") {
+    if (!isVideo) {
       const session = await opened(file, tc);
       const state = session.state();
       timeline = state.timeline;
@@ -667,7 +726,7 @@ async function sheet(args, flags, out, run2) {
         printDiagnostics(state.diagnostics, out);
         return 1;
       }
-      path = await videoOf(session, timeline, out);
+      path = await videoOf(session, timeline, flags.draft === true, out);
     }
     const video = await lookAt(tc, path, signal);
     const last = video.frames - 1;
@@ -690,12 +749,20 @@ async function sheet(args, flags, out, run2) {
       const shown = { from: from === void 0 ? 0 : frameOf(from), to: to === void 0 ? last : frameOf(to), every: 1 };
       if (shown.to < shown.from)
         throw new TimeProblem(`"--from" is frame ${shown.from} and "--to" frame ${shown.to}: the part has to begin before it ends`);
-      shown.every = every === void 0 ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Number(every);
+      if (row !== void 0)
+        shown.row = rowIn(framesOf(timeline ?? { fps: video.fps }, row), row);
+      shown.every = every !== void 0 ? Number(every) : shown.row === void 0 ? Math.ceil((shown.to - shown.from + 1) / USUAL_TILES) : Math.ceil(shown.row / USUAL_COLUMNS);
+      const taken = `every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame`;
       const count2 = countOf(shown);
       if (count2 > MAX_SHOWN)
         throw new TimeProblem(`that is ${count2} frames, and ${MAX_SHEETS} sheets have room for ${MAX_SHOWN}: take fewer with --every, --from or --to`);
+      if (shown.row !== void 0) {
+        const { columns } = rowsOf(shown, shown.row);
+        if (columns > MAX_COLUMNS)
+          throw new TimeProblem(`"--row ${row}" with ${taken} has ${columns} frames side by side, and there is room for ${MAX_COLUMNS}: write --every ${Math.ceil(shown.row / MAX_COLUMNS)}, or a shorter row`);
+      }
       const sheets = await drawSheets(tc, video, shown, target, signal);
-      out(`every ${shown.every === 1 ? "" : `${ordinal(shown.every)} `}frame, ${shown.from} to ${shown.to}`);
+      out(`${taken}, ${shown.from} to ${shown.to}${row === void 0 ? "" : `, a row for each ${row}`}`);
       for (const path2 of sheets)
         out(path2);
       return 0;
@@ -706,6 +773,11 @@ async function sheet(args, flags, out, run2) {
       return 2;
     }
   });
+}
+function rowIn(frames, written) {
+  if (frames >= 2)
+    return frames;
+  throw new TimeProblem(`"--row ${written}" is ${frames} ${frames === 1 ? "frame" : "frames"}: a row has 2 or more`);
 }
 async function serve(args, flags, out, run2) {
   let port;
@@ -733,7 +805,7 @@ var COMMANDS = {
   board: { options: ["out", "headed", "browser"], args: [1, 1], takes: "one file", run: board },
   frame: { options: ["out", "headed", "browser"], args: [2, 2], takes: "a file and a time", run: frame },
   render: { options: ["out", "from", "to", "draft", "headed", "allow-software", "browser", "raw"], args: [1, 1], takes: "one file", run: render },
-  sheet: { options: ["every", "from", "to", "at", "out"], args: [1, 1], takes: "one file", run: sheet },
+  sheet: { options: ["every", "row", "from", "to", "at", "draft", "out"], args: [1, 1], takes: "one file", run: sheet },
   serve: { options: ["port", "no-watch"], args: [1, 1], takes: "one file", run: serve }
 };
 var takesValue = (name) => OPTIONS[name].type === "string";

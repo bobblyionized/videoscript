@@ -3832,7 +3832,7 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/engine/dist/version.js
-var ENGINE_VERSION = "0.0.10";
+var ENGINE_VERSION = "0.0.14";
 
 // packages/lang/dist/timeline/mat.js
 var RAD = Math.PI / 180;
@@ -3953,6 +3953,8 @@ var EASINGS = {
   m3Emph: bezier(0.05, 0.7, 0.1, 1),
   m3Exit: bezier(0.3, 0, 0.8, 0.15),
   velRamp: bezier(0.9, 0, 0.1, 1),
+  toss: bezier(1 / 3, 2 / 3, 2 / 3, 1),
+  fall: bezier(1 / 3, 0, 2 / 3, 1 / 3),
   "spring.default": spring(1, 170, 26),
   "spring.wobbly": spring(1, 180, 12),
   "spring.stiff": spring(1, 210, 20),
@@ -4101,8 +4103,8 @@ function finished(track, value3, f) {
   return v;
 }
 function offset({ kind, amount, period, from: from2, seed }, f) {
-  const turns = Math.max(0, f - from2) / period;
-  return amount * (kind === "sway" ? Math.sin(2 * Math.PI * turns) : wander(seed, turns));
+  const turns2 = Math.max(0, f - from2) / period;
+  return amount * (kind === "sway" ? Math.sin(2 * Math.PI * turns2) : wander(seed, turns2));
 }
 function along(at, v, p) {
   const last = at.length - 1;
@@ -4221,7 +4223,7 @@ var RAD2 = Math.PI / 180;
 var MIN_ZOOM = 1e-3;
 var MAX_ZOOM = 1e3;
 var MAX_PITCH = 89;
-var NEAR = 1;
+var NEAREST = 1 / 100;
 var FAR = 1e6;
 var SHUTTER = 0.25;
 function scenesAt({ scenes }, frame) {
@@ -4261,7 +4263,8 @@ function poseOf(tl, t, at, from2) {
   const c = Math.cos(roll);
   const up = [-(right0[0] * s + down0[0] * c), -(right0[1] * s + down0[1] * c), -(right0[2] * s + down0[2] * c)];
   const view = lookAt(eye, look2, up);
-  return { eye, look: look2, distance: d, yaw: yaw / RAD2, pitch: pitch / RAD2, roll: roll / RAD2, view, viewProj: multiply(perspective(f, tl.width, tl.height, NEAR, FAR), view) };
+  const near = d * NEAREST;
+  return { eye, look: look2, distance: d, yaw: yaw / RAD2, pitch: pitch / RAD2, roll: roll / RAD2, view, near, viewProj: multiply(perspective(f, tl.width, tl.height, near, FAR), view) };
 }
 function cameraPose(tl, at, from2 = at, scene = sceneAt(tl, from2)) {
   return poseOf(tl, cameraTracks(tl, scene), at, from2);
@@ -4941,9 +4944,13 @@ var EFFECTS = {
     once: true
   },
   grit: {
-    usage: "SHARE",
+    usage: "SHARE [SIZE]",
     nothing: "0%",
-    slots: [{ kind: "percent", what: "the share of a grit", ...SHARE }],
+    slots: [
+      { kind: "percent", what: "the share of a grit", ...SHARE },
+      // As fine as can be seen, where none is said: that goes by how large the layer is shown, so it is no length that could be written.
+      { kind: "length", what: "the size of the grains of a grit", rest: 0, ...LENGTH }
+    ],
     reach: () => 0,
     idle: ([share3 = 0]) => !(share3 > 0),
     random: true,
@@ -5016,21 +5023,25 @@ function around(layer, byId, is) {
   return null;
 }
 var masksOf = (layers) => new Set(layers.flatMap((layer) => layer.mask === null ? [] : [layer.mask.layer]));
-var NEAR2 = 1;
 var FAR2 = 1e6;
-var viewBefore = ({ x, y, distance }) => translation(-x, -y, distance);
+var sightBefore = ({ x, y, distance }) => ({ view: translation(-x, -y, distance), near: distance * NEAREST });
 function cameraBefore({ x, y, distance: f }, width, height) {
-  const a = (FAR2 + NEAR2) / (FAR2 - NEAR2);
-  const b = -2 * FAR2 * NEAR2 / (FAR2 - NEAR2);
+  const near = f * NEAREST;
+  const a = (FAR2 + near) / (FAR2 - near);
+  const b = -2 * FAR2 * near / (FAR2 - near);
   return [2 * f / width, 0, 0, 0, 0, -2 * f / height, 0, 0, 2 * x / width - 1, 1 - 2 * y / height, a, 1, -f, f, a * f + b, f];
 }
+var aheadOf = (view, [x, y, z]) => view[2] * x + view[6] * y + view[10] * z + view[14];
+var isPast = (world, { view, near }) => !(aheadOf(view, [world[12], world[13], world[14]]) > near);
 var clean = (v) => Math.round(v * 1e9) / 1e9 + 0;
-function planeSeen(world, view, turn3, focal) {
-  const at = [world[12], world[13], world[14]];
+function planeSeen(world, view, turn3, focal, passed = false) {
+  const point = [world[12], world[13], world[14]];
+  const from2 = [0, 1, 2].map((i) => -(view[4 * i] * view[12] + view[4 * i + 1] * view[13] + view[4 * i + 2] * view[14]));
+  const at = passed ? [from2[0] + focal * view[2], from2[1] + focal * view[6], from2[2] + focal * view[10]] : point;
   const long = Math.max(Math.hypot(world[0], world[1], world[2]), Math.hypot(world[4], world[5], world[6]));
   const size2 = long > 0 && Number.isFinite(long) ? long : 1;
-  const distance = view[2] * at[0] + view[6] * at[1] + view[10] * at[2] + view[14];
-  const deep = distance > NEAR2 && Number.isFinite(distance) ? distance / focal : 1;
+  const distance = aheadOf(view, at);
+  const deep = !passed && distance > 0 && Number.isFinite(distance) ? distance / focal : 1;
   const axes2 = [view[0], view[4], view[8], 0, view[1], view[5], view[9], 0, view[2], view[6], view[10], 0, 0, 0, 0, 1];
   const facing = turn3 === 0 ? axes2 : multiply(axes2, rotationZ(turn3));
   const plane = multiply(translation(...at), multiply(facing, scaling(size2, size2, deep)));
@@ -5053,10 +5064,10 @@ function planeSeen(world, view, turn3, focal) {
     1
   ];
   const turned4 = [...world];
-  turned4[12] = turned4[13] = turned4[14] = 0;
+  for (const i of [0, 1, 2])
+    turned4[12 + i] = point[i] - at[i];
   const back = multiply(turnedBack, translation(-at[0], -at[1], -at[2]));
-  const from2 = (i) => -(view[4 * i] * view[12] + view[4 * i + 1] * view[13] + view[4 * i + 2] * view[14]);
-  const eye = transformPoint(back, [from2(0), from2(1), from2(2)]);
+  const eye = passed ? [0, 0] : transformPoint(back, from2);
   return { plane, back, eye: [eye[0], eye[1]], inside: multiply(turnedBack, turned4).map(clean) };
 }
 var THIN = 1e-6;
@@ -5117,7 +5128,8 @@ function pictureWith(group, { fill, stroke }, size2, cameras, box) {
     open: stretched(box.open),
     close: stretched(box.close),
     fixed: false,
-    depth: 1e9
+    depth: 1e9,
+    thing: null
   });
   return picture;
 }
@@ -5198,7 +5210,7 @@ function coveredBy(items, { x, y, distance }, whole) {
       const near = distance / ahead;
       const px3 = x + (p[0] - x) * near;
       const py = y + (p[1] - y) * near;
-      if (!(ahead >= NEAR2) || !Number.isFinite(px3 + py))
+      if (!(ahead >= distance * NEAREST) || !Number.isFinite(px3 + py))
         return whole;
       left = Math.min(left, px3);
       right = Math.max(right, px3);
@@ -5213,6 +5225,7 @@ function coveredBy(items, { x, y, distance }, whole) {
 var RAD3 = Math.PI / 180;
 var MAX_PARENT_DEPTH3 = 64;
 var clamp3 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+var pathBoxes = /* @__PURE__ */ new WeakMap();
 function shapeBox(shape) {
   switch (shape.kind) {
     case "rect":
@@ -5231,8 +5244,12 @@ function shapeBox(shape) {
     case "line":
       return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
     case "path": {
-      const b = pathBounds(shape.d);
-      return { w: b.w, h: b.h };
+      let box = pathBoxes.get(shape);
+      if (box === void 0) {
+        const { w, h } = pathBounds(shape.d);
+        pathBoxes.set(shape, box = { w, h });
+      }
+      return box;
     }
   }
 }
@@ -5303,6 +5320,17 @@ function placement(layer, rest, value3, panel = NO_PANEL) {
 }
 var hasShares = ({ tracks: { posXShare, posYShare, wShare, hShare, pinXShare, pinYShare } }) => posXShare !== void 0 || posYShare !== void 0 || wShare !== void 0 || hShare !== void 0 || pinXShare !== void 0 || pinYShare !== void 0;
 var isGiven = (id) => !/[/:]/.test(id);
+var isDecorative = ({ statements }, { id }) => Object.hasOwn(statements, id) && statements[id].decorative === true;
+function beatOf(layer, byId) {
+  let cur = layer;
+  for (let i = 0; cur && i < MAX_PARENT_DEPTH3; i++) {
+    if (cur.step !== null && cur.step > 0)
+      return cur;
+    cur = cur.parent === null ? void 0 : byId.get(cur.parent);
+  }
+  return void 0;
+}
+var stepAt = (beat2, frame) => beat2.start + Math.floor((frame - beat2.start) / beat2.step + 1e-9) * beat2.step;
 var isOver = (layer) => coverOf(layer) !== null || layer.of !== null && layer.id.endsWith("/cursor");
 function layerIndex(tl) {
   const byId = new Map(tl.layers.map((l) => [l.id, l]));
@@ -5339,18 +5367,10 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     }
     return true;
   };
-  const beatOf = (layer) => {
-    let cur = steps ? layer : void 0;
-    for (let i = 0; cur && i < MAX_PARENT_DEPTH3; i++) {
-      if (cur.step !== null && cur.step > 0)
-        return cur;
-      cur = parentOf(cur);
-    }
-    return void 0;
-  };
+  const beat2 = (layer) => steps ? beatOf(layer, byId) : void 0;
   const clock = (layer, t) => {
-    const beat2 = beatOf(layer);
-    return beat2 === void 0 ? t : beat2.start + Math.floor((frame - beat2.start) / beat2.step + 1e-9) * beat2.step;
+    const by = beat2(layer);
+    return by === void 0 ? t : stepAt(by, frame);
   };
   const box = (layer, t, depth = 0) => resolveBox(tl, layer, clock(layer, t), clock(layer, frame), panel(layer, t, depth));
   const panel = (layer, t, depth = 0) => {
@@ -5362,7 +5382,9 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
   const own2 = (layer, t) => {
     const [at, from2] = [clock(layer, t), clock(layer, frame)];
     const value3 = (track, fallback) => track === void 0 ? fallback : evalTrackFrom(track, at, from2, fallback);
-    return placement(layer, restPosition(layer, tl.width, tl.height), value3, panel(layer, t));
+    const m = placement(layer, restPosition(layer, tl.width, tl.height), value3, panel(layer, t));
+    const { layers, size: size2 } = past?.smaller ?? {};
+    return layers?.has(layer) ? multiply(m, scaling(size2, size2, 1)) : m;
   };
   const spotOf = (slot, parent, t) => {
     if (!("ring" in slot))
@@ -5386,14 +5408,14 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     return multiply(turned4 === 0 ? slot : multiply(slot, rotationZ(turned4)), inSpot(layer, t));
   };
   const cameras = /* @__PURE__ */ new Map();
-  const sceneView = (layer, t) => {
+  const sceneSight = (layer, t) => {
     if (past !== null)
-      return past.now.view(layer, t + past.late);
+      return past.now.sight(layer, t + past.late);
     const key = layer.fixed ? Number.NaN : t;
     let camera = cameras.get(key);
     if (camera === void 0)
       cameras.set(key, camera = layer.fixed ? cameraAtRest(tl) : cameraPose(tl, t, frame, scene));
-    return camera.view;
+    return camera;
   };
   const pointOf = (picture) => {
     const now = nowOf(picture);
@@ -5422,7 +5444,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     const now = nowOf(picture);
     return now === null ? seen(picture, t).back : now.now.back(picture, t + now.late);
   };
-  const viewIn = (picture, layer, t) => picture === null ? sceneView(layer, t) : viewBefore(before3(picture, t));
+  const sightIn = (picture, layer, t) => picture === null ? sceneSight(layer, t) : sightBefore(before3(picture, t));
   const facing = (slot, parent, around5, view, t) => {
     const size2 = Math.hypot(around5[0], around5[1], around5[2]);
     const [x, y, z] = transformPoint(around5, spotOf(slot, parent, t).point);
@@ -5479,7 +5501,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
         const [px3, py] = pointOf(picture);
         m = multiply(translation(px3, py, 0), multiply(back(picture, t), placedIn(home2(picture), layer, t)));
       } else
-        m = multiply(facing(slot, parent, around5, viewIn(picture, layer, t), t), inSpot(layer, t));
+        m = multiply(facing(slot, parent, around5, sightIn(picture, layer, t).view, t), inSpot(layer, t));
     }
     placed2.set(layer, m);
     return m;
@@ -5488,6 +5510,18 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     const m = within4(picture, layer, t);
     const o = picture !== null || layer.scene === null || layer.fixed ? void 0 : origins.get(layer.scene);
     return o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? multiply(translation(o[0], o[1], o[2]), m) : m;
+  };
+  const gone = /* @__PURE__ */ new Map();
+  const passed = (group) => {
+    const now = nowOf(group);
+    if (now !== null)
+      return now.now.passed(group);
+    let is = gone.get(group);
+    if (is === void 0) {
+      const outside = home2(group);
+      gone.set(group, is = [frame, frame - SHUTTER, frame + SHUTTER].some((t) => isPast(placedIn(outside, group, t), sightIn(outside, group, t))));
+    }
+    return is;
   };
   const planes2 = /* @__PURE__ */ new Map();
   const seen = (group, t) => {
@@ -5501,7 +5535,7 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     const { rotate, dRotate } = group.tracks;
     const turn3 = (track) => evalTrackFrom(track, clock(group, t), clock(group, frame), 0);
     const turned4 = group.slot === null ? 0 : spotOf(group.slot, parentOf(group), t).turned;
-    plane = planeSeen(placedIn(outside, group, t), viewIn(outside, group, t), turn3(rotate) + turn3(dRotate) + turned4, focal);
+    plane = planeSeen(placedIn(outside, group, t), sightIn(outside, group, t).view, turn3(rotate) + turn3(dRotate) + turned4, focal, passed(group));
     times.set(t, plane);
     return plane;
   };
@@ -5531,8 +5565,9 @@ function layersAt(tl, frame, { byId, origins, steps, masks, home: home2 } = laye
     pointOf,
     before: before3,
     back,
-    view: sceneView,
-    stepped: (layer) => beatOf(layer) !== void 0,
+    passed,
+    sight: sceneSight,
+    stepped: (layer) => beat2(layer) !== void 0,
     box: (layer, t = frame) => box(layer, t)
   };
 }
@@ -5575,15 +5610,41 @@ function sharedFinish(a, b, own2, share3) {
 // packages/lang/dist/timeline/order.js
 var ON = 1e-4;
 var SAME_DEPTH = 1e-6;
-var NEAR3 = 1;
 var FRONT = 1;
 var BEHIND = 2;
 var ON_PLANE = 3;
 var ACROSS = 4;
+var TOUCH = 1e-9;
 var NO_COPY = [];
-function describe(item, view) {
-  const vm = multiply(view, item.model);
-  const { width: w, height: h, depth, order: order2, copies = NO_COPY } = item;
+function outlineOf(shape, near) {
+  const out = [];
+  for (const [i, a] of shape.entries()) {
+    const b = shape[(i + 1) % shape.length];
+    if (a[2] >= near)
+      out.push([a[0] / a[2], a[1] / a[2]]);
+    if (a[2] >= near === b[2] >= near)
+      continue;
+    const t = (near - a[2]) / (b[2] - a[2]);
+    out.push([(a[0] + (b[0] - a[0]) * t) / near, (a[1] + (b[1] - a[1]) * t) / near]);
+  }
+  return out;
+}
+function boundsOf(outline) {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of outline) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return [left, top, right, bottom];
+}
+function describe(item, { view, near }) {
+  const { width: w, height: h, order: order2, copies = NO_COPY } = item;
+  const nearer = item.passed === true ? 2 * near / item.depth : 1;
+  const seen = multiply(view, item.model);
+  const vm = nearer === 1 ? seen : multiply(scaling(nearer, nearer, nearer), seen);
+  const depth = item.depth * nearer;
   const corners = [transformPoint(vm, [0, 0, 0]), transformPoint(vm, [w, 0, 0]), transformPoint(vm, [w, h, 0]), transformPoint(vm, [0, h, 0])];
   const pos = transformPoint(vm, [item.ax * w, item.ay * h, 0]);
   const x = [vm[0], vm[1], vm[2]];
@@ -5599,35 +5660,16 @@ function describe(item, view) {
     else if (eye < -ON)
       normal = [-n[0], -n[1], -n[2]];
   }
-  let bounds = null;
+  let [boxes2, covers] = item.unseen === true ? [[], []] : [null, null];
   const r4 = item.reach;
-  if (Number.isFinite(r4) && Number.isFinite(w) && Number.isFinite(h)) {
+  if (item.unseen !== true && Number.isFinite(r4) && Number.isFinite(w) && Number.isFinite(h)) {
     const reach = r4 > 0 ? [transformPoint(vm, [-r4, -r4, 0]), transformPoint(vm, [w + r4, -r4, 0]), transformPoint(vm, [w + r4, h + r4, 0]), transformPoint(vm, [-r4, h + r4, 0])] : corners;
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    let seen = true;
-    for (const c of reach) {
-      if (!(c[2] >= NEAR3)) {
-        seen = false;
-        break;
-      }
-      const u = c[0] / c[2];
-      const v = c[1] / c[2];
-      if (u < left)
-        left = u;
-      if (u > right)
-        right = u;
-      if (v < top)
-        top = v;
-      if (v > bottom)
-        bottom = v;
+    if (reach.every((c) => c.every(Number.isFinite))) {
+      covers = [outlineOf(reach, near)];
+      boxes2 = r4 > 0 ? [outlineOf(corners, near)] : covers;
     }
-    if (seen && Number.isFinite(left + top + right + bottom))
-      bounds = [left, top, right, bottom];
   }
-  return { corners, pos, normal, bounds, depth, order: order2, copies };
+  return { corners, pos, normal, boxes: boxes2, covers, bounds: covers && boundsOf(covers.flat()), depth, order: order2, copies };
 }
 function side(plane, normal, q) {
   const p = plane.corners[0];
@@ -5664,20 +5706,65 @@ function overlap(a, b) {
     return true;
   return a.bounds[0] < b.bounds[2] && b.bounds[0] < a.bounds[2] && a.bounds[1] < b.bounds[3] && b.bounds[1] < a.bounds[3];
 }
+var areaOf = (outline) => outline.reduce((sum, [x, y], i) => {
+  const [u, v] = outline[(i + 1) % outline.length];
+  return sum + (x * v - u * y) / 2;
+}, 0);
+function common(one, other) {
+  const way = Math.sign(areaOf(other));
+  let part = one;
+  for (const [i, [x, y]] of other.entries()) {
+    const [u, v] = other[(i + 1) % other.length];
+    const inside = ([px3, py]) => way * ((u - x) * (py - y) - (v - y) * (px3 - x));
+    const left = [];
+    for (const [k, p] of part.entries()) {
+      const q = part[(k + 1) % part.length];
+      const [from2, to] = [inside(p), inside(q)];
+      if (from2 >= 0)
+        left.push(p);
+      if (from2 >= 0 === to >= 0)
+        continue;
+      const t = from2 / (from2 - to);
+      left.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+    part = left;
+  }
+  return part;
+}
+function whereBoth(a, b) {
+  for (const one of a ?? []) {
+    for (const other of b ?? []) {
+      const shared2 = common(one, other);
+      if (Math.abs(areaOf(shared2)) > TOUCH)
+        return shared2;
+    }
+  }
+  return null;
+}
+function farAt({ normal, corners: [q] }, [x, y]) {
+  return normal === null ? Number.NaN : (normal[0] * q[0] + normal[1] * q[1] + normal[2] * q[2]) / (normal[0] * x + normal[1] * y + normal[2]);
+}
+var LIES_ON = 2;
+var THROUGH = 0.5;
+var CREASE = 0.02;
 function relation(a, b) {
   const bFromA = classify(a, b);
   const aFromB = classify(b, a);
   const aFirst = bFromA === FRONT || aFromB === BEHIND;
   const bFirst = bFromA === BEHIND || aFromB === FRONT;
-  if (aFirst && !bFirst)
-    return 1;
-  if (bFirst && !aFirst)
-    return -1;
+  if (aFirst || bFirst)
+    return Number(aFirst) - Number(bFirst);
   if (bFromA === ON_PLANE || aFromB === ON_PLANE)
-    return 1;
-  if (onPlane(a, b.pos) || onPlane(b, a.pos))
-    return 1;
-  return 0;
+    return LIES_ON;
+  const both = whereBoth(a.boxes, b.boxes);
+  if (both === null)
+    return 0;
+  const farther = (at) => farAt(a, at) - farAt(b, at);
+  const middle2 = [both.reduce((sum, [x]) => sum + x, 0) / both.length, both.reduce((sum, [, y]) => sum + y, 0) / both.length];
+  const by = farther(middle2);
+  if (both.some((at) => farther(at) * Math.sign(by) < -Math.max(ON, CREASE * Math.abs(by))))
+    return onPlane(a, b.pos) || onPlane(b, a.pos) ? LIES_ON : Math.sign(by) * THROUGH;
+  return Math.abs(by) > ON ? Math.sign(by) : 0;
 }
 function farToNear(a, b) {
   const da = Number.isFinite(a.depth) ? a.depth : 0;
@@ -5687,19 +5774,73 @@ function farToNear(a, b) {
 function asOne(flats) {
   const mean = (of) => flats.reduce((sum, f) => sum + of(f), 0) / flats.length;
   const first2 = flats[0];
-  let bounds = first2.bounds;
-  for (const { bounds: b } of flats) {
-    bounds = bounds && b && [Math.min(bounds[0], b[0]), Math.min(bounds[1], b[1]), Math.max(bounds[2], b[2]), Math.max(bounds[3], b[3])];
-  }
+  const [boxes2, covers] = flats.some((f) => f.covers === null) ? [null, null] : [flats.flatMap((f) => f.boxes), flats.flatMap((f) => f.covers)];
   return {
     corners: flats.flatMap((f) => f.corners),
     pos: [mean((f) => f.pos[0]), mean((f) => f.pos[1]), mean((f) => f.pos[2])],
     normal: first2.normal,
-    bounds,
+    boxes: boxes2,
+    covers,
+    bounds: covers && boundsOf(covers.flat()),
     depth: mean((f) => f.depth),
     order: first2.order,
     copies: first2.copies
   };
+}
+function firstCircles(after2, done) {
+  const n = after2.length;
+  const met = new Int32Array(n).fill(-1);
+  const low = new Int32Array(n);
+  const circle = new Int32Array(n).fill(-1);
+  const open5 = [];
+  let count = 0;
+  for (let root = 0; root < n; root++) {
+    if (done[root] || met[root] >= 0)
+      continue;
+    const walk = [{ at: root, next: 0 }];
+    while (walk.length > 0) {
+      const step5 = walk[walk.length - 1];
+      const { at } = step5;
+      if (step5.next === 0) {
+        met[at] = low[at] = count++;
+        open5.push(at);
+      }
+      const to = after2[at][step5.next++];
+      if (to !== void 0) {
+        if (done[to])
+          continue;
+        if (met[to] < 0)
+          walk.push({ at: to, next: 0 });
+        else if (circle[to] < 0)
+          low[at] = Math.min(low[at], met[to]);
+        continue;
+      }
+      walk.pop();
+      const before3 = walk[walk.length - 1];
+      if (before3 !== void 0)
+        low[before3.at] = Math.min(low[before3.at], low[at]);
+      if (low[at] !== met[at])
+        continue;
+      let last;
+      do {
+        last = open5.pop();
+        circle[last] = at;
+      } while (last !== at);
+    }
+  }
+  const waits = /* @__PURE__ */ new Set();
+  for (let i = 0; i < n; i++) {
+    if (done[i])
+      continue;
+    for (const j of after2[i])
+      if (!done[j] && circle[j] !== circle[i])
+        waits.add(circle[j]);
+  }
+  const first2 = /* @__PURE__ */ new Set();
+  for (let i = 0; i < n; i++)
+    if (!done[i] && !waits.has(circle[i]))
+      first2.add(i);
+  return first2;
 }
 function byPlanes(flats) {
   const n = flats.length;
@@ -5712,6 +5853,17 @@ function byPlanes(flats) {
   const base = flats.map((_, i) => i).sort((i, j) => farToNear(flats[i], flats[j]));
   const after2 = Array.from({ length: n }, () => []);
   const waiting = new Int32Array(n);
+  const lying = new Int32Array(n);
+  const carried = /* @__PURE__ */ new Map();
+  const crossed = /* @__PURE__ */ new Map();
+  const reached = /* @__PURE__ */ new Map();
+  const note = (where2, i, j) => {
+    const those = where2.get(i);
+    if (those === void 0)
+      where2.set(i, /* @__PURE__ */ new Set([j]));
+    else
+      those.add(j);
+  };
   for (let x = 0; x < n; x++) {
     for (let y = x + 1; y < n; y++) {
       const i = bySource[x];
@@ -5719,15 +5871,65 @@ function byPlanes(flats) {
       if (!overlap(flats[i], flats[j]))
         continue;
       const rel = olderOf(flats[i].copies, flats[j].copies) || relation(flats[i], flats[j]);
-      if (rel > 0) {
-        after2[i].push(j);
-        waiting[j] = waiting[j] + 1;
-      } else if (rel < 0) {
-        after2[j].push(i);
-        waiting[i] = waiting[i] + 1;
-      }
+      if (rel === 0)
+        continue;
+      const [early, late] = rel > 0 ? [i, j] : [j, i];
+      after2[early].push(late);
+      waiting[late] = waiting[late] + 1;
+      if (rel === LIES_ON) {
+        lying[late] = lying[late] + 1;
+        note(carried, early, late);
+      } else if (Math.abs(rel) === THROUGH)
+        note(crossed, early, late);
     }
   }
+  const part = (i, j) => {
+    after2[i] = after2[i].filter((k) => k !== j);
+    waiting[j] = waiting[j] - 1;
+    if (carried.get(i)?.delete(j) === true)
+      lying[j] = lying[j] - 1;
+  };
+  const asked = /* @__PURE__ */ new Set();
+  let atOnce2 = 1;
+  const loosen = (circle) => {
+    let loose = false;
+    for (const i of circle) {
+      if (asked.has(i))
+        continue;
+      asked.add(i);
+      for (const j of after2[i]) {
+        const [a, b] = [flats[i], flats[j]];
+        if (done[j] || a.covers === null || b.covers === null || whereBoth(a.boxes, b.boxes) !== null)
+          continue;
+        if (whereBoth(a.covers, b.covers) !== null) {
+          note(reached, i, j);
+          continue;
+        }
+        part(i, j);
+        loose = true;
+      }
+    }
+    if (loose)
+      return true;
+    for (const pairs of [crossed, reached]) {
+      let left = atOnce2;
+      for (const i of circle) {
+        for (const j of pairs.get(i) ?? []) {
+          if (!circle.has(j))
+            continue;
+          pairs.get(i).delete(j);
+          part(i, j);
+          if (--left > 0)
+            continue;
+          atOnce2 *= 2;
+          return true;
+        }
+      }
+      if (left < atOnce2)
+        return true;
+    }
+    return false;
+  };
   const out = [];
   const done = new Uint8Array(n);
   let from2 = 0;
@@ -5742,17 +5944,23 @@ function byPlanes(flats) {
         break;
       }
     }
-    if (pick < 0)
-      pick = base[from2];
+    if (pick < 0) {
+      const round2 = firstCircles(after2, done);
+      if (loosen(round2))
+        continue;
+      pick = base.find((i) => round2.has(i) && lying[i] === 0);
+    }
     done[pick] = 1;
     out.push(pick);
     for (const j of after2[pick])
       waiting[j] = waiting[j] - 1;
+    for (const j of carried.get(pick) ?? [])
+      lying[j] = lying[j] - 1;
   }
   return out;
 }
-function onOneLevel(items, indices, view) {
-  const flats = new Map(indices.map((i) => [i, describe(items[i], view)]));
+function onOneLevel(items, indices, sight) {
+  const flats = new Map(indices.map((i) => [i, describe(items[i], sight)]));
   const things = /* @__PURE__ */ new Map();
   for (const i of indices) {
     const { of } = items[i];
@@ -5787,7 +5995,7 @@ function higher(a, b) {
   return 0;
 }
 var byLevel = (a, b) => higher(a.z, b.z) || Number(a.fixed) - Number(b.fixed);
-function drawOrder(items, view, rest = view) {
+function drawOrder(items, sight, rest = sight) {
   const bySource = items.map((_, i) => i).sort((i, j) => items[i].order - items[j].order);
   const level = (i, j) => byLevel(items[i], items[j]);
   const out = [];
@@ -5796,7 +6004,7 @@ function drawOrder(items, view, rest = view) {
     let to = from2 + 1;
     while (to < all.length && level(all[from2], all[to]) === 0)
       to++;
-    out.push(...onOneLevel(items, all.slice(from2, to), items[all[from2]].fixed ? rest : view));
+    out.push(...onOneLevel(items, all.slice(from2, to), items[all[from2]].fixed ? rest : sight));
     from2 = to;
   }
   return out;
@@ -5835,21 +6043,21 @@ function defocusAt(tl, frame, scene, camera, { byId }, { world, box }) {
   const strength2 = clamp4(evalTrack(cameraTracks(tl, scene).dof, frame, 0), 0, MAX_BLUR);
   if (!(strength2 > 0))
     return null;
-  const distance = (of) => {
+  const distance = ({ of, middle: middle2 }) => {
     const layer = of === null ? void 0 : byId.get(of);
     if (layer === void 0)
       return camera.distance;
     const { width, height } = box(layer);
-    const d = transformPoint(camera.view, transformPoint(world(layer, frame), [(0.5 - layer.anchorX) * width, (0.5 - layer.anchorY) * height, 0]))[2];
+    const d = transformPoint(camera.view, transformPoint(world(layer, frame), middle2 ?? [(0.5 - layer.anchorX) * width, (0.5 - layer.anchorY) * height, 0]))[2];
     return Number.isFinite(d) ? d : camera.distance;
   };
   let sum = 0;
   let total = 0;
-  for (const { of, weight } of focusOf(tl, scene)) {
-    const w = evalTrack(weight, frame, 0);
+  for (const thing of focusOf(tl, scene)) {
+    const w = evalTrack(thing.weight, frame, 0);
     if (w === 0)
       continue;
-    sum += w * distance(of);
+    sum += w * distance(thing);
     total += w;
   }
   const focus = Math.abs(total) > 1e-6 ? sum / total : camera.distance;
@@ -6088,8 +6296,8 @@ var Version = class {
         const names = Object.keys(tracks).sort();
         parts.push(this.part(names, names.map((name2) => tracks[name2])));
       }
-      for (const { of, weight } of focusOf(tl, scene)) {
-        parts.push(this.part(null, [weight]));
+      for (const { of, middle: middle2, weight } of focusOf(tl, scene)) {
+        parts.push(this.part(middle2 ?? null, [weight]));
         let cur = of === null ? void 0 : this.byId.get(of);
         for (let depth = 0; cur !== void 0 && depth < MAX_PARENT_DEPTH4; depth++) {
           parts.push(this.layer(cur).part);
@@ -6346,13 +6554,21 @@ function lookOf(layer, now, meaning) {
 
 // packages/lang/dist/compile/transitions.js
 var TRANSITION_NAMES = ["fade", "blur", "wipe", "zoom", "glow", "scramble", "blocks"];
+var SCRAMBLE = { wild: 0.3, lands: 0.65 };
+function scrambled(t, steps) {
+  if (t >= SCRAMBLE.lands)
+    return 0.95 - 3 * Math.abs(t - 0.79);
+  if (steps > 3 && t + 1 / steps >= SCRAMBLE.lands)
+    return -1;
+  return t >= SCRAMBLE.wild ? 1 - 2 * Math.abs(t - 0.375) : t;
+}
 var TRANSITIONS = {
   fade: { takes: null, seconds: 12 / 60, ease: "soft" },
   blur: { takes: "length", seconds: 16 / 60, ease: "linear", value: 40 },
   wipe: { takes: "angle", seconds: 12 / 60, ease: "pro", value: 0 },
   zoom: { takes: null, seconds: 16 / 60, ease: "pro" },
   glow: { takes: "color", seconds: 6 / 60, ease: "linear" },
-  scramble: { takes: null, seconds: 32 / 60, ease: "linear", step: 4 / 60, value: 8 },
+  scramble: { takes: "angle", seconds: 36 / 60, ease: "linear", step: 3 / 60, weight: scrambled, value: 180, rows: 8 },
   blocks: { takes: "colors", seconds: 14 / 60, ease: "linear", step: 2 / 60 }
 };
 var transitionOf = (name2) => Object.hasOwn(TRANSITIONS, name2) ? TRANSITIONS[name2] : void 0;
@@ -6368,18 +6584,34 @@ function transitionAt(tl, scene, frame) {
   const wayAt2 = (t) => kind !== "blocks" ? evalEase(ease, t) : t < 0.5 ? evalEase(ease, 2 * t) / 2 : 0.5 + evalEase(ease, 2 * t - 1) / 2;
   const progress = (frame - start + 0.5) / length;
   const half = 0.5 / length;
-  const { step: step5 } = TRANSITIONS[kind];
+  const { step: step5, weight } = TRANSITIONS[kind];
+  const steps = step5 === void 0 ? 0 : Math.min(length, Math.max(2, Math.round(length / (step5 * tl.fps))));
+  const eased2 = wayAt2(progress);
   return {
     kind,
     progress,
-    eased: wayAt2(progress),
+    eased: eased2,
     pace: (wayAt2(progress + half) - wayAt2(progress - half)) * tl.fps,
-    // Two at least, and none that has no frame.
-    steps: step5 === void 0 ? 0 : Math.min(length, Math.max(2, Math.round(length / (step5 * tl.fps)))),
+    steps,
+    step: steps === 0 ? 0 : stepAt2(Math.min(1, Math.max(0, eased2)), length, steps, weight),
     values,
     colors: colors.map(meaningAt(tl, scene, frame)),
     seed
   };
+}
+function stepAt2(eased2, length, steps, weight) {
+  const spare = length % steps;
+  if (weight === void 0 || spare === 0)
+    return eased2 * steps;
+  const longer = new Set(Array.from({ length: steps }, (_, k) => k).sort((a, b) => weight((b + 0.5) / steps, steps) - weight((a + 0.5) / steps, steps) || a - b).slice(0, spare));
+  let left = eased2 * length;
+  for (let k = 0; k < steps; k++) {
+    const has = Math.floor(length / steps) + (longer.has(k) ? 1 : 0);
+    if (left < has)
+      return k + left / has;
+    left -= has;
+  }
+  return steps;
 }
 
 // packages/lang/dist/timeline/recipe.js
@@ -6426,6 +6658,10 @@ function holderOf(home2, moment) {
   while (holder.copy !== null && (home2 === null || !holder.copy.layers.has(home2)))
     [holder, left] = [holder.copy.from, left * holder.copy.share];
   return { holder, left };
+}
+function thingOf(layer, byId) {
+  const top = around(layer, byId, ({ parent }) => parent === null) ?? layer;
+  return top.of ?? top.id;
 }
 function frameRecipe(tl, frame, index = layerIndex(tl)) {
   const [scene = null, next] = scenesAt(tl, frame);
@@ -6481,7 +6717,7 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
     const edges = edgesAt(wipe2, evalTrack(tracks.wipeIn, now, 1), evalTrack(tracks.wipeOut, now, 0), all, past + BLUR_REACH * blur);
     if (edges === null || edges === "nothing")
       return edges;
-    const inside = pictureKind(layer, index.masks) === "seen" ? places2.inPicture(planeIn(layer), frame2) : null;
+    const inside = pictureKind(layer, index.masks) === "seen" && !places2.passed(layer) ? places2.inPicture(planeIn(layer), frame2) : null;
     if (inside !== null && inside.some((v, i) => i < 12 && v !== (i % 5 === 0 ? 1 : 0)))
       return edgesOn(edges, inside, places2.before(layer, frame2));
     const [px3, py] = layer.kind === "group" ? places2.pointOf(layer) : [ax * width, ay * height];
@@ -6528,7 +6764,8 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
         open: m,
         close: m,
         fixed: false,
-        depth: BACKDROP_DEPTH
+        depth: BACKDROP_DEPTH,
+        thing: null
       });
       return;
     }
@@ -6537,8 +6774,8 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
     const box = isPicture && !isPanel(layer) ? { shape: null, width: tl.width, height: tl.height } : film ?? boxOf2(layer);
     const withAnchor = (t) => {
       if (isPicture) {
-        const [px3, py] = pointOf(layer);
-        return multiply(inPicture(layer, t), translation(-px3, -py, 0));
+        const [px4, py2] = pointOf(layer);
+        return multiply(inPicture(layer, t), translation(-px4, -py2, 0));
       }
       const b = t === frame2 || film !== null ? box : boxOf2(layer, t);
       const dx = -ax * b.width;
@@ -6558,9 +6795,10 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
     if (edges === "nothing")
       return;
     const model = withAnchor(frame2);
+    const large = moment.copy?.whole?.inPicture(layer, frame2);
     const { z, of } = layer;
     const fixed = layer.fixed && home2 === null;
-    const view = home2 === null ? fixed ? rest.view : cam.view : viewBefore(before3(home2, frame2));
+    const { view } = home2 === null ? fixed ? rest : cam : sightBefore(before3(home2, frame2));
     const depth = transformPoint(multiply(view, inPicture(layer, frame2)), [0, 0, 0])[2];
     const blurred = layer.motionBlur && !stepped(layer);
     const shown = opacity(layer, true) * (index.masks.has(layer.id) ? 1 : left);
@@ -6592,13 +6830,19 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
       open: blurred ? withAnchor(frame2 - SHUTTER) : model,
       close: blurred ? withAnchor(frame2 + SHUTTER) : model,
       fixed,
-      depth
+      depth,
+      thing: null
     };
     const item = { model, width, height, ax, ay, reach: reachOf(layer, look2, draw2), depth, order: order2++, z, fixed, of: of && of + mark };
+    if (pictureKind(layer, index.masks) === "seen" && moment.places.passed(layer))
+      item.passed = true;
+    if (!(shown > 0))
+      item.unseen = true;
     const echoes = index.echoes.around(layer);
     if (echoes.length > 0)
       item.copies = echoes.map((one) => ({ of: one.id, back: copyIn(moment, one)?.back ?? 0 }));
-    const placed2 = { layer, item, draw: draw2, moment };
+    const [px3, py] = isPicture ? pointOf(layer) : [ax * width, ay * height];
+    const placed2 = { layer, item, draw: draw2, moment, whole: large === void 0 ? null : multiply(large, translation(-px3, -py, 0)) };
     if (isPicture) {
       const over2 = (of2) => {
         const at = of2(frame2);
@@ -6617,21 +6861,26 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
     else
       others.push(placed2);
   };
-  const copyOf = (layer, { count, every: every2, fade }, back, from2) => {
+  const copyOf = (layer, { count, every: every2, fade, taper }, back, from2) => {
     const late = back * every2;
     const time3 = from2.frame - late;
-    if (time3 < layer.start || !from2.places.alive(layer))
+    const size2 = 1 - taper * back / count;
+    if (time3 < layer.start || !from2.places.alive(layer) || !(size2 > 0))
       return null;
     const layers = index.echoes.cast(layer);
-    const at = layersAt(tl, time3, index, scene, { late, now: from2.places, layers });
     const there = [layer, ...coversOf(layer, index.byId)];
+    const past = { late, now: from2.places, layers };
+    const whole = layersAt(tl, time3, index, scene, past);
+    const at = size2 === 1 ? whole : layersAt(tl, time3, index, scene, { ...past, smaller: { size: size2, layers: new Set(there) } });
     const [then, still2] = [at, from2.places].map((places2) => Math.max(...there.map((one) => places2.alive(one) ? places2.opacity(one, true) : 0)));
     const share3 = then > 0 ? (1 - fade * back / count) * Math.min(1, still2 / then) : 0;
-    return share3 > 0 ? momentAt(time3, at, { of: layer, back, layers, share: share3, from: from2 }) : null;
+    return share3 > 0 ? momentAt(time3, at, { of: layer, back, layers, share: share3, whole: at === whole ? null : whole, from: from2 }) : null;
   };
   const placeAll = (layers, moment) => {
     for (const layer of layers) {
-      const { echo } = layer;
+      const { echo, start, end } = layer;
+      if (echo === null && !(moment.frame >= start && moment.frame < end))
+        continue;
       if (echo !== null && !index.masks.has(layer.id) && copyIn(moment, layer) === null) {
         for (let back = echo.count; back > 0; back--) {
           const copy = copyOf(layer, echo, back, moment);
@@ -6665,7 +6914,7 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
       if (!finished2.has(placed2)) {
         finished2.add(placed2);
         const here2 = moment.places.before(layer, moment.frame);
-        picture2.layers.push(...inOrder(layer, moment, viewBefore(here2)));
+        picture2.layers.push(...inOrder(layer, moment, sightBefore(here2)));
         if (picture2.clip === null) {
           const whole = { x: 0, y: 0, w: draw2.width, h: draw2.height, radius: 0 };
           const items = (moment.inside.get(layer) ?? []).map((p) => p.item);
@@ -6693,24 +6942,32 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
     draw2.mask = { layer: other.draw, invert: mask.invert };
     return true;
   };
-  const trails = ({ layer, draw: draw2, moment: { copy } }) => {
+  const trails = ({ layer, draw: draw2, whole, moment: { copy } }) => {
     const home2 = index.home(layer);
     const thing = home2 !== null && copy?.layers.has(home2) ? void 0 : copy?.from.byId.get(layer.id);
     if (thing === void 0)
       return true;
     finish(thing);
-    draw2.opacity *= apart(draw2, thing.draw);
+    draw2.opacity *= apart(whole === null ? draw2 : { ...draw2, model: whole }, thing.draw);
     return draw2.opacity > 0;
   };
-  const inOrder = (picture2, moment, view, still2 = view) => {
+  const inOrder = (picture2, moment, sight, still2 = sight) => {
     const placed2 = (moment.inside.get(picture2) ?? []).filter((p) => finish(p) && trails(p));
-    return drawOrder(placed2.map(({ item }) => item), view, still2).map((i) => placed2[i].draw);
+    const things = /* @__PURE__ */ new Map();
+    return drawOrder(placed2.map(({ item }) => item), sight, still2).map((i) => {
+      const { layer, draw: draw2 } = placed2[i];
+      const thing = picture2 === null ? thingOf(layer, index.byId) : picture2.id;
+      if (!things.has(thing))
+        things.set(thing, things.size);
+      draw2.thing = things.get(thing);
+      return draw2;
+    });
   };
   const f = finishTracks(tl, scene);
   const picture = {
     width: tl.width,
     height: tl.height,
-    layers: [...backdrops, ...inOrder(null, present, cam.view, rest.view)],
+    layers: [...backdrops, ...inOrder(null, present, cam, rest)],
     camera: {
       viewProj: cam.viewProj,
       open: cameraPose(tl, frame - SHUTTER, frame, scene).viewProj,
@@ -6729,9 +6986,9 @@ function pictureOf(tl, frame, index, scene, seen, only3 = null) {
 
 // packages/lang/dist/timeline/changes.js
 var APART = 6;
-var NEAR4 = 1e-5;
+var NEAR = 1e-5;
 var isUnseen = (key, value3) => key === "id" || key === "glyphs" && !Array.isArray(value3);
-function looksSame(a, b, but, near = NEAR4) {
+function looksSame(a, b, but, near = NEAR) {
   if (Object.is(a, b))
     return true;
   if (typeof a === "number" && typeof b === "number")
@@ -7589,10 +7846,10 @@ var PROPERTIES = [
   element("rotate", ELEMENT_KINDS, "DEGREES", ["angle"], { tracks: ["rotate"], defaults: [0] }),
   element("tilt", ELEMENT_KINDS, "X Y", ["angle", "angle"], { tracks: ["tiltX", "tiltY"], defaults: [0, 0] }),
   element("opacity", ELEMENT_KINDS, "PERCENT", ["percent"], { tracks: ["opacity"], defaults: [1], ...WHOLE }),
-  element("anchor", BOXED, "X Y", ["percent", "percent"]),
+  element("anchor", BOXED, 'X Y, or "origin" on a path', ["percent", "percent"]),
   element("blend", ELEMENT_KINDS, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
   element("blur", ELEMENT_KINDS, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
-  element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
+  element("motionblur", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),
   element("fill", ["panel", ...SHAPE_KINDS, "pixels", "svg"], "PAINT", ["paint"], { painted: true }),
   element("stroke", ["panel", ...SHAPE_KINDS, "svg", "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE2 }),
   element("cap", LINED, "round, butt or square", ["word"], { words: CAPS }),
@@ -7606,7 +7863,7 @@ var PROPERTIES = [
   element("radius", ["panel", "rect", "ring"], "R", ["length"], { tracks: ["radius"], ...NOT_NEGATIVE2 }),
   element("turn", ["ring"], "DEGREES", ["angle"], { tracks: ["turn"], defaults: [0] }),
   ...EFFECT_KINDS.map(effect),
-  element("echo", ELEMENT_KINDS, "N every D [fade P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
+  element("echo", ELEMENT_KINDS, "N every D [fade P] [taper P]", ["number"], { range: [1, 30], rangeText: "a whole number of copies, from 1 to 30" }),
   element("clip", ["panel"], "on or off", ["word"], { words: ["on", "off"] }),
   element("flat", GROUPS, "on or off", ["word"], { words: ["on", "off"] }),
   element("fixed", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),
@@ -7622,6 +7879,7 @@ var PROPERTIES = [
   element("wrap", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("fit", ["text"], "WIDTH", ["lengthX"], MORE_THAN_ZERO),
   element("figures", ["text"], "normal or tabular", ["word"], { words: FIGURES }),
+  element("decorative", ["text"], "on or off", ["word"], { words: ["on", "off"] }),
   element("count", ["text"], "NUMBER", ["number"], { tracks: ["count"], pace: { seconds: 0.8, ease: "arrive" } }),
   piece("camera", "look", "X Y [Z]", ["lengthX", "lengthY", "length"], ["lookX", "lookY", "lookZ"], { min: 2 }),
   piece("camera", "zoom", "PERCENT", ["percent"], ["zoom"], { defaults: [1], ...NOT_NEGATIVE2 }),
@@ -8457,6 +8715,7 @@ var PROPERTIES2 = /* @__PURE__ */ new Set([
   "wrap",
   "fit",
   "figures",
+  "decorative",
   "look",
   "zoom",
   "orbit",
@@ -8475,11 +8734,11 @@ var OWN_WORDS = /* @__PURE__ */ new Map([
   ["scramble", /* @__PURE__ */ new Set(["every", "seed"])],
   ["displace", /* @__PURE__ */ new Set(["every"])],
   ["wobble", /* @__PURE__ */ new Set(["every"])],
-  ["echo", /* @__PURE__ */ new Set(["every", "fade"])]
+  ["echo", /* @__PURE__ */ new Set(["every", "fade", "taper"])]
 ]);
 var AFTER_VALUES = /* @__PURE__ */ new Set(["smooth", "every", "loop", "times", "hold"]);
 var AFTER_OWN = /* @__PURE__ */ new Set([...AFTER_VALUES, "seed"]);
-var AFTER_ECHO = /* @__PURE__ */ new Set([...AFTER_VALUES, "fade"]);
+var AFTER_ECHO = /* @__PURE__ */ new Set([...AFTER_VALUES, "fade", "taper"]);
 var MOVE_WORDS = /* @__PURE__ */ new Set(["every", "seed"]);
 var BEFORE_AT = /* @__PURE__ */ new Set(["smooth", "every", "loop", "times", "seed", "ease", "over"]);
 var AFTER_NUMBERS = ["radius", "until"];
@@ -8641,6 +8900,10 @@ var Elements = class extends Values {
       this.once(t, stmt.fade);
       this.pos++;
       stmt.fade = this.scalar('after "fade" how much the last copy has lost, as in "fade 80%"');
+    } else if (words.has("taper") && isWord(t, "taper")) {
+      this.once(t, stmt.taper);
+      this.pos++;
+      stmt.taper = this.scalar('after "taper" how much smaller the last copy is, as in "taper 100%"');
     } else
       return false;
     return true;
@@ -8871,6 +9134,21 @@ function inkIn({ letters, sizes: sizes2 }, from2, to) {
   }
   return x0 > x1 ? { x: 0, y: 0, w: 0, h: 0 } : { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) };
 }
+var feet = /* @__PURE__ */ new WeakMap();
+function footOf(layout) {
+  let foot = feet.get(layout);
+  if (foot === void 0) {
+    const { letters, lines } = layout;
+    foot = letters.reduce((low, { line, blank }, i) => {
+      if (blank)
+        return low;
+      const { y, h } = inkIn(layout, i, i + 1);
+      return h === 0 ? low : Math.max(low, y + h - lines[line].baseline);
+    }, 0);
+    feet.set(layout, foot = r(foot));
+  }
+  return foot;
+}
 var PUNCTUATION = new RegExp("^\\p{P}+$", "u");
 function unitsOf(layout, by, marked2 = []) {
   const { letters, lines, height, text: text2 } = layout;
@@ -8894,6 +9172,7 @@ function unitsOf(layout, by, marked2 = []) {
     const judged = said.length > 0 ? said : own2;
     return {
       index,
+      by,
       words: text2.slice(first2.at, last.at + last.text.length),
       from: from2,
       to,
@@ -8915,10 +9194,10 @@ function pressTexts(layers, masks) {
 // packages/lang/dist/expand/stagger.js
 var STAGGER_FROM = ["start", "end", "center", "edges", "random"];
 function delays(n, spec, from2, random) {
-  const turns = order(n, from2, random);
-  const last = Math.max(0, ...turns);
+  const turns2 = order(n, from2, random);
+  const last = Math.max(0, ...turns2);
   const step5 = "each" in spec ? spec.each : last > 0 ? spec.total / last : 0;
-  return turns.map((turn3) => turn3 * step5);
+  return turns2.map((turn3) => turn3 * step5);
 }
 function order(n, from2, random) {
   const row = Array.from({ length: n }, (_, i) => i);
@@ -9740,10 +10019,6 @@ var Statements = class extends Moves {
       if (more !== void 0)
         this.fail(more.span, "a background is one colour, one gradient or one pattern: this value is one too many");
     }
-    const t = this.tok;
-    if (isWord(t, "at") && chain2.steps.length === 0) {
-      this.fail(t.span, 'a background is there from the start, and "at" is when it begins to change: write what it changes to, as in: bg white -> red over 6f at 1s');
-    }
     this.startsAt(chain2);
     return this.finish({ kind: "bg", chain: chain2, span: first2.span }, first2);
   }
@@ -10158,6 +10433,7 @@ function settleUnits(file) {
             tuple2.forEach(settlePaint);
           }
           settle2(s.fade, "percent");
+          settle2(s.taper, "percent");
           break;
         }
         case "moveProp": {
@@ -10383,7 +10659,7 @@ function head(s) {
     case "units":
       return `each ${s.by}${staggered(s.stagger)}${timeClause("at", s.at)}`;
     case "prop":
-      return `${s.name} ${chain(s.chain, clause("every", s.every) + clause("seed", s.seed) + clause("fade", s.fade))}`;
+      return `${s.name} ${chain(s.chain, clause("every", s.every) + clause("seed", s.seed) + clause("fade", s.fade) + clause("taper", s.taper))}`;
     case "moveProp":
       return `${s.move} ${s.name} ${tuple(s.amounts)}${clause("every", s.every)}${clause("seed", s.seed)}${timeClause("at", s.at)}`;
     case "move":
@@ -10442,9 +10718,10 @@ function written(s, place4) {
   if (s.kind === "moveProp")
     return head({ ...s, amounts: settled(s.amounts) });
   const { start, steps } = s.chain;
-  const fade = s.kind === "prop" && s.fade !== void 0 ? { ...s.fade } : void 0;
-  settle2(fade, "percent");
-  return head({ ...s, ...fade && { fade }, chain: { ...s.chain, start: settled(start), steps: steps.map((step5) => "hold" in step5 ? step5 : { ...step5, values: settled(step5.values) }) } });
+  const [fade, taper] = (s.kind === "prop" ? [s.fade, s.taper] : []).map((share3) => share3 && { ...share3 });
+  for (const share3 of [fade, taper])
+    settle2(share3, "percent");
+  return head({ ...s, ...fade && { fade }, ...taper && { taper }, chain: { ...s.chain, start: settled(start), steps: steps.map((step5) => "hold" in step5 ? step5 : { ...step5, values: settled(step5.values) }) } });
 }
 var hasBlock = (s) => isHeader(s) && s.body.length > 0;
 function print(file) {
@@ -10668,7 +10945,7 @@ var EXPLANATIONS = new Map([
   [
     "E212",
     "property does not apply to this element",
-    'The property exists, and its place cannot take it. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, except for an effect: all but "shadow", "grit" and "reflect", since a scene has no edge. One of the camera or the finish cannot stand under an element. It is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line says again what the element has from elsewhere, as an "anchor" next to a "pin"; under "em" and "each letter" for what is about a whole text; for "type" and "decode" under anything but a text; and for "in draw" under what has no outline. The colour of a text is "color", and of a shape "fill".'
+    'The property exists, but not here. Some belong to certain elements: "radius" to a rect, a panel or a ring; "turn" to a ring; "clip" to a panel; "font", "weight", "color", "align", "tracking", "leading", "wrap", "fit", "figures", "em" and "each letter" to a text; "fill" to shapes, panels and "pixels"; "trim", "cap", "join", "dash", "taper" and "wobble" to shapes and texts; "key" to "pixels"; a group or a layout takes none of these. A property of an element cannot stand in a scene, except for an effect: all but "shadow", "grit" and "reflect", since a scene has no edge. One of the camera or the finish cannot stand under an element. It is also given when what is fixed, such as "blend", is animated; when a colour that changes is "none" at one end; when a "smooth", a "wiggle" or a "sway" is asked of what cannot have one; when a line repeats what the element has from elsewhere, as an "anchor" next to a "pin"; for "anchor origin" on anything but a path; under "em" and "each letter" for what is about a whole text; and for "type" and "decode" without a text, or "in draw" without an outline. The colour of a text is "color", and of a shape "fill".'
   ],
   [
     "E213",
@@ -10688,7 +10965,7 @@ var EXPLANATIONS = new Map([
   [
     "E216",
     "nothing to count in this text",
-    'A text has a "count" line, and nothing in its string says where the number goes. That place is a pair of braces: text "{}%" with count 0 -> 100 runs from 0% to 100%, and "{,}" puts commas between the thousands. The number keeps the decimals that the last value of the count is written with. Put the braces into the text, or take the "count" line out.'
+    'A text has a "count" line, and nothing in its string says where the number goes. That place is a pair of braces: text "{}%" with count 0 -> 100 runs from 0% to 100%, "{,}" puts commas between the thousands, and "{:}" shows seconds as a clock does, so that count 600 -> 0 runs from 10:00 to 0:00. The number keeps the decimals that the last value of the count is written with. Put the braces into the text, or take the "count" line out.'
   ],
   [
     "E217",
@@ -10788,7 +11065,7 @@ var EXPLANATIONS = new Map([
   [
     "W501",
     "a text that is gone before it can be read",
-    '"expect text readable" asks that every text stays for as long as it takes to read it: a quarter of a second for each word, and 0.6 s at least. The time counts from when the last of its letters or words has arrived until the first of them leaves, so a long stagger is taken off it. The message names the text, the time it can be read for and the time it needs. Keep it on screen for longer, let it come in faster, or say it in fewer words.'
+    '"expect text readable" asks that every text stays for as long as it takes to read it: a quarter of a second for each word, and 0.6 s at least. The time counts from when the last of its letters or words has arrived until the first of them leaves, so a long stagger is taken off it. The message names the text, the time it can be read for and the time it needs. Keep it on screen for longer, let it come in faster, or say it in fewer words. A text that nobody has to read, such as the number of a page or the small print on a thing, says "decorative on", and no expectation asks for its time, its contrast or its margin.'
   ],
   [
     "W502",
@@ -10803,12 +11080,12 @@ var EXPLANATIONS = new Map([
   [
     "W504",
     "a text too close in colour to what is behind it",
-    '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter, and neither is one whose colours are changed by an effect or a blend mode. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them.'
+    '"expect contrast >= N" compares every text, where it has come to rest, with the topmost opaque thing behind its middle. The measure is the one for web pages: 1 is no difference at all, 21 is black on white, 4.5 is the least for what is to be read and 3 for large type. A text over an image or a pattern is not judged, since what lies behind it is another thing for every letter, and neither is one whose colours are changed by an effect or a blend mode. The message has the number, and what the text was compared with. Make one of the two colours darker or lighter, or lay a plain shape between them. A text with "decorative on" is not judged.'
   ],
   [
     "W505",
     "a text too close to the edge",
-    `"expect margin >= P" asks that every text keeps its distance from the edges of the frame, as a share of the frame's shorter side. It is measured from the ink of the letters, where the text has come to rest. A text that is larger than the frame is meant to be cut and does not count. Phones and the apps on them lay buttons and captions over the edges of a video, so 4% is little, and an upright one needs more at the bottom. Move the text in, or make it smaller.`
+    `"expect margin >= P" asks that every text keeps its distance from the edges of the frame, as a share of the frame's shorter side. It is measured from the ink of the letters, where the text has come to rest. A text that is larger than the frame is meant to be cut and does not count. Phones and the apps on them lay buttons and captions over the edges of a video, so 4% is little, and an upright one needs more at the bottom. Move the text in, or make it smaller. A text with "decorative on" can stand anywhere.`
   ],
   [
     "W506",
@@ -11051,7 +11328,7 @@ function placement2(tl, layer, frame, now, drawnOpacity, panel) {
   if (layer.step !== null)
     out.push(`step ${show(tl.fps / layer.step)}fps`);
   if (layer.echo !== null)
-    out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}`);
+    out.push(`echo ${layer.echo.count} every ${show(layer.echo.every)}f fade ${percent(layer.echo.fade)}${layer.echo.taper === 0 ? "" : ` taper ${percent(layer.echo.taper)}`}`);
   return out;
 }
 var paintedAt = (frame, changing) => (what2, colors, numbers = []) => entry(what2, [...numbers, ...colors.map(([track]) => track)], frame, colors.flatMap(([track, still2]) => partsAt(track, still2, frame)).flatMap((c) => namesIn2(c, changing)));
@@ -11199,6 +11476,12 @@ function laidOver(over2) {
   }
   return things.size === 0 ? [] : [`over it now: ${list([...things].map(([what2, n]) => n === 1 ? what2 : `${n} times ${what2}`))}`];
 }
+function isByOrigin({ shape, width, height, ax, ay }) {
+  if (shape?.kind !== "path")
+    return false;
+  const { x, y } = pathBounds(shape.d);
+  return Math.abs(x + ax * width) < 1e-3 && Math.abs(y + ay * height) < 1e-3;
+}
 function appearance(layer, draw2, frame, now, painted) {
   const t = layer.tracks;
   const out = [];
@@ -11225,7 +11508,7 @@ function appearance(layer, draw2, frame, now, painted) {
     out.push(entry(`blur ${px(draw2.blur)}`, [t.blur, t.dBlur], frame));
   if (draw2.kind !== "backdrop") {
     if (draw2.ax !== 0.5 || draw2.ay !== 0.5)
-      out.push(`anchor ${percent(draw2.ax)} ${percent(draw2.ay)}`);
+      out.push(`anchor ${isByOrigin(draw2) ? "origin" : `${percent(draw2.ax)} ${percent(draw2.ay)}`}`);
     if (draw2.blend !== "normal")
       out.push(`blend ${draw2.blend}`);
     if (layer.kind === "group" && layer.shape !== null && !layer.clip)
@@ -11248,7 +11531,7 @@ function written2({ kind, values, colors }) {
     wipe: ` ${deg(values[0])}`,
     glow: ` ${painted}`,
     blocks: ` ${painted}`,
-    scramble: ` rows ${values[0]}${painted === "" ? "" : ` bars ${painted}`}`
+    scramble: ` ${deg(values[1])} rows ${values[0]}${painted === "" ? "" : ` bars ${painted}`}`
   };
   return `${kind}${said[kind]}`;
 }
@@ -11325,7 +11608,7 @@ function describedAt(tl, frame, part = null) {
   const { transition: transition2 } = recipe;
   if (next !== void 0 && transition2 !== null) {
     const { length } = next.transition;
-    const step5 = transition2.steps === 0 ? "" : `, step ${Math.min(transition2.steps, Math.floor(transition2.eased * transition2.steps) + 1)} of ${transition2.steps}`;
+    const step5 = transition2.steps === 0 ? "" : `, step ${Math.min(transition2.steps, Math.floor(transition2.step) + 1)} of ${transition2.steps}`;
     lines.push(`transition ${written2(transition2)} from scene ${first2.name} to scene ${next.name}: frame ${show(Math.floor(frame - next.start) + 1)} of ${show(length)}${step5}, ${show(Math.round(transition2.eased * 100))}% of the way`);
   }
   let scene = first2;
@@ -11414,6 +11697,7 @@ function describedAt(tl, frame, part = null) {
     const shares2 = drawn2.flatMap(({ piece: piece2, draw: draw2 }) => faded(piece2) > 0 ? [draw2.opacity / faded(piece2)] : []);
     return shares2.length === 0 ? null : (whole?.opacity ?? 1) * Math.max(...shares2);
   };
+  const decorative = (text2) => isDecorative(tl, text2) ? ["decorative on"] : [];
   const describeText = (text2, whole, among) => {
     const pieces2 = tl.layers.filter((l) => l.of === text2.id && !isOver(l));
     const draws = new Map(among.map((l) => [l.id, l]));
@@ -11434,7 +11718,8 @@ function describedAt(tl, frame, part = null) {
     describe3(text2, what(tl, text2, { ...one, ...around2(pieces2) }), [
       ...placement2(tl, text2, frame, now, seenOf2(whole, drawn2), panel(text2, frame)),
       ...looks.size === 1 ? looks.keys() : [],
-      ...appearance(text2, { ...whole ?? one, ax: text2.anchorX, ay: text2.anchorY }, frame, now, paints(text2))
+      ...appearance(text2, { ...whole ?? one, ax: text2.anchorX, ay: text2.anchorY }, frame, now, paints(text2)),
+      ...decorative(text2)
     ], [
       ...looks.size === 1 ? [] : [...looks].slice(0, MOST_LOOKS).map(([look2, words]) => `${words.join(", ")}: ${look2}`),
       ...looks.size > MOST_LOOKS ? [`and ${looks.size - MOST_LOOKS} more that look different`] : [],
@@ -11511,7 +11796,7 @@ function describedAt(tl, frame, part = null) {
       }
       const [now, painted] = [clock(layer, frame), paints(layer)];
       const placed2 = draw2.kind === "backdrop" ? [] : placement2(tl, layer, frame, now, draw2.opacity, panel(layer, frame));
-      describe3(layer, what(tl, layer, draw2), [...placed2, ...draw2.kind === "text" ? lettering(layer, draw2, painted) : [], ...appearance(layer, draw2, frame, now, painted)], layer.film === null ? [] : reading(layer, [layer], /* @__PURE__ */ new Set([layer]), now));
+      describe3(layer, what(tl, layer, draw2), [...placed2, ...draw2.kind === "text" ? lettering(layer, draw2, painted) : [], ...appearance(layer, draw2, frame, now, painted), ...decorative(layer)], layer.film === null ? [] : reading(layer, [layer], /* @__PURE__ */ new Set([layer]), now));
       if (draw2.picture !== null)
         tell(draw2.picture.layers.filter((child) => child.id !== draw2.id));
     }
@@ -11616,6 +11901,7 @@ function stageOf(tl, byId, scene, { first: first2, last }) {
   const rest = cameraAtRest(own2).viewProj;
   return {
     tl: own2,
+    index,
     first: first2,
     last,
     life,
@@ -11687,7 +11973,7 @@ function cutTo(outline, by) {
   });
   return rest;
 }
-function outlineOf(tl, places, parentOf, viewProj, layer, frame, whole = false) {
+function outlineOf2(tl, places, parentOf, viewProj, layer, frame, whole = false) {
   let outline = outlineIn(tl, viewProj, places.world(layer, frame), boxAt(places, layer), whole);
   for (let cur = parentOf(layer), i = 0; !whole && cur !== void 0 && i < MAX_PARENT_DEPTH5; i++, cur = parentOf(cur)) {
     if (isPanel(cur) && cur.clip)
@@ -11695,7 +11981,7 @@ function outlineOf(tl, places, parentOf, viewProj, layer, frame, whole = false) 
   }
   return outline;
 }
-var areaOf = (outline) => Math.abs(outline.reduce((sum, b, i) => {
+var areaOf2 = (outline) => Math.abs(outline.reduce((sum, b, i) => {
   const a = outline[(i + outline.length - 1) % outline.length];
   return sum + a.x * b.y - b.x * a.y;
 }, 0)) / 2;
@@ -11792,13 +12078,13 @@ function whereabouts(tl, index, { layer: whole, drawn: drawn2 }, frame) {
   const [moving2, still2] = [cameraPose(tl, frame, frame, scene).viewProj, cameraAtRest(tl).viewProj];
   const parentOf = (layer) => layer.parent === null ? void 0 : index.byId.get(layer.parent);
   const there = drawn2.filter((layer) => layer.kind !== "backdrop" && places.alive(layer));
-  const outlines2 = (whole2) => there.map((layer) => outlineOf(tl, places, parentOf, layer.fixed ? still2 : moving2, layer, frame, whole2));
+  const outlines2 = (whole2) => there.map((layer) => outlineOf2(tl, places, parentOf, layer.fixed ? still2 : moving2, layer, frame, whole2));
   const [all, seen] = [outlines2(true), outlines2(false)];
   const corners = all.flat();
   if (corners.length === 0)
     return there.length > 0 ? "behind the camera" : drawn2.some((l) => l.kind === "backdrop") ? "the whole frame" : "nothing of it is there";
   const between6 = (of) => `${show(Math.floor(Math.min(...corners.map(of)) + HAIR))} to ${show(Math.ceil(Math.max(...corners.map(of)) - HAIR))}`;
-  const area = (of) => of.reduce((sum, outline) => sum + areaOf(outline), 0);
+  const area = (of) => of.reduce((sum, outline) => sum + areaOf2(outline), 0);
   const part = area(all) > 0 ? area(seen) / area(all) : Number(seen.some((outline) => outline.length > 0));
   return `x ${between6((c) => c.x)}, y ${between6((c) => c.y)}${part === 0 ? ", out of sight" : part < 0.995 ? `, ${Math.max(1, Math.round(part * 100))}% of it in sight` : ""}`;
 }
@@ -12534,7 +12820,7 @@ function samePicture(a, b, least2) {
   const viewOf = ({ camera }, draw2) => draw2.fixed ? camera.rest : camera.viewProj;
   const leastIn = (picture, draw2) => {
     const whole = outlineIn(picture, viewOf(picture, draw2), draw2.model, { x0: 0, y0: 0, x1: draw2.width, y1: draw2.height }, true);
-    const size2 = Math.sqrt(areaOf(whole) / (draw2.width * draw2.height));
+    const size2 = Math.sqrt(areaOf2(whole) / (draw2.width * draw2.height));
     return size2 > 0 && Number.isFinite(size2) ? least2 / size2 : least2;
   };
   const seen = (picture, draw2) => {
@@ -12591,7 +12877,7 @@ function samePicture(a, b, least2) {
     return samePicture(draw2.picture, other, leastIn(a, draw2));
   });
 }
-var recipeAt = (stage, frame) => frameRecipe(stage.tl, frame);
+var recipeAt = (stage, frame) => frameRecipe(stage.tl, frame, stage.index);
 
 // packages/lang/dist/board.js
 var LOOKS = 24;
@@ -12603,14 +12889,14 @@ function isSeen(stage, layer, pieces2, frame) {
   if (!(stage.at(frame).opacity(layer) >= VISIBLE))
     return false;
   const { tl } = stage;
-  const [inside, all] = [false, true].map((whole) => pieces2.reduce((sum, piece2) => sum + areaOf(outlineOf(tl, stage.at(frame), stage.parentOf, stage.viewOf(piece2, frame), piece2, frame, whole)), 0));
+  const [inside, all] = [false, true].map((whole) => pieces2.reduce((sum, piece2) => sum + areaOf2(outlineOf2(tl, stage.at(frame), stage.parentOf, stage.viewOf(piece2, frame), piece2, frame, whole)), 0));
   const picture = tl.width * tl.height;
   return inside > SPECK * picture && (inside >= PART_OF_TEXT * all || inside >= PART_OF_FRAME * picture);
 }
 function textsDuring(stage) {
   const cameraKeys = keyFrames(Object.values(stage.cameraTracks));
   const seen = stage.tl.layers.filter((layer) => {
-    if (layer.of !== null || layer.words === null || layer.words.trim() === "")
+    if (layer.of !== null || layer.words === null || layer.words.trim() === "" || isDecorative(stage.tl, layer))
       return false;
     const pieces2 = layer.kind === "group" ? stage.tl.layers.filter((l) => l.of === layer.id && !isOver(l)) : [layer];
     const { first: first2, last } = stage.life.get(layer.id);
@@ -12670,8 +12956,8 @@ function shotsOf(stage, scene) {
     const recipe = recipeAt(stage, shot.frame);
     const before3 = shots[shots.length - 1];
     if (before3 !== void 0 && before3.frame >= first2 === shot.frame >= first2 && before3.frame <= last === shot.frame <= last && looksTheSame(stage, before3.recipe, recipe)) {
-      const { arrows, turns } = movesBetween(stage, before3.frame, shot.frame);
-      const isStill2 = arrows.length + turns.length === 0;
+      const { arrows, turns: turns2 } = movesBetween(stage, before3.frame, shot.frame);
+      const isStill2 = arrows.length + turns2.length === 0;
       if (shot.notes === void 0) {
         if (before3.label !== "start" || !isStill2)
           continue;
@@ -12700,7 +12986,7 @@ function boardPanels(tl) {
     shots.forEach(({ label, frame, notes }, i) => {
       const next = shots[i + 1]?.frame ?? span.last;
       const changes2 = changesBetween(stage, i === 0 ? span.first : frame, i === shots.length - 1 ? span.last + 1 : next);
-      const { arrows, turns, also } = movesBetween(stage, i === 0 && transition2 !== null ? span.first : frame, next, frame);
+      const { arrows, turns: turns2, also } = movesBetween(stage, i === 0 && transition2 !== null ? span.first : frame, next, frame);
       panels.push({
         scene: scene.name,
         index: panels.length,
@@ -12713,7 +12999,7 @@ function boardPanels(tl) {
         camera: cameraWords(stage.camera(frame), stage.camera(next), focal, tl.width, tl.height),
         changes: changes2,
         arrows,
-        turns,
+        turns: turns2,
         also: { ...also, names: also.names.filter((name2) => !changes2.some((change) => change.startsWith(`${name2}: `))) }
       });
     });
@@ -13683,9 +13969,13 @@ var Stills = class {
     const need = Math.max(1, Math.floor(most2 + 1e-6));
     let start = from2;
     while (start + need < to) {
-      let g = start + need - 1;
-      while (g >= start && this.isSame(g))
+      const last = start + need - 1;
+      let g = last;
+      while (g >= start && this.changes[g] !== OTHER)
         g--;
+      if (g < start)
+        for (g = last; g >= start && this.isSame(g); )
+          g--;
       if (g >= start) {
         start = g + 1;
         continue;
@@ -13724,44 +14014,48 @@ function seenIn(picture) {
   return { ...picture, layers, camera: layers.some(isWatched) ? camera : { viewProj: camera.rest, open: camera.rest, close: camera.rest, rest: camera.rest } };
 }
 var MOVERS = /* @__PURE__ */ new Set(["posX", "posY", "scaleX", "scaleY", "rotate", "tiltX", "tiltY", "opacity", "dx", "dy", "dScale", "dRotate", "dTiltX", "dTiltY", "dOpacity", "lookX", "lookY", "zoom", "yaw", "pitch", "roll"]);
+var onTime = (frame) => frame;
 function changesOf(tl) {
   const out = new Uint8Array(tl.duration + 1);
   const { byId, echoes } = layerIndex(tl);
-  const mark = (a, b, isSeen3 = null, isOther = null) => {
-    const last = Math.min(out.length, Math.ceil(b) + 1);
+  const mark = (a, b, { isSeen: isSeen3 = null, later: later2 = 0, clock = onTime } = {}, isOther = null) => {
+    const last = Math.min(out.length, Math.ceil(b + later2) + 1);
     for (let f = Math.max(0, Math.floor(a) - 1); f < last; f++) {
-      if (out[f] === OTHER || out[f] === PERHAPS && isOther === null || isSeen3 !== null && !isSeen3(f) && !isSeen3(f + 1))
+      if (out[f] === OTHER || out[f] === PERHAPS && isOther === null)
+        continue;
+      if (clock !== null && clock(f) === clock(f + 1) || isSeen3 !== null && !isSeen3(f) && !isSeen3(f + 1))
         continue;
       out[f] = isOther?.(f) === true ? OTHER : PERHAPS;
     }
   };
-  const follow = (tracks, from2, to, isSeen3 = null, later2 = 0, isSure = () => true) => {
+  const follow = (tracks, from2, to, how = {}) => {
+    const { clock = onTime, isSure = () => true } = how;
     for (const [name2, track] of Object.entries(tracks)) {
       if (name2 === "grain")
         continue;
-      const isOther = MOVERS.has(name2) && later2 === 0 ? (f) => f >= from2 && f + 1 < to && isSure(f) && isSure(f + 1) && evalTrack(track, f, 0) !== evalTrack(track, f + 1, 0) : null;
+      const isOther = MOVERS.has(name2) && clock !== null ? (f) => f >= from2 && f + 1 < to && isSure(f) && isSure(f + 1) && evalTrack(track, clock(f), 0) !== evalTrack(track, clock(f + 1), 0) : null;
       const keys = track.keys;
       keys.forEach((key, i) => {
         const before3 = keys[i - 1];
         if (before3 === void 0)
           return;
         if (isMove(before3, key))
-          mark(before3.f, key.f + later2, isSeen3, isOther);
+          mark(before3.f, key.f, how, isOther);
         else if ("v" in key ? key.v !== before3.v : JSON.stringify(key.c) !== JSON.stringify(before3.c))
-          mark(key.f, key.f + later2, isSeen3);
+          mark(key.f, key.f, how, isOther);
       });
       if ("moves" in track && (track.moves?.length ?? 0) > 0)
-        mark(from2, to, isSeen3, isOther);
+        mark(from2, to, how, isOther);
     }
   };
-  const treat = (effects, start, end, isSeen3 = null, later2 = 0) => {
+  const treat = (effects, start, end, how = {}) => {
     for (const { from: from2, every: every2, tracks, colorTracks } of effects) {
       if (every2 > 0)
-        mark(start, end + later2, isSeen3);
+        mark(start, end, how);
       if (from2 > start)
-        mark(from2, from2 + later2, isSeen3);
-      follow(tracks, start, end, isSeen3, later2);
-      follow(colorTracks, start, end, isSeen3, later2);
+        mark(from2, from2, how);
+      follow(tracks, start, end, how);
+      follow(colorTracks, start, end, how);
     }
   };
   const lineOf3 = (layer) => {
@@ -13770,49 +14064,54 @@ function changesOf(tl) {
       line.push(at);
     return line;
   };
+  const clockOf = (layer) => {
+    const beat2 = beatOf(layer, byId);
+    return beat2 === void 0 ? onTime : (f) => stepAt(beat2, f);
+  };
   const seenBy = (layer) => {
-    const faders = lineOf3(layer).flatMap(({ tracks: { opacity, dOpacity } }) => [opacity, dOpacity].filter((track) => track !== void 0));
-    return faders.length === 0 ? null : (f) => faders.every((track) => evalTrack(track, f, 1) > 0);
+    const faders = lineOf3(layer).flatMap((one) => [one.tracks.opacity, one.tracks.dOpacity].flatMap((track) => track === void 0 ? [] : [{ track, clock: clockOf(one) }]));
+    return faders.length === 0 ? null : (f) => faders.every(({ track, clock }) => evalTrack(track, clock(f), 1) > 0);
   };
   const focus = [...tl.camera.focus ?? [], ...tl.scenes.flatMap((s) => s.focus ?? [])];
   const followed2 = new Set(focus.flatMap(({ of }) => of === null ? [] : lineOf3(byId.get(of))));
-  const step5 = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
-  let latest = step5;
+  let latest = Math.max(0, ...tl.layers.map((l) => l.step ?? 0));
   const masks = masksOf(tl.layers);
   const watched = new Uint8Array(tl.duration + 2);
-  const watch2 = (layer, later2) => {
+  const watch2 = (layer, lag) => {
     if (!isWatched(layer))
       return;
     const isPlain2 = layer.kind !== "group" && layer.wipe === null && layer.film === null && !masks.has(layer.id);
     const isLetThrough = seenBy(layer);
-    const last = Math.min(tl.duration, Math.ceil(layer.end + later2));
+    const last = Math.min(tl.duration, Math.ceil(layer.end + lag));
     for (let f = Math.max(0, Math.floor(layer.start)); f < last; f++) {
       if (watched[f] === OTHER)
         continue;
-      if (isLetThrough === null ? isPlain2 && f < layer.end : later2 === 0 && isLetThrough(f) && isPlain2)
+      if (isLetThrough === null ? isPlain2 && f < layer.end : lag === 0 && isLetThrough(f) && isPlain2)
         watched[f] = OTHER;
-      else if (later2 > 0 || isLetThrough === null || isLetThrough(f))
+      else if (lag > 0 || isLetThrough === null || isLetThrough(f))
         watched[f] = PERHAPS;
     }
   };
   for (const layer of tl.layers) {
     const { start, end, film, wobble, effects } = layer;
-    const later2 = step5 + echoes.lag(layer);
+    const lag = echoes.lag(layer);
+    const later2 = (beatOf(layer, byId)?.step ?? 0) + lag;
     latest = Math.max(latest, later2);
-    const isSeen3 = later2 > 0 || followed2.has(layer) ? null : seenBy(layer);
+    const isSeen3 = lag > 0 || followed2.has(layer) ? null : seenBy(layer);
+    const how = { isSeen: isSeen3, later: later2, clock: lag > 0 ? null : clockOf(layer) };
     const [from2, to] = followed2.has(layer) ? [0, tl.duration] : [start, end];
-    watch2(layer, later2);
-    mark(start, start, isSeen3);
-    mark(end, end + later2, isSeen3);
-    follow(layer.tracks, from2, to, isSeen3, later2);
-    follow(layer.colors, start, end, isSeen3, later2);
+    watch2(layer, lag);
+    mark(start, start, { isSeen: isSeen3 });
+    mark(end, end + lag, { isSeen: isSeen3 });
+    follow(layer.tracks, from2, to, how);
+    follow(layer.colors, start, end, how);
     for (const { f } of film ?? [])
-      mark(f, f + later2, isSeen3);
+      mark(f, f, how);
     if ((wobble?.every ?? 0) > 0)
-      mark(start, end + later2, isSeen3);
-    treat(effects, start, end, isSeen3, later2);
+      mark(start, end, how);
+    treat(effects, start, end, how);
   }
-  const films = (tracks, from2, to) => follow(tracks, from2, to, (f) => watched[f] !== SAME, 0, (f) => watched[f] === OTHER);
+  const films = (tracks, from2, to) => follow(tracks, from2, to, { isSeen: (f) => watched[f] !== SAME, isSure: (f) => watched[f] === OTHER });
   films(tl.camera.tracks, 0, tl.duration);
   follow(tl.finish, 0, tl.duration);
   for (const { start, end, camera, finish, colors, effects, transition: transition2 } of tl.scenes) {
@@ -13820,7 +14119,7 @@ function changesOf(tl) {
     mark(end, end);
     films(camera, start, end);
     follow(finish, start, end);
-    follow(colors, start, end, null, latest);
+    follow(colors, start, end, { later: latest, clock: null });
     treat(effects, start, end);
   }
   for (const { weight } of focus)
@@ -13867,7 +14166,7 @@ var Check = class {
         continue;
       const least2 = `${two(needs / this.tl.fps)} s`;
       const [has, since] = [`${two(Math.floor(frames3 / this.tl.fps * 100 + 1e-6) / 100)} s`, this.when(from2)];
-      this.about("W501", text2, frames3 > 0 ? `can be read for ${has} (from ${since}) and needs ${least2}: keep it for longer, let it come in faster, or say it in fewer words` : outside ? `cannot be read: its middle is outside the frame for all the time it is there, and it needs ${least2} in it. Move it in, or let it stop on its way` : `is never all there to be read, and needs ${least2}: some of it goes, or its time is over, before all of it has come (at ${since}). Let it come in faster, or go later`);
+      this.about("W501", text2, frames3 > 0 ? `can be read for ${has} (from ${since}) and needs ${least2}: keep it for longer, let it come in faster, or say it in fewer words; one that nobody has to read says "decorative on"` : outside ? `cannot be read: its middle is outside the frame for all the time it is there, and it needs ${least2} in it. Move it in, or let it stop on its way` : `is never all there to be read, and needs ${least2}: some of it goes, or its time is over, before all of it has come (at ${since}). Let it come in faster, or go later`);
     }
   }
   contrast(expected) {
@@ -13905,10 +14204,10 @@ var Check = class {
       this.about("W505", text2, `${gap < 0 ? `reaches ${Math.ceil(-gap - 1e-6)}px past the ${side3} edge of the frame, and is to stay ${share3} away from it` : `is ${Math.floor(gap / Math.min(width, height) * 1e3 + 1e-6) / 10}% (${Math.floor(gap + 1e-6)}px) from the ${side3} edge of the frame, and ${share3} is expected`} (at ${this.when(rest)}): ${fits2 ? `move it ${ways2.join(" and ")}, or make it smaller` : "there is no room for it in this size, so make it smaller or break it into lines"}`);
     }
   }
-  /** The texts that an expectation is about. */
+  /** The texts that an expectation is about: those that somebody has to read. */
   texts({ stmt, scene }) {
     const own2 = new Set(scene === null ? this.all.flatMap((e) => e.stmt.what === stmt.what && e.scene !== null ? [e.scene.name] : []) : []);
-    return this.reading.texts.filter(({ layer }) => scene === null ? layer.scene === null || !own2.has(layer.scene) : layer.scene === scene.name);
+    return this.reading.texts.filter(({ layer }) => !isDecorative(this.tl, layer) && (scene === null ? layer.scene === null || !own2.has(layer.scene) : layer.scene === scene.name));
   }
   /** Reports something of a text, where that is written. */
   about(code, { layer, words }, message) {
@@ -16246,10 +16545,10 @@ function workedLine(s, w) {
   switch (s.kind) {
     case "prop": {
       const chain2 = workedChain(s.chain, w);
-      const [every2, seed, fade] = [scalar(s.every, w), scalar(s.seed, w), scalar(s.fade, w)];
-      if (chain2 === s.chain && every2 === s.every && seed === s.seed && fade === s.fade)
+      const [every2, seed, fade, taper] = [scalar(s.every, w), scalar(s.seed, w), scalar(s.fade, w), scalar(s.taper, w)];
+      if (chain2 === s.chain && every2 === s.every && seed === s.seed && fade === s.fade && taper === s.taper)
         return s;
-      return { ...s, chain: chain2, ...every2 && { every: every2 }, ...seed && { seed }, ...fade && { fade } };
+      return { ...s, chain: chain2, ...every2 && { every: every2 }, ...seed && { seed }, ...fade && { fade }, ...taper && { taper } };
     }
     case "moveProp":
       return addition(s, w);
@@ -16288,6 +16587,10 @@ var Defs = class {
         this.defs.set(s.name, namesFree(s.params.map((p) => ({ name: p.name, span: p.nameSpan })), report) ? s : null);
     }
   }
+  /** Whether there is a part of that name, or one that has a mistake in its head. */
+  has(name2) {
+    return this.defs.has(name2);
+  }
   /** The part that a `use` names; null, with a report, when nothing can be made of it. */
   find(use, report) {
     const def = this.defs.get(use.name);
@@ -16310,7 +16613,7 @@ var Defs = class {
       if (s.kind !== "use")
         return s.kind === "element" || s.kind === "repeat" || s.kind === "each";
       const used = this.defs.get(s.name);
-      return used != null && this.draws(used);
+      return used === void 0 ? def.params.some((p) => p.name === s.name) : used !== null && this.draws(used);
     });
     this.drawing.set(def.name, draws);
     return draws;
@@ -16485,9 +16788,14 @@ var Expansion = class {
       return;
     this.findings.back(null);
     const used = /* @__PURE__ */ new Set();
-    for (const s of everyStatement(this.body))
+    for (const s of everyStatement(this.body)) {
       if (s.kind === "use")
         used.add(s.name);
+      const given = s.kind === "each" ? s.items.flat() : s.kind === "use" ? s.args.map((a) => a.value) : s.kind === "def" ? s.params.flatMap((p) => p.default ?? []) : [];
+      for (const v of given)
+        if (v.kind === "ident")
+          used.add(v.name);
+    }
     for (const s of this.body) {
       if (s.kind !== "def" || used.has(s.name))
         continue;
@@ -16549,15 +16857,16 @@ var Expansion = class {
           break;
         case "use": {
           changed = true;
-          const def = this.found(s, place4);
+          const use = this.meant(s, place4);
+          const def = this.found(use, place4);
           if (def === null)
             break;
           if (this.defs.draws(def)) {
-            out.push(...this.part(s, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place4, elements++)));
+            out.push(...this.part(use, def, ...next(this.defs.pins(s.body) || this.defs.pins(def.body)), this.placeOf(s, place4, elements++)));
             break;
           }
           const from2 = out.length;
-          out.push(...this.style(s, def, place4, `${place4.path} use ${s.name} ${nth(`use ${s.name}`)}`));
+          out.push(...this.style(use, def, place4, `${place4.path} use ${def.name} ${nth(`use ${def.name}`)}`));
           styles.push([from2, out.length]);
           break;
         }
@@ -16608,7 +16917,7 @@ var Expansion = class {
     let n = 0;
     for (const s of body) {
       if (s.kind === "use") {
-        const def = this.defs.find(s, quiet);
+        const def = this.defs.find(this.meant(s, place4), quiet);
         if (def === null || !this.defs.draws(def))
           continue;
         elements++;
@@ -16684,6 +16993,11 @@ var Expansion = class {
     return kept.filter((s) => s !== null);
   }
   // ---- parts ----
+  /** A `use` with the name of the part itself, where it has one that a loop or a part around it hands on. */
+  meant(s, { scope }) {
+    const given = scope.given(s.name);
+    return given?.kind !== "ident" || this.defs.has(s.name) && !this.defs.has(given.name) ? s : { ...s, name: given.name, nameSpan: given.span };
+  }
   /** The part or the style a `use` names; null, with a report, when it cannot be used here. */
   found(s, place4) {
     const def = this.defs.find(s, this.report);
@@ -16758,13 +17072,13 @@ var Expansion = class {
     const made2 = this.turns(s, at, place4);
     if (made2 === null || this.tooDeep(s.span, place4))
       return;
-    const [n, turns] = made2;
+    const [n, turns2] = made2;
     const delays2 = s.stagger && delaysOf(s.stagger, n, this.given(s.stagger.by, at, place4), s.stagger.from && this.given(s.stagger.from, at, place4), new Random(this.seed, `${path} stagger`), this.report);
     if (delays2 === null)
       return;
     this.open.push({ span: s.span, loop: true });
     const times = s.at?.span ?? s.duration?.span ?? s.until?.span ?? s.span;
-    for (const { i, t, values } of turns) {
+    for (const { i, t, values } of turns2) {
       this.effort(LINE, s.span);
       const [mine, turn3] = [delays2?.[i], waits.shift()];
       const later2 = mine && turn3 ? add(mine, turn3) : mine ?? turn3;
@@ -18882,16 +19196,18 @@ function side2(m) {
 }
 var PAST = 1.5;
 var pastOf = ({ type, scale: scale2 }) => type === null ? PAST / Math.min(1, Math.max(0.05, Math.min(Math.abs(scale2.x), Math.abs(scale2.y)))) : 0;
+var ROOM = { word: { side: 0.06, line: 0.11, tail: 0.05 }, letter: { side: 0, line: 0.03, tail: 0.03 } };
 function blockBox(m) {
   const { box, type } = m;
   const past = pastOf(m);
   if (type === null)
     return { x: box.x - past, y: box.y - past, w: box.w + 2 * past, h: box.h + 2 * past };
-  const { size: size2, capitals, baseline, ink } = type;
-  const x = Math.min(box.x - 0.06 * size2, ink.x);
-  const y = Math.min(capitals - 0.14 * size2, ink.y);
-  const right = Math.max(box.x + box.w + 0.06 * size2, ink.x + ink.w);
-  const bottom = Math.max(baseline + 0.22 * size2, ink.y + ink.h);
+  const { size: size2, capitals, baseline, ink, foot, letter } = type;
+  const { side: side3, line, tail } = ROOM[letter ? "letter" : "word"];
+  const x = Math.min(box.x - side3 * size2, ink.x);
+  const y = Math.min(capitals - line * size2, ink.y);
+  const right = Math.max(box.x + box.w + side3 * size2, ink.x + ink.w);
+  const bottom = Math.max(baseline + Math.max(line * size2, foot + tail * size2), ink.y + ink.h);
   return { x: tidy2(x), y: tidy2(y), w: tidy2(right - x), h: tidy2(bottom - y) };
 }
 function cover(m) {
@@ -18901,11 +19217,12 @@ function cover(m) {
 }
 function uncover(m) {
   const box = blockBox(m);
-  const cursor = m.passing ? 0 : 0.08 * (m.type?.size ?? m.box.h);
+  const isOver2 = m.passing || m.type?.letter === true;
+  const cursor = isOver2 ? 0 : 0.08 * (m.type?.size ?? m.box.h);
   if (m.type !== null)
     box.w = tidy2(box.w + cursor);
   const thin = box.w > 0 ? Math.min(0.5, cursor / box.w) : 0;
-  const stands = m.passing ? 0 : CURSOR_STANDS * m.fps;
+  const stands = isOver2 ? 0 : CURSOR_STANDS * m.fps;
   const [start, end] = m.way === "in" ? [m.from, Math.min(m.life.end, m.to + stands)] : [Math.max(m.life.start, m.from - stands), m.to];
   return { tracks: hiding(m), over: [{ kind: "block", box, past: pastOf(m), tracks: { wipeOut: m.way === "in" ? run(m.from, 0, m.to, 1 - thin, m.ease) : run(m.from, 1 - thin, m.to, 0, m.ease) }, start, end }] };
 }
@@ -19036,13 +19353,23 @@ function looking(letter, choices, { from: from2, lands, every: every2 }, random)
   film.push({ f: Math.max(from2, lands), words: letter });
   return film;
 }
-var PLACE = /\{(,?)\}/g;
+var PLACE = /\{([,:]?)\}/g;
 var hasPlace = (words) => words.search(PLACE) >= 0;
+var WRITTEN = {
+  "": (digits) => digits,
+  ",": (digits) => digits.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ","),
+  ":": (digits) => {
+    const [whole = "", part] = digits.split(".");
+    const seconds3 = Number(whole), two2 = (n) => String(Math.floor(n)).padStart(2, "0");
+    const minutes = seconds3 < 3600 ? String(Math.floor(seconds3 / 60)) : `${Math.floor(seconds3 / 3600)}:${two2(seconds3 % 3600 / 60)}`;
+    return `${minutes}:${two2(seconds3 % 60)}${part === void 0 ? "" : `.${part}`}`;
+  }
+};
 function counted(words, value3, decimals, minus2) {
   const unit = 10 ** decimals;
   const digits = (Math.round(tidy2(Math.abs(value3) * unit)) / unit).toFixed(decimals);
   const sign = value3 < 0 && /[1-9]/.test(digits) ? minus2 : "";
-  return words.replace(PLACE, (_, commas) => sign + (commas === "" ? digits : digits.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ",")));
+  return words.replace(PLACE, (_, way) => sign + WRITTEN[way](digits));
 }
 function counting(words, count, life, decimals, minus2) {
   const film = [];
@@ -19082,11 +19409,11 @@ var Entries = class extends Effects {
    * Reads a line `in …` or `out …`, and notes it for the animation after it. `inTurns` says that it is for several units, one
    * after the other: when the last of them is done is not known before the text has been laid out.
    */
-  entry(s, block, inTurns) {
+  entry(s, block, inTurns2) {
     const entry2 = this.entryOf(s, block);
-    const t0 = entry2 === void 0 ? block.t0 : entry2.at ?? (s.way === "in" ? block.t0 : inTurns ? NaN : block.t1 - entry2.length);
-    const t1 = entry2 === void 0 ? block.t0 : inTurns ? NaN : t0 + entry2.length;
-    noted(block, "animation", { t0, t1: s.way === "out" && entry2?.at === void 0 && !inTurns ? block.t1 : t1, line: s.span, sound: entry2 !== void 0 && block.sound, open: void 0, before: void 0 });
+    const t0 = entry2 === void 0 ? block.t0 : entry2.at ?? (s.way === "in" ? block.t0 : inTurns2 ? NaN : block.t1 - entry2.length);
+    const t1 = entry2 === void 0 ? block.t0 : inTurns2 ? NaN : t0 + entry2.length;
+    noted(block, "animation", { t0, t1: s.way === "out" && entry2?.at === void 0 && !inTurns2 ? block.t1 : t1, line: s.span, sound: entry2 !== void 0 && block.sound, open: void 0, before: void 0 });
     return entry2;
   }
   entryOf(s, block) {
@@ -19429,7 +19756,7 @@ function ringAngles(n, start, arc) {
 var tidy4 = (value3) => Math.round(value3 * 1e3) / 1e3 + 0;
 var largest = (track, still2) => track === void 0 ? still2 : (track.curve?.v ?? track.keys.map(({ v }) => v)).reduce((a, b) => Math.max(a, b), 0);
 var isPinned = (layer) => layer.tracks.pinX !== void 0;
-function boundsOf(points) {
+function boundsOf2(points) {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of points)
     [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
@@ -19438,7 +19765,7 @@ function boundsOf(points) {
 function boxAround(boxes2) {
   if (boxes2.length === 0)
     return null;
-  const { x, y, w, h } = boundsOf(boxes2.flatMap(cornersOf));
+  const { x, y, w, h } = boundsOf2(boxes2.flatMap(cornersOf));
   return { x: tidy4(x), y: tidy4(y), w: tidy4(w), h: tidy4(h) };
 }
 var cornersOf = ({ x, y, w, h }) => [[x, y, 0], [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0]];
@@ -19519,12 +19846,42 @@ var LayerTree = class {
    * does not count, and nor does what is somewhere else, unless there is nothing but that.
    */
   contents(group, ink = false) {
-    const own2 = this.childrenOf(group).filter((child) => !isPinned(child));
-    const here2 = own2.filter((child) => child.slot !== null || !this.away.has(child));
-    return boxAround((here2.length === 0 ? own2 : here2).flatMap((child) => {
+    return boxAround(this.counted(group).flatMap((child) => {
       const box = this.measure(child, ink);
       return box === null ? [] : [this.settled(child, group, box)];
     }));
+  }
+  /** What makes a group as large as it is. */
+  counted(group) {
+    const own2 = this.childrenOf(group).filter((child) => !isPinned(child));
+    const here2 = own2.filter((child) => child.slot !== null || !this.away.has(child));
+    return here2.length === 0 ? own2 : here2;
+  }
+  /**
+   * How much farther away than its own point the middle of an element is: for a group half way between the nearest and the
+   * farthest of what is in it. What has a box of its own lies in one plane, and so does what is in a flat picture.
+   */
+  depth(layer) {
+    const [near, far2] = this.reach(layer);
+    return tidy4((near + far2) / 2);
+  }
+  /** From where to where an element goes in depth, from its own point. */
+  reach(layer) {
+    let [near, far2] = [Infinity, -Infinity];
+    if (layer.flat || layer.mask !== null || this.sizeOf(layer) !== null)
+      return [0, 0];
+    for (const child of this.counted(layer)) {
+      const box = this.measure(child);
+      if (box === null)
+        continue;
+      const own2 = this.poseOf(child);
+      for (const z of this.reach(child))
+        for (const [x, y] of cornersOf(box)) {
+          const deep = transformPoint(own2, [x, y, z])[2];
+          [near, far2] = [Math.min(near, deep), Math.max(far2, deep)];
+        }
+    }
+    return near > far2 ? [0, 0] : [near, far2];
   }
   /** From the point an element is placed by down to the line that its first letters stand on; null for what has none. */
   baseline(layer) {
@@ -19546,18 +19903,22 @@ var LayerTree = class {
     const size2 = panel === null ? null : this.sizeOf(panel);
     return { width: size2?.w ?? 0, height: size2?.h ?? 0 };
   }
+  /** How something stands in a group or in its slot when it has settled; for what goes to something else, how it would if it did not. */
+  poseOf(child) {
+    const here2 = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name2]) => !PLACE_TRACKS.includes(name2))) } : child;
+    return placement(here2, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+  }
   /** Where the box of something in a group lies in that group; for what goes to something else, where it would be if it did not. */
   settled(child, group, box) {
-    const here2 = this.away.has(child) ? { ...child, tracks: Object.fromEntries(Object.entries(child.tracks).filter(([name2]) => !PLACE_TRACKS.includes(name2))) } : child;
-    const own2 = placement(here2, restPosition(child, 0, 0), (track, fallback) => restValue(track, child.start, child.end, fallback), this.panelOf(child));
+    const own2 = this.poseOf(child);
     const { slot } = child;
     const [dx, dy] = slot !== null && "ring" in slot ? [slot.x ?? 0, slot.y ?? 0] : [0, 0];
     const corners = cornersOf(box).map((corner) => transformPoint(own2, corner)).map(([x2, y2, z]) => [x2 + dx, y2 + dy, z]);
     if (slot === null)
-      return boundsOf(corners);
+      return boundsOf2(corners);
     const at = (x2, y2, turn4) => {
       const m = multiply(translation(x2, y2, 0), rotationZ(turn4));
-      return boundsOf(corners.map((corner) => transformPoint(m, corner)));
+      return boundsOf2(corners.map((corner) => transformPoint(m, corner)));
     };
     if (!("ring" in slot))
       return at(slot.x, slot.y, slot.rotate);
@@ -19572,7 +19933,7 @@ var LayerTree = class {
       const far2 = Math.max(...corners.map(([x2, y2]) => Math.hypot(x2, y2 - radius)));
       return { x: -far2, y: -far2, w: 2 * far2, h: 2 * far2 };
     }
-    const { x, y, w, h } = boundsOf(corners);
+    const { x, y, w, h } = boundsOf2(corners);
     return { x: x - radius, y: y - radius, w: w + 2 * radius, h: h + 2 * radius };
   }
 };
@@ -19831,7 +20192,7 @@ var Entrances = class extends Each {
    * to be made shorter by `scale`. The passes of the whole are made to fit with them.
    */
   turns(movers, plan, block) {
-    const turns = movers.map((m) => ({ block: m.block, passes: {} }));
+    const turns2 = movers.map((m) => ({ block: m.block, passes: {} }));
     const own2 = movers.map((m) => {
       const entries = {};
       if (m.lines.some((s) => s.kind === "move"))
@@ -19839,13 +20200,13 @@ var Entrances = class extends Each {
       return entries;
     });
     for (const way of WAYS)
-      this.wayOf(way, movers, own2, plan, turns.map(({ passes: passes2 }) => passes2));
+      this.wayOf(way, movers, own2, plan, turns2.map(({ passes: passes2 }) => passes2));
     if (!block.sound)
-      return { turns, scale: 1 };
-    const passes = (way) => [...turns.map((t) => t.passes[way]), plan.whole[way]].filter((p) => p !== void 0);
+      return { turns: turns2, scale: 1 };
+    const passes = (way) => [...turns2.map((t) => t.passes[way]), plan.whole[way]].filter((p) => p !== void 0);
     const [ins, outs] = [passes("in"), passes("out")];
     this.endInTime(outs, block);
-    const there = [...ins.map(({ to }) => to), ...plan.until ?? [], ...outs.length > 0 ? turns.map((t) => t.block.t0) : []];
+    const there = [...ins.map(({ to }) => to), ...plan.until ?? [], ...outs.length > 0 ? turns2.map((t) => t.block.t0) : []];
     const [into, out] = [there.reduce((a, b) => Math.max(a, b), block.t0) - block.t0, block.t1 - outs.reduce((a, { from: from2 }) => Math.min(a, from2), block.t1)];
     const length = block.t1 - block.t0;
     const scale2 = fitEnds(into, out, length);
@@ -19857,20 +20218,20 @@ var Entrances = class extends Each {
         [p.from, p.to] = [early(p.from), early(p.to)];
       for (const p of outs)
         [p.from, p.to] = [late(p.from), late(p.to)];
-      for (const t of turns)
+      for (const t of turns2)
         t.block = { ...t.block, t0: early(t.block.t0), start: round(early(t.block.t0)) };
     }
     for (const way of WAYS)
-      markPassing(way, turns.map((t) => t.passes[way]));
+      markPassing(way, turns2.map((t) => t.passes[way]));
     for (const way of WAYS)
-      this.announce(way, movers, own2, plan, turns.map((t) => t.passes[way]));
+      this.announce(way, movers, own2, plan, turns2.map((t) => t.passes[way]));
     for (const way of WAYS) {
       const [stmt, all] = [(plan.each[way] ?? plan.whole[way]?.entry)?.stmt, passes(way)];
       if (stmt?.id === void 0 || all.length === 0)
         continue;
       this.statement(fullId(stmt.copy, stmt.id), stmt, all.reduce((a, { from: from2 }) => Math.min(a, from2), Infinity), all.reduce((a, { to }) => Math.max(a, to), 0), "text");
     }
-    return { turns, scale: scale2 };
+    return { turns: turns2, scale: scale2 };
   }
   /** Notes a way in which an element comes, goes or changes. */
   told(id, move2) {
@@ -20262,7 +20623,7 @@ function runsOf(words, em) {
 }
 var MOST4 = 2048;
 var around4 = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
-function boundsOf2({ lines, height }, letter) {
+function boundsOf3({ lines, height }, letter) {
   const { top } = lines[letter.line];
   return { x0: letter.x, y0: top, x1: letter.x + letter.width, y1: top + height / lines.length };
 }
@@ -20303,7 +20664,7 @@ function runsIn(layout, marked2, from2, to) {
     if (word < 0)
       continue;
     const before3 = parts.at(-1);
-    const bounds = boundsOf2(layout, letter);
+    const bounds = boundsOf3(layout, letter);
     if (before3?.run === run3 && before3.word === word)
       Object.assign(before3, { to: i + 1, bounds: around4(before3.bounds, bounds) });
     else
@@ -20323,7 +20684,7 @@ function runsIn(layout, marked2, from2, to) {
 var wholeShape = (layout) => glyphsOf(layout.letters, layout.size, { x0: 0, y0: 0, x1: layout.width, y1: layout.height });
 function lettersIn(layout, from2, to) {
   const letters = layout.letters.slice(from2, to);
-  const bounds = letters.map((letter) => boundsOf2(layout, letter)).reduce(around4);
+  const bounds = letters.map((letter) => boundsOf3(layout, letter)).reduce(around4);
   const shape = glyphsOf(letters, layout.sizes[letters[0].run], bounds);
   return { shape: { ...shape, at: { x: r3(bounds.x0), y: r3(bounds.y0) } }, box: { x: bounds.x0, y: bounds.y0, w: shape.w, h: shape.h } };
 }
@@ -20649,7 +21010,7 @@ var Lettering = class extends Entrances {
       return null;
     this.findings.back(first2.span, first2.copy);
     if (!hasPlace(text2.words)) {
-      this.report("E216", first2.span, 'this text has no place for the number: write {} where it stands, as in "{}%", or {,} for one with commas between its thousands');
+      this.report("E216", first2.span, 'this text has no place for the number: write {} where it stands, as in "{}%", {,} for one with commas between its thousands, or {:} for seconds as on a clock');
       return null;
     }
     if (apart5?.by === "letter") {
@@ -20835,7 +21196,7 @@ var Texts = class extends Lettering {
     const theirs = marks === null ? [] : cuts.filter((cut) => cut.marked);
     const own2 = () => ({ ...block, last: { ...block.last } });
     const movers = theirs.map((cut, i) => ({ lines: marks.lines, turn: { i, n: null, delay: 0 }, block: own2(), marked: i, key: ids.get(cut) }));
-    const { turns } = this.turns(movers, { ...plan, id: whole.id, marks: marks?.lines ?? [], by: "word", count: 0, marked: movers.length }, block);
+    const { turns: turns2 } = this.turns(movers, { ...plan, id: whole.id, marks: marks?.lines ?? [], by: "word", count: 0, marked: movers.length }, block);
     const made2 = { pieces: [], overs: [] };
     for (const cut of cuts) {
       const i = theirs.indexOf(cut);
@@ -20846,7 +21207,7 @@ var Texts = class extends Lettering {
       drawn2.push({ layer, from: cut.from, to: cut.to });
       made2.pieces.push(layer);
       if (i >= 0)
-        made2.overs.push(...this.comeAndGo(this.bodyOf(layer, [layer], set, cut, i, theirs.length), turns[i].passes, block));
+        made2.overs.push(...this.comeAndGo(this.bodyOf(layer, [layer], set, cut, i, theirs.length), turns2[i].passes, block));
     }
     return made2;
   }
@@ -20881,7 +21242,7 @@ var Texts = class extends Lettering {
       return { unit, id, turn: turn3, cuts, mover, inner: cuts.map((cut, k) => cut.marked && !unit.marked ? add2(`${id}:${k + 1}`, marks.lines, true) : null) };
     });
     const until = lands?.map((land, i) => starts[i].t0 + land) ?? [];
-    const { turns, scale: scale2 } = this.turns(movers, { ...plan, id: whole.id, marks: marks?.lines ?? [], by, count: all.length, marked: words, until }, block);
+    const { turns: turns2, scale: scale2 } = this.turns(movers, { ...plan, id: whole.id, marks: marks?.lines ?? [], by, count: all.length, marked: words, until }, block);
     if (all.length > 0 && typing2 !== null) {
       const [first2, last] = [starts[0].t0, starts.at(-1).t0].map((t) => block.t0 + (t - block.t0) * scale2);
       this.told(whole.id, { line: "type", start: tidy2(first2), end: tidy2(last), way: "in", does: `${all.length === 1 ? "one letter" : `${all.length} letters one after the other, the last of them after ${framesOf2(last - first2)}`}` });
@@ -20894,21 +21255,21 @@ var Texts = class extends Lettering {
     }
     const made2 = { pieces: [], overs: [] };
     for (const part of parts)
-      this.unit(making, part, movers, turns, line, made2);
+      this.unit(making, part, movers, turns2, line, made2);
     if (lands !== null) {
       for (const { layer, from: from2 } of making.drawn) {
         const i = all.findIndex((unit) => unit.from === from2);
-        this.looksFor(making, layer, from2, turns[parts[i].mover].block.t0, lands[i] * scale2);
+        this.looksFor(making, layer, from2, turns2[parts[i].mover].block.t0, lands[i] * scale2);
       }
     }
     if (typing2 !== null)
-      this.cursor(making, typing2.scale * scale2, scale2, turns.map(({ passes }) => passes), made2);
+      this.cursor(making, typing2.scale * scale2, scale2, turns2.map(({ passes }) => passes), made2);
     return this.tooMany(stmt, made2.pieces.length + made2.overs.length) ? null : made2;
   }
   /** The layers of one unit. */
-  unit({ set, whole, marks, units, drawn: drawn2 }, { unit, id, turn: turn3, cuts, mover, inner }, movers, turns, line, made2) {
+  unit({ set, whole, marks, units, drawn: drawn2 }, { unit, id, turn: turn3, cuts, mover, inner }, movers, turns2, line, made2) {
     const { layout } = set;
-    const { block: own2 } = turns[mover];
+    const { block: own2 } = turns2[mover];
     const { lines: moves } = movers[mover];
     this.statement(id, unit.marked && marks !== null ? marks.stmt : line, own2.start, own2.end);
     if (unit.index === 0 && moves.length > 0)
@@ -20921,7 +21282,7 @@ var Texts = class extends Lettering {
       return layer;
     };
     const go = (layer, leaves2, of, i) => {
-      made2.overs.push(...this.comeAndGo(this.bodyOf(layer, leaves2, set, of, turn3.i, turn3.n), turns[i].passes, turns[i].block));
+      made2.overs.push(...this.comeAndGo(this.bodyOf(layer, leaves2, set, of, turn3.i, turn3.n), turns2[i].passes, turns2[i].block));
     };
     const at = middleOf2(whole, layout);
     if (cuts.length === 1) {
@@ -21014,12 +21375,12 @@ var Texts = class extends Lettering {
   /** How high the capitals of each text are, in its sizes, by the ID of its element. */
   capitals = /* @__PURE__ */ new Map();
   /** What a move has to know of some letters that are a layer, or a group of them. */
-  bodyOf(layer, leaves, set, { from: from2, to }, index, count) {
+  bodyOf(layer, leaves, set, { from: from2, to, by }, index, count) {
     const { x, y, w, h } = lettersIn(set.layout, from2, to).box;
-    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of, set.layout, from2, to, { x: x + w / 2, y: y + h / 2 }), far: set.layout.width / 3 };
+    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of, set.layout, from2, to, { x: x + w / 2, y: y + h / 2 }, by === "letter"), far: set.layout.width / 3 };
   }
   /** Where the letters `from` to `to` of a text have their capitals, their baseline and their ink, from the point `at` of its layout. */
-  typeOf(id, layout, from2, to, at) {
+  typeOf(id, layout, from2, to, at, letter = false) {
     const { size: size2, lines, letters } = layout;
     const [first2, last] = [lines[letters[from2]?.line ?? 0], lines[letters[to - 1]?.line ?? 0]];
     const ink = inkIn(layout, from2, to);
@@ -21027,7 +21388,9 @@ var Texts = class extends Lettering {
       size: size2,
       capitals: (first2?.baseline ?? 0) - this.capitals.get(id) * size2 - at.y,
       baseline: (last?.baseline ?? 0) - at.y,
-      ink: ink.w === 0 && ink.h === 0 ? ink : { ...ink, x: ink.x - at.x, y: ink.y - at.y }
+      ink: ink.w === 0 && ink.h === 0 ? ink : { ...ink, x: ink.x - at.x, y: ink.y - at.y },
+      foot: footOf(layout),
+      letter
     };
   }
   /** The same for the whole of a text. */
@@ -21688,7 +22051,7 @@ var Elements2 = class extends Drawings {
       anchorX: 0.5,
       anchorY: 0.5,
       blend: "normal",
-      motionBlur: true,
+      motionBlur: group?.motionBlur ?? true,
       step: null,
       fixed: group?.fixed ?? false,
       z: group?.z ?? [],
@@ -21702,9 +22065,15 @@ var Elements2 = class extends Drawings {
       wobble: null
     };
   }
-  /** `bg PAINT`: a layer that fills the frame for as long as its block lasts, and may change in that time. */
-  backdrop(stmt, block) {
+  /**
+   * `bg PAINT`: a layer that fills the frame for as long as its block lasts, and may change in that time. One that does
+   * not change and has an `at` comes then, over those before it.
+   */
+  backdrop(stmt, whole) {
     this.findings.at(stmt.span, stmt.copy);
+    const block = stmt.chain.at !== void 0 && stmt.chain.steps.length === 0 ? this.from(stmt.chain.at, stmt.span, whole) : whole;
+    if (block === void 0)
+      return;
     const counter = block.scene?.counter ?? this.counter;
     const number3 = ++counter.backdrops;
     const id = stmt.id ?? `${block.scene?.info.name ?? TOP}/bg${number3}`;
@@ -21726,6 +22095,18 @@ var Elements2 = class extends Drawings {
     this.seeded(layer, id);
     (block.scene === null ? this.globalBackdrops : this.layers).push(layer);
     this.tree.add(layer);
+  }
+  /** What is left of a block when a background comes in it. Undefined, with a report, when that is not in it. */
+  from(at, line, block) {
+    const t = this.time(at, block, '"at"', nearOf(block, "animation", line));
+    noted(block, "animation", { t0: t ?? 0, t1: t ?? 0, line, sound: t !== void 0 && block.sound, open: void 0, before: void 0 });
+    if (t === void 0)
+      return void 0;
+    if (block.sound && t <= block.t0 - SLACK) {
+      this.report("E304", at.span, `a background cannot come before ${this.where(block)} starts`);
+      return void 0;
+    }
+    return this.startsTooLate("a background", t, block, at.span) ? void 0 : { ...block, start: Math.max(block.start, round(t)) };
   }
   add(layer) {
     this.layers.push(layer);
@@ -22247,7 +22628,7 @@ var Elements2 = class extends Drawings {
       }
       switch (spec.name) {
         case "anchor": {
-          const v = this.numbers(spec, values);
+          const v = this.anchorOf(layer, stmt, spec, values);
           if (v !== void 0)
             [layer.anchorX, layer.anchorY] = [v[0], v[1]];
           break;
@@ -22304,6 +22685,12 @@ var Elements2 = class extends Drawings {
           const on = this.count(spec, values) ? this.word(values[0], ["on", "off"], spec.name) : void 0;
           if (on !== void 0)
             layer[spec.name] = on === "on";
+          break;
+        }
+        case "decorative": {
+          const on = this.count(spec, values) ? this.word(values[0], ["on", "off"], "decorative") : void 0;
+          if (on === "on" && Object.hasOwn(this.statements, layer.id))
+            this.statements[layer.id].decorative = true;
           break;
         }
         case "fixed": {
@@ -22375,6 +22762,30 @@ var Elements2 = class extends Drawings {
     layer.effects = this.effects(effects, block, layer.id);
     return pinned;
   }
+  /**
+   * The point an element is held by, as shares of its box: two numbers, or for a path the word `origin`. That is the point its
+   * numbers count from, which is mostly outside the box. By its box a path is placed alone; by this point the paths of one
+   * drawing keep the places to each other that their numbers give them.
+   */
+  anchorOf(layer, { element: element2 }, spec, values) {
+    const [first2, more] = values;
+    const word = first2?.kind === "ident" && (more === void 0 ? first2.name === "origin" || !this.lets.has(first2.name) : first2.name === "origin" && !this.lets.has("origin")) ? first2 : void 0;
+    if (word === void 0)
+      return this.numbers(spec, values);
+    if (word.name !== "origin")
+      this.misspelt("E209", word.span, `"anchor" takes ${spec.usage}, and "${word.name}" is neither`, word.name, ["origin"]);
+    else if (more !== void 0)
+      this.report("E110", more.span, '"anchor origin" takes nothing more: this value is one too many');
+    else if (layer.shape?.kind !== "path") {
+      this.report("E212", word.span, `"origin" is the point that the numbers of a "path" count from, and ${element2 === "image" || element2 === "ellipse" || element2 === "svg" ? "an" : "a"} ${element2} has none: give it X Y, in percent of its box`);
+    } else if (layer.shape.d !== "") {
+      const { x, y, w, h } = pathBounds(layer.shape.d);
+      if (w > 0 && h > 0)
+        return [tidy2(-x / w), tidy2(-y / h)];
+      this.report("E212", word.span, 'this path is as thin as a line and has no box that a point could be a share of: write it as a "line", from X1 Y1 to X2 Y2');
+    }
+    return void 0;
+  }
   /** Why a property cannot stand on this element, when something else on it says the same already. */
   takenBy(stmt, name2, pinned) {
     if (name2 === "anchor" && pinned)
@@ -22395,8 +22806,8 @@ var Elements2 = class extends Drawings {
       return `a "pin" says where this element is, and a "pos" next to it ${numbers}`;
     return by === void 0 || by.word === "hug" ? void 0 : `what goes ${by.word} something has its place from that, and a "pos" says ${numbers}`;
   }
-  /** `echo N every D [fade P]`: so many copies of the element, each as it was that much earlier than the one before it. */
-  echo({ every: every2, fade }, spec, values) {
+  /** `echo N every D [fade P] [taper P]`: so many copies of the element, each as it was that much earlier than the one before it. */
+  echo({ every: every2, fade, taper }, spec, values) {
     const [count] = this.numbers(spec, values) ?? [];
     if (count === void 0 || every2 === void 0)
       return null;
@@ -22406,14 +22817,17 @@ var Elements2 = class extends Drawings {
     }
     const apart5 = this.duration(every2, '"every"');
     const lost2 = fade === void 0 ? FADES : this.number(fade, "percent", '"fade"');
-    if (apart5 === void 0 || lost2 === void 0)
+    const smaller = taper === void 0 ? 0 : this.number(taper, "percent", '"taper"');
+    if (apart5 === void 0 || lost2 === void 0 || smaller === void 0)
       return null;
     if (!(apart5 > 0))
       this.report("E209", every2.span, "each copy of an echo is some time behind the next one: more than zero");
     else if (lost2 < 0 || lost2 > 1)
       this.report("E209", fade.span, 'the "fade" of an echo, which is how much of it the last copy has lost, is between 0% and 100%');
+    else if (smaller < 0 || smaller > 1)
+      this.report("E209", taper.span, 'the "taper" of an echo, which is how much smaller the last copy is, is between 0% and 100%');
     else
-      return { count, every: tidy2(apart5), fade: lost2 };
+      return { count, every: tidy2(apart5), fade: lost2, taper: smaller };
     return null;
   }
   /** The value a track has when nothing is written on it: what a step starts from. These are the defaults `placement.ts` and `recipe.ts` use. */
@@ -22496,6 +22910,10 @@ function reckoned(track, by, plus2, least2 = -Infinity) {
     ...moves && { moves: moves.map((m) => ({ ...m, amount: tidy2(m.amount * by) })) }
   };
 }
+var middleOf3 = (from2, size2) => {
+  const middle2 = tidy2(from2 + size2 / 2);
+  return Math.abs(middle2) < 2e-3 ? 0 : middle2;
+};
 var Places = class extends Elements2 {
   // ---- from a name to a place ----
   /**
@@ -22531,10 +22949,10 @@ var Places = class extends Elements2 {
     }
     const [box, ink] = [this.tree.measure(layer), this.tree.measure(layer, true)];
     if (box !== null && ink !== null)
-      return { layer, box, ink, line: this.lineOf(layer) };
+      return { layer, box, ink, deep: this.tree.depth(layer), line: this.lineOf(layer) };
     const point = { x: 0, y: 0, w: 0, h: 0 };
     if (orPoint)
-      return { layer, box: point, ink: point, line: null };
+      return { layer, box: point, ink: point, deep: 0, line: null };
     this.report("E209", span, `"${name2}" has nothing in it that takes up room, so there is no place that "${use}" could go by`);
     return void 0;
   }
@@ -22546,7 +22964,7 @@ var Places = class extends Elements2 {
       const at = (box2) => boxAround([{ ...box2, x: box2.x - layer.anchorX * text2.width, y: box2.y - layer.anchorY * text2.height }]);
       const letter = text2.letters[word.from];
       const [box, ink] = [at(word.box), at(word.ink)];
-      return { layer, box, ink, line: { baseline: tidy2(text2.lines[letter.line].baseline - layer.anchorY * text2.height), x: ink.x, w: ink.w, size: text2.sizes[letter.run] }, word: number3 };
+      return { layer, box, ink, deep: 0, line: { baseline: tidy2(text2.lines[letter.line].baseline - layer.anchorY * text2.height), x: ink.x, w: ink.w, size: text2.sizes[letter.run] }, word: number3 };
     }
     this.report("E201", span, text2 === void 0 ? `there is no "${name2}.${number3}": "${name2}" has no words, and no copies either` : `there is no word ${number3} in "${name2}": "${name2}" has ${words.length === 0 ? "no words" : words.length === 1 ? "one word" : `${words.length} words`}`);
     return void 0;
@@ -22557,10 +22975,15 @@ var Places = class extends Elements2 {
     const own2 = part && this.tree.measure(part);
     if (part !== void 0 && own2) {
       const box = this.tree.settled(part, layer, own2);
-      return { layer, box, ink: box, line: null };
+      return { layer, box, ink: box, deep: 0, line: null };
     }
     this.report("E201", span, `there is no part ${number3} in "${name2}": the drawing has ${parts.length === 1 ? "one part" : `${parts.length} parts`}`);
     return void 0;
+  }
+  /** The middle of what a name stands for, from the point that its layer is placed by. Null when its size changes, and with it its middle. */
+  middleOf(place4) {
+    const { box: { x, y, w, h }, deep } = place4;
+    return this.changes(place4) ? null : [middleOf3(x, w), middleOf3(y, h), Math.abs(deep) < 2e-3 ? 0 : deep];
   }
   /** What the letters of an element stand on. */
   lineOf(layer) {
@@ -22677,7 +23100,7 @@ var Places = class extends Elements2 {
       this.follow(layer, "w", "pinX", of, [layer.anchorX - of.anchorX, (2 * layer.anchorX - 1) * margins[0]], 2 * margins[0]);
       this.follow(layer, "h", "pinY", of, [layer.anchorY - of.anchorY, (2 * layer.anchorY - 1) * margins[1]], 2 * margins[1]);
     } else
-      layer.slot = { x: tidy2(x + w / 2 + (layer.anchorX - 0.5) * width), y: tidy2(y + h / 2 + (layer.anchorY - 0.5) * height), z: 0, rotate: 0 };
+      layer.slot = { x: tidy2(x + w / 2 + (layer.anchorX - 0.5) * width), y: tidy2(y + h / 2 + (layer.anchorY - 0.5) * height), z: place4.deep, rotate: 0 };
   }
   runUnder(one, place4) {
     const { layer } = one;
@@ -22690,7 +23113,7 @@ var Places = class extends Elements2 {
       this.follow(layer, "w", "pinX", of, [layer.anchorX - of.anchorX, 0], 0);
       this.follow(layer, null, "pinY", of, [1 - of.anchorY, gap], 0);
     } else
-      layer.slot = { x: tidy2(x + layer.anchorX * w), y: tidy2(y + gap), z: 0, rotate: 0 };
+      layer.slot = { x: tidy2(x + layer.anchorX * w), y: tidy2(y + gap), z: place4.deep, rotate: 0 };
   }
   /** Whether the size of something can be another at another time. */
   changes({ layer: { tracks }, word }) {
@@ -22801,6 +23224,15 @@ var Focusing = class extends Places {
       })
     };
   }
+  /** Where a group is in focus: in the middle of what is in it, if that is not where its own point is. Anything else has a box of its own. */
+  middleIn(id) {
+    const layer = id === null ? void 0 : this.tree.byId.get(id);
+    if (layer === void 0 || layer.kind !== "group" || layer.shape !== null)
+      return {};
+    const box = this.tree.measure(layer);
+    const middle2 = box === null ? null : this.middleOf({ layer, box, ink: box, deep: this.tree.depth(layer), line: null });
+    return middle2 === null || middle2.every((v) => v === 0) ? {} : { middle: middle2 };
+  }
   /** Takes the added tracks out again: the camera's own, and what it is focused on. */
   splitFocus(tracks, things) {
     const camera = {};
@@ -22811,7 +23243,7 @@ var Focusing = class extends Places {
     things.forEach((of, i) => {
       const weight = tracks[`${PREFIX}${i}`];
       if (weight !== void 0 && (weight.curve?.v ?? weight.keys.map(({ v }) => v)).some((v) => v !== 0))
-        focus.push({ of, weight });
+        focus.push({ of, ...this.middleIn(of), weight });
     });
     return { camera, focus };
   }
@@ -22939,8 +23371,8 @@ var Palettes = class extends Focusing {
     const names = new Set(lines.flatMap((colors) => [...colors.keys()]));
     if (!this.room(s.span, count, names.size))
       return void 0;
-    const turns = Array.from({ length: count }, (_, i) => ({ t: t0 + i * every2, colors: lines[i % lines.length] }));
-    const change = { span: s.span, turns, over: over2, t0, t1: turns[count - 1].t + (over2?.length ?? 0) };
+    const turns2 = Array.from({ length: count }, (_, i) => ({ t: t0 + i * every2, colors: lines[i % lines.length] }));
+    const change = { span: s.span, turns: turns2, over: over2, t0, t1: turns2[count - 1].t + (over2?.length ?? 0) };
     return s.times === void 0 ? { ...change, t1: block.t1 } : this.fits(s, change, block);
   }
   /** Reports a change that the scene leaves no time for. */
@@ -23013,7 +23445,7 @@ var Palettes = class extends Focusing {
       for (const name2 of new Set(change.turns.flatMap(({ colors: colors2 }) => [...colors2.keys()])))
         byName.set(name2, [...byName.get(name2) ?? [], change]);
     }
-    const changing = new Set([...byName].filter(([name2, all]) => all.some(({ turns }) => turns.some(({ colors: colors2 }) => {
+    const changing = new Set([...byName].filter(([name2, all]) => all.some(({ turns: turns2 }) => turns2.some(({ colors: colors2 }) => {
       const [own2, color] = [this.palette.get(name2).color, colors2.get(name2)];
       return own2 !== void 0 && color !== void 0 && !same4(own2, color);
     }))).map(([name2]) => name2));
@@ -23051,8 +23483,8 @@ var Palettes = class extends Focusing {
     return kept;
   }
 };
-function turned3(keys, name2, { turns, over: over2 }) {
-  for (const { t, colors } of turns) {
+function turned3(keys, name2, { turns: turns2, over: over2 }) {
+  for (const { t, colors } of turns2) {
     const v = colors.get(name2);
     const last = keys[keys.length - 1];
     if (v === void 0 || same4(last.v, v))
@@ -23109,7 +23541,7 @@ var Crossings = class extends Palettes {
         this.misspelt("E201", name2.span, `there is no transition "${name2.name}": the transitions are ${TRANSITION_NAMES.join(", ")}`, name2.name, TRANSITION_NAMES);
       return void 0;
     }
-    const { takes, seconds: seconds3, value: value3 } = TRANSITIONS[kind];
+    const { takes, seconds: seconds3, value: value3, rows: usual } = TRANSITIONS[kind];
     const args = [...clause2.args];
     if (args.some((values) => values.some((v) => v.kind === "lost")))
       return void 0;
@@ -23129,7 +23561,7 @@ var Crossings = class extends Palettes {
       }
     } else if (takes !== null && args.length > 0 && !(args.length === 1 && isTime2(args[0]))) {
       const [first2, second] = args.shift();
-      const what2 = takes === "angle" ? `the way the edge of a "${kind}" goes` : `how far a "${kind}" goes out of focus`;
+      const what2 = kind === "scramble" ? `the way a "${kind}" runs` : takes === "angle" ? `the way the edge of a "${kind}" goes` : `how far a "${kind}" goes out of focus`;
       if (second !== void 0)
         return this.oneTooMany(clause2, second);
       const read2 = this.number(first2, takes, what2);
@@ -23139,7 +23571,11 @@ var Crossings = class extends Palettes {
         this.report("E209", first2.span, `${what2} is more than 0px and no more than ${MAX_BLUR}px`);
         return void 0;
       }
-      own2 = read2;
+      if (kind === "scramble" && read2 % 90 !== 0) {
+        this.report("E209", first2.span, `a "${kind}" runs to the left, 180deg, to the right, 0deg, down, 90deg, or up, 270deg: its rows lie along the way it runs, and the frame has no other`);
+        return void 0;
+      }
+      own2 = kind === "scramble" ? (read2 % 360 + 360) % 360 : read2;
     }
     if (args.length > 1)
       return this.oneTooMany(clause2, args[isTime2(args[0]) ? 1 : 0][0]);
@@ -23149,11 +23585,12 @@ var Crossings = class extends Palettes {
       this.report("E209", colors[MOST_COLORS].span, `"${kind}" has ${MOST_COLORS} colours at the most: this one is too many`);
       return void 0;
     }
+    let cut = usual;
     if (rows !== void 0) {
-      own2 = this.number(rows, "number", '"rows"');
-      if (own2 === void 0)
+      cut = this.number(rows, "number", '"rows"');
+      if (cut === void 0)
         return void 0;
-      if (!Number.isInteger(own2) || own2 < 1 || own2 > MOST_ROWS) {
+      if (!Number.isInteger(cut) || cut < 1 || cut > MOST_ROWS) {
         this.report("E209", rows.span, `the rows of a "${kind}" are a whole number from 1 to ${MOST_ROWS}`);
         return void 0;
       }
@@ -23166,11 +23603,12 @@ var Crossings = class extends Palettes {
       return void 0;
     }
     const ease = this.ease({ ease: TRANSITIONS[kind].ease, ...clause2 });
-    return ease && { kind, clause: clause2, length, frames: 0, ease, values: own2 === void 0 ? [] : [own2], colors };
+    return ease && { kind, clause: clause2, length, frames: 0, ease, values: [cut, own2].filter((v) => v !== void 0), colors };
   }
   oneTooMany({ name: name2 }, { span }) {
-    const { takes } = TRANSITIONS[name2.name];
-    const [what2, form] = takes === null ? ["", ""] : takes === "color" ? ["its colour and then ", "white "] : takes === "colors" ? ["its colours, with commas between them, and then ", "black, white "] : takes === "angle" ? ["the way the edge goes and then ", "90deg "] : ["how far it goes out of focus and then ", "40px "];
+    const kind = name2.name;
+    const { takes } = TRANSITIONS[kind];
+    const [what2, form] = takes === null ? ["", ""] : takes === "color" ? ["its colour and then ", "white "] : takes === "colors" ? ["its colours, with commas between them, and then ", "black, white "] : takes === "angle" ? kind === "scramble" ? ["the way it runs and then ", "0deg "] : ["the way the edge goes and then ", "90deg "] : ["how far it goes out of focus and then ", "40px "];
     this.report("E110", span, `this is one value too many: behind the name of the transition stands ${what2}how long it takes, as in: transition ${name2.name} ${form}4f`);
     return void 0;
   }
@@ -23240,7 +23678,7 @@ function outwards(layer, byId) {
     out.push(at);
   return out;
 }
-function pieceOf2(layers, { byId: _, turns, scenes, ...setting }, name2, turned4) {
+function pieceOf2(layers, { byId: _, turns: turns2, scenes, ...setting }, name2, turned4) {
   const tl = {
     version: 3,
     name: "",
@@ -23254,8 +23692,8 @@ function pieceOf2(layers, { byId: _, turns, scenes, ...setting }, name2, turned4
     audio: [],
     marks: {},
     statements: {},
-    camera: { lens: 50, tracks: turned4 ? turns(null) : {} },
-    scenes: scenes.map((s) => ({ ...s, camera: turned4 ? turns(s) : {} }))
+    camera: { lens: 50, tracks: turned4 ? turns2(null) : {} },
+    scenes: scenes.map((s) => ({ ...s, camera: turned4 ? turns2(s) : {} }))
   };
   const index = layerIndex(tl);
   const scene = tl.scenes.find((s) => s.name === name2) ?? null;
@@ -23271,7 +23709,7 @@ function pieceOf2(layers, { byId: _, turns, scenes, ...setting }, name2, turned4
   };
 }
 function goalOf({ layer, middle: middle2 }, led, setting) {
-  const { byId, scenes, turns } = setting;
+  const { byId, scenes, turns: turns2 } = setting;
   const theirs = outwards(layer, byId);
   const own2 = led === null ? [] : outwards(led, byId);
   const shared2 = new Set(own2.filter((one) => theirs.includes(one)));
@@ -23288,12 +23726,8 @@ function goalOf({ layer, middle: middle2 }, led, setting) {
   const pointAt = (t, frame) => {
     const there = layersOn(clamp7(frame, start, end - 1));
     const when2 = clamp7(t, start, end);
-    let [x, y] = middle2 ?? [0, 0];
-    if (middle2 === null) {
-      const { width, height } = there.box(aim, when2);
-      [x, y] = [(0.5 - aim.anchorX) * width, (0.5 - aim.anchorY) * height];
-    }
-    return transformPoint(there.world(aim, when2), [x, y, 0]);
+    const { width, height } = middle2 === null ? there.box(aim, when2) : { width: 0, height: 0 };
+    return transformPoint(there.world(aim, when2), middle2 ?? [(0.5 - aim.anchorX) * width, (0.5 - aim.anchorY) * height, 0]);
   };
   const key = JSON.stringify([layer.id, middle2, theirs.filter((one) => shared2.has(one)).map(({ id }) => id), turned4, scene, led === null]);
   const seen = setting.seen.get(key) ?? /* @__PURE__ */ new Map();
@@ -23305,7 +23739,7 @@ function goalOf({ layer, middle: middle2 }, led, setting) {
     seen.set(t, known2);
     return known2;
   };
-  const sides = [...alone.values()].some(({ step: step5, tracks }) => step5 !== null || jumps(tracks)) || turned4 && ([turns(null), ...scenes.map(turns)].some(jumps) || scene === null && scenes.length > 1);
+  const sides = [...alone.values()].some(({ step: step5, tracks }) => step5 !== null || jumps(tracks)) || turned4 && ([turns2(null), ...scenes.map(turns2)].some(jumps) || scene === null && scenes.length > 1);
   const isStill2 = !turned4 && own2.every(({ id }) => Object.values(alone.get(id).tracks).every((track) => changes(track).length === 0));
   const backAt = (t, frame) => inverse(layersOn(frame).world(self, t));
   const back = self !== null && isStill2 ? backAt(start, start) : void 0;
@@ -23323,7 +23757,7 @@ function goalOf({ layer, middle: middle2 }, led, setting) {
       if (b + late > from2 && a < to)
         all.push([Math.max(from2, a), Math.min(to, b + late)]);
   };
-  const isAboutIt = middle2 !== null && middle2[0] === 0 && middle2[1] === 0;
+  const isAboutIt = middle2 !== null && middle2.every((v) => v === 0);
   const moving2 = (one) => only2(one.tracks, one === aim && isAboutIt ? GOING : [...HOLDING, ...GOING, ...TURNING]);
   for (const one of alone.values()) {
     if (theirs.some(({ id }) => id === one.id))
@@ -23332,12 +23766,12 @@ function goalOf({ layer, middle: middle2 }, led, setting) {
       add2(moving2(one));
   }
   if (turned4) {
-    add2(turns(null));
+    add2(turns2(null));
     for (const s of scenes) {
       if (scene !== null && s.name !== scene)
         continue;
       const first2 = scene === null ? Math.ceil(takesOver(s)) : s.start;
-      add2(turns(s), first2, s.end);
+      add2(turns2(s), first2, s.end);
       all.push([first2, first2]);
     }
   }
@@ -23459,10 +23893,6 @@ function legsOf({ keys, places, stmt }, goals, { from: from2, until, end }) {
   }
   return legs;
 }
-var middleOf3 = (from2, size2) => {
-  const middle2 = tidy2(from2 + size2 / 2);
-  return Math.abs(middle2) < 2e-3 ? 0 : middle2;
-};
 var isOneSpot = (a, b) => a.name?.name === b.name?.name && a.at.every((v, i) => (v ?? 0) === (b.at[i] ?? 0)) && a.share.every((v, i) => v === b.share[i]);
 function keysOf(legs, end) {
   const keys = [];
@@ -23522,9 +23952,9 @@ function stopOf(spot, aims) {
 var Followers = class extends Crossings {
   setting;
   /** Gives everything that goes to something by its name its place. `turns` says how the camera is turned, in a scene or by the piece. */
-  settleLed(turns) {
+  settleLed(turns2) {
     const { byId } = this.tree;
-    this.setting = { width: this.width, height: this.height, fps: this.fps, sources: this.sources, byId, scenes: this.scenes.map(({ info }) => info), turns, seen: /* @__PURE__ */ new Map() };
+    this.setting = { width: this.width, height: this.height, fps: this.fps, sources: this.sources, byId, scenes: this.scenes.map(({ info }) => info), turns: turns2, seen: /* @__PURE__ */ new Map() };
     const nodes = /* @__PURE__ */ new Map();
     const named2 = /* @__PURE__ */ new Map();
     for (const led of this.led) {
@@ -23600,7 +24030,7 @@ var Followers = class extends Crossings {
     const place4 = this.placeNamed(name2, stmt, what2, true);
     if (place4 === void 0)
       return void 0;
-    const { layer, box } = place4;
+    const { layer } = place4;
     const who = led === null ? "the camera" : "this element";
     let problem;
     if (layer.scene !== null && layer.scene !== scene) {
@@ -23615,7 +24045,7 @@ var Followers = class extends Crossings {
       this.report("E309", name2.span, problem);
       return void 0;
     }
-    return { layer, middle: this.changes(place4) ? null : [middleOf3(box.x, box.w), middleOf3(box.y, box.h)] };
+    return { layer, middle: this.middleOf(place4) };
   }
   settle({ layer, block, added: added2, atRest: atRest2 }, motions, goer, aims) {
     const trips = [];
@@ -24060,7 +24490,7 @@ var Piece = class extends Followers {
   /** Has everything that goes to something by its name go there. What stands in a ring may face the camera, and how that is turned has no names in it. */
   readNames() {
     const known2 = /* @__PURE__ */ new Map();
-    const turns = (scene) => {
+    const turns2 = (scene) => {
       let own2 = known2.get(scene);
       if (own2 === void 0)
         known2.set(scene, own2 = turnsOf2(scene));
@@ -24070,11 +24500,11 @@ var Piece = class extends Followers {
       if (scene === null)
         return this.tracksOf(this.pieceMotions, TURNS2, this.piece(), (track) => this.untouched(track), this.pieceAdded);
       const rec = this.scenes.find(({ info }) => info === scene);
-      const atRest2 = (track) => evalTrack(turns(null)[track], scene.start, this.untouched(track));
-      const under = (track) => copyTrack(turns(null)[track] ?? { keys: [{ f: scene.start, v: atRest2(track) }] });
+      const atRest2 = (track) => evalTrack(turns2(null)[track], scene.start, this.untouched(track));
+      const under = (track) => copyTrack(turns2(null)[track] ?? { keys: [{ f: scene.start, v: atRest2(track) }] });
       return this.tracksOf(rec.motions, TURNS2, this.sceneBlock(rec), atRest2, rec.added, under);
     };
-    this.settleLed(turns);
+    this.settleLed(turns2);
   }
   /** The value of a camera or finish track when nothing is written on it. */
   untouched(track) {
@@ -24116,7 +24546,7 @@ var Piece = class extends Followers {
       return moves === void 0 ? {} : { moves: moves.map((m) => ({ ...m })) };
     };
     const { camera: own2, focus: ownFocus } = this.splitFocus(this.tracksOf(motions, [...CAMERA_TRACKS, ...weights.keys()], block, atRest2, added2, under), things);
-    const inFocus = motions.some((m) => m.name === "dof") || own2.dof === void 0 ? ownFocus : focus.map(({ of, weight }) => ({ of, weight: copyTrack(weight) }));
+    const inFocus = motions.some((m) => m.name === "dof") || own2.dof === void 0 ? ownFocus : focus.map(({ weight, ...thing }) => ({ ...thing, weight: copyTrack(weight) }));
     if (inFocus.length > 0)
       info.focus = inFocus;
     info.finish = this.tracksOf(motions, FINISH_TRACKS, block, atRest2, added2, under);
@@ -24196,11 +24626,12 @@ function collectRefs(ast) {
     else if (s.kind === "def")
       for (const p of s.params)
         give(p.name, p.default);
-    else if (s.kind === "use")
-      s.args.forEach((a, i) => give(a.name ?? defs.get(s.name)?.params[i]?.name, a.value));
     else if (s.kind === "each")
       for (const item of s.items)
         s.names.forEach((name2, i) => give(name2, item[i]));
+    else if (s.kind === "use")
+      for (const def of defs.has(s.name) ? [defs.get(s.name)] : defs.values())
+        s.args.forEach((a, i) => give(a.name ?? def.params[i]?.name, a.value));
   }
   const add2 = (list2, item) => {
     if (!list2.includes(item))
@@ -24336,31 +24767,55 @@ function compileExpanded(expanded, input) {
 }
 
 // packages/lang/dist/pipeline.js
-var FRAMES_AT_ONCE = 30;
-function exactText(value3) {
-  switch (typeof value3) {
-    case "string":
-      return JSON.stringify(value3);
-    case "number":
-      return Object.is(value3, -0) ? "-0" : String(value3);
-    case "boolean":
-      return value3 ? "true" : "false";
-    case "object": {
-      if (value3 === null)
-        return "null";
-      if (Array.isArray(value3))
-        return "[" + value3.map((v) => exactText(v)).join(",") + "]";
-      const record = value3;
-      const parts = [];
-      for (const key of Object.keys(record).sort()) {
-        const v = record[key];
-        if (v !== void 0)
-          parts.push(JSON.stringify(key) + ":" + exactText(v));
-      }
-      return "{" + parts.join(",") + "}";
-    }
-    default:
-      return "null";
+var FRAMES_AT_ONCE = 5;
+function holdsSame(a, b) {
+  if (Object.is(a, b))
+    return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null)
+    return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
+    for (let i2 = 0; i2 < a.length; i2++)
+      if (!holdsSame(a[i2], b[i2]))
+        return false;
+    return true;
+  }
+  const [one, other] = [a, b];
+  const [keys, others] = [Object.keys(one), Object.keys(other)];
+  let i = 0;
+  for (; i < keys.length && keys[i] === others[i]; i++)
+    if (!holdsSame(one[keys[i]], other[keys[i]]))
+      return false;
+  for (let k = i; k < keys.length; k++) {
+    const key = keys[k];
+    if (!holdsSame(one[key], Object.hasOwn(other, key) ? other[key] : void 0))
+      return false;
+  }
+  for (let k = i; k < others.length; k++)
+    if (other[others[k]] !== void 0 && !Object.hasOwn(one, others[k]))
+      return false;
+  return true;
+}
+var drawsSame = (a, b) => a === b || holdsSame({ ...a, statements: void 0 }, { ...b, statements: void 0 });
+function stateOf({ timeline, revision, memo }, drawn2, before3) {
+  const { frames: frames3, segments } = drawn2 ?? { frames: [], segments: [] };
+  const dirty = dirtySegments(before3?.segments ?? [], segments);
+  return { revision, timeline, diagnostics: memo.out.diagnostics, frames: frames3, segments, dirty, dirtyRanges: frameRanges(dirty, segments) };
+}
+async function inTurns(steps, pause) {
+  for (; ; ) {
+    const step5 = steps.next();
+    if (step5.done === true)
+      return step5.value;
+    await pause?.();
+  }
+}
+function atOnce(steps) {
+  for (; ; ) {
+    const step5 = steps.next();
+    if (step5.done === true)
+      return step5.value;
   }
 }
 var own = (record, key) => record !== void 0 && Object.hasOwn(record, key) ? record[key] : void 0;
@@ -24382,14 +24837,11 @@ var Project = class {
   settings;
   hash;
   hashes;
-  parsed = null;
-  expanded = null;
   compiled = null;
-  good = null;
+  drawn = null;
   /** The hashes of the letters of texts. A compile hands on those of the scenes that it takes over from the one before. */
   letters = /* @__PURE__ */ new WeakMap();
-  revision = 0;
-  /** How many states have been stored. */
+  /** How many times something new was stored. */
   taken = 0;
   /**
    * `settings` go into every segment's hash and are fixed for the project's
@@ -24414,107 +24866,123 @@ var Project = class {
    * left exactly as it was before the call, and can be updated again.
    */
   update(input) {
-    const steps = this.steps(input);
-    for (; ; ) {
-      const step5 = steps.next();
-      if (step5.done !== true)
-        continue;
-      step5.value.keep();
-      return step5.value.state;
-    }
+    const before3 = this.drawn;
+    const compiled2 = this.compile(input);
+    const drawn2 = atOnce(this.draw(compiled2.timeline, before3));
+    this.store(compiled2, drawn2);
+    return stateOf(compiled2, drawn2, before3);
   }
   /**
    * Says what `update` would make of an input, for a caller that wants to see
-   * it first, or that has others waiting: `pause` is called after every few
-   * frames that are worked out, which is where the time goes in a long piece,
-   * and the work goes on when what it returns has resolved.
+   * it first. `pause` is for one that has others waiting: it is called after
+   * every few frames that are worked out, which is where the time goes in a
+   * long piece.
    */
   async attempt(input, pause) {
-    const steps = this.steps(input);
-    for (; ; ) {
-      const step5 = steps.next();
-      if (step5.done === true)
-        return step5.value;
-      await pause?.();
-    }
-  }
-  *steps(input) {
-    const { taken } = this;
-    const parsed = {
-      main: this.parseStage(input.text, input.file, false, this.parsed?.main),
-      includes: eachInclude(input.includes, (text2, path) => this.parseStage(text2, path, true, own(this.parsed?.includes, path)))
-    };
-    const expanded = this.expandStage(parsed, input.file);
-    const compiled2 = this.compileStage(expanded, input);
-    const before3 = this.good;
-    const timeline = compiled2.out.timeline;
-    let good = before3;
-    let revision = this.revision;
-    let dirty = [];
-    if (timeline !== null && compiled2.print !== null && (before3 === null || timeline !== before3.timeline)) {
-      const frames4 = !this.hashes ? [] : before3 !== null && before3.print.picture === compiled2.print.picture ? before3.frames : yield* this.draw(timeline, before3);
-      const segments2 = !this.hashes ? [] : before3 !== null && frames4 === before3.frames ? before3.segments : this.cut(timeline, frames4);
-      dirty = dirtySegments(before3 === null ? [] : before3.segments, segments2);
-      good = { timeline, print: compiled2.print, frames: frames4, segments: segments2 };
-      revision++;
-    }
-    const { timeline: shown, frames: frames3, segments } = good ?? { timeline: null, frames: [], segments: [] };
-    const dirtyRanges = frameRanges(dirty, segments);
+    const { taken, drawn: before3 } = this;
+    const compiled2 = this.compile(input);
+    const drawn2 = await inTurns(this.draw(compiled2.timeline, before3), pause);
     return {
-      state: { revision, timeline: shown, diagnostics: compiled2.out.diagnostics, frames: frames3, segments, dirty, dirtyRanges },
-      // Everything has been worked out, and is stored in one go.
+      state: stateOf(compiled2, drawn2, before3),
       keep: () => {
         if (this.taken !== taken)
           return false;
-        this.taken++;
-        this.parsed = parsed;
-        this.expanded = expanded;
-        this.compiled = compiled2;
-        this.good = good;
-        this.revision = revision;
+        this.store(compiled2, drawn2);
         return true;
       }
     };
   }
+  /**
+   * The first half of an update, for a caller that shows the piece: takes the
+   * file as it is now and returns what there is to show of it. Its frames are
+   * left to `finish`, or to the next update.
+   */
+  take(input) {
+    const compiled2 = this.compile(input);
+    this.store(compiled2, this.drawn);
+    const { revision, timeline, memo } = compiled2;
+    return { revision, timeline, diagnostics: memo.out.diagnostics };
+  }
+  /**
+   * The other half: works out the frames of what was taken, and returns the
+   * state that `update` would have. `pause` is called before the first of them
+   * and after every few. When it fails so does this, and as much is left to do
+   * as there was.
+   *
+   * Null when the project has taken another update meanwhile, whose frames are
+   * not these.
+   */
+  async finish(pause) {
+    const { compiled: compiled2, drawn: before3, taken } = this;
+    if (compiled2 === null)
+      throw new Error("there is nothing to finish: the project has not taken anything yet");
+    const drawn2 = await inTurns(this.draw(compiled2.timeline, before3), pause);
+    if (this.taken !== taken)
+      return null;
+    this.store(compiled2, drawn2);
+    return stateOf(compiled2, drawn2, before3);
+  }
+  store(compiled2, drawn2) {
+    this.taken++;
+    this.compiled = compiled2;
+    this.drawn = drawn2;
+  }
+  /** Text → timeline: the stages that every save goes through, none of which stores anything. */
+  compile(input) {
+    const last = this.compiled;
+    const files2 = {
+      main: this.parseStage(input.text, input.file, false, last?.files.main),
+      includes: eachInclude(input.includes, (text2, path) => this.parseStage(text2, path, true, own(last?.files.includes, path)))
+    };
+    const expanded = this.expandStage(files2, input.file, last?.expanded);
+    const memo = this.compileStage(expanded, input, last);
+    const { timeline } = memo.out;
+    const [was, revision] = [last?.timeline ?? null, last?.revision ?? 0];
+    return { files: files2, expanded, memo, timeline: timeline ?? was, revision: timeline === null || timeline === was ? revision : revision + 1 };
+  }
   /** Text → tree. */
   parseStage(text2, file, included, last) {
-    const key = this.hash(exactText([file, text2]));
-    if (last !== void 0 && last.key === key)
+    if (last !== void 0 && last.file === file && last.text === text2)
       return last;
     const out = parse(text2, file, included);
-    const hash2 = this.hash(exactText([out.ast, out.diagnostics]));
-    return last !== void 0 && last.hash === hash2 ? { key, out: last.out, hash: hash2 } : { key, out, hash: hash2 };
+    return { file, text: text2, out: last !== void 0 && holdsSame(last.out, out) ? last.out : out };
   }
   /** Tree → plain tree. */
-  expandStage({ main, includes }, file) {
-    const last = this.expanded;
-    const key = exactText([file, main.hash, Object.entries(includes).map(([path, memo]) => [path, memo.hash])]);
-    if (last !== null && last.key === key)
-      return last;
+  expandStage({ main, includes }, file, last) {
     const trees = {};
     for (const [path, memo] of Object.entries(includes))
       put(trees, path, memo.out);
-    return { key, out: expandParsed(main.out, file, trees) };
+    const paths = Object.keys(trees);
+    if (last !== void 0 && last.file === file && last.main === main.out && holdsSame(Object.keys(last.includes), paths) && paths.every((path) => last.includes[path] === trees[path]))
+      return last;
+    return { file, main: main.out, includes: trees, out: expandParsed(main.out, file, trees) };
   }
   /** Plain tree → timeline. */
-  compileStage(expanded, input) {
-    const last = this.compiled;
-    const key = this.hash(exactText([expanded.key, input.sources, input.drawings ?? null, input.fonts.key]));
-    if (last !== null && last.key === key)
+  compileStage(expanded, input, before3) {
+    const last = before3?.memo;
+    const { sources, drawings = null, fonts: { key: fonts } } = input;
+    if (last !== void 0 && last.expanded === expanded.out && last.fonts === fonts && holdsSame(last.sources, sources) && holdsSame(last.drawings, drawings))
       return last;
     const out = compileExpanded(expanded.out, input);
-    if (out.timeline === null)
-      return { key, out, print: null };
-    const { statements, ...picture } = out.timeline;
-    const print2 = { picture: this.hash(exactText(picture)), lines: this.hash(exactText(statements)) };
-    const good = this.good;
-    if (good !== null && good.print.picture === print2.picture && good.print.lines === print2.lines) {
-      return { key, out: { timeline: good.timeline, diagnostics: out.diagnostics }, print: good.print };
-    }
-    return { key, out, print: print2 };
+    const { timeline } = out;
+    const was = before3?.timeline ?? null;
+    const memo = { expanded: expanded.out, ...JSON.parse(JSON.stringify({ sources, drawings })), fonts };
+    if (timeline === null || was === null || !drawsSame(was, timeline))
+      return { ...memo, out };
+    return { ...memo, out: { timeline: holdsSame(was.statements, timeline.statements) ? was : { ...was, statements: timeline.statements }, diagnostics: out.diagnostics } };
   }
-  /** Timeline → frames. Run only when the picture's hash has changed; `before` is what it was last. */
+  /** Timeline → frames and segments; `before` is what they were last. Null when there is no timeline, or nobody wants them. */
   *draw(timeline, before3) {
+    if (!this.hashes || timeline === null)
+      return null;
+    if (before3 !== null && drawsSame(before3.timeline, timeline))
+      return { ...before3, timeline };
+    yield;
+    const frames3 = yield* this.keys(timeline, before3);
+    return { timeline, frames: frames3, segments: before3 !== null && frames3 === before3.frames ? before3.segments : this.cut(timeline, frames3) };
+  }
+  /** Timeline → frames. */
+  *keys(timeline, before3) {
     const keyOf = frameKeys(timeline, this.hash, this.letters);
     const was = before3 === null || before3.timeline.fps !== timeline.fps ? [] : before3.frames;
     const frames3 = was.slice(0, timeline.duration);
@@ -25230,6 +25698,8 @@ async function probe(tc, path) {
 // packages/media/dist/session.js
 var DEFAULT_EXPORT_SETTINGS = Object.freeze({ codec: "avc", bitrate: 12e6, engine: "unversioned", scale: 1 });
 var LONGEST_TURN_MS = 20;
+var Overtaken = class extends Error {
+};
 var EntryUnreadable = class extends Error {
   reason;
   constructor(reason2) {
@@ -25271,6 +25741,20 @@ function compiled(session) {
   const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
   throw new VsError("X006", `the file has errors: ${errors[0] === void 0 ? "it has never compiled" : formatDiagnostic(errors[0])}${more}`);
 }
+function turns(isOvertaken = () => false) {
+  let since = -Infinity;
+  return () => {
+    if (performance.now() - since < LONGEST_TURN_MS)
+      return void 0;
+    return new Promise((resume, stop) => setImmediate(() => {
+      since = performance.now();
+      if (isOvertaken())
+        stop(new Overtaken());
+      else
+        resume();
+    }));
+  };
+}
 var Session = class _Session {
   /** Absolute path of the `.vs` file. */
   entry;
@@ -25290,6 +25774,8 @@ var Session = class _Session {
   /** Source id to the absolute path of a file with that content. */
   paths = /* @__PURE__ */ new Map();
   current;
+  /** What there is to show, when that is newer than the state: its frames have yet to be hashed. */
+  ahead = null;
   source = "";
   named = [];
   unread = null;
@@ -25328,7 +25814,8 @@ var Session = class _Session {
       full.scale = settings.scale;
     const session = new _Session(resolve6(entry2), tc, full, options);
     try {
-      await session.load();
+      await session.look();
+      await session.finish();
     } catch (error) {
       throw error instanceof EntryUnreadable ? unreadable(entry2, error.reason) : error;
     }
@@ -25347,11 +25834,17 @@ var Session = class _Session {
    * Refreshes asked for while one is running wait their turn, so the states
    * come back in the order the calls were made.
    *
+   * Two things are for whoever shows the piece while it is written. `early` is
+   * called as soon as the script has compiled: `shown` has the new timeline
+   * then, and the frames have yet to be hashed, which for a long piece is most
+   * of the work. And once `isOvertaken` answers true, that is given up: the
+   * refresh ends with the state as it was, and the next one does what is left.
+   *
    * Rejects, leaving the state as it was, only when the machinery fails:
    * `X001` when ffprobe cannot be started.
    */
-  refresh() {
-    return this.inTurn(() => this.reload());
+  refresh(early, isOvertaken) {
+    return this.inTurn(() => this.reload(early, isOvertaken));
   }
   /**
    * What the project would be with this text in the script. The files that it
@@ -25375,6 +25868,10 @@ var Session = class _Session {
   state() {
     return this.current;
   }
+  /** What there is to show. It is the state's, or newer for as long as a refresh has yet to hash the frames of it. */
+  shown() {
+    return this.ahead ?? this.current;
+  }
   /** The entry's text as it was last read: the text the state's diagnostics are about. */
   text() {
     return this.source;
@@ -25392,8 +25889,8 @@ var Session = class _Session {
   }
   /**
    * Where the file behind a source id is, as an absolute path; `null` for
-   * anything that is not the id of a real file in the current timeline. A
-   * placeholder (`missing:NAME`) has no file.
+   * anything that is not the id of a real file in the state's timeline or in
+   * the one that is shown. A placeholder (`missing:NAME`) has no file.
    */
   sourcePath(id) {
     return this.sourceFile(id)?.path ?? null;
@@ -25404,31 +25901,71 @@ var Session = class _Session {
    * the bytes the id stands for.
    */
   sourceFile(id) {
-    const timeline = this.current.timeline;
-    if (timeline === null || !Object.hasOwn(timeline.sources, id))
+    if (![this.shown(), this.current].some(({ timeline }) => timeline !== null && Object.hasOwn(timeline.sources, id)))
       return null;
     const path = this.paths.get(id);
     const known2 = path === void 0 ? void 0 : this.probes.get(path);
     return path !== void 0 && known2 !== void 0 && "id" in known2.meta && known2.meta.id === id ? { path, size: known2.size, mtimeMs: known2.mtimeMs } : null;
   }
-  async reload() {
+  async reload(early, isOvertaken) {
+    let fault = null;
     try {
-      return await this.load();
+      await this.look();
+      early?.();
     } catch (error) {
-      if (!(error instanceof EntryUnreadable))
-        throw error;
-      this.unread = fileProblem(error.reason);
-      this.current = { ...this.current, dirty: [], dirtyRanges: [] };
-      return this.current;
+      if (error instanceof EntryUnreadable) {
+        this.unread = fileProblem(error.reason);
+        this.current = { ...this.current, dirty: [], dirtyRanges: [] };
+      } else
+        fault = error;
     }
-  }
-  async load() {
-    const { keep } = await this.compile();
-    keep();
+    if (this.ahead !== null)
+      await this.finish(isOvertaken);
+    if (fault !== null)
+      throw fault;
     return this.current;
   }
-  /** What the project is with the script as it is on the disk, or with `text` in its place. */
+  /** Reads the script and everything it names, and takes it over as far as it can be shown. */
+  async look() {
+    const input = await this.read();
+    this.ahead = this.project.take(input);
+    this.taken(input);
+  }
+  /** Hashes the frames of what is shown, which makes it the state; unless that is overtaken. */
+  async finish(isOvertaken) {
+    try {
+      const state = await this.project.finish(turns(isOvertaken));
+      if (state !== null)
+        [this.current, this.ahead] = [state, null];
+    } catch (error) {
+      if (!(error instanceof Overtaken))
+        throw error;
+    }
+  }
+  /** What the project is with `text` in the place of the script on the disk. */
   async compile(text2) {
+    const input = await this.read(text2);
+    const { state, keep } = await this.project.attempt(input, turns());
+    return {
+      state,
+      keep: () => {
+        if (!keep())
+          return false;
+        this.taken(input);
+        this.current = state;
+        this.ahead = null;
+        return true;
+      }
+    };
+  }
+  /** What the project has been told is what the session knows now. */
+  taken(input) {
+    this.source = input.text;
+    this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve6(this.folder, path));
+    this.unread = null;
+  }
+  /** The script as it is on the disk, or `text` in its place, with everything it names. */
+  read(text2) {
     const io = {
       fonts: (files2) => this.openFonts(files2),
       readFile: async (path) => {
@@ -25442,28 +25979,7 @@ var Session = class _Session {
       },
       probe: (path) => this.probeSource(path)
     };
-    const input = await loadProject(this.entry, io);
-    let since = performance.now();
-    const attempt2 = await this.project.attempt(input, () => {
-      if (performance.now() - since < LONGEST_TURN_MS)
-        return void 0;
-      return new Promise((resume) => setImmediate(() => {
-        since = performance.now();
-        resume();
-      }));
-    });
-    return {
-      state: attempt2.state,
-      keep: () => {
-        if (!attempt2.keep())
-          return false;
-        this.source = input.text;
-        this.named = [...Object.keys(input.includes ?? {}), ...Object.keys(input.drawings ?? {}), ...Object.keys(input.sources)].map((path) => resolve6(this.folder, path));
-        this.unread = null;
-        this.current = attempt2.state;
-        return true;
-      }
-    };
+    return loadProject(this.entry, io);
   }
   /**
    * How a file is named in a timeline: its path from the entry's folder, with
@@ -25906,7 +26422,7 @@ function complaint(stderr, given) {
     return "";
   return `: ${line.slice(0, 200)}`;
 }
-async function each2(items, atOnce, work) {
+async function each2(items, atOnce2, work) {
   const results = [];
   let next = 0;
   const worker = async () => {
@@ -25915,7 +26431,7 @@ async function each2(items, atOnce, work) {
       results[i] = await work(items[i], i);
     }
   };
-  const ended = await Promise.allSettled(Array.from({ length: Math.min(atOnce, items.length) }, worker));
+  const ended = await Promise.allSettled(Array.from({ length: Math.min(atOnce2, items.length) }, worker));
   for (const end of ended)
     if (end.status === "rejected")
       throw end.reason;
@@ -26472,6 +26988,22 @@ function frameIn(video, written3) {
   const value3 = Number(m[1]);
   return Math.floor(tidy5(m[2] === "f" ? value3 : value3 * video.fps / (m[2] === "s" ? 1 : 1e3)));
 }
+var LENGTH2 = new RegExp(`^(${NUMBER2})(f|s|ms|b|bar)$`);
+function framesOf3({ fps, tempo }, written3) {
+  const m = LENGTH2.exec(written3.replace(/\s+/g, ""));
+  if (m === null)
+    throw new TimeProblem(`"${written3}" is not a length of time: write 1b for a beat, 1bar, 0.5s or 12f`);
+  const value3 = Number(m[1]);
+  if (m[2] === "f")
+    return value3;
+  if (m[2] === "s" || m[2] === "ms")
+    return tidy5(value3 * fps / (m[2] === "s" ? 1 : 1e3));
+  if (tempo === void 0)
+    throw new TimeProblem(`"${written3}" is in beats, and a video has no tempo: name its .vs file`);
+  if (tempo === null)
+    throw new TimeProblem(`"${written3}" is in beats, and the file has no tempo line`);
+  return tidy5((m[2] === "bar" ? value3 * BEATS_PER_BAR2 : value3) * 60 * fps / tempo.bpm);
+}
 var shownTime = ({ fps }, frame) => `${Number((frame / fps).toFixed(2))}s`;
 
 // packages/media/dist/stills.js
@@ -26982,7 +27514,7 @@ async function isFolder(path) {
 function standing3(file, code, message) {
   return { code, severity: "error", file, line: 1, col: 1, endLine: 1, endCol: 1, message };
 }
-var fingerprint = (payload) => JSON.stringify([payload.revision, payload.diagnostics, payload.segments]);
+var fingerprint = ({ revision, diagnostics, segments }) => ({ piece: JSON.stringify([revision, diagnostics]), segments: JSON.stringify(segments) });
 function farewell(client) {
   return new Promise((resolve10) => {
     if (client.readyState === import_websocket.default.CLOSED)
@@ -27033,11 +27565,13 @@ var LocalServer = class {
   fault = null;
   /** The refreshes, one after another. */
   refreshing = Promise.resolve();
+  /** How many of them have been asked for. */
+  looks = 0;
   /** Everything sent to the sockets, one after another, so that states arrive in the order they came to be. */
   sending = Promise.resolve();
   /** The fingerprint of the state the sockets have. */
-  pushed = "";
-  /** The session's state that push was made from: a refresh since then gives another object. */
+  pushed = { piece: "", segments: "" };
+  /** The session's state that their segments are of: a refresh since then gives another object. */
   pushedFrom = null;
   /** Set the moment `close` is called: from then on nothing new is started. */
   closed = false;
@@ -27361,6 +27895,8 @@ var LocalServer = class {
       throw new Refusal(400, "bad-request", '"from" and "to" are numbers of frames');
     if (scale2 !== 1 && scale2 !== 0.5)
       throw new Refusal(400, "bad-request", '"scale" is 1, or 0.5 for a draft');
+    for (let last; last !== this.refreshing; )
+      await (last = this.refreshing);
     const { jobId, all, missing } = this.exports.begin(bitrate, { from: from2, to, scale: scale2 });
     const { revision, timeline } = this.session.state();
     this.announce({ type: "export", phase: "begun", jobId, total: all.length, missing: missing.length });
@@ -27463,42 +27999,41 @@ X-Content-Type-Options: nosniff\r
   // -------------------------------------------------------------------------
   /** The session's state now, and what a client is told of it. */
   async snapshot() {
-    const state = this.session.state();
+    const [state, shown] = [this.session.state(), this.session.shown()];
     const unread2 = this.session.problem();
     const fault = this.fault;
-    const cached = await Promise.all(state.segments.map((segment) => isFile(segmentFile(this.session.cacheDir, segment.hash))));
-    const diagnostics = [...state.diagnostics];
+    const isKnown = shown.revision === state.revision;
+    const segments = isKnown ? await Promise.all(state.segments.map(async (segment) => ({ ...segment, cached: await isFile(segmentFile(this.session.cacheDir, segment.hash)) }))) : null;
+    const diagnostics = [...shown.diagnostics];
     if (fault !== null)
       diagnostics.unshift(fault);
     if (unread2 !== null)
       diagnostics.unshift(standing3(this.file, "X002", `cannot read "${this.file}": ${unread2}`));
-    const payload = {
-      revision: state.revision,
-      file: this.file,
-      timeline: state.timeline,
-      diagnostics,
-      segments: state.segments.map((segment, i) => ({ ...segment, cached: cached[i] })),
-      dirtyRanges: state.dirtyRanges
-    };
-    return { state, payload };
+    const { revision, timeline } = shown;
+    return { state, payload: { revision, file: this.file, timeline, diagnostics, segments, dirtyRanges: isKnown ? state.dirtyRanges : [] } };
   }
   /**
    * Pushes the state to every socket if it differs, in anything a client
    * shows, from the one they were last sent: the revision (and so the
    * timeline), the diagnostics, or a segment's hash or whether it is cached.
-   * Call it after anything that may have changed one of those.
+   * When it is only the segments, only they are sent: they change with every
+   * one that is stored, and the timeline is long. Call it after anything that
+   * may have changed one of those.
    */
   publish() {
     return this.queue(async () => {
       const { state, payload } = await this.snapshot();
+      const { revision, segments } = payload;
       const print2 = fingerprint(payload);
-      if (print2 === this.pushed)
+      const isNew = print2.piece !== this.pushed.piece;
+      if (!isNew && (segments === null || print2.segments === this.pushed.segments))
         return;
       if (state === this.pushedFrom)
         payload.dirtyRanges = [];
+      if (segments !== null)
+        this.pushedFrom = state;
       this.pushed = print2;
-      this.pushedFrom = state;
-      this.broadcast({ type: "state", ...payload });
+      this.broadcast(isNew || segments === null ? { type: "state", ...payload } : { type: "segments", revision, segments, dirtyRanges: payload.dirtyRanges });
     });
   }
   // -------------------------------------------------------------------------
@@ -27570,15 +28105,20 @@ X-Content-Type-Options: nosniff\r
     this.timer = setTimeout(() => {
       this.timer = null;
       this.waitingSince = null;
-      this.refreshing = this.refreshing.then(() => this.refresh()).catch(() => void 0);
+      const look2 = ++this.looks;
+      this.refreshing = this.refreshing.then(() => this.refresh(look2)).catch(() => void 0);
     }, ms);
   }
   /** Asks the session to look at the disk again, and tells the clients what came of it. Never rejects. */
-  async refresh() {
-    if (this.closed)
+  async refresh(look2) {
+    const isOvertaken = () => this.closed || this.looks > look2;
+    if (isOvertaken())
       return;
     try {
-      await this.session.refresh();
+      await this.session.refresh(() => {
+        this.fault = null;
+        void this.publish();
+      }, isOvertaken);
       this.fault = null;
     } catch (error) {
       const why = !(error instanceof VsError) ? "a fault in the program" : error.code === "X001" ? "the toolchain is missing or cannot be started" : "a tool it needs failed";
@@ -27909,7 +28449,7 @@ var TOOL_CODES = /* @__PURE__ */ new Map([
   ],
   [
     "X301",
-    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.'
+    'X301 no video to take frames from. "vs sheet" shows the frames of a finished video. Given a .vs file it uses the one that "vs render" and the editor write to .videoscript/out beside it, named after the project: render the piece first, or name the .mp4 if it was rendered to another place with -o. A draft is a file of its own, which --draft asks for in both commands. The code is also given when the file is no video, when it has sound and no picture, and when FFmpeg cannot read it to its end, which is what a damaged file or a copy that was cut short looks like.'
   ]
 ]);
 
@@ -27932,7 +28472,7 @@ var EncoderFailure = class extends VsError {
   }
 };
 var OF_THE_PIECE = /^The image .* cannot be decoded by this browser\b|^This GPU cannot draw a picture of /s;
-var stateOf = (page) => page.evaluate(() => window.vsRender ?? null).catch(() => null);
+var stateOf2 = (page) => page.evaluate(() => window.vsRender ?? null).catch(() => null);
 function failureOf({ message, code, encoder }) {
   if (encoder)
     return new EncoderFailure(message);
@@ -27955,7 +28495,7 @@ async function drawn(page, look2, stallMs, signal) {
       if (looking2)
         return;
       looking2 = true;
-      void stateOf(page).then((state) => {
+      void stateOf2(page).then((state) => {
         looking2 = false;
         const now = JSON.stringify(state);
         if (state === null || now === last || stop.signal.aborted)
@@ -28029,10 +28569,10 @@ async function renderAs(session, encoder, opts) {
             await drawn(page, look2, opts.stallMs ?? STALL_MS, signal);
           } catch (error) {
             signal?.throwIfAborted();
-            const failure2 = (await stateOf(page))?.failure ?? null;
+            const failure2 = (await stateOf2(page))?.failure ?? null;
             throw failure2 === null ? error : failureOf(failure2);
           }
-          const last = await stateOf(page);
+          const last = await stateOf2(page);
           if (last !== null)
             look2(last);
         } finally {
@@ -28225,6 +28765,7 @@ export {
   TimeProblem,
   frameAt,
   frameIn,
+  framesOf3 as framesOf,
   shownTime,
   unless,
   StillsPage,
