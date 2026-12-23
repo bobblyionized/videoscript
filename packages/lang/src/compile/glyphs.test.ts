@@ -12,7 +12,7 @@ import { format } from "../fmt.js";
 import { boxFonts } from "../fonts/boxes.js";
 import type { FontBook } from "../fonts/types.js";
 import { bundledFonts } from "../node/fonts.js";
-import { codesOf, compileOk, strokeOf } from "../testing.js";
+import { busy, codesOf, compileOk, strokeOf } from "../testing.js";
 import { mixColor } from "../timeline/color.js";
 import type { Layer, Paint, ShapeSpec, Timeline } from "../timeline/ir.js";
 import { transformPoint } from "../timeline/mat.js";
@@ -385,10 +385,10 @@ describe("marked words in parts and loops", () => {
 
   it("ends in one error, and soon, when copies make too many letters or pieces of them", () => {
     const words = "*a* b ".repeat(400).trim();
-    const began = performance.now();
+    const began = busy();
     expect(messagesOf(piece("", `repeat 5000:\n    text "${"word ".repeat(480).trim()}"`))).toEqual([expect.stringMatching(/^E209 t\.vs:4:5 .*200,000 letters/)]);
     expect(messagesOf(piece("", `repeat 30:\n    text "${words}":\n      em:\n        color red`))).toEqual([expect.stringMatching(/^E209 t\.vs:4:5 .*20,000 layers/)]);
-    expect(performance.now() - began).toBeLessThan(3000);
+    expect(busy() - began).toBeLessThan(3000);
   });
 });
 

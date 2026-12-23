@@ -3,7 +3,7 @@ import { Random } from "../expand/random.js";
 import { delays } from "../expand/stagger.js";
 import { hasMotion } from "../board.js";
 import { explainAt } from "../explain.js";
-import { codesOf, compileOk, inputOf } from "../testing.js";
+import { busy, codesOf, compileOk, inputOf } from "../testing.js";
 import { evalEase } from "../timeline/easing.js";
 import type { EaseSpec, Layer, Timeline, Track } from "../timeline/ir.js";
 import { evalTrack } from "../timeline/tracks.js";
@@ -308,10 +308,10 @@ describe("every and loop", () => {
     ["repeat 3000:\n    pos 0px 0px -> ($i * 1px) 5px -> 9px 0px -> 1px 1px -> 3px 9px smooth over 9s", "E209 4:5", "the piece has more than 500000 keys"],
     ["rect 4 4:\n    pos 0px 0px -> 5px 5px smooth over 1f loop times 9000\n    pos 0px 0px -> 5px 5px smooth over 1f loop times 9000 at 1000s", "E209 5:5", "the piece has more than 500000 keys"],
   ])("stops with one error, and soon: %s", (body, code, message) => {
-    const t0 = performance.now();
+    const t0 = busy();
     const text = `${head}scene a for 5000s:\n  ${body}\n`;
     expect(messagesOf(text)).toEqual([expect.stringContaining(message)]);
-    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(busy() - t0).toBeLessThan(2000);
     expect(codesOf(text)).toEqual([code]);
   });
 });

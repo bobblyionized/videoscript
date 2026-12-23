@@ -52,16 +52,17 @@ const [red, blue, lime] = [color(255, 0, 0), color(0, 0, 255), color(0, 255, 0)]
 
 test.beforeEach(({ page }) => openHarness(page));
 
-for (const transition of ["fade 16f", "blur 16f", "wipe 16f", "wipe 215deg 16f", "zoom 16f", "glow lime 16f", "scramble 16f", "scramble 16f bars sun, ink, leaf, paper", "blocks sun, ink, leaf, paper 16f"]) {
+for (const transition of ["fade 16f", "blur 16f", "wipe 16f", "wipe 215deg 16f", "zoom 16f", "glow lime 16f", "scramble 16f", "scramble 0deg 16f bars sun, ink, leaf, paper", "blocks sun, ink, leaf, paper 16f"]) {
   test(`goes from one scene to the next: ${transition}`, async ({ page }) => {
     const tl = two({ transition });
     const [before, after] = await shots(page, tl, [FIRST - 1, AFTER]) as [Shot, Shot];
     const frames = await shots(page, tl, SIXTEEN);
     expect(apart(frames[0]!, before)).toBeLessThan(apart(frames[0]!, after) / 2);
     expect(apart(frames[15]!, after)).toBeLessThan(apart(frames[15]!, before) / 2);
-    // Something is there on every one of them, and the same again when it is drawn again.
+    // Something is there on every one of them, and the same again when it is drawn again: to one step of 255, since the
+    // driver puts a faster shader in the place of the first one after a second or so, and where a picture is soft that rounds in its own way.
     for (const [i, frame] of frames.entries()) expect(count(frame, ([r, g, b]) => r + g + b < 90) / (W * H), `frame ${i}`).toBeLessThan(0.55);
-    expect((await shots(page, tl, [...SIXTEEN].reverse())).reverse().map((p, i) => same(p, frames[i]!))).toEqual(frames.map(() => true));
+    for (const [i, p] of (await shots(page, tl, [...SIXTEEN].reverse())).reverse().entries()) expect(most(p, frames[i]!), `frame ${i}, again`).toBeLessThan(2);
   });
 }
 

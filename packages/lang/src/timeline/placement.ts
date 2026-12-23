@@ -3,12 +3,12 @@
  * from there in the world. The frame recipe draws from this, and the
  * storyboard follows a layer from frame to frame with it.
  */
-import { cameraAtRest, cameraPose, focalOf, sceneAt, type CameraPose } from "./camera.js";
+import { SHUTTER, cameraAtRest, cameraPose, focalOf, sceneAt, type CameraPose } from "./camera.js";
 import { coverOf, echoesOf, type Echoes } from "./echo.js";
 import type { Layer, Mat4, SceneInfo, ShapeSpec, Slot, Timeline, Track } from "./ir.js";
 import { multiply, rotationX, rotationY, rotationZ, scaling, transformPoint, translation, type Vec3 } from "./mat.js";
 import { pathBounds } from "./path.js";
-import { around as nearestAround, isPanel, masksOf, pictureKind, planeSeen, viewBefore, type Before } from "./picture.js";
+import { around as nearestAround, isPanel, isPast, masksOf, pictureKind, planeSeen, viewBefore, type Before } from "./picture.js";
 import { evalTrack, evalTrackFrom } from "./tracks.js";
 
 const RAD = Math.PI / 180;
@@ -20,6 +20,9 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 // ---------------------------------------------------------------------------
 // Sizes
 // ---------------------------------------------------------------------------
+
+/** What paths take up. Every frame asks for it, and to read one takes longer than all else that is asked of a layer. */
+const pathBoxes = new WeakMap<ShapeSpec, { w: number; h: number }>();
 
 /** Size of the box a shape occupies. */
 export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
@@ -40,8 +43,12 @@ export function shapeBox(shape: ShapeSpec): { w: number; h: number } {
     case "line":
       return { w: Math.abs(shape.x2 - shape.x1), h: Math.abs(shape.y2 - shape.y1) };
     case "path": {
-      const b = pathBounds(shape.d);
-      return { w: b.w, h: b.h };
+      let box = pathBoxes.get(shape);
+      if (box === undefined) {
+        const { w, h } = pathBounds(shape.d);
+        pathBoxes.set(shape, (box = { w, h }));
+      }
+      return box;
     }
   }
 }
@@ -218,6 +225,8 @@ export interface LayersAt {
   view(layer: Layer, t: number): Mat4;
   /** For a picture that is one as it is seen, the way from what is around it to its plane (see `planeSeen`). */
   back(picture: Layer, t: number): Mat4;
+  /** Whether the camera is past the own point of a group that is pictured as it is seen, or goes past it while the shutter is open: its picture is straight before the camera then. */
+  passed(group: Layer): boolean;
 }
 
 /**
@@ -392,6 +401,19 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     return o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? multiply(translation(o[0], o[1], o[2]), m) : m;
   };
 
+  const gone = new Map<Layer, boolean>();
+  /** The same all through the shutter, or the picture would leap from one place to another within a frame. */
+  const passed = (group: Layer): boolean => {
+    const now = nowOf(group);
+    if (now !== null) return now.now.passed(group);
+    let is = gone.get(group);
+    if (is === undefined) {
+      const outside = home(group);
+      gone.set(group, (is = [frame, frame - SHUTTER, frame + SHUTTER].some((t) => isPast(placedIn(outside, group, t), viewIn(outside, group, t)))));
+    }
+    return is;
+  };
+
   const planes = new Map<Layer, Map<number, ReturnType<typeof planeSeen>>>();
   /** The plane of a group that is pictured as it is seen, in the coordinates of the picture that it is in. */
   const seen = (group: Layer, t: number): ReturnType<typeof planeSeen> => {
@@ -403,7 +425,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
     const { rotate, dRotate } = group.tracks;
     const turn = (track: Track | undefined): number => evalTrackFrom(track, clock(group, t), clock(group, frame), 0);
     const turned = group.slot === null ? 0 : spotOf(group.slot, parentOf(group), t).turned;
-    plane = planeSeen(placedIn(outside, group, t), viewIn(outside, group, t), turn(rotate) + turn(dRotate) + turned, focal);
+    plane = planeSeen(placedIn(outside, group, t), viewIn(outside, group, t), turn(rotate) + turn(dRotate) + turned, focal, passed(group));
     times.set(t, plane);
     return plane;
   };
@@ -425,7 +447,7 @@ export function layersAt(tl: Timeline, frame: number, { byId, origins, steps, ma
   };
 
   return {
-    alive, opacity, clock, panel, local, world, inPicture, pointOf, before, back, view: sceneView,
+    alive, opacity, clock, panel, local, world, inPicture, pointOf, before, back, passed, view: sceneView,
     stepped: (layer) => beatOf(layer) !== undefined,
     box: (layer, t = frame) => box(layer, t),
   };

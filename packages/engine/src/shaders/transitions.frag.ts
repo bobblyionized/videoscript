@@ -93,6 +93,7 @@ export const SCRAMBLE_THROUGH_FRAG = `${BOTH}
 ${HASH}
 ${DITHER}
 uniform uint uSeed;
+uniform bool uMirror;
 uniform int uRows;
 uniform vec3 uRow[${MOST_CUTS}];
 uniform int uPieces;
@@ -118,8 +119,12 @@ float ragged(float y, uint use) {
   return 2.0 * mix(chance(use + uint(from)), chance(use + uint(from) + 1u), on * on * (3.0 - 2.0 * on)) - 1.0;
 }
 
+/** What stands so far from the side that the strip comes from. */
+vec2 seenAt(float x) { return vec2(uMirror ? uSize.x - x : x, here().y); }
+
 void main() {
   vec2 p = here() / uSize;
+  if (uMirror) p.x = 1.0 - p.x;
   int row = 0, last = uRows - 1;
   while (row < last) {
     int middle = (row + last) / 2;
@@ -153,11 +158,11 @@ void main() {
   float gone = next ? -stays : part < 0 ? 1.0 - edge(0, at) : 0.0, open = 0.5 * uOpen;
   float soft = next || part < 0 ? uSize.x * (edge(0, at - open) - edge(0, at + open)) : 0.0;
   float from = x * uSize.x + round(uSize.x * gone);
-  if (soft < 1.0) { outColor = next ? readNew(vec2(from, here().y)) : readOld(vec2(from, here().y)); return; }
+  if (soft < 1.0) { outColor = next ? readNew(seenAt(from)) : readOld(seenAt(from)); return; }
   vec4 sum = vec4(0.0);
   for (int i = 0; i < TAPS; i++) {
     float one = from + soft * ((float(i) + 0.5) / float(TAPS) - 0.5);
-    sum += next ? readNew(vec2(one, here().y)) : readOld(vec2(one, here().y));
+    sum += next ? readNew(seenAt(one)) : readOld(seenAt(one));
   }
   outColor = dithered(vec4(sum.rgb / float(TAPS), 1.0), here());
 }

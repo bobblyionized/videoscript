@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { frameRecipe } from "../timeline/recipe.js";
 import type { Picture } from "../timeline/picture.js";
 import type { Timeline } from "../timeline/ir.js";
-import { compileOk } from "../testing.js";
+import { busy, compileOk } from "../testing.js";
 import { Stills, type Still } from "./still.js";
 
 /** All that a recipe says of what is seen, and nothing of its grain. The camera counts when there is something that it sees. */
@@ -83,8 +83,8 @@ describe("the runs in which nothing moves", () => {
 
   it("are found in little time where something moves that nobody sees", () => {
     const tl = compileOk(['project "t" 200x200 @60', "scene a for 60s:", "  rect 9 9:", "    opacity 0%", "    rotate 0deg -> 90deg over 60s", ...Array.from({ length: 300 }, (_, i) => `  rect 10 ${i + 1}`), ""].join("\n"));
-    const began = performance.now();
+    const began = busy();
     expect(new Stills(tl).longer(60, { from: 0, to: tl.duration })).toEqual([{ from: 0, to: 3600 }]);
-    expect(performance.now() - began).toBeLessThan(500);
+    expect(busy() - began).toBeLessThan(500);
   });
 });

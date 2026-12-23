@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { busy } from "../testing.js";
 import { pathBounds, readPath } from "../timeline/path.js";
 import { readSvg, type DrawingPart } from "./svg.js";
 
@@ -207,7 +208,7 @@ describe("readSvg", () => {
   });
 
   it("stops at what would never end", () => {
-    const started = performance.now();
+    const started = busy();
     expect(drawing(`${S}/>`.repeat(2001)).problem).toBe("it has more than 2000 parts");
     expect(drawing(`${S}/>`.repeat(2000)).parts).toHaveLength(2000);
     // Ten of the one before, over and over: a file of 2 KB with 10^14 parts, or with none at all.
@@ -217,7 +218,7 @@ describe("readSvg", () => {
     expect(drawing(bomb(30, `${S}/>`)).problem).toBe("elements stand more than 32 deep in each other");
     expect(drawing(`<path d="M0 0${"L1 1".repeat(400_000)}"/>`).problem).toBe("its outlines have more than 200000 points");
     expect(readSvg("x".repeat(6_000_000)).problem).toBe("it is larger than 5 MB");
-    expect(performance.now() - started).toBeLessThan(5000);
+    expect(busy() - started).toBeLessThan(5000);
   });
 
   it("writes numbers as finely as the size of the drawing asks for, and none that is none", () => {

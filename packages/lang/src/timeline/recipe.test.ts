@@ -3,7 +3,7 @@ import { compileOk, layerOf, scene, sceneOf, textOf, timelineOf } from "../testi
 import { SHUTTER, cameraAt } from "./camera.js";
 import { canonicalJson } from "./canonical.js";
 import { EASINGS } from "./easing.js";
-import type { Key, Layer, RGBA, Timeline, Track, Tracks } from "./ir.js";
+import type { Key, Layer, RGBA, ShapeSpec, Timeline, Track, Tracks } from "./ir.js";
 import { identity, project, transformPoint, type Vec3 } from "./mat.js";
 import { shapeBox } from "./placement.js";
 import { frameRecipe, type DrawLayer } from "./recipe.js";
@@ -208,6 +208,13 @@ describe("layers", () => {
     expect(shapeBox({ kind: "star", points: 5, r: 80, inner: 30 })).toEqual({ w: 160, h: 160 });
     expect(shapeBox({ kind: "line", x1: 100, y1: 40, x2: 0, y2: 10 })).toEqual({ w: 100, h: 30 });
     expect(shapeBox({ kind: "path", d: "M 10 20 L 110 70" })).toEqual({ w: 100, h: 50 });
+  });
+
+  test("a path is read once, however many frames ask for its size", () => {
+    let read = 0;
+    const shape: ShapeSpec = { kind: "path", get d() { return read++, "M 10 20 L 110 70"; } };
+    for (let i = 0; i < 9; i++) expect(shapeBox(shape)).toEqual({ w: 100, h: 50 });
+    expect(read).toBe(1);
   });
 });
 

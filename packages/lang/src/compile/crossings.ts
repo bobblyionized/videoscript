@@ -69,7 +69,7 @@ export class Crossings extends Palettes {
       if (this.deref(name) !== undefined) this.misspelt("E201", name.span, `there is no transition "${name.name}": the transitions are ${TRANSITION_NAMES.join(", ")}`, name.name, TRANSITION_NAMES);
       return undefined;
     }
-    const { takes, seconds, value } = TRANSITIONS[kind];
+    const { takes, seconds, value, rows: usual } = TRANSITIONS[kind];
     const args = [...clause.args];
     // What could not be worked out has been reported.
     if (args.some((values) => values.some((v) => v.kind === "lost"))) return undefined;
@@ -91,7 +91,7 @@ export class Crossings extends Palettes {
       }
     } else if (takes !== null && args.length > 0 && !(args.length === 1 && isTime(args[0]))) {
       const [first, second] = args.shift()!;
-      const what = takes === "angle" ? `the way the edge of a "${kind}" goes` : `how far a "${kind}" goes out of focus`;
+      const what = kind === "scramble" ? `the way a "${kind}" runs` : takes === "angle" ? `the way the edge of a "${kind}" goes` : `how far a "${kind}" goes out of focus`;
       if (second !== undefined) return this.oneTooMany(clause, second);
       const read = this.number(first!, takes, what);
       if (read === undefined) return undefined;
@@ -99,7 +99,11 @@ export class Crossings extends Palettes {
         this.report("E209", first!.span, `${what} is more than 0px and no more than ${MAX_BLUR}px`);
         return undefined;
       }
-      own = read;
+      if (kind === "scramble" && read % 180 !== 0) {
+        this.report("E209", first!.span, `a "${kind}" runs to the left, 180deg, or to the right, 0deg: its rows lie across the frame`);
+        return undefined;
+      }
+      own = kind === "scramble" ? Math.abs(read % 360) : read;
     }
     if (args.length > 1) return this.oneTooMany(clause, args[isTime(args[0]) ? 1 : 0]![0]!);
     if (args[0] !== undefined && args[0].length > 1) return this.oneTooMany(clause, args[0][1]!);
@@ -107,10 +111,11 @@ export class Crossings extends Palettes {
       this.report("E209", colors[MOST_COLORS]!.span, `"${kind}" has ${MOST_COLORS} colours at the most: this one is too many`);
       return undefined;
     }
+    let cut = usual;
     if (rows !== undefined) {
-      own = this.number(rows, "number", '"rows"');
-      if (own === undefined) return undefined;
-      if (!Number.isInteger(own) || own < 1 || own > MOST_ROWS) {
+      cut = this.number(rows, "number", '"rows"');
+      if (cut === undefined) return undefined;
+      if (!Number.isInteger(cut) || cut < 1 || cut > MOST_ROWS) {
         this.report("E209", rows.span, `the rows of a "${kind}" are a whole number from 1 to ${MOST_ROWS}`);
         return undefined;
       }
@@ -123,13 +128,14 @@ export class Crossings extends Palettes {
       return undefined;
     }
     const ease = this.ease({ ease: TRANSITIONS[kind].ease, ...clause });
-    return ease && { kind, clause, length, frames: 0, ease, values: own === undefined ? [] : [own], colors };
+    return ease && { kind, clause, length, frames: 0, ease, values: [cut, own].filter((v) => v !== undefined), colors };
   }
 
   private oneTooMany({ name }: TransitionClause, { span }: Value): undefined {
-    const { takes } = TRANSITIONS[name.name as TransitionKind];
+    const kind = name.name as TransitionKind;
+    const { takes } = TRANSITIONS[kind];
     const [what, form] = takes === null ? ["", ""] : takes === "color" ? ["its colour and then ", "white "] : takes === "colors" ? ["its colours, with commas between them, and then ", "black, white "]
-      : takes === "angle" ? ["the way the edge goes and then ", "90deg "] : ["how far it goes out of focus and then ", "40px "];
+      : takes === "angle" ? (kind === "scramble" ? ["the way it runs and then ", "0deg "] : ["the way the edge goes and then ", "90deg "]) : ["how far it goes out of focus and then ", "40px "];
     this.report("E110", span, `this is one value too many: behind the name of the transition stands ${what}how long it takes, as in: transition ${name.name} ${form}4f`);
     return undefined;
   }

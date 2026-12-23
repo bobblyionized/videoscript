@@ -2,12 +2,13 @@
  * The picture that a scramble makes of two scenes. One long strip runs to the
  * left through the frame: the old picture, bars of colour, the new picture. It
  * is cut into rows, and in each it has come a little farther or less far on the
- * same way. So there is one direction in all of it, however wild it looks.
+ * same way. So there is one direction in all of it, however wild it looks. For
+ * one that runs to the right all of it is seen in a mirror.
  *
  * It was read off the first reference frame by frame, and so were the numbers:
  * see "R1" in docs/research/references/timings.md.
  */
-import { chance, type TransitionDraw } from "@videoscript/lang";
+import { SCRAMBLE, chance, type TransitionDraw } from "@videoscript/lang";
 
 /** A row of the frame: down to where it goes, in heights of it, and how much of its way the strip has gone there. */
 export interface Row {
@@ -49,22 +50,27 @@ export function edgesAt(at: number, edges: readonly number[]): number[] {
   return edges.map((edge) => 1 + edge - gone);
 }
 
-/** How far ahead of the middle a height of the frame is: the upper rows go first. */
+/** How far ahead of the middle a height of the frame is: the upper rows go first, or, in half of all of them, the lower ones (`upsideDown`). */
 const ahead = (y: number): number => 0.3 * (1 - y) ** 2 - 0.1;
 
-/** The steps of a scramble, by the share of its time that is over in the middle of one. */
-const AMID = 0.3;
-const LANDS = 0.65;
-
 /** The strip at a frame of a transition, cut into so many rows where it is wildest. */
-export function stripAt({ eased, steps, seed }: Pick<TransitionDraw, "eased" | "steps" | "seed">, rows: number, edges: readonly number[]): Strip {
-  const step = clamp(Math.floor(eased * steps), 0, steps - 1);
-  if (step < steps - 1 || step === 0) return cutAt(step, steps, seed, rows, edges);
-  // The last step does not just stop: the rows of the one before slide home.
-  const left = (1 - clamp(eased * steps - step)) ** 2;
-  const slid = cutAt(step - 1, steps, seed, rows, edges).rows.map((row) => ({ ...row, at: row.at < HOME ? HOME - (HOME - row.at) * left : row.at }));
-  return { rows: slid, pieces: [], torn: 0 };
+export function stripAt({ step: at, steps, seed }: Pick<TransitionDraw, "step" | "steps" | "seed">, rows: number, edges: readonly number[]): Strip {
+  const step = clamp(Math.floor(at), 0, steps - 1);
+  const strip = step < steps - 1 || step === 0 ? cutAt(step, steps, seed, rows, edges) : landing(cutAt(step - 1, steps, seed, rows, edges), at - step);
+  return chance(seed, 60) < 0.5 ? strip : upsideDown(strip);
 }
+
+/** The last step does not just stop: the rows of the one before slide home. */
+function landing({ rows }: Strip, over: number): Strip {
+  const left = (1 - clamp(over)) ** 2;
+  return { rows: rows.map((row) => ({ ...row, at: row.at < HOME ? HOME - (HOME - row.at) * left : row.at })), pieces: [], torn: 0 };
+}
+
+/** The same strip with its lowest row at the top. */
+const upsideDown = ({ rows, pieces, torn }: Strip): Strip => ({
+  rows: rows.map((row, i) => ({ ...row, to: 1 - (rows[i - 1]?.to ?? 0) })).reverse(),
+  pieces: pieces.map((p) => ({ ...p, y: 1 - p.y - p.h })), torn,
+});
 
 /** The picture of one step. */
 function cutAt(step: number, steps: number, seed: number, rows: number, edges: readonly number[]): Strip {
@@ -74,9 +80,9 @@ function cutAt(step: number, steps: number, seed: number, rows: number, edges: r
   const lot = (i: number): number => 2 * chance(seed, 4096 * (step + 1) + i) - 1;
   /** The rows drift apart little by little, and come together again before they land. */
   const apart = Math.min(1, 2.2 * t, 2.6 * (1.05 - t));
-  const lands = t >= LANDS;
-  const torn = !lands && steps > 3 && t + 1 / steps >= LANDS;
-  if (!lands && !torn && t >= AMID) {
+  const lands = t >= SCRAMBLE.lands;
+  const torn = !lands && steps > 3 && t + 1 / steps >= SCRAMBLE.lands;
+  if (!lands && !torn && t >= SCRAMBLE.wild) {
     const cut = wild(t, rows, apart, lot);
     return { rows: cut, pieces: pieces(t, rows, lot).filter((p) => standsFree(p, cut, edges)), torn: 0 };
   }

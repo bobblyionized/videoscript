@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { busy } from "../testing.js";
 import { bend, bendsAt } from "./bend.js";
 import { shapeOutline } from "./outline.js";
 import type { Polyline } from "./path.js";
@@ -126,10 +127,10 @@ describe("bend", () => {
     expect(n).toBeLessThan(70_000);
     // Nor when there are many lines, each of them short enough by itself.
     const grass = Array.from({ length: 2000 }, (_, i): Polyline => ({ points: [[i, 0], [i, 4000]], closed: false }));
-    const started = performance.now();
+    const started = busy();
     const all = bend(grass, 40, 2, 1).reduce((sum, line) => sum + line.points.length, 0);
     expect(all).toBeLessThan(110_000);
-    expect(performance.now() - started).toBeLessThan(1500);
+    expect(busy() - started).toBeLessThan(1500);
   });
 });
 

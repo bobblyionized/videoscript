@@ -192,8 +192,8 @@ describe("a block", () => {
   it("covers a word at half time", () => {
     const tl = text("ab", "in cover red 10f");
     expect([4, 5].map((f) => opacityOf(tl, "t", f))).toEqual([0, 1]);
-    // 120 and 6 on both sides wide; 14, 70 and 22 high.
-    expect(boxOf(tl, "t/in", 5)).toEqual(expect.objectContaining({ w: 132, h: 106 }));
+    // 120 and 6 on both sides wide; 11, 70 and 11 high.
+    expect(boxOf(tl, "t/in", 5)).toEqual(expect.objectContaining({ w: 132, h: 92 }));
     expect([0, 5, 9.99].map((f) => seenWidth(tl, "t/in", f))).toEqual([0, 132, expect.closeTo(0, 0)]);
     expect(layer(tl, "t/in")).toMatchObject({ of: "t", fill: { kind: "solid", color: [1, 0, 0, 1] }, shape: { kind: "rect", radius: 0 } });
   });
@@ -205,7 +205,7 @@ describe("a block", () => {
       expect(block.x + block.w / 2 - (word.x + word.w / 2)).toBeCloseTo(boxOf(tl, "t/in", 0).x + boxOf(tl, "t/in", 0).w / 2 - (boxOf(tl, "t", 0).x + boxOf(tl, "t", 0).w / 2), 3);
       expect(opacityOf(tl, "t/in", f)).toBeCloseTo(0.4, 6);
     }
-    expect(boxOf(tl, "t/in", 5)).toMatchObject({ w: 53, h: 66 });
+    expect(boxOf(tl, "t/in", 5)).toMatchObject({ w: 46, h: 66 });
   });
 
   it("stands in the order of drawing right after what it covers", () => {
@@ -221,6 +221,10 @@ describe("a block", () => {
     expect(blocks(tl)).toEqual([["t.1/in", 0, 4, "t"], ["t.2/in", 2, 8, "t"]]);
     expect(blocks(text("ab cd", "in uncover red 4f by word"))).toEqual([["t.1/in", 0, 4, "t"], ["t.2/in", 0, 6, "t"]]);
     expect(blocks(text("ab cd", "in uncover red 4f by word stagger 2f from end"))).toEqual([["t.1/in", 2, 6, "t"], ["t.2/in", 0, 4, "t"]]);
+    // Letters have none at all, and boxes of their own size.
+    const letters = text("ab", "in uncover red 4f by letter stagger 4f");
+    expect(blocks(letters)).toEqual([["t.1/in", 0, 4, "t"], ["t.2/in", 4, 8, "t"]]);
+    expect(["t.1/in", "t.2/in"].map((id, i) => { const { w, h } = boxOf(letters, id, 4 * i); return [w, h]; })).toEqual([[60, 76], [60, 76]]);
     // All blocks of a line are of one height.
     expect(new Set(["t.1/in", "t.2/in"].map((id) => { const { y, h } = boxOf(tl, id, 3); return `${y} ${h}`; })).size).toBe(1);
   });

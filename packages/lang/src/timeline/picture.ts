@@ -127,6 +127,11 @@ export function cameraBefore({ x, y, distance: f }: Before, width: number, heigh
   return [(2 * f) / width, 0, 0, 0, 0, (-2 * f) / height, 0, 0, (2 * x) / width - 1, 1 - (2 * y) / height, a, 1, -f, f, a * f + b, f];
 }
 
+/** How far a point is ahead of a camera. */
+const aheadOf = (view: Mat4, [x, y, z]: Vec3): number => view[2]! * x + view[6]! * y + view[10]! * z + view[14]!;
+/** Whether a camera has gone past the point of a group, or has come so near that nothing on a plane there could be seen. */
+export const isPast = (world: Mat4, view: Mat4): boolean => !(aheadOf(view, [world[12]!, world[13]!, world[14]!]) > NEAR);
+
 /** Far below what can be seen, and far above what rounding leaves behind. */
 const clean = (v: number): number => Math.round(v * 1e9) / 1e9 + 0;
 
@@ -141,15 +146,22 @@ const clean = (v: number): number => Math.round(v * 1e9) / 1e9 + 0;
  *
  * Without a tilt and a camera that has gone round, `plane` is `world` and `inside` changes nothing. `back` is the way
  * from where the group is to its plane, and `eye` the place on the plane that the scene's camera stands before, counted
- * from the group's point.
+ * from the plane's own point.
+ *
+ * Where the camera has gone past the group's point (`passed`) no plane that goes through that could be seen, and there
+ * may be much in the group that is still ahead. Its plane is straight before the camera then, as far away as makes a
+ * pixel of the picture one of the frame.
  */
-export function planeSeen(world: Mat4, view: Mat4, turn: number, focal: number): { plane: Mat4; inside: Mat4; back: Mat4; eye: [number, number] } {
-  const at: Vec3 = [world[12]!, world[13]!, world[14]!];
+export function planeSeen(world: Mat4, view: Mat4, turn: number, focal: number, passed = false): { plane: Mat4; inside: Mat4; back: Mat4; eye: [number, number] } {
+  const point: Vec3 = [world[12]!, world[13]!, world[14]!];
+  /** Where the camera is in the world: what its view takes to nothing. */
+  const from = [0, 1, 2].map((i) => -(view[4 * i]! * view[12]! + view[4 * i + 1]! * view[13]! + view[4 * i + 2]! * view[14]!)) as Vec3;
+  const at: Vec3 = passed ? [from[0] + focal * view[2]!, from[1] + focal * view[6]!, from[2] + focal * view[10]!] : point;
   const long = Math.max(Math.hypot(world[0]!, world[1]!, world[2]!), Math.hypot(world[4]!, world[5]!, world[6]!));
   // A group without a size shows nothing, in whatever plane.
   const size = long > 0 && Number.isFinite(long) ? long : 1;
-  const distance = view[2]! * at[0] + view[6]! * at[1] + view[10]! * at[2] + view[14]!;
-  const deep = distance > NEAR && Number.isFinite(distance) ? distance / focal : 1;
+  const distance = aheadOf(view, at);
+  const deep = !passed && distance > NEAR && Number.isFinite(distance) ? distance / focal : 1;
   /** The camera's axes in the world: its view, turned round. */
   const axes: Mat4 = [view[0]!, view[4]!, view[8]!, 0, view[1]!, view[5]!, view[9]!, 0, view[2]!, view[6]!, view[10]!, 0, 0, 0, 0, 1];
   const facing = turn === 0 ? axes : multiply(axes, rotationZ(turn));
@@ -162,12 +174,10 @@ export function planeSeen(world: Mat4, view: Mat4, turn: number, focal: number):
     0, 0, 0, 1,
   ];
   const turned: Mat4 = [...world];
-  turned[12] = turned[13] = turned[14] = 0;
+  for (const i of [0, 1, 2] as const) turned[12 + i] = point[i] - at[i];
   // Rounded: a group that only moves must give the same picture on every frame, to the last digit.
   const back = multiply(turnedBack, translation(-at[0], -at[1], -at[2]));
-  /** Where the camera is in the world: what its view takes to nothing. */
-  const from = (i: number): number => -(view[4 * i]! * view[12]! + view[4 * i + 1]! * view[13]! + view[4 * i + 2]! * view[14]!);
-  const eye = transformPoint(back, [from(0), from(1), from(2)]);
+  const eye = passed ? [0, 0] as const : transformPoint(back, from);
   return { plane, back, eye: [eye[0], eye[1]], inside: multiply(turnedBack, turned).map(clean) };
 }
 

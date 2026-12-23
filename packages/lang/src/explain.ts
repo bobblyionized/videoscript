@@ -724,7 +724,7 @@ function written({ kind, values, colors }: TransitionDraw): string {
   const painted = colors.map(hex).join(", ");
   const said: Record<TransitionKind, string> = {
     fade: "", zoom: "", blur: ` ${px(values[0]!)}`, wipe: ` ${deg(values[0]!)}`, glow: ` ${painted}`, blocks: ` ${painted}`,
-    scramble: ` rows ${values[0]!}${painted === "" ? "" : ` bars ${painted}`}`,
+    scramble: ` ${deg(values[1]!)} rows ${values[0]!}${painted === "" ? "" : ` bars ${painted}`}`,
   };
   return `${kind}${said[kind]}`;
 }
@@ -817,7 +817,7 @@ export function describedAt(tl: Timeline, frame: number, part: Layer | null = nu
   const { transition } = recipe;
   if (next !== undefined && transition !== null) {
     const { length } = next.transition!;
-    const step = transition.steps === 0 ? "" : `, step ${Math.min(transition.steps, Math.floor(transition.eased * transition.steps) + 1)} of ${transition.steps}`;
+    const step = transition.steps === 0 ? "" : `, step ${Math.min(transition.steps, Math.floor(transition.step) + 1)} of ${transition.steps}`;
     lines.push(`transition ${written(transition)} from scene ${first!.name} to scene ${next.name}: frame ${show(Math.floor(frame - next.start) + 1)} of ${show(length)}${step}, ${show(Math.round(transition.eased * 100))}% of the way`);
   }
   /** The scene that is told of. */

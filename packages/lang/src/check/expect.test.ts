@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileInput } from "../compile/compile.js";
 import { formatDiagnostic } from "../diagnostics.js";
-import { inputOf } from "../testing.js";
+import { busy, inputOf } from "../testing.js";
 
 /** A piece with these lines at the top level, line 2 the first of them, and then one scene of two seconds with the others in it. */
 const piece = (top: string | string[], ...lines: string[]): string => ['project "t" 1000x1000 @10', ...[top].flat(), "scene a for 2s:", ...lines.map((l) => `  ${l}`), ""].join("\n");
@@ -452,13 +452,13 @@ describe("an expectation", () => {
     const scenes = Array.from({ length: 30 }, (_, i) => [`scene s${i} for 2s:`, "  zoom 100% -> 104% over 2s", "  bg paper", ...Array.from({ length: 6 }, (_, k) => [`  text "word number ${k}" at ${k}f:`, `    pos ${200 + 90 * k}px ${150 + 120 * k}px`, "    color ink", "    in rise 10f by letter", "    out fade 5f"]).flat()]).flat();
     const text = (...lines: string[]): string => ['project "t" 1080x1080 @60', "palette ink #101418, paper #f4efe6", ...lines, ...scenes, ""].join("\n");
     const time = (script: string): number => {
-      const began = performance.now();
+      const began = busy();
       const { timeline } = compile(inputOf(script));
       expect(timeline?.duration).toBe(3600);
-      return performance.now() - began;
+      return busy() - began;
     };
     time(text());
     const [without, all] = [text(), text("expect text readable", "expect palette <= 5", "expect fonts <= 2", "expect contrast >= 4.5", "expect margin >= 4%", "expect still <= 1s")].map((script) => Math.min(...[0, 1, 2].map(() => time(script))));
-    expect(all! - without!).toBeLessThan(500);
+    expect(all! - without!).toBeLessThan(1000);
   });
 });

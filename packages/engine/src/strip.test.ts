@@ -5,7 +5,7 @@ const SEEDS = Array.from({ length: 200 }, (_, i) => i * 7919 + 1);
 const BARS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 /** The strip in the middle of each of its steps. */
 const through = (steps: number, rows: number, bars: number, seed: number): Strip[] =>
-  Array.from({ length: steps }, (_, step) => stripAt({ eased: (step + 0.5) / steps, steps, seed }, rows, edgesOf(bars, seed)));
+  Array.from({ length: steps }, (_, step) => stripAt({ step: step + 0.5, steps, seed }, rows, edgesOf(bars, seed)));
 /** How far a strip has gone, on average over the height of the frame. */
 const gone = ({ rows }: Strip): number => rows.reduce((sum, { to, at }, i) => sum + at * (to - (rows[i - 1]?.to ?? 0)), 0);
 
@@ -57,15 +57,24 @@ describe("the rows of a strip", () => {
     }
   });
 
-  it("go one way: a strip is farther in each step than in the one before, and its upper part is ahead", () => {
+  it("go one way: a strip is farther in each step than in the one before", () => {
     for (const seed of SEEDS) {
       const strips = through(12, 8, 3, seed), way = strips.map(gone);
       expect(way.slice(1).filter((far, i) => far <= way[i]!), `seed ${seed}: ${way.map((v) => v.toFixed(3)).join(" ")}`).toEqual([]);
     }
-    for (const step of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
-      const both = SEEDS.map((seed) => { const { rows } = through(12, 8, 3, seed)[step]!; return rows[0]!.at - rows.at(-1)!.at; });
-      expect(both.reduce((sum, d) => sum + d, 0) / both.length, `step ${step}`).toBeGreaterThan(0.05);
+  });
+
+  it("are led by the upper ones or by the lower ones: which, is a matter of chance, and it stays so for the whole of a transition", () => {
+    const lead = (seed: number): number[] => through(12, 8, 3, seed).map(({ rows }) => rows[0]!.at - rows.at(-1)!.at);
+    const [upper, lower] = [1, -1].map((side) => SEEDS.filter((seed) => side * lead(seed).reduce((sum, d) => sum + d, 0) > 0)) as [number[], number[]];
+    expect(upper.length + lower.length).toBe(SEEDS.length);
+    expect(Math.min(upper.length, lower.length)).toBeGreaterThan(70);
+    for (const [seeds, side] of [[upper, 1], [lower, -1]] as const) for (const step of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(seeds.reduce((sum, seed) => sum + side * lead(seed)[step]!, 0) / seeds.length, `step ${step}`).toBeGreaterThan(0.05);
     }
+    // One whose lower rows lead is one whose upper rows do, upside down: its three rows are as high, counted from the foot.
+    const first = (seeds: readonly number[], end: 0 | -1): number => seeds.map((seed) => { const { rows } = through(12, 8, 3, seed)[2]!; return end === 0 ? rows[0]!.to : 1 - rows.at(-2)!.to; }).reduce((sum, h) => sum + h, 0) / seeds.length;
+    expect(first(lower, -1)).toBeCloseTo(first(upper, 0), 1);
   });
 
   it("differ from their neighbours, so that each of them shows", () => {
@@ -84,10 +93,12 @@ describe("the rows of a strip", () => {
   });
 
   it("slide home in the last step, slower and slower", () => {
+    // The one that comes home last: the lowest, or the highest.
+    const last = ({ rows }: Strip): number => Math.min(rows[0]!.at, rows.at(-1)!.at);
     for (const steps of [2, 3, 4, 8, 12]) for (const seed of SEEDS.slice(0, 40)) {
       const edges = edgesOf(3, seed);
-      const off = Array.from({ length: 11 }, (_, i) => edgesAt(stripAt({ eased: (steps - 1 + i / 10) / steps, steps, seed }, 8, edges).rows.at(-1)!.at, edges).at(-1)!);
-      const before = stripAt({ eased: (steps - 1.5) / steps, steps, seed }, 8, edges).rows.at(-1)!.at;
+      const off = Array.from({ length: 11 }, (_, i) => edgesAt(last(stripAt({ step: steps - 1 + i / 10, steps, seed }, 8, edges)), edges).at(-1)!);
+      const before = last(stripAt({ step: steps - 1.5, steps, seed }, 8, edges));
       expect(off[0], `${steps} steps`).toBeGreaterThan(0.05);
       expect(off[0]).toBeCloseTo(edgesAt(before, edges).at(-1)!, 6);
       expect(off.at(-1)).toBeCloseTo(0, 12);
@@ -132,7 +143,7 @@ describe("the pictures seen in a strip", () => {
       expect(seen[0]).toEqual({ old: true, next: false });
       expect(seen[5]).toEqual({ old: true, next: true });
       expect(seen.every(({ old, next }) => old || next)).toBe(true);
-      expect(seenIn(stripAt({ eased: 1, steps: 12, seed }, 8, edges), edges)).toEqual({ old: false, next: true });
+      expect(seenIn(stripAt({ step: 12, steps: 12, seed }, 8, edges), edges)).toEqual({ old: false, next: true });
     }
   });
 });

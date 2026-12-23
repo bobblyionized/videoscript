@@ -38,8 +38,11 @@ export interface MoveInput {
   box: Box;
   /** Its own scale: a move goes by the size that is seen. */
   scale: { x: number; y: number };
-  /** For letters: the font's size, the top of the capitals in the first line, the baseline of the last, and where they are drawn. */
-  type: { size: number; capitals: number; baseline: number; ink: Box } | null;
+  /**
+   * For letters: the font's size, the top of the capitals in the first line, the baseline of the last, and where they are
+   * drawn; how far the lowest letter of all the text goes below its line; and whether the unit is a single letter of it.
+   */
+  type: { size: number; capitals: number; baseline: number; ink: Box; foot: number; letter: boolean } | null;
   /** How far away `scatter` begins. */
   far: number;
   /** Whether there is a fill that can come after the outline. */
@@ -150,20 +153,26 @@ function side(m: MoveInput): Record<string, number> {
 const PAST = 1.5;
 const pastOf = ({ type, scale }: MoveInput): number => (type === null ? PAST / Math.min(1, Math.max(0.05, Math.min(Math.abs(scale.x), Math.abs(scale.y)))) : 0);
 
+/** How far a block reaches past the letters, in sizes of the font: to the sides, above the capitals and below the line, and below what hangs under it. Past a single letter it goes no farther than a round one does. */
+const ROOM = { word: { side: 0.06, line: 0.11, tail: 0.05 }, letter: { side: 0, line: 0.03, tail: 0.03 } };
+
 /**
- * The box of a block: a little wider than the letters, and from above the
- * capitals to below the baseline, so that words in one line have blocks of one
- * height, or as far as anything is drawn. For what is no text it is its box.
+ * The box of a block. Over words it is a little wider than they are, and as far
+ * above the capitals as below the line, or below the lowest letter of all the
+ * text, so that the blocks of one text are of one height. Over a letter it is as
+ * large as that: a line of them is one row of boxes, not a pile. It reaches at
+ * least as far as anything is drawn. For what is no text it is its box.
  */
 function blockBox(m: MoveInput): Box {
   const { box, type } = m;
   const past = pastOf(m);
   if (type === null) return { x: box.x - past, y: box.y - past, w: box.w + 2 * past, h: box.h + 2 * past };
-  const { size, capitals, baseline, ink } = type;
-  const x = Math.min(box.x - 0.06 * size, ink.x);
-  const y = Math.min(capitals - 0.14 * size, ink.y);
-  const right = Math.max(box.x + box.w + 0.06 * size, ink.x + ink.w);
-  const bottom = Math.max(baseline + 0.22 * size, ink.y + ink.h);
+  const { size, capitals, baseline, ink, foot, letter } = type;
+  const { side, line, tail } = ROOM[letter ? "letter" : "word"];
+  const x = Math.min(box.x - side * size, ink.x);
+  const y = Math.min(capitals - line * size, ink.y);
+  const right = Math.max(box.x + box.w + side * size, ink.x + ink.w);
+  const bottom = Math.max(baseline + Math.max(line * size, foot + tail * size), ink.y + ink.h);
   return { x: tidy(x), y: tidy(y), w: tidy(right - x), h: tidy(bottom - y) };
 }
 
@@ -176,13 +185,14 @@ function cover(m: MoveInput): MoveOutput {
   return { tracks: hiding(m, middle), over: [{ kind: "block", box: blockBox(m), past: pastOf(m), tracks, start: m.from, end: m.to }] };
 }
 
-/** The block is there at once, and one side of it runs to the other, where it stays a moment as thin as a cursor: behind the last letter, and not on it. */
+/** The block is there at once, and one side of it runs to the other, where it stays a moment as thin as a cursor: behind the last letter, and not on it. A box that is typed letter by letter is a cursor itself, and is gone with the last of them. */
 function uncover(m: MoveInput): MoveOutput {
   const box = blockBox(m);
-  const cursor = m.passing ? 0 : 0.08 * (m.type?.size ?? m.box.h);
+  const isOver = m.passing || m.type?.letter === true;
+  const cursor = isOver ? 0 : 0.08 * (m.type?.size ?? m.box.h);
   if (m.type !== null) box.w = tidy(box.w + cursor);
   const thin = box.w > 0 ? Math.min(0.5, cursor / box.w) : 0;
-  const stands = m.passing ? 0 : CURSOR_STANDS * m.fps;
+  const stands = isOver ? 0 : CURSOR_STANDS * m.fps;
   const [start, end] = m.way === "in" ? [m.from, Math.min(m.life.end, m.to + stands)] : [Math.max(m.life.start, m.from - stands), m.to];
   return { tracks: hiding(m), over: [{ kind: "block", box, past: pastOf(m), tracks: { wipeOut: m.way === "in" ? run(m.from, 0, m.to, 1 - thin, m.ease) : run(m.from, 1 - thin, m.to, 0, m.ease) }, start, end }] };
 }

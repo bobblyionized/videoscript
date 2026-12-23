@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hasMotion } from "../board.js";
 import { explainAt } from "../explain.js";
-import { codesOf, compileOk, inputOf, strokeOf } from "../testing.js";
+import { busy, codesOf, compileOk, inputOf, strokeOf } from "../testing.js";
 import { mixColor } from "../timeline/color.js";
 import { EASINGS, evalEase } from "../timeline/easing.js";
 import type { ColorTrack, Layer, Paint, RGBA, Timeline } from "../timeline/ir.js";
@@ -407,9 +407,9 @@ describe("a palette that changes", () => {
   it("is quick, with many names, many scenes and much that follows", () => {
     const names = Array.from({ length: 200 }, (_, i) => `c${i} ${i === 0 ? "red" : `mix(c${i - 1}, blue, 10%)`}`).reverse().join(", ");
     const scenes = Array.from({ length: 60 }, (_, s) => `scene s${s} for 1s:\n  palette every 1f:\n    c0 blue\n    c0 white\n${Array.from({ length: 50 }, (_, i) => `  rect 1 1:\n    fill c${(i * 7) % 60}\n`).join("")}`).join("");
-    const began = performance.now();
+    const began = busy();
     const tl = compileOk(`${head}palette ${names}\n${scenes}`);
-    expect(performance.now() - began).toBeLessThan(1500);
+    expect(busy() - began).toBeLessThan(1500);
     expect(paintOf(frameRecipe(tl, 1), "s0/1")).toEqual(WHITE);
   });
 });

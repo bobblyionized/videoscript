@@ -275,4 +275,4 @@ function samePicture(a: Picture, b: Picture, least: number): boolean {
 }
 
 /** The picture of a frame. */
-export const recipeAt = (stage: Stage, frame: number): FrameRecipe => frameRecipe(stage.tl, frame);
+export const recipeAt = (stage: Stage, frame: number): FrameRecipe => frameRecipe(stage.tl, frame, stage.index);

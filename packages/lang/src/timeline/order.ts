@@ -1,6 +1,6 @@
 import { olderOf, type Copy } from "./echo.js";
 import type { Mat4 } from "./ir.js";
-import { multiply, transformPoint, type Vec3 } from "./mat.js";
+import { multiply, scaling, transformPoint, type Vec3 } from "./mat.js";
 
 /**
  * Draw order for the layers of one frame.
@@ -46,6 +46,8 @@ export interface OrderItem {
   of: string | null;
   /** The copies of an echo that it belongs to, from the outside in. An older one goes behind a later one, wherever the two are. */
   copies?: readonly Copy[];
+  /** The camera has gone past it. So nothing is nearer, though its picture has been put before the camera to be seen (see `planeSeen`). */
+  passed?: boolean;
 }
 
 /** Distances below this, in pixels, count as lying on a plane. */
@@ -78,8 +80,12 @@ interface Flat {
 const NO_COPY: readonly Copy[] = [];
 
 function describe(item: OrderItem, view: Mat4): Flat {
-  const vm = multiply(view, item.model);
-  const { width: w, height: h, depth, order, copies = NO_COPY } = item;
+  const { width: w, height: h, order, copies = NO_COPY } = item;
+  // What has been passed goes by a plane right before the camera, on which it looks the same.
+  const nearer = item.passed === true ? (2 * NEAR) / item.depth : 1;
+  const seen = multiply(view, item.model);
+  const vm = nearer === 1 ? seen : multiply(scaling(nearer, nearer, nearer), seen);
+  const depth = item.depth * nearer;
   const corners: Vec3[] = [transformPoint(vm, [0, 0, 0]), transformPoint(vm, [w, 0, 0]), transformPoint(vm, [w, h, 0]), transformPoint(vm, [0, h, 0])];
   const pos = transformPoint(vm, [item.ax * w, item.ay * h, 0]);
 
@@ -106,10 +112,10 @@ function describe(item: OrderItem, view: Mat4): Flat {
     let top = Infinity;
     let right = -Infinity;
     let bottom = -Infinity;
-    let seen = true;
+    let ahead = true;
     for (const c of reach) {
       if (!(c[2] >= NEAR)) {
-        seen = false;
+        ahead = false;
         break;
       }
       const u = c[0] / c[2];
@@ -119,7 +125,7 @@ function describe(item: OrderItem, view: Mat4): Flat {
       if (v < top) top = v;
       if (v > bottom) bottom = v;
     }
-    if (seen && Number.isFinite(left + top + right + bottom)) bounds = [left, top, right, bottom];
+    if (ahead && Number.isFinite(left + top + right + bottom)) bounds = [left, top, right, bottom];
   }
   return { corners, pos, normal, bounds, depth, order, copies };
 }

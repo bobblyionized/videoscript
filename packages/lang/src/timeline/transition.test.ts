@@ -220,6 +220,35 @@ describe("how far a transition is", () => {
     expect([steps("scramble 2f", 60), steps("scramble 16f", 60), steps("blocks red 5f", 30), steps("scramble 1f", 60)]).toEqual([2, 5, 5, 1]);
   });
 
+  it("gives the frames that are left over to the steps with the most to see, and none to the torn picture", () => {
+    const held = (length: number, fps: number): number[] => drawn(`scramble ${length}f`, `project "t" 100x100 @${fps}\n`).map((t) => Math.floor(t.step));
+    // As in the reference: of twelve pictures on fourteen frames the first wild one and the second of those that land are there twice.
+    expect(held(14, 24)).toEqual([0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 9, 10, 11]);
+    expect(held(36, 60)).toEqual(Array.from({ length: 36 }, (_, i) => Math.floor(i / 3)));
+    expect(held(18, 30)).toEqual([0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 8, 8, 9, 9, 10, 10, 11]);
+    for (const [length, fps] of [[17, 24], [20, 24], [23, 30], [50, 60], [7, 60], [11, 24]] as const) {
+      const all = held(length, fps), steps = drawn(`scramble ${length}f`, `project "t" 100x100 @${fps}\n`)[0]!.steps;
+      const times = Array.from({ length: steps }, (_, k) => all.filter((s) => s === k).length);
+      expect(Math.max(...times) - Math.min(...times), `${length}f at ${fps}`).toBeLessThanOrEqual(1);
+      expect(Math.min(...times), `${length}f at ${fps}`).toBe(Math.floor(length / steps));
+      expect(all, `${length}f at ${fps}`).toEqual([...all].sort((a, b) => a - b));
+      // The torn one comes right before those that land, from 65% of the time on.
+      if (steps > 3) expect(times[Math.ceil(0.65 * steps - 0.5) - 1], `${length}f at ${fps}`).toBe(Math.min(...times));
+    }
+  });
+
+  it("says how far it is in a step, whatever the easing", () => {
+    for (const ease of ["linear", "pro", "arrive", "pop"]) for (const kind of ["scramble", "blocks red"]) {
+      const all = drawn(`${kind} 16f ease ${ease}`);
+      for (const t of all) {
+        expect(t.step, `${kind} ${ease}`).toBeGreaterThanOrEqual(0);
+        expect(t.step, `${kind} ${ease}`).toBeLessThanOrEqual(t.steps);
+      }
+    }
+    expect(drawn("scramble 6f")[0]!.step).toBeCloseTo(1 / 6, 6);
+    expect(drawn("fade")[0]!.step).toBe(0);
+  });
+
   it("covers everything in the middle of its blocks, whatever the easing", () => {
     for (const ease of ["linear", "arrive", "depart", "pop"]) {
       const all = drawn(`blocks red 16f ease ${ease}`);

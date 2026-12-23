@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
 import type { Panel } from "@videoscript/lang";
+import { busy } from "@videoscript/lang/testing";
+import { describe, expect, test } from "vitest";
 import { alsoWords, clipArrow, motionOf, placeNames, planSheets, wrapText, type DrawnArrow } from "./board-sheet.js";
 
 // The arithmetic of a storyboard sheet: which panels go in which row, how words are broken, where arrows are cut and
@@ -59,10 +60,10 @@ describe("wrapText", () => {
   });
 
   test("a text of a million letters costs no more than what is shown of it", () => {
-    const began = performance.now();
+    const began = busy();
     expect(wrap("a".repeat(1_000_000), 30, 3)).toHaveLength(3);
     expect(wrap("word ".repeat(200_000), 30, 3)).toHaveLength(3);
-    expect(performance.now() - began).toBeLessThan(1000);
+    expect(busy() - began).toBeLessThan(1000);
   });
 });
 

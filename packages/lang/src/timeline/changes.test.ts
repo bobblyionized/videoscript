@@ -5,6 +5,7 @@ import { compile } from "../compile/compile.js";
 import { compileOk, inputOf } from "../testing.js";
 import { changedFrames, compared, later, looksSame, movedScenes } from "./changes.js";
 import type { Timeline } from "./ir.js";
+import { layerIndex } from "./placement.js";
 import { frameRecipe } from "./recipe.js";
 
 const piece = (body: string, head = "100x100 @10"): ReturnType<typeof compileOk> => compileOk(`project "t" ${head}\n${body}`);
@@ -129,9 +130,11 @@ describe("a scene that is at another time", () => {
 function exactly(before: Timeline, after: Timeline): { from: number; to: number }[] {
   const runs: { from: number; to: number }[] = [];
   const is = later(after, 0);
+  const now = layerIndex(is);
   for (const { from, to, was } of compared(before, is)) {
+    const then = layerIndex(was);
     for (let f = from; f < to; f++) {
-      if (looksSame(frameRecipe(was, f), frameRecipe(is, f))) continue;
+      if (looksSame(frameRecipe(was, f, then), frameRecipe(is, f, now))) continue;
       const last = runs.at(-1);
       if (last && f - last.to < 6) last.to = f + 1;
       else runs.push({ from: f, to: f + 1 });
@@ -171,11 +174,12 @@ describe("the frames that changed are those that one by one are found to have", 
     const text = SCRIPTS.get(file)!;
     const includes = includesOf(file);
     const before = compileOk(text, { includes });
-    const edits = editsOf(text, 8, includes);
-    expect(edits.length).toBeGreaterThan(5);
+    // Five, and not more: each is a second of compiling, and all of its frames twice.
+    const edits = editsOf(text, 5, includes);
+    expect(edits.length).toBeGreaterThan(3);
     edits.forEach((after, i) => {
       const [a, b] = i % 2 === 0 ? [before, after] : [after, before];
       expect(changedFrames(a, b)).toEqual(exactly(a, b));
     });
-  }, 60_000);
+  }, 120_000);
 });

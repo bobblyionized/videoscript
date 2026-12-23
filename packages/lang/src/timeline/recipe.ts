@@ -252,8 +252,8 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
     const all = { x: box.x - left, y: box.y - top, w: box.w + left + right, h: box.h + top + bottom };
     const edges = edgesAt(wipe!, evalTrack(tracks.wipeIn, now, 1), evalTrack(tracks.wipeOut, now, 0), all, past + BLUR_REACH * blur);
     if (edges === null || edges === "nothing") return edges;
-    // The picture of a group that is tilted faces the camera, and the edges are tilted in it.
-    const inside = pictureKind(layer, index.masks) === "seen" ? places.inPicture(planeIn(layer), frame) : null;
+    // The picture of a group that is tilted faces the camera, and the edges are tilted in it. One that the camera has gone past has no other plane than the picture's.
+    const inside = pictureKind(layer, index.masks) === "seen" && !places.passed(layer) ? places.inPicture(planeIn(layer), frame) : null;
     if (inside !== null && inside.some((v, i) => i < 12 && v !== (i % 5 === 0 ? 1 : 0))) return edgesOn(edges, inside, places.before(layer, frame));
     const [px, py] = layer.kind === "group" ? places.pointOf(layer) : [ax * width, ay * height];
     return edges.map(({ x, y, d }) => ({ x, y, d: Math.round((d + x * px + y * py) * 1e9) / 1e9 + 0 }));
@@ -356,6 +356,7 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
       thing: null,
     };
     const item: OrderItem = { model, width, height, ax, ay, reach: reachOf(layer, look, draw), depth, order: order++, z, fixed, of: of && of + mark };
+    if (pictureKind(layer, index.masks) === "seen" && moment.places.passed(layer)) item.passed = true;
     const echoes = index.echoes.around(layer);
     if (echoes.length > 0) item.copies = echoes.map((one) => ({ of: one.id, back: copyIn(moment, one)?.back ?? 0 }));
     const [px, py] = isPicture ? pointOf(layer) : [ax * width, ay * height];
@@ -395,7 +396,9 @@ function pictureOf(tl: Timeline, frame: number, index: LayerIndex, scene: SceneI
   /** Puts layers into their pictures as they are at a moment, and before one with an echo all its copies, the oldest first. */
   const placeAll = (layers: Iterable<Layer>, moment: Moment): void => {
     for (const layer of layers) {
-      const { echo } = layer;
+      const { echo, start, end } = layer;
+      // A long piece has thousands of layers, and few of them are there on any one frame. Of what has an echo the copies may still be.
+      if (echo === null && !(moment.frame >= start && moment.frame < end)) continue;
       if (echo !== null && !index.masks.has(layer.id) && copyIn(moment, layer) === null) {
         for (let back = echo.count; back > 0; back--) {
           const copy = copyOf(layer, echo, back, moment);

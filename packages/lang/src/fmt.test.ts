@@ -1320,7 +1320,7 @@ function generate(seed: number): string {
     if (i > 1 && chance(0.6)) {
       const listed = (): string => Array.from({ length: int(1, 4) }, colour).join(pick([",", ", ", " , "]));
       const [name, ...of] = pick([
-        ["fade"], ["zoom"], ["wipe", pick(["90", "-45deg", "(2*15deg)"])], ["blur", pick(["40", "12px", "(2 *20px)"])], ["glow", chance(0.8) ? colour() : pick(["mix(c1,white,20%)", "(red)"])], ["blocks", listed()], ["scramble"],
+        ["fade"], ["zoom"], ["wipe", pick(["90", "-45deg", "(2*15deg)"])], ["blur", pick(["40", "12px", "(2 *20px)"])], ["glow", chance(0.8) ? colour() : pick(["mix(c1,white,20%)", "(red)"])], ["blocks", listed()], ["scramble", pick(["0deg", "180deg", "(90deg * 2)"])],
       ]);
       const needed = name === "glow" || name === "blocks";
       const more = [...(name === "scramble" && chance(0.5) ? [words("rows", pick(["5", "(2+4)"]))] : []), ...(name === "scramble" && chance(0.5) ? [words("bars", listed())] : []), ...(chance(0.3) ? [words("ease", pick(["linear", "spring(.4)", "bezier(.2, 0,1 ,1.5)"]))] : [])];

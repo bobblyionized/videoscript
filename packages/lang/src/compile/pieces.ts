@@ -18,6 +18,7 @@ export const UNIT_KINDS: readonly UnitKind[] = ["letter", "word", "line"];
 
 export interface Unit {
   index: number;
+  by: UnitKind;
   words: string;
   /** Its letters in the layout, the one at `to` not included. */
   from: number;
@@ -63,6 +64,23 @@ export function inkIn({ letters, sizes }: TextLayout, from: number, to: number):
   return x0 > x1 ? { x: 0, y: 0, w: 0, h: 0 } : { x: r(x0), y: r(y0), w: r(x1 - x0), h: r(y1 - y0) };
 }
 
+/** How far each text's lowest letter goes below the line it stands on: 0 when none does. */
+const feet = new WeakMap<TextLayout, number>();
+
+export function footOf(layout: TextLayout): number {
+  let foot = feet.get(layout);
+  if (foot === undefined) {
+    const { letters, lines } = layout;
+    foot = letters.reduce((low, { line, blank }, i) => {
+      if (blank) return low;
+      const { y, h } = inkIn(layout, i, i + 1);
+      return h === 0 ? low : Math.max(low, y + h - lines[line]!.baseline);
+    }, 0);
+    feet.set(layout, (foot = r(foot)));
+  }
+  return foot;
+}
+
 const PUNCTUATION = /^\p{P}+$/u;
 
 /**
@@ -93,7 +111,7 @@ export function unitsOf(layout: TextLayout, by: UnitKind, marked: readonly boole
     const said = own.filter((l) => !l.blank && !PUNCTUATION.test(l.text));
     const judged = said.length > 0 ? said : own;
     return {
-      index, words: text.slice(first.at, last.at + last.text.length), from, to,
+      index, by, words: text.slice(first.at, last.at + last.text.length), from, to,
       box: { x: r(left), y: r(line.top), w: r(right - left), h: r(height / lines.length) },
       ink: inkIn(layout, from, to),
       marked: judged.every((l) => marked[l.run] === true),

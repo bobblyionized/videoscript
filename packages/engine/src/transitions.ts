@@ -92,7 +92,7 @@ export const BEHIND: { readonly [kind in TransitionKind]?: (passes: Passes, draw
 };
 
 /** Which of its steps a transition is in, counted from 0. */
-const stepOf = ({ eased, steps }: TransitionDraw): number => clamp(Math.floor(eased * steps), 0, steps - 1);
+const stepOf = ({ step, steps }: TransitionDraw): number => clamp(Math.floor(step), 0, steps - 1);
 
 /** Where a bar begins and ends at a step: it comes in from the right, covers the whole width in the middle, and leaves to the left. */
 export function barAt(step: number, steps: number, bar: number): [from: number, to: number] {
@@ -163,12 +163,12 @@ export const TRANSITIONS: Record<TransitionKind, (passes: Passes, draw: Transiti
   // Slowly at first: what stands in the light is whole for as long as that comes up behind it.
   glow: (passes, draw, { old, next, onto }) => shine(passes, draw, [old, next], onto, clamp((draw.eased - SWALLOWS) / (COVERED - SWALLOWS)) ** 2, EDGE, smooth(COVERED, 1, draw.eased)),
   scramble: (passes, draw, { old, next, onto }) => {
-    const { values: [rows = 8], seed, steps } = draw;
+    const { values: [rows = 8, way = 180], seed, steps } = draw;
     const colors = draw.colors.slice(0, MOST_BARS);
     const edges = edgesOf(colors.length, seed);
     const { rows: cut, pieces, torn } = stripAt(draw, rows, edges);
     passes.draw("scramble through", SCRAMBLE_THROUGH_FRAG, onto, { Old: old, New: next }, {
-      uSeed: seed >>> 0, uRows: cut.length, uRow: cut.flatMap(({ to, at, gap }) => [to, at, gap]), uTorn: torn, uOpen: STEP_OPEN / steps, uSliver: SLIVER,
+      uSeed: seed >>> 0, uMirror: way === 0 ? 1 : 0, uRows: cut.length, uRow: cut.flatMap(({ to, at, gap }) => [to, at, gap]), uTorn: torn, uOpen: STEP_OPEN / steps, uSliver: SLIVER,
       uPieces: pieces.length, ...(pieces.length > 0 ? { uPiece: pieces.flatMap(({ x, y, w, h }) => [x, y, w, h]), uPieceAt: pieces.map(({ at }) => at) } : {}),
       uCount: colors.length, uEdge: edges, ...(colors.length > 0 ? { uColors: solid(colors) } : {}),
     });

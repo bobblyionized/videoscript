@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { brotliCompressSync, constants } from "node:zlib";
 import { create, type Font } from "fontkit";
 import { describe, expect, it } from "vitest";
+import { busy } from "../testing.js";
 import { flattenPath } from "../timeline/path.js";
 import { FontProblem, joinBooks, openFontFile, openFonts } from "./index.js";
 import { outlineData, type FontCommand } from "./outline.js";
@@ -206,10 +207,10 @@ describe("shaping", () => {
 
   it("says so at once when it is asked again, as it is for each letter of a piece on every save", () => {
     const letters = [..."the quick brown fox"];
-    const began = performance.now();
+    const began = busy();
     for (let i = 0; i < 2000; i++) for (const char of letters) face("Inter").has(char);
     // Laid out each time, these 38,000 take several seconds.
-    expect(performance.now() - began).toBeLessThan(1000);
+    expect(busy() - began).toBeLessThan(1000);
   });
 
   it("reads from left to right whatever the script", () => {

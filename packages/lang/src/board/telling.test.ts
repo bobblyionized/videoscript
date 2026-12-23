@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileOk } from "../testing.js";
+import { busy, compileOk } from "../testing.js";
 import type { Run } from "../timeline/differ.js";
 import { evenFrames, tellingFrames } from "./telling.js";
 
@@ -95,9 +95,9 @@ describe("tellingFrames", () => {
   it("takes no longer than a moment for a long piece", () => {
     const body = Array.from({ length: 40 }, (_, i) => `scene s${i} for 1.5s:\n  repeat 20:\n    rect 10 10 at ($i * 1f):\n      pos ($i * 4px) 0px -> ($i * 4px) ${50 + i}px over 20f\n`).join("");
     const tl = piece(body, "1080x1920 @60");
-    const began = performance.now();
+    const began = busy();
     expect(tellingFrames(tl, all(tl), 12)).toHaveLength(12);
-    expect(performance.now() - began).toBeLessThan(1000);
+    expect(busy() - began).toBeLessThan(1000);
   });
 });
 

@@ -578,7 +578,7 @@ groups:
       expect(line("blur 0.4s")).toBe("transition blur 40px from scene one to scene two: frame 2 of 4, 38% of the way");
       expect(line("zoom 0.4s ease linear")).toBe("transition zoom from scene one to scene two: frame 2 of 4, 38% of the way");
       expect(line("glow sun 0.4s")).toBe("transition glow #ff0000 from scene one to scene two: frame 2 of 4, 38% of the way");
-      expect(line("scramble 0.5s rows 5 bars sun, blue", 9)).toBe("transition scramble rows 5 bars #ff0000, #0000ff from scene one to scene two: frame 5 of 5, step 5 of 5, 90% of the way");
+      expect(line("scramble 0.5s rows 5 bars sun, blue", 9)).toBe("transition scramble 180deg rows 5 bars #ff0000, #0000ff from scene one to scene two: frame 5 of 5, step 5 of 5, 90% of the way");
       expect(line("blocks black 0.4s", 6)).toBe("transition blocks #000000 from scene one to scene two: frame 1 of 4, step 1 of 4, 13% of the way");
     });
 

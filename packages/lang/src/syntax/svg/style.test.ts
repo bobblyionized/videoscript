@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { busy } from "../../testing.js";
 import { PLAIN, Styles, type Style } from "./style.js";
 import { readXml } from "./xml.js";
 
@@ -58,8 +59,8 @@ describe("Styles", () => {
   });
 
   it("is quick, whatever is in it", () => {
-    const started = performance.now();
+    const started = busy();
     for (const css of ["/*".repeat(500_000), "@a;".repeat(300_000), "{".repeat(500_000), "a".repeat(1_000_000), `.a{${"x".repeat(1_000_000)}}`, ".a{fill:red}".repeat(100_000), `${"a,".repeat(300_000)}{fill:red}`]) styled('<path class="a"/>', css);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(busy() - started).toBeLessThan(2000);
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { busy } from "../../testing.js";
 import { readXml, type XmlElement } from "./xml.js";
 
 /** An element as `name(attributes)[children]text`, to compare at a glance. */
@@ -60,13 +61,13 @@ describe("readXml", () => {
   });
 
   it("is quick with a large file, whatever is in it", () => {
-    const started = performance.now();
+    const started = busy();
     expect(readXml(`<a>${'<b c="d"/>'.repeat(200_000)}</a>`).root!.children).toHaveLength(200_000);
     readXml(`<a ${"x".repeat(1_000_000)}`);
     readXml(`<a>${"<!--".repeat(250_000)}`);
     readXml(`<a>${"&".repeat(1_000_000)}</a>`);
     readXml(`<a x="${"&#".repeat(500_000)}"/>`);
     readXml(`<!DOCTYPE a [${'"'.repeat(1_000_000)}`);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(busy() - started).toBeLessThan(3000);
   });
 });

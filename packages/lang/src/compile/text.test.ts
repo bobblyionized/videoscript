@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { boxFonts } from "../fonts/boxes.js";
 import { bundledFonts } from "../node/fonts.js";
+import { busy } from "../testing.js";
 import { layoutText, type TextInput, type TextLayout, type TextStyle } from "./text.js";
 
 // Every letter of these fonts is a box 0.6 of the font size wide, so that every number here can be worked out in the head.
@@ -126,11 +127,11 @@ describe("wrapping", () => {
 
   it("is quick for a long text", () => {
     const words = Array.from({ length: 5000 }, (_, i) => "x".repeat(1 + (i % 7))).join(" ");
-    const t0 = performance.now();
+    const t0 = busy();
     const { lines, width } = lay(words, { wrap: 400 }, at10);
     expect(width).toBeLessThanOrEqual(400);
     expect(lines.length).toBeGreaterThan(300);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(busy() - t0).toBeLessThan(1000);
   });
 });
 

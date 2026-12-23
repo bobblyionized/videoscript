@@ -109,7 +109,7 @@ describe("scatter", () => {
 
 describe("a block", () => {
   // The word "ab" at 100 px: its box is 120 by 120, its capitals reach from 20 to 90.
-  const word = { box: { x: 0, y: 0, w: 120, h: 120 }, type: { size: 100, capitals: 20, baseline: 90, ink: { x: 5, y: 20, w: 110, h: 70 } } };
+  const word = { box: { x: 0, y: 0, w: 120, h: 120 }, type: { size: 100, capitals: 20, baseline: 90, ink: { x: 5, y: 20, w: 110, h: 70 }, foot: 0, letter: false } };
   /** The left and the right end of what is seen of it at a frame, in pixels of the element. */
   const span = ({ over }: MoveOutput, f: number): [number, number] => {
     const { box, tracks } = over[0]!;
@@ -118,7 +118,7 @@ describe("a block", () => {
 
   it("covers a word at half time, when the word appears, and leaves to the other side", () => {
     const cover = move("in", "cover", { ...word, to: 10 });
-    expect(cover.over).toMatchObject([{ kind: "block", start: 0, end: 10, box: { x: -6, y: 6, w: 132, h: 106 } }]);
+    expect(cover.over).toMatchObject([{ kind: "block", start: 0, end: 10, box: { x: -6, y: 9, w: 132, h: 92 } }]);
     expect(span(cover, 0)).toEqual([-6, -6]);
     expect(span(cover, 5)).toEqual([-6, 126]);
     expect(span(cover, 10)).toEqual([126, 126]);
@@ -156,6 +156,24 @@ describe("a block", () => {
     expect([there.over, back.over]).toMatchObject([[{ start: 0, end: 5 }], [{ start: 5, end: 10 }]]);
     expect([span(there, 0), span(there, 5)]).toEqual([[-6, 126], [126, 126]]);
     expect([span(back, 5), span(back, 10)]).toEqual([[126, 126], [-6, 126]]);
+  });
+
+  it("reaches as far below the line as the lowest letter of the text, for every word of it, and as far above and below where there are only capitals", () => {
+    const [up, down] = [0, 21].map((foot) => move("in", "cover", { ...word, type: { ...word.type, foot } }).over[0]!.box);
+    // 11 above the capitals, and 11 below the line or 5 below the tail of a "g".
+    expect([up!.y, up!.y + up!.h]).toEqual([9, 101]);
+    expect([down!.y, down!.y + down!.h]).toEqual([9, 116]);
+  });
+
+  it("is as high as a letter and as wide, and leaves no cursor behind the last of them", () => {
+    const letter = { ...word, type: { ...word.type, letter: true } };
+    const [covered, there, back] = [move("in", "cover", letter), move("in", "uncover", letter), move("out", "uncover", letter)];
+    // Its round ones go a hair past the line and past the capitals.
+    for (const { over } of [covered, there, back]) expect(over[0]!.box).toEqual({ x: 0, y: 17, w: 120, h: 76 });
+    expect([there.over, back.over]).toMatchObject([[{ start: 0, end: 5 }], [{ start: 5, end: 10 }]]);
+    expect([span(there, 0), span(there, 5)]).toEqual([[0, 120], [120, 120]]);
+    // A "g" among them has all of them reach down as far as it does.
+    expect(move("in", "uncover", { ...word, type: { ...word.type, letter: true, foot: 21 } }).over[0]!.box).toEqual({ x: 0, y: 17, w: 120, h: 97 });
   });
 
   it("reaches as far as the ink, and a pixel and a half past what is no text, whatever its scale", () => {

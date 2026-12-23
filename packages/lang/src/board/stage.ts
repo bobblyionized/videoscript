@@ -6,7 +6,7 @@ import { cameraAtRest, cameraPose, cameraTracks, finishTracks, type CameraPose }
 import type { ColorTracks, Effect, Layer, Mat4, SceneInfo, Timeline, Tracks } from "../timeline/ir.js";
 import type { Vec3 } from "../timeline/mat.js";
 import { around, isPanel } from "../timeline/picture.js";
-import { layerIndex, layersAt, type LayersAt } from "../timeline/placement.js";
+import { layerIndex, layersAt, type LayerIndex, type LayersAt } from "../timeline/placement.js";
 
 /** The first and the last whole frame of something. */
 export interface Span {
@@ -19,6 +19,7 @@ export interface Stage extends Span {
   tl: Timeline;
   /** The frames that are the scene's alone, between its transitions; null when there are none. */
   alone: Span | null;
+  index: LayerIndex;
   /** When each of those layers is there: within the scene, and only while all the groups around it are. */
   life: Map<string, Span>;
   parentOf(layer: Layer): Layer | undefined;
@@ -84,7 +85,7 @@ export function stageOf(tl: Timeline, byId: Map<string, Layer>, scene: SceneInfo
   const camera = once((frame: number) => cameraPose(own, frame, frame, scene));
   const rest = cameraAtRest(own).viewProj;
   return {
-    tl: own, first, last, life, alone: aloneIn(tl, scene, { first, last }),
+    tl: own, index, first, last, life, alone: aloneIn(tl, scene, { first, last }),
     parentOf: (layer) => (layer.parent === null ? undefined : index.byId.get(layer.parent)),
     isMask: (layer) => index.masks.has(layer.id) || around(layer, index.byId, (group) => index.masks.has(group.id)) !== null,
     at: once((frame: number) => layersAt(own, frame, index, scene)),

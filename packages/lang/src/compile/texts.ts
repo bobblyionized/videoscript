@@ -22,7 +22,7 @@ import { cutText, lettersIn, runsIn, setText, unitGroup, wholeShape, type Corner
 import { Lettering, type Apart, type Marks } from "./lettering.js";
 import { cursorOf } from "./overs.js";
 import { isPaintTrack, type Painting } from "./paints.js";
-import { inkIn, unitsOf, type Unit } from "./pieces.js";
+import { footOf, inkIn, unitsOf, type Unit, type UnitKind } from "./pieces.js";
 import { put } from "./scope.js";
 import type { TextLayout } from "./text.js";
 import { EPS, SLACK, round, type Block } from "./times.js";
@@ -342,19 +342,19 @@ export class Texts extends Lettering {
   private readonly capitals = new Map<string, number>();
 
   /** What a move has to know of some letters that are a layer, or a group of them. */
-  private bodyOf(layer: Layer, leaves: readonly Layer[], set: SetText, { from, to }: { from: number; to: number }, index: number, count: number): Body {
+  private bodyOf(layer: Layer, leaves: readonly Layer[], set: SetText, { from, to, by }: { from: number; to: number; by?: UnitKind }, index: number, count: number): Body {
     const { x, y, w, h } = lettersIn(set.layout, from, to).box;
-    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of!, set.layout, from, to, { x: x + w / 2, y: y + h / 2 }), far: set.layout.width / 3 };
+    return { layer, leaves, index, count, box: { x: -w / 2, y: -h / 2, w, h }, type: this.typeOf(layer.of!, set.layout, from, to, { x: x + w / 2, y: y + h / 2 }, by === "letter"), far: set.layout.width / 3 };
   }
 
   /** Where the letters `from` to `to` of a text have their capitals, their baseline and their ink, from the point `at` of its layout. */
-  private typeOf(id: string, layout: TextLayout, from: number, to: number, at: Corner): Body["type"] {
+  private typeOf(id: string, layout: TextLayout, from: number, to: number, at: Corner, letter = false): Body["type"] {
     const { size, lines, letters } = layout;
     const [first, last] = [lines[letters[from]?.line ?? 0], lines[letters[to - 1]?.line ?? 0]];
     const ink = inkIn(layout, from, to);
     return {
       size, capitals: (first?.baseline ?? 0) - this.capitals.get(id)! * size - at.y, baseline: (last?.baseline ?? 0) - at.y,
-      ink: ink.w === 0 && ink.h === 0 ? ink : { ...ink, x: ink.x - at.x, y: ink.y - at.y },
+      ink: ink.w === 0 && ink.h === 0 ? ink : { ...ink, x: ink.x - at.x, y: ink.y - at.y }, foot: footOf(layout), letter,
     };
   }
 

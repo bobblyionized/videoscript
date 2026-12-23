@@ -209,7 +209,7 @@ export function randomCut(seed: number, width: number, height: number): { text: 
   const kind = way.split(" ")[0]!;
   const text = [
     project, drawing, ground, ...around, scene, ...indented(finish()), ...first,
-    `scene b for 30f transition ${kind === "scramble" ? `scramble ${length}f${way.slice(8)}` : `${way} ${length}f`}:`, ...indented([two[2]!, ...finish()]), ...two.slice(4), "",
+    `scene b for 30f transition ${kind === "scramble" ? `scramble ${some(0.5) ? "0deg " : ""}${length}f${way.slice(8)}` : `${way} ${length}f`}:`, ...indented([two[2]!, ...finish()]), ...two.slice(4), "",
   ].join("\n");
   return { text, length };
 }

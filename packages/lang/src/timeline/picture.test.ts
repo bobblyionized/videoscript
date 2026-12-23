@@ -304,6 +304,58 @@ describe("a group that is one picture because of a blend or an effect", () => {
     there.forEach((p, i) => near(p, here[i]!, 4));
   });
 
+  describe("that the camera has gone past", () => {
+    const small = { shape: { kind: "rect" as const, w: 20, h: 20, radius: 0 } };
+    /** A group with two squares far behind it, and a camera that stands `ahead` px past the frame's own plane, where the group is. */
+    const flown = (over: Partial<Layer>, ahead: number, values: Record<string, number> = {}, more: Layer[] = []): Picture =>
+      at([group("g", { tracks: keys(values), ...over }), child("a", "g", { posX: 40, posZ: 2000 }, small), child("b", "g", { posY: -70, posZ: 5000 }, small), ...more], 0, { camera: { lens: 50, tracks: keys({ lookX: 500, lookZ: F + ahead }) } }).picture;
+
+    test("shows what is still before the camera where it would be without", () => {
+      const cases: [string, number, Record<string, number>][] = [
+        ["just now", 1, {}], ["on its plane", 0, {}], ["long ago", 1200, {}], ["to its side", 400, { posX: 90, posY: 1500 }],
+        ["tilted, turned and larger", 500, { tiltY: 20, rotate: 30, scaleX: 1.5, scaleY: 1.5 }],
+      ];
+      for (const [name, ahead, values] of cases) {
+        const [one, each] = [places(flown({ blend: "multiply" }, ahead, values)), places(flown({}, ahead, values))];
+        one.forEach((p, i) => p.forEach((v, k) => expect(Math.abs(v - each[i]![k]!), name).toBeLessThan(1e-3)));
+      }
+    });
+
+    test("has its effects as large as they are written: a pixel of its picture is one of the frame", () => {
+      const picture = flown(shadow, 700);
+      const g = named(picture, "g");
+      near(seen(picture, g, 0, 0), [0, 0]);
+      near(seen(picture, g, 1, 1), [1080, 1920]);
+      // As large as it is itself, and turned with it.
+      const turned = flown(shadow, 700, { rotate: 90, scaleX: 2, scaleY: 2 });
+      const [[ax, ay], [bx, by]] = [seen(turned, named(turned, "g"), 0, 0), seen(turned, named(turned, "g"), 10 / 1080, 0)];
+      near([bx - ax, by - ay], [0, 20]);
+    });
+
+    test("is over what is before the camera, as it was when it came near", () => {
+      const thing = layerOf("t", { ...small, tracks: keys({ posX: 540, posY: 960, posZ: 900 }) });
+      for (const ahead of [-300, -2, 0, 5, 800]) expect(flown(shadow, ahead, {}, [thing]).layers.map((l) => l.id), `${ahead}`).toEqual(["t", "g"]);
+      // Of two of them the one that is written later.
+      const both = flown(shadow, 800, {}, [group("h", { ...shadow, tracks: keys({ posZ: -50 }) }), child("c", "h", { posZ: 3000 }, small), thing]);
+      expect(both.layers.map((l) => l.id)).toEqual(["t", "g", "h"]);
+    });
+
+    test("covers as a mask what it would cover", () => {
+      const cut = (ahead: number): Picture => flown({}, ahead, {}, [layerOf("m", { ...small, mask: { layer: "g", invert: false }, fixed: true })]);
+      const [by, plain] = [named(cut(700), "m").mask!.layer, flown({}, 700)];
+      for (const id of ["a", "b"]) {
+        const [x, y] = seen(by.picture!, named(by.picture!, id), 0.5, 0.5);
+        near(seen(cut(700), by, x / 1080, y / 1920), seen(plain, named(plain, id), 0.5, 0.5), 3);
+      }
+    });
+
+    test("has an edge that goes over it where the picture is, though its own plane is behind", () => {
+      const wiped = named(at([group("g", { wipe: { in: 0, out: 0, box: null }, tracks: { ...keys({ tiltX: 30 }), wipeIn: key(0.5)! } }), child("a", "g", { posZ: 2000 }, small)], 0, { camera: { lens: 50, tracks: keys({ lookZ: F + 300 }) } }).picture, "g");
+      expect(wiped.edges!.length).toBeGreaterThan(0);
+      for (const { x, y, d } of wiped.edges!) expect([x, y, d].every((v) => Number.isFinite(v) && Math.abs(v) < 5000), `${x} ${y} ${d}`).toBe(true);
+    });
+  });
+
   test("a card that faces the camera still does", () => {
     const ring = (over: Partial<Layer>) => at([
       group("g", { tracks: keys({ tiltX: 70, radius: 200, rotate: 15 }), ...over }),
@@ -363,6 +415,23 @@ describe("what moves in a picture that moves itself", () => {
     // It goes as fast one way as the group goes the other, and so it is sharp.
     const [open, close] = [onFrame(against, ["g", "a"], 0, 0, "open"), onFrame(against, ["g", "a"], 0, 0, "close")];
     near(open, close, 4);
+  });
+
+  test("the same when the camera goes past its own point while the shutter is open", () => {
+    const deep = [child("a", "g", { posX: -30, posZ: 900 }, small), child("b", "g", { posX: 30, posZ: 4000 }, small)];
+    // At the frame it is there to the pixel; or it has been there just before, or will be just after.
+    for (const late of [-30, 0, 30]) {
+      const camera = { lens: 50, tracks: { lookX: key(500)!, lookZ: ramp(late, 2 * F + late, 0, 20)! } };
+      const picture = asWithout((over) => [group("g", over), ...deep], { camera });
+      // The finished picture stands still before the camera, for one that is broken up as well: all that moves is in it.
+      const dots = at([group("g", { effects: [{ ...shadow.effects[0]!, kind: "halftone", values: [5, 10, 0] }] }), ...deep], 10, { camera }).picture;
+      for (const [one, name] of [[picture, "shadow"], [dots, "halftone"]] as const) {
+        const g = named(one, "g");
+        const corners = times.map((when) => [...seen(one, g, 0, 0, g.picture!.holdsMotion ? "model" : when), ...seen(one, g, 1, 1, g.picture!.holdsMotion ? "model" : when)]);
+        for (const corner of corners) near(corner, corners[1]!, 6);
+        expect(corners[1]![2]! - corners[1]![0]!, name).toBeCloseTo(g.width, 6);
+      }
+    }
   });
 
   test("one that is broken into dots or rows takes them along, whatever moves in it", () => {

@@ -385,8 +385,8 @@ text "Slowly":
 | `focus` | out of a blur, with a fade | `10f` |
 | `flip` | turning about its upright middle, like a card | `10f` |
 | `scatter` | every letter from a side of its own, a third of the text's width away | `8f` |
-| `cover COLOR` | under a block that grows over it from the left and leaves to the right | `10f` |
-| `uncover COLOR` | out of a block that lies on it and narrows to a cursor at its right end | `8f` |
+| `cover COLOR` | under a block that grows over it from the left and leaves to the right. One block for a word or a line, and with `by letter` a box for each letter, no larger than that | `10f` |
+| `uncover COLOR` | out of a block that lies on it and narrows to a cursor at its right end. `uncover ink 2f by letter stagger 2f` is a box that types: one at a time, gone with the last letter | `8f` |
 | `wipe [ANGLE]` | behind an edge that runs over it, to the right or at the angle | `8f` |
 | `draw` | its outline draws itself, then its fill comes; of a drawing, that of every part. Not for what holds other things, nor for `pixels` or an image | `12f` |
 
@@ -420,7 +420,7 @@ rect 600 8:
 | `wipe [ANGLE]` | a sharp edge runs over the frame, to the right or at the angle: `90deg` is down | `12f` | `pro` |
 | `zoom` | a rush forward: the old one flies past, and the new one comes up behind it | `16f` | `pro` |
 | `glow COLOR` | a soft light comes up on the `bg` of the old one, behind all that stands there, swallows that too, and clears | `6f` | `linear` |
-| `scramble` | one strip runs to the left: the old one, bars, the new one. It is cut into rows, the upper ones ahead, is torn for one picture, and lands row by row. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8, each a fifth of the frame wide. One colour several times is one wide bar | `36f` | `linear` |
+| `scramble [ANGLE]` | one strip runs to the left, or with `0deg` to the right: the old one, bars, the new one. It is cut into rows, the upper or the lower ones ahead, is torn for one picture, and lands row by row. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8, each a fifth of the frame wide. One colour several times is one wide bar | `36f` | `linear` |
 | `blocks COLOR, …` | bars, one for each of up to 8 colours, close over the old one and open on the new | `14f` | `linear` |
 
 ```vs-top
@@ -449,7 +449,7 @@ scene three for 2s transition scramble 0.5s rows 6 bars sun, leaf, paper:
 - `glow` hides the new scene for the first three fifths of its time and `blocks` for the first half, and in a `scramble` it comes in pieces and is whole only at the end. What is to be seen coming in waits for that: `in flip 8f at 3f` under a glow of 6 frames.
 - Each scene keeps its own camera, palette, finish and effects. The colours of a transition are those of the new scene's palette.
 - What stands outside the scenes is in both of them, each time with that scene's camera and colours. A sign, a frame or a counter that is to stay untouched lies above everything in the two scenes and looks the same in both: give it `fixed on`, or a `zindex` higher than theirs. While one of the two scenes has a `blur` or an effect as a whole that the other has not, there is nothing above them. A grain and a flash are on the whole frame, once.
-- `scramble` and `blocks` go in steps, like something cut and put down by hand: 20 and 30 pictures a second, at any frame rate and length.
+- `scramble` and `blocks` go in steps, like something cut and put down by hand: 20 and 30 pictures a second, at any frame rate and length. When the frames of a `scramble` cannot be shared out evenly, its wildest picture is there for one more. Two of them in one piece are cut differently; let the one that closes a loop run the other way.
 - There has to be a scene before it, and both have to be there for as long as it takes. Two transitions may follow one another without a frame between, but not overlap (`E310`).
 - A text counts as readable only while its scene is the only one that is seen, and the storyboard has no panel from inside a transition: it is a word there and an arrow.
 

@@ -32,6 +32,15 @@ export function codesOf(text: string, over: Partial<CompileInput> = {}): string[
   return compile(inputOf(text, over)).diagnostics.map((d) => `${d.code} ${d.line}:${d.col}`);
 }
 
+/**
+ * How many milliseconds this process has had the processor for. What has to be quick is measured by this, and not by the
+ * clock: that goes on while the computer is busy with something else.
+ */
+export function busy(): number {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}
+
 /** The project line of most tests: 100 pixels each way, ten frames a second. */
 export const HEAD = 'project "t" 100x100 @10';
 
