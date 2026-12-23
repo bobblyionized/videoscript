@@ -2,7 +2,7 @@
  * Videoscript language. Everything exported here is pure and runs in Node and in
  * a browser; Node-only helpers are in "@videoscript/lang/node".
  */
-export const LANG_VERSION = "0.0.13";
+export const LANG_VERSION = "0.0.14";
 
 export * from "./timeline/ir.js";
 export { DEFAULT_EASE, EASINGS, evalEase } from "./timeline/easing.js";

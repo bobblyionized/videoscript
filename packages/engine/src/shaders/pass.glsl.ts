@@ -44,9 +44,30 @@ vec4 dithered(vec4 color, vec2 at) {
  */
 export const KEPT = `vec4 kept(vec4 color) { return color * (1.0 + 1.0 / 8192.0); }`;
 
+/**
+ * How far the shutter is open at a time from 0 to 1: more and more until the
+ * moment of the frame, and then less and less. So what moves is strongest where
+ * it is at the frame, and its smear fades out at both ends. With a shutter that
+ * is open or shut and nothing in between, every stem of a letter becomes a flat
+ * bar with hard ends, and a word looks like several copies of itself.
+ */
+export const OPENED = `float opened(float time) { return 1.0 - abs(2.0 * time - 1.0); }`;
+
 /** Coded values to light, and back: the curve of sRGB. */
 export const LIGHT = `vec3 toLight(vec3 c) { return mix(c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045))); }
 vec3 toCoded(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308))); }`;
+
+/**
+ * More light than a screen can show, as the colour that it shows instead: it
+ * stays what it is and goes a little towards white. Cut off channel by channel,
+ * a pink would turn violet, and red light on white paper would end in a yellow rim.
+ */
+export const SHOWN = `vec3 shown(vec3 light) {
+  float most = max(1.0, max(light.r, max(light.g, light.b)));
+  return mix(light / most, vec3(1.0), 0.4 * (1.0 - 1.0 / most));
+}
+/** The same for coded values, of which some are more than 1. */
+vec3 heldIn(vec3 c) { return max(c.r, max(c.g, c.b)) > 1.0 ? min(toCoded(shown(toLight(c))), 1.0) : c; }`;
 
 /**
  * Reads a soft picture that is smaller than what it is spread over, without the

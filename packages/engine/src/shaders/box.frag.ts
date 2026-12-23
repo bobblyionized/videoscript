@@ -1,3 +1,5 @@
+import { OPENED } from "./pass.glsl.js";
+
 /**
  * The box of a panel: cuts a finished picture to it, and draws the line along
  * its edge.
@@ -8,7 +10,8 @@
  * a straight line, the tangent of the circle beside it.
  *
  * A box that moves while the shutter is open is taken at `uTimes` times, evenly
- * spread from open to close, and the parts are averaged.
+ * spread from open to close, and the parts are averaged as those of a layer are:
+ * each counts for as much as the shutter is open then.
  *
  * `uLine` is half the width of the line, or less than 0 for the whole box.
  * Boxes are `x0, y0, x1, y1` in pixels of the target, counted from the top
@@ -48,23 +51,28 @@ float inside(vec2 p, vec4 box, float radius) {
   return part;
 }
 
+${OPENED}
+
 void main() {
   vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
   float sum = 0.0;
+  float light = 0.0;
   for (int i = 0; i < uTimes; i++) {
     float t = (float(i) + 0.5) / float(uTimes);
+    float lets = opened(t);
+    light += lets;
     vec4 box = mix(uOpen, uClose, t);
     float radius = mix(uRadius.x, uRadius.y, t);
     if (uLine < 0.0) {
-      sum += inside(p, box, radius);
+      sum += lets * inside(p, box, radius);
       continue;
     }
     vec4 line = vec4(-uLine, -uLine, uLine, uLine);
     // The outer edge of a sharp corner is sharp too.
     float outer = inside(p, box + line, radius > 0.0 ? radius + uLine : 0.0);
     vec4 hole = box - line;
-    sum += outer - (hole.z > hole.x && hole.w > hole.y ? inside(p, hole, max(0.0, radius - uLine)) : 0.0);
+    sum += lets * (outer - (hole.z > hole.x && hole.w > hole.y ? inside(p, hole, max(0.0, radius - uLine)) : 0.0));
   }
-  outColor = uColor * (sum / float(uTimes));
+  outColor = uColor * (sum / light);
 }
 `;

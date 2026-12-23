@@ -1,4 +1,5 @@
 /** The finish of a frame, and of one that lies over another. */
+import { LIGHT, SHOWN } from "./pass.glsl.js";
 
 /** What of it a scene can have to itself, but for the first step: that one is a matter of what is read. */
 const OWN = `uniform vec2 uSize;
@@ -207,13 +208,16 @@ void main() {
  * Steps 1 to 6 for a picture that is clear where it has nothing, laid over
  * another that has its own already. What shows through is left as it is: each
  * channel is mixed in by how much there is of it, and where the split has moved
- * one past an edge the other two are what lies under them.
+ * one past an edge the other two are what lies under them. What there is more of
+ * than it covers is the light round something that glows, and is added.
  */
 export const FINISH_OVER_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D uOver;
 uniform sampler2D uUnder;
 ${OWN}
+${LIGHT}
+${SHOWN}
 out vec4 outColor;
 
 void main() {
@@ -228,7 +232,8 @@ void main() {
     c = vec3(red.r, c.g, blue.b);
     cover = vec3(red.a, cover.g, blue.a);
   }
-  c = mix(under, c / max(cover, 0.001), greaterThan(cover, vec3(0.001)));
-  outColor = vec4(mix(under, clamp(darkened(grade(c)), 0.0, 1.0), cover), 1.0);
+  vec3 light = max(c - cover, 0.0);
+  c = mix(under, (c - light) / max(cover, 0.001), greaterThan(cover, vec3(0.001)));
+  outColor = vec4(heldIn(mix(under, clamp(darkened(grade(c)), 0.0, 1.0), cover) + light), 1.0);
 }
 `;

@@ -65,7 +65,7 @@ describe("a transition that cannot be", () => {
     [two("transition wipe 40px 4f"), "E204 4:32"], [two("transition wipe 9deg 4f 4f"), "E110 4:40"], [two("transition blur 90deg 4f"), "E204 4:32"], [two("transition blur 0px 4f"), "E209 4:32"],
     [two("transition blur 900px"), "E209 4:32"], [two("transition glow"), "E110 4:31"], [two("transition glow red, blue 4f"), "E110 4:37"], [two("transition glow 90deg 4f"), "E204 4:32"],
     [two("transition blocks 4f"), "E110 4:34"], [two("transition blocks red, bleu 4f"), "E201 4:39"], [two(`transition blocks ${Array(9).fill("red").join(", ")} 4f`), "E209 4:74"],
-    [two("transition fade 4f rows 3"), "E110 4:35"], [two("transition glow red 4f bars red"), "E110 4:39"], [two("transition scramble 4f rows 0"), "E209 4:44"], [two("transition scramble 90deg 4f"), "E209 4:36"], [two("transition scramble 40px 4f"), "E204 4:36"], [two("transition scramble 0deg 4f 4f"), "E110 4:44"], [two("transition scramble 4f rows 2.5"), "E209 4:44"],
+    [two("transition fade 4f rows 3"), "E110 4:35"], [two("transition glow red 4f bars red"), "E110 4:39"], [two("transition scramble 4f rows 0"), "E209 4:44"], [two("transition scramble 45deg 4f"), "E209 4:36"], [two("transition scramble 40px 4f"), "E204 4:36"], [two("transition scramble 0deg 4f 4f"), "E110 4:44"], [two("transition scramble 4f rows 2.5"), "E209 4:44"],
     [two("transition scramble 4f rows 3 rows 4"), "E110 4:46"], [two("transition scramble 4f bars"), "E110 4:43"], [two("transition scramble 4f bars red,"), "E110 4:48"],
     [two("transition fade over 4f"), "E110 4:32"], [two("transition fade 4f transition fade 4f"), "E110 4:35"], [two("transition fade 4f ease sof"), "E203 4:40"], [two("transition fade for 4f"), "E110 4:32"],
     [`${TOP}scene a for 1s:\n  transition fade 4f\n`, "E110 3:3"],
@@ -118,7 +118,7 @@ describe("what it is made of", () => {
     expect(into("transition scramble 20f rows 5 bars sun, #0000ff, white")).toMatchObject({ length: 20, values: [5, 180], colors: [[1, 0.8, 0, 1], [0, 0, 1, 1], [1, 1, 1, 1]] });
     expect(into("transition scramble bars sun rows 5")).toMatchObject({ length: 36, values: [5, 180], colors: [[1, 0.8, 0, 1]] });
     expect(into("transition scramble 0deg 20f rows 5")).toMatchObject({ length: 20, values: [5, 0] });
-    expect(["0deg", "180deg", "-180deg", "360deg", "540deg"].map((way) => into(`transition scramble ${way}`).values[1])).toEqual([0, 180, 180, 0, 180]);
+    expect(["0deg", "180deg", "-180deg", "360deg", "540deg", "90deg", "270deg", "-90deg", "-360deg"].map((way) => into(`transition scramble ${way}`).values[1])).toEqual([0, 180, 180, 0, 180, 90, 270, 270, 0]);
     expect(into("transition blocks sun, ink 20f")).toMatchObject({ length: 20, colors: [[1, 0.8, 0, 1], [17 / 255, 17 / 255, 17 / 255, 1]] });
     expect(into("transition zoom ease arrive").ease).toEqual(EASINGS.arrive);
     expect(into("transition zoom 10f ease bezier(0.2, 0.8, 0.2, 1)").ease).toEqual({ kind: "bezier", p: [0.2, 0.8, 0.2, 1] });

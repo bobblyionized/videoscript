@@ -420,7 +420,7 @@ rect 600 8:
 | `wipe [ANGLE]` | a sharp edge runs over the frame, to the right or at the angle: `90deg` is down | `12f` | `pro` |
 | `zoom` | a rush forward: the old one flies past, and the new one comes up behind it | `16f` | `pro` |
 | `glow COLOR` | a soft light comes up on the `bg` of the old one, behind all that stands there, swallows that too, and clears | `6f` | `linear` |
-| `scramble [ANGLE]` | one strip runs to the left, or with `0deg` to the right: the old one, bars, the new one. It is cut into rows, the upper or the lower ones ahead, is torn for one picture, and lands row by row. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8, each a fifth of the frame wide. One colour several times is one wide bar | `36f` | `linear` |
+| `scramble [ANGLE]` | one strip runs to the left, with `0deg` to the right, with `90deg` down, with `270deg` up: the old one, bars, the new one. It is cut into rows, or columns when it runs down or up, those of one side ahead, is torn for one picture, and lands row by row. Behind `D` it takes `rows N`, 8 when left out, and `bars COLOR, …`, up to 8, each a fifth of the way long. One colour several times is one long bar | `36f` | `linear` |
 | `blocks COLOR, …` | bars, one for each of up to 8 colours, close over the old one and open on the new | `14f` | `linear` |
 
 ```vs-top
@@ -449,7 +449,7 @@ scene three for 2s transition scramble 0.5s rows 6 bars sun, leaf, paper:
 - `glow` hides the new scene for the first three fifths of its time and `blocks` for the first half, and in a `scramble` it comes in pieces and is whole only at the end. What is to be seen coming in waits for that: `in flip 8f at 3f` under a glow of 6 frames.
 - Each scene keeps its own camera, palette, finish and effects. The colours of a transition are those of the new scene's palette.
 - What stands outside the scenes is in both of them, each time with that scene's camera and colours. A sign, a frame or a counter that is to stay untouched lies above everything in the two scenes and looks the same in both: give it `fixed on`, or a `zindex` higher than theirs. While one of the two scenes has a `blur` or an effect as a whole that the other has not, there is nothing above them. A grain and a flash are on the whole frame, once.
-- `scramble` and `blocks` go in steps, like something cut and put down by hand: 20 and 30 pictures a second, at any frame rate and length. When the frames of a `scramble` cannot be shared out evenly, its wildest picture is there for one more. Two of them in one piece are cut differently; let the one that closes a loop run the other way.
+- `scramble` and `blocks` go in steps, like something cut and put down by hand: 20 and 30 pictures a second, at any frame rate and length. When the frames of a `scramble` cannot be shared out evenly, its wildest picture is there for one more. Two of them in one piece are cut differently, but the third is one too many: let one fall, `transition scramble 90deg`, and the one that closes a loop run the other way.
 - There has to be a scene before it, and both have to be there for as long as it takes. Two transitions may follow one another without a frame between, but not overlap (`E310`).
 - A text counts as readable only while its scene is the only one that is seen, and the storyboard has no panel from inside a transition: it is a word there and an arrow.
 
@@ -521,7 +521,7 @@ In a loop, `$i` counts the copies from 0, `$n` is how many there are and `$t` go
 | `fixed` | `on` or `off`: on, it does not see the camera or the `origin` of its scene and stands still on the screen, as a frame around the picture or a watermark does. On a group it goes for all in it. One thing in a panel cannot have it, nor one in any other group that is drawn as one picture; the panel can | `off` | no |
 | `zindex` | a number, such as `2` or `-1`: drawn after everything with a lower one, whatever the depth. The number of a group is that of all in it, whose own numbers count among each other only | `0` | no |
 | `blur` | px, up to `200px`: soft focus. An edge fades over that far on both sides, and is gone at twice as far. It comes after the effects below; a mask stays sharp | `0px` | yes |
-| `motionblur` | `on` or `off`. Not on a group | `on` | no |
+| `motionblur` | `on` or `off`. On a group, a layout or a panel it goes for all in it that has no such line of its own | `on` | no |
 | `fill` | paint; shapes and panels | `white`; on a panel, none | yes |
 | `stroke` | `COLOR WIDTH`, centred on the outline; shapes, panels and text | none | yes |
 | `cap` | `butt`, `round` or `square`: the ends of a line and of its dashes; shapes and text | `butt`; `round` on text | no |
@@ -573,15 +573,12 @@ text "make it bright":  #title
 look wheel -> title.2 ease pro over 20f at 2s
 ```
 
-- It goes along. While it holds, it stays on the thing, however that moves and whatever groups the two are in; on the way from one to another it is between where both are at that moment. Only the place is taken over, not the size or the turn.
-- Numbers behind a name are how far from there: `pos card 0px -40px` is 40 px above the middle of it. A third number is how much farther away; without one it is as deep as the thing.
-- The middle of a word is the middle of its line, so a camera that goes from word to word does not bob. Counted are always the words, also in a text whose letters move by themselves.
+- It goes along. While it holds, it stays on the thing, however that moves and whatever groups the two are in; on the way from one to another it is between where both are at that moment. Only the place is taken over, not the size or the turn. `vs explain FILE @TIME` says what everything that goes by a name is on, or on its way to.
+- Numbers behind a name are how far from there: `pos card 0px -40px` is 40 px above the middle of it. A third number is how much farther away; without one it is as deep as the thing. The middle of the frame, or of the panel around, is no name but `pin center`.
+- The middle of a word is the middle of its line, so a camera that goes from word to word does not bob. Counted are always the words, also in a text whose letters move by themselves. The middle of a group is that of all in it, in depth too: between the copies of a loop the camera flies.
 - What is named is in the same scene or outside of all of them, and both are `fixed on` or neither is (`E309`). What is not there yet counts where it begins, and what is gone where it ended.
 - A `pos` goes along with how the thing comes and goes, too. A `look` does not, so the picture stays calm while something pops in.
 - A name can be handed on. After `each goal in card, title.2:` the `pos` of what is in the loop takes `goal`, and a part can have a value for it.
-- The middle of the frame, or of the panel around, is no name but `pin center`.
-
-`vs explain FILE @TIME` says what everything that goes by a name is on, or on its way to.
 
 ## Effects
 
@@ -590,7 +587,7 @@ What is done to the picture of an element, a text, a panel or a group; written a
 | Effect | Value | What it does |
 |---|---|---|
 | `shadow` | `COLOR BLUR X Y` | a shadow; of a group, one of all in it. It is as strong as what casts it: under a see-through fill it is faint |
-| `glow` | `R [STRENGTH] [COLOR]` | light around it, as far as `R` and fainter beyond. Its bright parts shine in their own colours, or all of it in the one given, which both ends of a move have or neither. `STRENGTH` is `100%` when left out |
+| `glow` | `R [STRENGTH] [COLOR]` | light around it, as far as `R` and fainter beyond, added to what is behind it; on light paper, which cannot get lighter, a tint. Its bright parts shine in their own colours, or all of it in the one given, which both ends of a move have or neither. `STRENGTH` is `100%` when left out |
 | `gradientmap` | `C1 [AT], C2 [AT], C3 [AT]`, 2 to 16 | every brightness gets a colour: black the first, white the last, the greys what lies between. `AT` is where a colour is, as in a gradient. Both ends of a move have as many colours |
 | `duotone` | `DARK LIGHT` | a gradientmap of two colours |
 | `threshold` | `AT [BELOW ABOVE]` | two colours and nothing between: `BELOW` for what is darker than `AT`, `ABOVE` for the rest; black and white when left out |
@@ -618,7 +615,7 @@ text "Halo":
 - What has no effect with 0 can come and go: `invert 0% -> 100%`. One value with an `at`, as in `duotone red blue at hit`, begins then. `none` is for no effect at all.
 - `every` and `seed` go after the values and belong to all the lines about that effect. An `every` counts from the start of the scene, so what has the same one changes on the same frames. The same seed is the same chance; without one, each element and each `seed` of the piece has its own.
 - Pixels are those of the element. Dots, cells, rows and grains lie on it: they move, turn and grow with it.
-- A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside.
+- A group with an effect or a blur is one picture as the camera sees it, and keeps its depth inside. The effect is as large as the camera sees the group's own point, and swells when it comes close to that. In a crowd that the camera goes through, give each one the effect, not the group.
 - A scene can have all but `shadow`, `grit` and `reflect`, which need an edge. They act on the scene with its backdrop, before the finish. A top-level line is not possible: an effect is of one scene.
 
 ## Camera
@@ -639,7 +636,7 @@ With the default camera, a layer at depth 0 is drawn exactly as written. One at 
 
 ## Finish
 
-In a scene or at the top level. All of them move. They are done to the whole picture, after the effects of the scene: the blur first, the grain last.
+In a scene or at the top level. All of them move. They are done to the whole picture, after the effects of the scene: the blur first, the grain last. `flash COLOR DURATION [at T]` is one more: it covers the frame at once and clears.
 
 | Property | Value | Without it |
 |---|---|---|
@@ -651,8 +648,6 @@ In a scene or at the top level. All of them move. They are done to the whole pic
 | `vignette` | percent; 6 to 12 is plenty | `0%` |
 | `grain` | percent; 3 to 7 looks like paper or film | `0%` |
 | `rgbsplit` | px | `0px` |
-
-`flash COLOR DURATION [at T]` covers the frame at once and clears.
 
 ## Easings
 
@@ -683,9 +678,7 @@ In a scene or at the top level. All of them move. They are done to the whole pic
 | `shakeDecay` | shakes and calms down | an impact |
 | `linear` | even | only what is mechanical: a turning wheel, a ticker |
 
-Three are given numbers, with the bracket right after the name. `spring(DAMPING)`: from 0.05, which swings for long, to 1, which does not go past; 0.36 goes 30% past, 0.5 goes 16%. `bezier(X1, Y1, X2, Y2)`: the curve of CSS. `steps(N)`: N jumps, the last one at the end.
-
-A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
+Three are given numbers, with the bracket right after the name. `spring(DAMPING)`: from 0.05, which swings for long, to 1, which does not go past; 0.36 goes 30% past, 0.5 goes 16%. `bezier(X1, Y1, X2, Y2)`: the curve of CSS. `steps(N)`: N jumps, the last one at the end. A spring needs time to settle: its `over` is the whole swing, and most of the way is done in the first quarter.
 
 ## Expectations
 

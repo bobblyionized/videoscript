@@ -110,7 +110,7 @@ export const PROPERTIES: readonly PropertySpec[] = [
   element("anchor", BOXED, 'X Y, or "origin" on a path', ["percent", "percent"]),
   element("blend", ELEMENT_KINDS, "normal, add, screen or multiply", ["word"], { words: BLEND_MODES }),
   element("blur", ELEMENT_KINDS, "PIXELS", ["length"], { tracks: ["blur"], defaults: [0], ...SOFT }),
-  element("motionblur", BOXED, "on or off", ["word"], { words: ["on", "off"] }),
+  element("motionblur", ELEMENT_KINDS, "on or off", ["word"], { words: ["on", "off"] }),
   element("fill", ["panel", ...SHAPE_KINDS, "pixels", "svg"], "PAINT", ["paint"], { painted: true }),
   element("stroke", ["panel", ...SHAPE_KINDS, "svg", "text"], "COLOR WIDTH", ["color", "length"], { painted: true, ...NOT_NEGATIVE }),
   element("cap", LINED, "round, butt or square", ["word"], { words: CAPS }),

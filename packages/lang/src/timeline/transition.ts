@@ -16,7 +16,7 @@ export interface TransitionDraw {
   steps: number;
   /** Where it is in them: 3.5 in the middle of the fourth. */
   step: number;
-  /** `blur` its radius in pixels, `wipe` its angle in degrees, `scramble` how many rows it has and the way it runs, 180 or 0 degrees. */
+  /** `blur` its radius in pixels, `wipe` its angle in degrees, `scramble` how many rows it has and the way it runs: 180 degrees to the left, 0 to the right, 90 down, 270 up. */
   values: number[];
   colors: RGBA[];
   seed: number;

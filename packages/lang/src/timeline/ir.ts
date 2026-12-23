@@ -244,6 +244,7 @@ export interface Layer {
   anchorX: number;
   anchorY: number;
   blend: BlendMode;
+  /** Off for a group is off for all in it, unless that says otherwise. */
   motionBlur: boolean;
   /** Frames: its time, and that of what is in it, moves in steps this long, counted from its start. Null for time that runs smoothly. */
   step: number | null;

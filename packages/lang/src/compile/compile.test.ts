@@ -1587,7 +1587,7 @@ describe("diagnostics", () => {
     test("to this kind of element", () => {
       expect(diag(scene("ellipse 1 1:", "  radius 4"), "E212")).toMatchObject({ line: 4, col: 5, endCol: 11 });
       const wrong: [string, string[]][] = [
-        ["group", ["anchor 0% 0%", "radius 2", "clip off", "motionblur off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
+        ["group", ["anchor 0% 0%", "radius 2", "clip off", "fill red", "stroke red 1", "size 1 1", "font \"Inter\""]],
         ["rect 1 1", ["clip off", "flat on", "font \"Inter\"", "weight 400", "color red", "align left", "tracking 1", "leading 1", "wrap 1", "fit 1", "figures tabular"]],
         ["ellipse 1 1", ["radius 2"]],
         ["poly 5 10", ["size 1 1", "radius 2", "count 5"]],

@@ -1,4 +1,4 @@
-import { DITHER, HERE, LIGHT, from, spread } from "./pass.glsl.js";
+import { DITHER, HERE, LIGHT, SHOWN, from, spread } from "./pass.glsl.js";
 
 /**
  * A picture on its shadow. `uCorner` is the point of the picture where the
@@ -37,14 +37,10 @@ export const HALOS = 3;
  *
  * Beside the picture there is nothing that the light could be added to yet, so
  * it goes on its way as a colour whose alpha is no more than its weakest
- * channel. What is behind it is then lightened and in no channel darkened, and
- * on black it is exactly the sum. On the picture itself the light is added as
- * light adds up, in linear values, unless the glow has a colour of its own
- * (`uBehind`): that one stands behind the picture.
- *
- * Where there is more light than a screen can show, the colour stays what it is
- * and goes a little towards white (`shown`). Cut off channel by channel, a pink
- * would turn violet.
+ * channel. So it is added to what is behind it, and that may come to more than a
+ * screen can show: `HELD_FRAG` sees to it. On the picture itself the light is
+ * added as light adds up, in linear values, unless the glow has a colour of its
+ * own (`uBehind`): that one stands behind the picture.
  */
 export const GLOW_FRAG = `#version 300 es
 precision highp float;
@@ -53,17 +49,13 @@ ${Array.from({ length: HALOS }, (_, i) => `${from(`Soft${i}`)}\n${spread(`Soft${
 ${HERE}
 ${DITHER}
 ${LIGHT}
+${SHOWN}
 uniform vec2 uCorner;
 /** Of each blur, where it begins on the target, and how many times smaller it is. */
 uniform vec3 uSofts[${HALOS}];
 uniform float uWeights[${HALOS}];
 uniform bool uBehind;
 out vec4 outColor;
-
-vec3 shown(vec3 light) {
-  float most = max(1.0, max(light.r, max(light.g, light.b)));
-  return mix(light / most, vec3(1.0), 0.4 * (1.0 - 1.0 / most));
-}
 
 void main() {
   vec2 p = here();
@@ -74,5 +66,25 @@ void main() {
   vec4 lit = own;
   if (!uBehind && own.a > 0.0) lit = vec4(own.a * min(toCoded(shown(toLight(min(own.rgb / own.a, 1.0)) + light)), 1.0), own.a);
   outColor = dithered(lit + (1.0 - own.a) * halo, p);
+}
+`;
+
+/**
+ * A picture on which light was added up in half floats, as a screen shows it.
+ * What is no brighter than white stays as it is, to the last bit. The rest keeps
+ * its hue: on light paper a red glow is a red tint, for paper cannot get any
+ * lighter, and everything else in it gets darker beside the red.
+ */
+export const HELD_FRAG = `#version 300 es
+precision highp float;
+${from("Source")}
+${HERE}
+${DITHER}
+${LIGHT}
+${SHOWN}
+out vec4 outColor;
+void main() {
+  vec4 seen = readSource(here());
+  outColor = dithered(vec4(heldIn(seen.rgb), seen.a), here());
 }
 `;

@@ -77,7 +77,7 @@ export class Elements extends Drawings {
     return {
       id, kind: "group", parent, scene: block.scene?.info.name ?? null, of: null, words: null, start: block.start, end: block.end,
       shape: null, source: null, fill: null, paintBox: null, stroke: null, tracks: {}, colors: {}, slot: null,
-      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: true, step: null, fixed: group?.fixed ?? false, z: group?.z ?? [],
+      anchorX: 0.5, anchorY: 0.5, blend: "normal", motionBlur: group?.motionBlur ?? true, step: null, fixed: group?.fixed ?? false, z: group?.z ?? [],
       clip: false, flat: false, mask: null, effects: [], wipe: null, film: null, echo: null, wobble: null,
     };
   }

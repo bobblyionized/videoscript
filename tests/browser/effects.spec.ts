@@ -360,15 +360,55 @@ test.describe("a glow", () => {
     expect(around(await glowing(WHITE, 40, 2))[0]).toBeGreaterThan(around(await glowing(WHITE, 40))[0]! + 20);
   });
 
-  test("lightens what is behind it and darkens it nowhere", async () => {
-    for (const ground of [rgb(90, 120, 40), rgb(200, 200, 200), WHITE]) {
-      const bytes = await glowing(rgb(255, 80, 20), 60, 1, null, ground);
-      const [r, g, b] = ground.map((v) => Math.round(v * 255)) as [number, number, number];
-      for (let i = 0; i < 90; i++) {
-        const seen = at(bytes, 213 + i, 200, 400);
-        expect([seen[0]! >= r - 1, seen[1]! >= g - 1, seen[2]! >= b - 1], `${i}: ${seen.join(", ")}`).toEqual([true, true, true]);
+  const PAPER = rgb(245, 242, 235), LAMP = rgb(255, 80, 20);
+  /** What light of a colour makes of what is behind it, as a screen shows it: the sum, and where that is more than white the same hue as light as can be, a little paler. */
+  const lit = (added: number[], ground: RGBA): number[] => {
+    const all = added.map((v, i) => v / 255 + (1 - Math.min(...added) / 255) * ground[i]!);
+    if (Math.max(...all) <= 1) return all.map((v) => v * 255);
+    const light = all.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)), most = Math.max(...light), pale = 0.4 * (1 - 1 / most);
+    return light.map((v) => v / most + pale * (1 - v / most)).map((v) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
+  };
+
+  test("adds its light to what is behind it, and keeps its hue where that is more than a screen can show", async () => {
+    // On black there is nothing but the light: so much of it there is at each place.
+    const alone = await glowing(LAMP, 60);
+    for (const ground of [rgb(90, 120, 40), rgb(200, 200, 200), rgb(20, 60, 200), PAPER, WHITE]) {
+      const bytes = await glowing(LAMP, 60, 1, null, ground);
+      for (let i = 0; i < 110; i++) {
+        const [seen, wanted] = [at(bytes, 213 + i, 200, 400), lit(at(alone, 213 + i, 200, 400), ground)];
+        expect(Math.max(...seen.map((v, c) => Math.abs(v - wanted[c]!))), `${i}: ${seen.join(", ")} for ${wanted.map(Math.round).join(", ")}`).toBeLessThanOrEqual(3);
       }
     }
+  });
+
+  test("is a tint of its own hue on light paper, with no rim and no ring of another colour", async () => {
+    const bytes = await glowing(LAMP, 60, 1, null, PAPER);
+    // The mean of eight rows, from the thing outwards.
+    const ray = Array.from({ length: 110 }, (_, i) => [0, 1, 2].map((channel) => mean(columnOf(bytes, 213 + i, 400, channel).slice(196, 204))) as [number, number, number]);
+    // The nearer, the redder, and never less red than the paper.
+    const red = ray.map(([r, g, b]) => r - (g + b) / 2);
+    red.slice(1).forEach((v, i) => expect(v, `${i}: ${ray[i]}, then ${ray[i + 1]}`).toBeLessThanOrEqual(red[i]! + 0.6));
+    expect(red[0]).toBeGreaterThan(60);
+    // Paper is nearly as light as can be: its green and blue get darker beside the red, and hardly lighter anywhere.
+    for (const [r, g, b] of ray) expect([r >= 244, g <= 246, b <= 239], `${r}, ${g}, ${b}`).toEqual([true, true, true]);
+    // White paper can only be tinted.
+    expect(at(await glowing(LAMP, 60, 1, null, WHITE), 216, 200, 400)[2]!).toBeLessThan(215);
+  });
+
+  test("does the same in a picture of its own", async () => {
+    const glow = { effects: [glowOf(60)] };
+    const plain = await glowing(LAMP, 60, 1, null, PAPER);
+    for (const [name, layers] of Object.entries({
+      "a flat group": [backdrop(PAPER), group("g", {}, { flat: true }), rect("a", 24, 24, LAMP, {}, { parent: "g", ...glow })],
+      "a group with paper of its own": [backdrop(BLACK), group("g", {}, { flat: true }), rect("paper", 400, 400, PAPER, {}, { parent: "g" }), rect("a", 24, 24, LAMP, {}, { parent: "g", ...glow })],
+      "one group in another": [backdrop(PAPER), group("h", {}, { flat: true }), group("g", {}, { flat: true, parent: "h" }), rect("a", 24, 24, LAMP, {}, { parent: "g", ...glow })],
+    })) {
+      const bytes = await render(page, tlOf(400, 400, layers), 0);
+      expect(most(bytes, plain), name).toBeLessThanOrEqual(3);
+    }
+    // A thing in front of the light hides it, and what shines through half of one is half of it.
+    const covered = await render(page, tlOf(400, 400, [backdrop(PAPER), rect("a", 24, 24, LAMP, {}, glow), rect("card", 40, 40, rgb(40, 60, 90), { posX: 240 })]), 0);
+    expect(at(covered, 240, 200, 400)).toEqual([40, 60, 90]);
   });
 
   test("of a group is the glow of all of it, and follows it when it is turned and tilted", async () => {

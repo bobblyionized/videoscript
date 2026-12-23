@@ -39,7 +39,7 @@ import {
   tapsOver,
   type Rect,
 } from "./math.js";
-import { Passes } from "./passes.js";
+import { Passes, type Lent } from "./passes.js";
 import type { Filling } from "./patterns.js";
 import { TargetPool } from "./pool.js";
 import { scaleSeen } from "./raster-cache.js";
@@ -47,6 +47,7 @@ import { MAX_TEXTURE_SIDE, contentBox, gridShift, paintedBox, rasterSize, scaleS
 import type { Quality } from "./renderer.js";
 import { BOX_FRAG } from "./shaders/box.frag.js";
 import { CALM_LAYER_FRAG, SOFT_LAYER_FRAG } from "./shaders/layer.frag.js";
+import { HELD_FRAG } from "./shaders/effects.frag.js";
 import { QUAD_ATTRIBUTES, QUAD_VERT } from "./shaders/quad.vert.js";
 import { together } from "./together.js";
 
@@ -229,6 +230,10 @@ interface Treated {
   corner: { x: number; y: number };
   used: number;
 }
+
+/** Whether something on a picture glows. Its light is added to what is behind it, and that may be more than a screen can show. */
+export const glows = (picture: Picture): boolean => picture.layers.some(({ opacity, effects, picture: own }) =>
+  opacity > 0 && (effects.some(({ kind, values: [radius = 0, strength = 0] }) => kind === "glow" && radius > 0 && strength > 0) || (own !== null && glows(own))));
 
 export class Painter {
   private readonly pool: TargetPool;
@@ -675,21 +680,25 @@ export class Painter {
         this.treatments++;
         continue;
       }
-      const { picture, view, target } = sheet;
-      this.into(target.framebuffer, view);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      const ground = picture.layers.find((layer) => layer.kind === "backdrop")?.fill;
-      const solid = picture.clip !== null && ground?.kind === "solid" ? ground.color : null;
-      if (solid) {
-        const [r, g, b, a] = solid;
-        gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(0, 0, view.width, view.height);
-        gl.clearColor(r * a, g * a, b * a, a);
+      const { picture, view, target, texture } = sheet;
+      const { width, height } = view;
+      this.lit(glows(picture), { target, tex: target.texture, x: 0, y: 0, width, height, step: 1, drawn: texture.drawn! }, (on) => {
+        this.into(on.target.framebuffer, view);
+        gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.disable(gl.SCISSOR_TEST);
-      }
-      this.draw(sheet.placed ?? [], target.framebuffer, view, solid !== null && solid[3] >= 1);
+        const ground = picture.layers.find((layer) => layer.kind === "backdrop")?.fill;
+        const solid = picture.clip !== null && ground?.kind === "solid" ? ground.color : null;
+        if (solid) {
+          const [r, g, b, a] = solid;
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(0, 0, width, height);
+          gl.clearColor(r * a, g * a, b * a, a);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.disable(gl.SCISSOR_TEST);
+        }
+        this.draw(sheet.placed ?? [], on.target.framebuffer, view, solid !== null && solid[3] >= 1);
+      });
+      this.into(target.framebuffer, view);
       if (picture.clip) this.drawBox(picture.clip, view, CUT, [1, 1, 1, 1], -1);
       if (picture.edge) {
         const { color: [r, g, b, a], width } = picture.edge.stroke;
@@ -699,6 +708,18 @@ export class Painter {
       this.pictures++;
     }
     this.due = [];
+  }
+
+  /**
+   * Has `draw` draw a picture onto `onto`. While something on that glows, the light on it is added up in half floats and only then
+   * brought back to what a screen can show, for channel by channel it would lose its hue.
+   */
+  lit(isBright: boolean, onto: Lent, draw: (on: Lent) => void): void {
+    if (!isBright) return draw(onto);
+    const all = this.passes.frame(onto, true);
+    draw(all);
+    this.passes.draw("held", HELD_FRAG, onto, { Source: all });
+    this.passes.giveBack(all);
   }
 
   /** Draws layers in order onto a target. `opaque` says that there is something behind them everywhere, and that it stays opaque. */
