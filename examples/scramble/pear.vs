@@ -5,17 +5,20 @@ let ripe = "M 188 0 C 148 -2 128 34 126 84 C 122 146 92 178 54 224 C 10 278 -6 3
 let gone = "M 214 6 C 172 -8 146 22 146 72 C 146 124 104 146 58 184 C 10 224 -10 280 6 336 C 24 398 96 420 196 418 C 300 416 384 396 392 326 C 398 264 356 222 318 182 C 286 146 276 110 268 66 C 262 30 246 16 214 6 Z"
 
 # What is on the skin lies in it: every layer of light has the body's mask. The specks have seeds, so it is the same pear everywhere, but for one with an `own` number.
-def pear(shape = firm, shine = 100%, specks = 90, bruises = 0, lift = 0px, dots = 0%, print = 0f, stem = #242424, own = 0):
-  path "M 0 96 C 6 60 2 30 22 0":  #stem
-    fill none
-    stroke stem 17px
-    cap round
-    pos 12px (lift - 286px)
-  path "M 4 92 C 9 60 6 32 23 6":
-    fill none
-    stroke alpha(white, 50%) 4px
-    cap round
-    pos 8px (lift - 286px)
+def pear(shape = firm, shine = 100%, specks = 90, bruises = 0, old = 0, tips = 0deg, lift = 0px, dots = 0%, print = 0f, stem = #242424, own = 0):
+  group:
+    pos 2px (lift - 238px)
+    rotate 0deg -> tips ease spring.wobbly over 20f
+    path "M 0 96 C 6 60 2 30 22 0":
+      fill none
+      stroke stem 17px
+      cap round
+      pos 10px -48px
+    path "M 4 92 C 9 60 6 32 23 6":
+      fill none
+      stroke alpha(white, 50%) 4px
+      cap round
+      pos 6px -48px
   path shape:
     fill linear(#5e5e5e 0%, #adadad 12%, #cfcfcf 28%, #b2b2b2 46%, #727272 63%, #2b2b2b 83%, #121212 100%, 8deg)
   path shape  #body
@@ -47,12 +50,13 @@ def pear(shape = firm, shine = 100%, specks = 90, bruises = 0, lift = 0px, dots 
       ellipse rand(1.5, 5, $i * 8 + own + 1) rand(1.5, 5, $i * 8 + own + 2):
         fill alpha(black, rand(25%, 70%, $i * 8 + own + 3))
         pos (rand(-170, 175, $i * 8 + own + 4) * 1px) (rand(-220, 235, $i * 8 + own + 5) * 1px)
-    # Soft places, for a pear that has waited too long.
+    # Soft places, for a pear that has waited too long: the `old` ones are there, and the others come.
     repeat bruises:
       ellipse rand(40, 130, $i * 8 + own + 1001) rand(30, 90, $i * 8 + own + 1002):
         fill radial(alpha(black, 75%), alpha(black, 50%) 55%, alpha(black, 0%))
         pos (rand(-150, 90, $i * 8 + own + 1003) * 1px) (rand(-60, 200, $i * 8 + own + 1004) * 1px)
         rotate rand(-40deg, 40deg, $i * 8 + own + 1005)
+        scale if($i < old, 100%, 0%) -> 100% ease arrive over 7f at (2f + $i * 1f)
     # The dots of a print, that grow out of the shade.
     rect 640 640:
       fill dots(alpha(black, 0%), black, gap=15px, size=0%, fade=100%) -> dots(alpha(black, 0%), black, gap=15px, size=dots, fade=100%) ease arriveSoft over 14f at print
