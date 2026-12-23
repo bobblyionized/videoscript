@@ -93,7 +93,7 @@ def evening(order, what, turn, quick, sky, sun, high, lean, tone = ink, paper = 
         use number
         size 55px
         color alpha(tone, 62%)
-        pos -420px 369px
+        pos -420px 432px
       # Half a frame ahead of the fold, whose blur would show it otherwise.
       out wipe (180deg + lean) quick ease fall at (turn - 84.5f)
     group at turn-84f:
